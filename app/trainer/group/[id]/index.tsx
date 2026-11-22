@@ -55,6 +55,7 @@ import UserPlusIcon from "../../../../components/icons/UserPlusIcon";
 import SendIcon from "../../../../components/icons/SendIcon";
 import PeopleIcon from "../../../../components/icons/PeopleIcon";
 import FavouriteStar, { useFavouriteGold } from "../../../../components/FavouriteStar";
+import MutedBell from "../../../../components/MutedBell";
 import SheetPill from "../../../../components/SheetPill";
 import SearchField from "../../../../components/SearchField";
 import BackButton, { BACK_LEFT, BACK_SIZE, BACK_TOP } from "../../../../components/BackButton";
@@ -77,6 +78,7 @@ import { darkGlow, pill, pillGlow, PILL_H_SM, PILL_SHADOW } from "../../../../co
 import { CARD_META, CARD_TITLE, SUMMARY_ROW } from "../../../../constants/cards";
 import { scrollEndPadding } from "../../../../constants/floatingBars";
 import { useFloatingBarsReach } from "../../../../hooks/useFloatingBars";
+import { useNotificationMutes } from "../../../../hooks/useNotificationMutes";
 import { useTheme } from "../../../../contexts/ThemeContext";
 import { useAccountType } from "../../../../contexts/AccountTypeContext";
 import { useAuth } from "../../../../contexts/AuthContext";
@@ -100,6 +102,7 @@ import {
   type GroupPageLoad,
 } from "../../../../utils/groupPage";
 import { groupProgramLists, groupProgramsTile } from "../../../../utils/groupPrograms";
+import { setMuted } from "../../../../utils/notificationMutes";
 import { getJSON } from "../../../../utils/storage";
 import { PROGRAMS_KEY, type SavedProgram } from "../../../../constants/programs";
 import { canCoachGroup, ROLE_LABEL, type GroupMember, type GroupRole } from "../../../../constants/groups";
@@ -164,6 +167,10 @@ export default function GroupPageScreen() {
   const blockedMembers = useMemo(() => new Set(blockedMemberIds ?? []), [blockedMemberIds]);
   /** Starred PEOPLE, oldest star first — the order they're pinned in. */
   const favouriteMembers = useMemo(() => new Set(favouriteMemberIds), [favouriteMemberIds]);
+  /** What I've muted (the server's, kept on the phone; 0068): this group, and
+   *  people in it, whose rows show the muted bell. */
+  const mutes = useNotificationMutes(owner);
+  const groupMuted = mutes.groups.has(groupId);
 
   // Whatever the page shows is what it opens on next time, including a change
   // made here (a role, a star) that no load has seen yet.
@@ -347,6 +354,30 @@ export default function GroupPageScreen() {
     const next = await toggleFavouriteMember(memberId);
     setPage(p => p && { ...p, favouriteMemberIds: [...next] });
   }, []);
+
+  /** Mute or unmute this group: nothing from its chat or the programs sent in
+   *  it reaches me (0068). Shown at once, put back if the server says no. */
+  const onToggleGroupMute = useCallback(async () => {
+    setMenuOpen(false);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      await setMuted(owner, { group: groupId }, !groupMuted);
+    } catch (e) {
+      Alert.alert(groupMuted ? "Couldn't unmute this group" : "Couldn't mute this group", alertMessage(e, "Check your connection and try again."));
+    }
+  }, [owner, groupId, groupMuted]);
+
+  /** Mute or unmute a person: nothing from them, here or anywhere, reaches me.
+   *  Account-wide, as a star is, so their client page shows it too. */
+  const onToggleMemberMute = useCallback(async (m: GroupMember) => {
+    const muted = mutes.people.has(m.id);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      await setMuted(owner, { person: m.id }, !muted);
+    } catch (e) {
+      Alert.alert(muted ? `Couldn't unmute ${m.name || "them"}` : `Couldn't mute ${m.name || "them"}`, alertMessage(e, "Check your connection and try again."));
+    }
+  }, [owner, mutes]);
 
   const searchInputRef = useRef<TextInputInstance>(null);
   // Closing clears the query AND drops the keyboard in the same step, so the
@@ -669,6 +700,7 @@ export default function GroupPageScreen() {
               <View style={styles.nameRow}>
                 <Text style={[styles.title, { color: t.tp }]} numberOfLines={2}>{displayName}</Text>
                 {isFavourite ? <FavouriteStar size={18} /> : null}
+                {groupMuted ? <MutedBell size={18} /> : null}
               </View>
               <Text style={[styles.memberCount, { color: t.ts }]}>{plural(members.length, "member")}</Text>
             </View>
@@ -799,8 +831,9 @@ export default function GroupPageScreen() {
                       </View>
                     ) : null}
                   </View>
-                  {/* Display only, and only once starred: starring is in the
-                      person's sheet. Never on my own row. */}
+                  {/* Display only, and only once starred or muted: both are in
+                      the person's sheet. Never on my own row. */}
+                  {!r.isMe && mutes.people.has(r.member.id) ? <MutedBell size={15} /> : null}
                   {!r.isMe && favouriteMembers.has(r.member.id) ? <FavouriteStar size={15} /> : null}
                   {r.onPress ? <Ionicons name="chevron-forward" size={16} color={t.ts} /> : null}
                 </TouchableOpacity>
@@ -819,6 +852,15 @@ export default function GroupPageScreen() {
             icon={() => <FavouriteStar size={20} filled={isFavourite} inactiveColor={t.tp} />}
             onPress={onToggleFavourite}
             accessibilityState={{ selected: isFavourite }}
+          />
+          {/* Nothing from its chat or its programs reaches me while muted
+              (0068); the bell beside the group's name says so. */}
+          <SheetPill
+            label={groupMuted ? "Unmute notifications" : "Mute notifications"}
+            icon={c => <Ionicons name={groupMuted ? "notifications-outline" : "notifications-off-outline"} size={18} color={c} />}
+            onPress={() => { void onToggleGroupMute(); }}
+            accessibilityState={{ selected: groupMuted }}
+            needsConnection
           />
           {/* The owner's page edits the name, photo and who's in the group,
               and deletes it; anyone else's lists the members. */}
@@ -842,6 +884,8 @@ export default function GroupPageScreen() {
         onClose={() => setMemberMenu(null)}
         starred={!!menuMember && favouriteMembers.has(menuMember.id)}
         onToggleFavourite={m => void onToggleMemberFavourite(m.id)}
+        muted={!!menuMember && mutes.people.has(menuMember.id)}
+        onToggleMute={m => void onToggleMemberMute(m)}
         connect={menuAdd ? { action: menuAdd, onPress: m => void connectMember(m) } : undefined}
         onOpenClientPage={
           iCoachGroup && accountType === "pt" && !!menuMember && clients.some(c => c.id === menuMember.id)

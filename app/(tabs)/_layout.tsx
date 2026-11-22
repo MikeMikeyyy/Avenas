@@ -39,7 +39,7 @@ const TAB_LABELS: Record<string, string> = {
 const PILL_INSET = 4;
 
 function TabItem({ route, focused, onPress, color }: { route: any; focused: boolean; onPress: () => void; color: string }) {
-  const scale = useRef(new Animated.Value(1)).current;
+  const [scale] = useState(() => new Animated.Value(1));
   const label = TAB_LABELS[route.name] || route.name;
   const icon = TAB_ICONS[route.name];
 
@@ -77,8 +77,10 @@ function TabItem({ route, focused, onPress, color }: { route: any; focused: bool
 /** The app's own bar, below iOS 26 and on Android. A tab goes by its route's
  *  key (`navigateToTab`, what expo-router 58 hands a tab bar). */
 function AnimatedTabBar({ state, navigateToTab }: { state: any; navigateToTab: (routeKey: string) => void }) {
-  const translateX = useRef(new Animated.Value(0)).current;
-  const pillScale  = useRef(new Animated.Value(1)).current;
+  // In state, not a ref's `.current`: read during render, a ref keeps the
+  // React Compiler off the bar.
+  const [translateX] = useState(() => new Animated.Value(0));
+  const [pillScale]  = useState(() => new Animated.Value(1));
   const [tabWidth, setTabWidth] = useState(0);
   const { width: screenWidth } = useWindowDimensions();
   const { isDark } = useTheme();
@@ -86,9 +88,9 @@ function AnimatedTabBar({ state, navigateToTab }: { state: any; navigateToTab: (
   const computedTabWidth = barWidth / state.routes.length;
   const isFirstRender = useRef(true);
 
-  useEffect(() => {
-    if (computedTabWidth > 0) setTabWidth(computedTabWidth);
-  }, [computedTabWidth]);
+  // The last real width, kept through a moment the window measures 0 (a
+  // modal presenting); set as it renders rather than in an effect after.
+  if (computedTabWidth > 0 && computedTabWidth !== tabWidth) setTabWidth(computedTabWidth);
 
   const prevIndexRef = useRef(state.index);
   useEffect(() => {
@@ -109,7 +111,7 @@ function AnimatedTabBar({ state, navigateToTab }: { state: any; navigateToTab: (
       Animated.spring(pillScale, { toValue: 1, useNativeDriver: true, speed: 14, bounciness: 16 }),
     ]).start();
     Animated.spring(translateX, { toValue, useNativeDriver: true, tension: 68, friction: 12 }).start();
-  }, [state.index, tabWidth]);
+  }, [state.index, tabWidth, translateX, pillScale]);
 
   const pillWidth  = tabWidth - PILL_INSET * 2;
   const pillHeight = NAV_BAR_H - PILL_INSET * 2;

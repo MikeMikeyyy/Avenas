@@ -118,19 +118,6 @@ export function cleanSupersets<T extends SupersetMember>(list: readonly T[]): T[
   return changed ? out : (list as T[]);
 }
 
-/** Every superset in a day's list cleaned (cleanSupersets), day by day: the
- *  same map when nothing changes. */
-export function cleanSupersetsIn<T extends SupersetMember>(map: Record<string, T[]>): Record<string, T[]> {
-  let changed = false;
-  const out: Record<string, T[]> = {};
-  for (const [key, list] of Object.entries(map)) {
-    const cleaned = Array.isArray(list) ? cleanSupersets(list) : list;
-    if (cleaned !== list) changed = true;
-    out[key] = cleaned;
-  }
-  return changed ? out : map;
-}
-
 /**
  * The exercise at `pick` joined to the superset of the one at `at` (making
  * one of the two when `at` is in none), moved to just after its last member,

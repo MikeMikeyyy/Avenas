@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { Fragment, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "react";
 import {
   View,
   Text,
@@ -41,7 +41,7 @@ import TimeEditSheet from "../components/TimeEditSheet";
 import WorkoutAchievements from "../components/WorkoutAchievements";
 import { stampSession } from "../components/TimeWheelPicker";
 import { APP_LIGHT, APP_DARK, FontFamily, ACCT, DANGER_BRIGHT } from "../constants/theme";
-import { cardButton, CARD_BUTTON_BORDER, darkGlow, glowOpacity, haloGlow, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../constants/buttons";
+import { cardButton, CARD_BUTTON_BORDER, darkGlow, haloGlow, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../constants/buttons";
 import { ABOVE_KEYBOARD_TOOLS, scrollEndPadding } from "../constants/floatingBars";
 import { SessionCueLine, SkippedRow } from "../components/ChangeCue";
 import { sessionChanges } from "../utils/exerciseChanges";
@@ -211,7 +211,7 @@ function ExpandablePanel({ expanded, children, duration = 280, clip = false }: {
               const h = e.nativeEvent?.layout?.height;
               if (h == null || h <= 0 || measuredHeight === null || h === measuredHeight) return;
               setMeasuredHeight(h);
-              if (expanded) height.value = withTiming(h, { duration: 200, easing: ReEasing.out(ReEasing.cubic) });
+              if (expanded) height.set(withTiming(h, { duration: 200, easing: ReEasing.out(ReEasing.cubic) }));
             }}
           >
             {children}
@@ -300,7 +300,9 @@ export default function WorkoutDetailScreen() {
   const [editedSessionNotes, setEditedSessionNotes] = useState("");
   const [showSessionNotes, setShowSessionNotes]     = useState(false);
   const sessionNotesRef = useRef<TextInputInstance | null>(null);
-  const setRowHeightRef = useRef(0);
+  // A set row's height, for a new row to grow to: in state, since it's read as
+  // the rows render (set only when it changes, so a re-measure costs nothing).
+  const [setRowHeight, setSetRowHeight] = useState(0);
   const [collapsingIndices, setCollapsingIndices] = useState<Set<number>>(new Set());
   const startCollapseEx = (idx: number) => setCollapsingIndices(prev => new Set(prev).add(idx));
   const [kbHeight, setKbHeight] = useState(0);
@@ -625,7 +627,9 @@ export default function WorkoutDetailScreen() {
     startCollapseEx(i);
   };
   const saveRef = useRef(handleSave);
-  saveRef.current = handleSave;
+  // Kept up to date after each render (not during it, which the React
+  // Compiler can't follow), before any effect or tap reads it.
+  useLayoutEffect(() => { saveRef.current = handleSave; });
   const closeReorder = useCallback(() => {
     setReorderOpen(false);
     if (movedInSheet.current) {
@@ -641,7 +645,7 @@ export default function WorkoutDetailScreen() {
   const reorderLines = supersetLines(editedExercises, (_, i) => editedKeys[i] ?? String(i));
   // What the session did with its program day, read against the plan it saved
   // (utils/exerciseChanges.ts): a line under each exercise it moved, swapped or
-  // added, and a dashed row where it left one out. Off the list as shown, so an
+  // added, and a Skipped slot where it left one out. Off the list as shown, so an
   // edit reads straight away; the skipped rows wait until the edit is done,
   // since the list itself is what's being changed then.
   const changes = workout ? sessionChanges({ dayId: workout.dayId, plan: workout.plan, exercises }) : null;
@@ -890,13 +894,13 @@ export default function WorkoutDetailScreen() {
                               setCollapsingSet(null);
                             }}
                             expanding={isThisExpanding}
-                            naturalHeight={setRowHeightRef.current || 56}
+                            naturalHeight={setRowHeight || 56}
                           >
                           <View
                             style={styles.setRow}
                             onLayout={(!isThisExpanding && !isThisCollapsing) ? (e) => {
                               const h = e.nativeEvent.layout.height;
-                              if (h > 0) setRowHeightRef.current = h;
+                              if (h > 0 && h !== setRowHeight) setSetRowHeight(h);
                             } : undefined}
                           >
                             <View style={[styles.setCol, { alignItems: "center", justifyContent: "center" }]}>

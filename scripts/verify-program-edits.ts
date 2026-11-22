@@ -673,12 +673,18 @@ function checkUpperB(label: string, after: SavedProgram, slot: number, expectAtt
   const early = { ...completeProgram([closing], closing.id, formatStoredDate(fromYMD(addDaysYMD(lastDay, -2))!)).programs[0] };
   eq(programsAfterDeletedSession([early], session(closing, addDaysYMD(lastDay, -2)), before, lastDayNoon)[0], early, "M redo: ended early with Mark Complete, it stays ended");
   eq(programsAfterDeletedSession([ended], finalSession, before, new Date(`${addDaysYMD(finishOf(closing), 1)}T12:00:00`))[0], ended, "M redo: its last day gone by, it stays ended");
+  // An archived program is never the active one: archived since it ended, it
+  // stays in the archive (found by the solo flows, 2026-11-21: it came back
+  // active and archived).
+  const archivedEnded = { ...ended, archivedAt: lastDay };
+  eq(programsAfterDeletedSession([archivedEnded], finalSession, before, lastDayNoon)[0], archivedEnded, "M redo: archived since it ended, it stays in the archive");
 
   // Carried on: more weeks on a finished program (user decision, 2026-11-05).
   // Finished on its last session, carried on 9 days later at 10 weeks.
   const finishedHistory = [...before, finalSession];
   const later = addDaysYMD(lastDay, 9);
-  const carry = carryOnProgram([{ ...ended, totalWeeks: 10 }, { ...mid, id: "other" }], ended.id, finishedHistory, later);
+  const tenWeeks = (p: SavedProgram): SavedProgram => ({ ...p, totalWeeks: 10 });
+  const carry = carryOnProgram([ended, { ...mid, id: "other" }], ended.id, tenWeeks, finishedHistory, later);
   const carried = carry.programs[0];
   eq(carried.status, "active", "M carry on: it's the active program again");
   eq(carry.programs[1].status, "paused", "M carry on: the one active till then is shelved where it was");
@@ -692,8 +698,41 @@ function checkUpperB(label: string, after: SavedProgram, slot: number, expectAtt
   // Trained on past its end before programs ended by themselves, then ended
   // by the update: carried on from its last session, the days trained its own.
   const kept = { ...session(closing, addDaysYMD(lastDay, 3)), date: addDaysYMD(lastDay, 3), id: "kept" };
-  const legacy = carryOnProgram([{ ...ended, totalWeeks: 10 }], ended.id, [...finishedHistory, kept], later).programs[0];
+  const legacy = carryOnProgram([ended], ended.id, tenWeeks, [...finishedHistory, kept], later).programs[0];
   eq(legacy.holds?.at(-1)?.from, addDaysYMD(lastDay, 4), "M carry on: from the last session logged after it ended");
+
+  // Its last session done late, past its plan's last day, which ended it: the
+  // plan's last, late. Carried on, it keeps its number, the days past the plan
+  // up to it held, and the run picks up after it: tomorrow when it was done
+  // today, else today. Carried on from the day after it, those days came back
+  // as the run's own and it moved on to the occurrence they brought (Push's
+  // 3rd read as its 4th, the 3rd missed: found by the solo flows, 2026-11-21).
+  // Read off the program as it finished: made longer first, its plan's last
+  // day was the new length's.
+  {
+    const past = run({}, 70);
+    const planEnd = finishOf(past);
+    const pastLast = lastWorkoutDate(past)!;
+    const lateDay = addDaysYMD(planEnd, 2);
+    const late: CompletedWorkout = { ...session(past, pastLast), id: "late", date: lateDay, completedAt: `${lateDay}T09:00:00.000Z` };
+    const lateHistory = [...trained(past, 70, 1).filter(w => w.date < pastLast), late];
+    const lateDone = completeFinishedRun([past], lateHistory, lateDay).programs[0];
+    eq([lateDone.status, lateDone.completedDate], ["completed", formatStoredDate(fromYMD(lateDay)!)], "M carry on late: it ended the day its last session was done, late");
+    const numbersOn = (p: SavedProgram, today: string) => {
+      const tracks = buildSessionTracks(lateHistory, [p], today);
+      return lateHistory.map(w => tracks.numberById[w.id]);
+    };
+    const sameDay = carryOnProgram([lateDone], lateDone.id, tenWeeks, lateHistory, lateDay).programs[0];
+    eq(numbersOn(sameDay, lateDay), numbersOn(lateDone, lateDay), "M carry on late: carried on that day, every session keeps its number");
+    eq(sameDay.holds?.at(-1), { from: addDaysYMD(planEnd, 1), to: addDaysYMD(lateDay, 1), shift: 2, offsetShift: 0 },
+      "M carry on late: ...the days past its plan held, through the day of that session");
+    eq(getWorkoutForDate(sameDay, addDaysYMD(lateDay, 1))?.dayId, getWorkoutForDate(tenWeeks(past), addDaysYMD(planEnd, 1))?.dayId,
+      "M carry on late: ...and tomorrow is what the day after its plan would have been");
+    const daysOn = addDaysYMD(lateDay, 4);
+    const laterOn = carryOnProgram([lateDone], lateDone.id, tenWeeks, lateHistory, daysOn).programs[0];
+    eq(numbersOn(laterOn, daysOn), numbersOn(lateDone, daysOn), "M carry on late: carried on days later, every session keeps its number");
+    eq(laterOn.holds?.at(-1), { from: addDaysYMD(planEnd, 1), to: daysOn, shift: 5, offsetShift: 0 }, "M carry on late: ...and it picks up today");
+  }
 
   // Finished while held, then carried on: back where the hold began, in the
   // week it was held in, the days held and the days since one hold. Carried on
@@ -706,7 +745,7 @@ function checkUpperB(label: string, after: SavedProgram, slot: number, expectAtt
     const heldWeek = getCurrentWeek(going, fromYMD(heldFrom)!);
     const onHold = { ...going, pausedAt: heldFrom, currentWeek: heldWeek };
     const doneHeld = completeProgram([onHold], onHold.id, formatStoredDate(fromYMD(addDaysYMD(TODAY, -3))!)).programs[0];
-    const back = carryOnProgram([{ ...doneHeld, totalWeeks: 10 }], doneHeld.id, [], TODAY).programs[0];
+    const back = carryOnProgram([doneHeld], doneHeld.id, tenWeeks, [], TODAY).programs[0];
     eq([back.status, getCurrentWeek(back, fromYMD(TODAY)!)], ["active", heldWeek], "M carry on held: back in the week it was held in");
     eq(getWorkoutForDate(back, TODAY)?.dayId, getWorkoutForDate(going, heldFrom)?.dayId, "M carry on held: ...on the day it was held on");
     eq(back.holds, [{ from: heldFrom, to: TODAY, shift: 12, offsetShift: 0 }], "M carry on held: the days held and since, one hold");

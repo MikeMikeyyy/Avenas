@@ -33,6 +33,13 @@
 // program edit to that same day leaves it be, and shows the next time the day
 // comes round, as it does for a started session (user decision, 2026-10-07).
 //
+// A custom workout isn't started by being begun (user request, 2026-11-21: it
+// went to the lock screen the moment it was named): it starts as any session
+// does. Until then nothing schedules it but the day's pick it wrote as it was
+// begun (utils/customWorkout.ts customPick), so it stays while that pick does,
+// whatever's in it. Whatever takes the pick (Change Workout Day, Set Workout
+// Date, a program made active, Make Rest Day) takes the custom workout too.
+//
 // Pure, so scripts/verify-data-layer.ts covers it.
 
 /** How long a workout can go with nothing ticked or typed in it before it
@@ -47,8 +54,8 @@ export function stillGoing(live: boolean, lastActivityAt: number | null, now: nu
 }
 
 /** Which workout a session is: its program and day, by the day's id where it
- *  has one. */
-export type SessionWorkout = { name: string; programId?: string; dayId?: string };
+ *  has one. `custom` on what the day schedules: its pick is a custom workout. */
+export type SessionWorkout = { name: string; programId?: string; dayId?: string; custom?: boolean };
 
 export type HeldSession = {
   /** The training day (YYYY-MM-DD) the held session was built or restored
@@ -58,10 +65,12 @@ export type HeldSession = {
   live: boolean;
   /** When something was last ticked or typed in it (epoch ms), null if never. */
   lastActivityAt: number | null;
-  /** It has started: a set touched, a session note, a custom workout begun. */
+  /** It has started: its clock, a set ticked or typed, a session note. */
   started: boolean;
   /** It was shaped before it started (see above). */
   shaped: boolean;
+  /** It's a custom workout (see above). */
+  custom?: boolean;
   /** The workout it is, null when the tab shows none. */
   workout: SessionWorkout | null;
 };
@@ -78,6 +87,7 @@ export function keepsHeldSession(
   if (held.day === null) return false;
   if (held.day !== today) return stillGoing(held.live, held.lastActivityAt, now);
   if (held.live || held.started) return true;
+  if (held.custom) return scheduled?.custom === true;
   return held.shaped && held.workout !== null && scheduled !== null && sameWorkout(held.workout, scheduled);
 }
 

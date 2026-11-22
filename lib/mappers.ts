@@ -16,9 +16,11 @@ import { parseStoredDate, formatStoredDate, toYMD } from "../utils/dates";
 import type {
   CompletedExercise,
   CompletedWorkout,
+  Exercise,
   PlannedExercise,
   ProgramRun,
   SavedProgram,
+  SavedWorkout,
   WorkoutMap,
 } from "../constants/programs";
 import type { JournalEntry } from "../constants/journal";
@@ -30,6 +32,8 @@ import type {
   JournalRow,
   ProgramInsert,
   ProgramRow,
+  SavedWorkoutInsert,
+  SavedWorkoutRow,
   WorkoutInsert,
   WorkoutRow,
 } from "./database.types";
@@ -140,6 +144,7 @@ export function workoutToRow(w: CompletedWorkout, userId: string, programUuid: s
     session_notes: w.sessionNotes ?? null,
     plan: w.plan ?? null,
     program_name: w.programName ?? null,
+    saved_id: w.savedId ?? null,
   };
 }
 
@@ -164,6 +169,8 @@ export function workoutFromRow(r: WorkoutRow): CompletedWorkout {
     ...(Array.isArray(r.plan) ? { plan: r.plan as PlannedExercise[] } : {}),
     // Absent unless its program was deleted (0052).
     ...(r.program_name ? { programName: r.program_name } : {}),
+    // Absent unless a saved workout's (0067), and on a server without it.
+    ...(r.saved_id ? { savedId: r.saved_id } : {}),
   };
 }
 
@@ -232,12 +239,16 @@ export type ReplaceUserDataPayload = {
   p_workouts: WorkoutReplaceRow[];
   p_journal: JournalInsert[];
   p_custom: CustomExerciseInsert[];
+  /** Absent: the account's saved workouts are left as they are (0066), as an
+   *  app before them leaves them. */
+  p_saved?: SavedWorkoutInsert[];
 };
 
 /**
  * Build the jsonb payload for the replace_user_data RPC from the local snapshot.
  * Pure (no network) so it can be unit-tested. user_id fields are carried for
  * faithfulness but the server ignores them and writes auth.uid() instead.
+ * `saved` left out sends none, which leaves the backup's as they are.
  */
 export function toReplaceUserDataPayload(
   programs: SavedProgram[],
@@ -245,6 +256,7 @@ export function toReplaceUserDataPayload(
   journal: JournalEntry[],
   custom: CustomExercise[],
   userId: string,
+  saved?: SavedWorkout[],
 ): ReplaceUserDataPayload {
   const indexById = new Map<string, number>();
   programs.forEach((p, i) => indexById.set(p.id, i));
@@ -257,6 +269,29 @@ export function toReplaceUserDataPayload(
     }),
     p_journal: journal.map((j) => journalToRow(j, userId)),
     p_custom: custom.map((c) => customToRow(c, userId)),
+    ...(saved ? { p_saved: saved.map((s) => savedToRow(s, userId)) } : {}),
+  };
+}
+
+// ── saved workouts (migration 0066) ───────────────────────────────────────────
+export function savedToRow(s: SavedWorkout, userId: string): SavedWorkoutInsert {
+  return {
+    user_id: userId,
+    local_id: s.id,
+    name: s.name,
+    exercises: s.exercises,
+    created_at: s.createdAt,
+    updated_at: s.updatedAt,
+  };
+}
+
+export function savedFromRow(r: SavedWorkoutRow): SavedWorkout {
+  return {
+    id: r.local_id,
+    name: r.name,
+    exercises: (Array.isArray(r.exercises) ? r.exercises : []) as Exercise[],
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
   };
 }
 

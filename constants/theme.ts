@@ -104,8 +104,6 @@ export const APP_DARK = {
   quietCtrl: "rgba(255,255,255,0.12)",
 } as const;
 
-export type AppTheme = typeof APP_LIGHT;
-
 // ─── Brand accent ─────────────────────────────────────────────────────────────
 // The single source for the app's green accent — import this, never hardcode.
 export const ACCT = "#1deca0";
@@ -439,20 +437,54 @@ export const TIMER_GRADIENT = [AURORA.sky, ACCT] as const;
 
 /** The timer dial's quiet marks: the ring's track and the ticks not yet lit.
  *  Lit ticks are the accent, deepened on light as small marks need. */
-export function timerDialInk(isDark: boolean): { track: string; tickOff: string; tickOn: string } {
+// `face` is the dial's face, top left to bottom right: lit from the top left
+// as a raised card is, so it reads as a smooth raised circle (user request,
+// 2026-11-21: the inset face cast a dark shadow up-left and a white glow
+// down-right the light page swallowed). It stands further off the page than
+// a card (the same day: at a card's depth it blended into the page): brighter
+// than the page where the light falls, `rim` the light catching its top-left
+// edge, and `faceShadows` a wide soft shadow with a tight one at its foot
+// (and in light mode the white glow up-left), iOS's shadow props, one layer
+// each (components/WorkoutTimerScreen.tsx DialFace).
+export type DialShadow = {
+  shadowColor: string;
+  shadowOffset: { width: number; height: number };
+  shadowOpacity: number;
+  shadowRadius: number;
+};
+export function timerDialInk(isDark: boolean): {
+  track: string; tickOff: string; tickOn: string;
+  face: readonly [string, string]; rim: number; faceShadows: DialShadow[];
+} {
   return isDark
-    ? { track: "rgba(255,255,255,0.08)", tickOff: "rgba(255,255,255,0.18)", tickOn: ACCT }
-    : { track: "rgba(136,150,175,0.28)", tickOff: "rgba(94,107,130,0.45)", tickOn: ACCT_DEEP };
+    ? {
+        track: "rgba(255,255,255,0.08)", tickOff: "rgba(255,255,255,0.18)", tickOn: ACCT,
+        face: ["#2B2C33", "#17181C"],
+        rim: 0.2,
+        faceShadows: [
+          { shadowColor: CARD_SHADE_DARK, shadowOffset: { width: 0, height: 18 }, shadowOpacity: 0.85, shadowRadius: 26 },
+          { shadowColor: CARD_SHADE_DARK, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.6, shadowRadius: 5 },
+        ],
+      }
+    : {
+        track: "rgba(136,150,175,0.28)", tickOff: "rgba(94,107,130,0.45)", tickOn: ACCT_DEEP,
+        face: ["#FFFFFF", "#E2E8F0"],
+        rim: 1,
+        faceShadows: [
+          { shadowColor: CARD_SHADE, shadowOffset: { width: 10, height: 18 }, shadowOpacity: 0.42, shadowRadius: 24 },
+          { shadowColor: CARD_SHADE, shadowOffset: { width: 3, height: 4 }, shadowOpacity: 0.22, shadowRadius: 4 },
+          { shadowColor: CARD_GLOW, shadowOffset: { width: -8, height: -8 }, shadowOpacity: 1, shadowRadius: 10 },
+        ],
+      };
 }
 
 
 // ─── Bubble pill ──────────────────────────────────────────────────────────────
-// Small floating pill controls that sit on cards (the SegmentedControl thumb):
-// white with a soft drop shadow in light mode, a lifted charcoal one step above
-// NEU_BG_DARK in dark mode. DropdownPicker's buttons used this too; they're now
-// the app's pill button on `ctrl`, matching the sheet they open.
+// Small floating pill controls that sit on cards (the SegmentedControl thumb,
+// Settings' unit switch): white with a soft drop shadow. DropdownPicker's
+// buttons used this too; they're now the app's pill button on `ctrl`, matching
+// the sheet they open.
 export const BUBBLE_LIGHT = "#FFFFFF";
-export const BUBBLE_DARK  = "#2C2D33";
 
 // ─── Set inputs ───────────────────────────────────────────────────────────────
 // A set's weight and reps boxes on dark (the Workout tab, Log Workout, Workout
@@ -469,18 +501,6 @@ export const SET_INPUT_RING_DARK = "rgba(255,255,255,0.45)";
 // drawn half under the tip's edge is exactly its colour where the two overlap.
 export function tipFill(isDark: boolean): string {
   return washOver(isDark ? NEU_BG_DARK : NEU_BG, ACCT, isDark ? 0.14 : 0.12);
-}
-
-// ─── Add slots ────────────────────────────────────────────────────────────────
-// A dashed "add one here" pill on the page (Create Exercise's Add Step; user
-// report, 2026-11-05: its dashes, in the divider colour, all but vanished on
-// the page): the accent washed over the page, solid, so its shape shows, and a
-// dashed accent edge, deepened a third of the way to ACCT_INK on light so it
-// shows against the wash (about 2:1). Its words are accentTextColor's.
-export function addSlotInk(isDark: boolean): { fill: string; edge: string } {
-  return isDark
-    ? { fill: washOver(APP_DARK.bg, ACCT, 0.12), edge: ACCT }
-    : { fill: washOver(APP_LIGHT.bg, ACCT, 0.14), edge: washOver(ACCT, ACCT_INK, 0.35) };
 }
 
 // ─── The Journal's calendar ───────────────────────────────────────────────────
@@ -552,33 +572,6 @@ export const Colors = {
   // Glass fallback (used on Android / iOS < 26)
   glassFallback: 'rgba(255,255,255,0.12)',
   glassFallbackDark: 'rgba(0,0,0,0.4)',
-};
-
-export const Spacing = {
-  xs: 4,
-  sm: 8,
-  md: 16,
-  lg: 24,
-  xl: 32,
-  xxl: 48,
-};
-
-export const BorderRadius = {
-  sm: 8,
-  md: 16,
-  lg: 20,      // Cards
-  xl: 24,      // Modals
-  full: 9999,  // Pills / buttons
-};
-
-export const FontSize = {
-  xs: 12,
-  sm: 14,
-  md: 16,
-  lg: 18,
-  xl: 24,
-  xxl: 32,
-  xxxl: 40,
 };
 
 export const FontFamily = {

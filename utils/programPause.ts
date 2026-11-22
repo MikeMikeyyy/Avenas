@@ -33,28 +33,6 @@ import { completeIfFinished } from "./programFinish";
 import { resumedFrom, type ResumeMode } from "./programLifecycle";
 import { getEffectiveToday, resolveDayIndex } from "./workout";
 
-/** Days a program has been held, as of `asOfYMD`. 0 when not paused. */
-export function pausedDayCount(program: SavedProgram, asOfYMD: string = todayYMD()): number {
-  if (!program.pausedAt) return 0;
-  return Math.max(0, daysBetween(program.pausedAt, asOfYMD));
-}
-
-/** Whole days from `fromYMD` to `toYMD_`, both "YYYY-MM-DD". */
-export function daysBetween(fromYMD: string, toYMD_: string): number {
-  const a = ymdToDate(fromYMD);
-  const b = ymdToDate(toYMD_);
-  if (!a || !b) return 0;
-  return Math.round((b.getTime() - a.getTime()) / 86400000);
-}
-
-function ymdToDate(ymd: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
-  if (!m) return null;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
 /**
  * The first day a hold asked for on `whenYMD` covers: that day, or the next
  * once a workout is logged on it. A day already trained isn't held: held from
@@ -183,6 +161,8 @@ export async function resumeWithPrompt(programId: string): Promise<SavedProgram[
     // kept honouring it while Home read the resumed cycle — the two showed
     // different workouts for the same day with nothing to reconcile them.
     // Going inactive and going on hold already clear it for the same reason.
+    // A custom workout's goes too, as with Set Workout Date: the day picked
+    // here takes its place, unless it's under way (utils/heldSession.ts).
     await AsyncStorage.removeItem(WORKOUT_DAY_OVERRIDE_KEY).catch(() => {});
     scheduleCloudPush();
     return updated;

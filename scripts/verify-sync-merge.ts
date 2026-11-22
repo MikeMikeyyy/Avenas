@@ -14,7 +14,7 @@ import {
   mergeTombstones, naturalKey, programColumns, sameBase, sameSnapshot, undoStaleAutoPause,
   type MergeInput, type SyncSnapshot, type Tombstone,
 } from "../utils/syncMerge";
-import type { CompletedWorkout, SavedProgram } from "../constants/programs";
+import type { CompletedWorkout, SavedProgram, SavedWorkout } from "../constants/programs";
 import type { JournalEntry } from "../constants/journal";
 import type { CustomExercise } from "../constants/exercises";
 
@@ -45,7 +45,11 @@ const entry = (id: string, createdAt: string, over: Partial<JournalEntry> = {}):
   ({ id, title: id, body: "", createdAt, ...over });
 const custom = (name: string, over: Partial<CustomExercise> = {}): CustomExercise => ({ name, muscles: ["Back"], ...over });
 
-const snap = (s: Partial<SyncSnapshot> = {}): SyncSnapshot => ({ programs: [], workouts: [], journal: [], custom: [], ...s });
+const snap = (s: Partial<SyncSnapshot> = {}): SyncSnapshot => ({ programs: [], workouts: [], journal: [], custom: [], saved: [], ...s });
+const savedWorkout = (id: string, name: string, over: Partial<SavedWorkout> = {}): SavedWorkout => ({
+  id, name, exercises: [{ id: "sw_1", name: "Bench Press", sets: [{ type: "working" }, { type: "working" }] }],
+  createdAt: "2026-11-05T08:00:00.000Z", updatedAt: "2026-11-05T08:00:00.000Z", ...over,
+});
 
 const BASE = snap({
   programs: [program("P")],
@@ -423,6 +427,51 @@ const tomb = (k: Tombstone["k"], id: string, at = "2026-11-07T10:00:00.000Z", ke
   eq(undoStaleAutoPause(r3, local, heldThere, marker, 7), false, "held on the other phone too: stays held");
   const r4 = merge(clone(local), clone(remote));
   eq(undoStaleAutoPause(r4, local, remote, null, 7), false, "a hold put on by hand (no marker): stays");
+}
+
+// ─── 15b. Saved workouts (0066) ──────────────────────────────────────────────
+// The same rules as the rest: added on either is kept, a delete wins, an edit
+// on one reaches the other, the later of two edits wins, one name saved on
+// both phones is one, and nothing goes for being missing, however many that
+// leaves (the limit is the screens' to keep, never the merge's).
+
+{
+  const pushA = savedWorkout("swA", "Push A");
+  const base = baseOf(snap({ saved: [pushA] }));
+  const m = (local: SyncSnapshot, remote: SyncSnapshot, o: Partial<MergeInput> = {}) => merge(local, remote, { base, ...o });
+
+  const r1 = m(snap({ saved: [pushA, savedWorkout("swB", "Pull A")] }), snap({ saved: [pushA, savedWorkout("swC", "Legs")] }));
+  eq(sortedIds(r1.merged.saved), ["swA", "swB", "swC"], "saved: one added on each phone, both kept");
+  eq(r1.changes.saved.put.has("swC"), true, "saved: the other phone's is written on this one");
+
+  const r2 = m(snap({ saved: [] }), snap({ saved: [{ ...pushA, name: "Push AA", updatedAt: "2026-11-06T08:00:00.000Z" }] }),
+    { localDeleted: [tomb("saved", "swA")] });
+  eq(r2.merged.saved.length, 0, "saved: deleted on this phone, gone, an edit on the other since included");
+  const r2b = m(snap({ saved: [pushA] }), snap({ saved: [] }), { remoteDeleted: [tomb("saved", "swA")] });
+  eq([r2b.merged.saved.length, r2b.changes.saved.drop.has("swA")], [0, true], "saved: deleted on the other phone, gone from this one");
+
+  const renamed = { ...pushA, name: "Push Day", updatedAt: "2026-11-06T08:00:00.000Z" };
+  const r3 = m(snap({ saved: [pushA] }), snap({ saved: [renamed] }));
+  eq(r3.merged.saved.map(s => s.name), ["Push Day"], "saved: renamed on the other phone, renamed here");
+
+  const longer = { ...pushA, exercises: [...pushA.exercises, { id: "sw_2", name: "Dips", sets: [{ type: "working" as const }] }], updatedAt: "2026-11-06T09:00:00.000Z" };
+  const r4 = m(snap({ saved: [longer] }), snap({ saved: [renamed] }));
+  eq(r4.merged.saved.map(s => [s.name, s.exercises.length]), [["Push Day", 1]], "saved: changed on both, the later change (the other phone's)");
+  const r4b = m(snap({ saved: [longer] }), snap({ saved: [renamed] }), { localChangedAt: 3000 });
+  eq(r4b.merged.saved.map(s => [s.name, s.exercises.length]), [["Push A", 2]], "saved: ...or this phone's, when it was later");
+
+  const theirsTwin = savedWorkout("swZ", "push a", { createdAt: "2026-11-05T09:00:00.000Z" });
+  const r5 = m(snap({ saved: [savedWorkout("swY", "Push A")] }), snap({ saved: [theirsTwin] }), { base: baseOf(snap()) });
+  eq(r5.merged.saved.length, 1, "saved: the same name saved on both phones is one saved workout");
+  eq(naturalKey("saved", theirsTwin), "name|push a", "saved: known, under another id, by its name");
+  eq(itemId("saved", theirsTwin), "swZ", "saved: and by its own id");
+
+  const r6 = m(snap({ saved: [pushA] }), snap({ saved: [] }));
+  eq(r6.merged.saved.map(s => s.id), ["swA"], "saved: missing from a backup that has none (an app or server before them), kept");
+
+  const five = (p: string) => [1, 2, 3, 4, 5].map(i => savedWorkout(`${p}${i}`, `${p} ${i}`));
+  const r7 = m(snap({ saved: five("Mine") }), snap({ saved: five("Theirs") }), { base: baseOf(snap()) });
+  eq(r7.merged.saved.length, 10, "saved: five on each phone, ten after: none dropped to keep to the limit");
 }
 
 // ─── 16. Hashed a slice at a time, the same ──────────────────────────────────

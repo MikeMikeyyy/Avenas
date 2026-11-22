@@ -42,11 +42,11 @@
 
 import { addDaysYMD, parseStoredDate, toYMD } from "./dates";
 import { cycleIndexForDate } from "./workout";
-import { heldOn, runStartYMD } from "./programHolds";
+import { heldOn, programAsLogged, runStartYMD } from "./programHolds";
 import { programAsRun } from "./programRuns";
 import { isDatePushed } from "./skippedDates";
 import { workoutBelongsToProgram } from "./progressStats";
-import { customDayKey, dayIdAt, indexOfDayId, normalizeDayName } from "./programDays";
+import { customDayKeyer, dayIdAt, indexOfDayId, normalizeDayName } from "./programDays";
 import { programFinishDate, type CompletedWorkout, type SavedProgram } from "../constants/programs";
 
 /** A program can't run forever; this bounds the walk if a finish date can't be
@@ -182,8 +182,10 @@ export function placeSessions(
       continue;
     }
     // Its date's slot up to the day's own (equal on a date the day was moved
-    // off): the day was still to come in this cycle.
-    const at = w.date >= startYMD ? cycleIndexForDate(program, w.date) : null;
+    // off): the day was still to come in this cycle. The slot its date had
+    // that day (programAsLogged): on a held day, before the hold was resumed,
+    // which otherwise moved it to another occurrence.
+    const at = w.date >= startYMD ? cycleIndexForDate(programAsLogged(program, w.date), w.date) : null;
     if (at !== null && at <= slot) placed[w.id] = before + 1;
     else if (before >= 0) placed[w.id] = before;
   }
@@ -462,13 +464,15 @@ export function buildSessionTracks(
   // the day: a day id is only unique inside its program (two pre-dayIds
   // programs both have a positional "d0"), two programs shouldn't share a
   // counter, and a program run again starts counting again. A session in no
-  // program counts on its day of Custom workouts (customDayKey), which is what
-  // the Progress chart of that day numbers by.
+  // program counts on its day of Custom workouts (customDayKeyer: a saved
+  // workout's, however it's been renamed), which is what the Progress chart of
+  // that day numbers by.
   const byDay: Record<string, CompletedWorkout[]> = {};
+  const customKeyOf = customDayKeyer(history);
   for (const w of history) {
     const day = w.dayId ? `id:${w.dayId}` : `name:${normalizeDayName(w.workoutName)}`;
     const owner = ownerById.get(w.id);
-    const key = owner ? `${owner.id}#${runById.get(w.id)}:${day}` : `custom:${customDayKey(w)}`;
+    const key = owner ? `${owner.id}#${runById.get(w.id)}:${day}` : `custom:${customKeyOf(w)}`;
     (byDay[key] ??= []).push(w);
   }
   const countById: Record<string, number> = {};

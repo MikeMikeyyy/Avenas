@@ -79,20 +79,37 @@ export function SessionCueLine({ cue, isDark, style }: {
   return <CueLine kind={cue.kind} fact={fact} isDark={isDark} style={style} />;
 }
 
-/** A planned exercise the session left out, in its planned place: a dashed
- *  outline where its card would be, its name greyed, "Skipped" under it. Drawn
- *  by the Journal's workout page and the Workout tab's finished session; the
- *  caller gives it the gap its cards keep. */
+/** A planned exercise the session left out, in its planned place: an empty
+ *  slot where its card would be (flat, a grey fill, a dashed edge), a "−" circle
+ *  where a card's number sits so its name lines up with theirs, the name greyed
+ *  and a "Skipped" tag at its end. Drawn by the Journal's workout page (a
+ *  trainer's view of a client's session too) and the Workout tab's finished
+ *  session; the caller gives it the gap its cards keep.
+ *
+ *  It was a dashed t.div outline with a "Skipped" line under the name: t.div is
+ *  all but the page's own colour, so the slot barely showed (user report,
+ *  2026-11-21). The fill is `field`'s and the edge `sheetLine`'s, the ink at
+ *  20%, which shows on the page in both themes. */
 export function SkippedRow({ name, isDark, style }: {
   name: string;
   isDark: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
+  const ink = isDark ? CUE_INK_DARK : CUE_INK;
   return (
-    <View style={[styles.skippedRow, { borderColor: t.div }, style]} accessibilityLabel={`${name}, skipped`}>
-      <Text style={[styles.skippedName, { color: t.ts }]} numberOfLines={1}>{name}</Text>
-      <SessionCueLine cue={{ kind: "skipped" }} isDark={isDark} />
+    <View
+      style={[styles.skippedRow, { backgroundColor: t.field, borderColor: t.sheetLine }, style]}
+      accessible
+      accessibilityLabel={`${name}, skipped`}
+    >
+      <View style={[styles.skippedMark, { backgroundColor: t.quietCtrl }]}>
+        <Ionicons name="remove" size={18} color={ink} />
+      </View>
+      <Text style={[styles.skippedName, { color: t.ts }]}>{name}</Text>
+      <View style={[styles.skippedTag, { backgroundColor: t.quietCtrl }]}>
+        <Text style={[styles.skippedTagText, { color: ink }]}>Skipped</Text>
+      </View>
     </View>
   );
 }
@@ -117,6 +134,11 @@ const styles = StyleSheet.create({
   text:    { flexShrink: 1, fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18 },
   fact:    { fontFamily: FontFamily.semibold },
   summary: { flexShrink: 1, fontFamily: FontFamily.semibold, fontSize: 12, lineHeight: 16 },
-  skippedRow:  { borderRadius: 20, borderWidth: 1.5, borderStyle: "dashed", paddingHorizontal: 18, paddingVertical: 14, gap: 4 },
-  skippedName: { fontFamily: FontFamily.bold, fontSize: 17 },
+  // The cards' radius and side padding, so the slot is a card's width and its
+  // circle sits where theirs do.
+  skippedRow:     { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 20, borderWidth: 1.5, borderStyle: "dashed", paddingHorizontal: 18, paddingVertical: 14 },
+  skippedMark:    { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  skippedName:    { flex: 1, fontFamily: FontFamily.bold, fontSize: 18 },
+  skippedTag:     { borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 },
+  skippedTagText: { fontFamily: FontFamily.semibold, fontSize: 12, lineHeight: 16 },
 });

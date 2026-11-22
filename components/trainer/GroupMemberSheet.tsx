@@ -6,6 +6,9 @@
 //
 // What it offers is gated by what I may do:
 //   Add to favourites   always: starring is mine alone
+//   Mute notifications  always: what reaches me is mine to say (0068; the
+//                       server keeps it, so it holds on every phone), and
+//                       their row shows the muted bell
 //   Add as client /     asking them to connect from the group (0063), by
 //   Add as trainer /    account type: a trainer anyone, a gym user trainers
 //   Connect             only; "Accept request" when they've asked me, and
@@ -50,6 +53,9 @@ interface Props {
   starred: boolean;
   // Each action closes the sheet first, then runs.
   onToggleFavourite: (m: GroupMember) => void;
+  /** Whether I've muted their notifications, and the switch (utils/notificationMutes.ts). */
+  muted?: boolean;
+  onToggleMute?: (m: GroupMember) => void;
   /** Asking them to connect from the group: what to offer (groupAddAction)
    *  and what a tap does. Absent when there's nothing to offer. */
   connect?: { action: GroupAddAction; onPress: (m: GroupMember) => void };
@@ -72,7 +78,7 @@ export default function GroupMemberSheet({ member, onClose, ...actions }: Props)
   );
 }
 
-function MemberActions({ member, onClose, starred, onToggleFavourite, connect, onOpenClientPage, onToggleRole, onRemove }:
+function MemberActions({ member, onClose, starred, onToggleFavourite, muted, onToggleMute, connect, onOpenClientPage, onToggleRole, onRemove }:
   Omit<Props, "member"> & { member: GroupMember }) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -112,6 +118,15 @@ function MemberActions({ member, onClose, starred, onToggleFavourite, connect, o
           onPress={run(onToggleFavourite)}
           accessibilityState={{ selected: starred }}
         />
+        {onToggleMute && (
+          <SheetPill
+            label={muted ? "Unmute notifications" : "Mute notifications"}
+            icon={c => <Ionicons name={muted ? "notifications-outline" : "notifications-off-outline"} size={18} color={c} />}
+            onPress={run(onToggleMute)}
+            accessibilityState={{ selected: !!muted }}
+            needsConnection
+          />
+        )}
         {connect && (
           connect.action.kind === "sent" ? (
             <SheetPill

@@ -154,10 +154,10 @@ export default function JournalCalendar({ isDark, workoutDates, workoutHistory, 
   const onGridLayout = useCallback((e: LayoutChangeEvent) => {
     const h = e.nativeEvent.layout.height;
     if (!gridInitialized.current) {
-      gridHeight.value = h;
+      gridHeight.set(h);
       gridInitialized.current = true;
     } else {
-      gridHeight.value = withTiming(h, { duration: 300, easing: Easing.inOut(Easing.ease) });
+      gridHeight.set(withTiming(h, { duration: 300, easing: Easing.inOut(Easing.ease) }));
     }
   }, [gridHeight]);
 

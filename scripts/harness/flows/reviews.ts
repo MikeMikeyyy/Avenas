@@ -38,6 +38,9 @@ const savedApart = (p: SavedProgram) => p.name === CARA_PLAN.name && p.id !== CA
 const SENT_PLAN: SavedProgram = { ...CARA_PLAN, status: "paused", skippedDates: ["2026-09-10"], pushedDates: ["2026-09-12"] };
 /** When Cara asked, as her request stamped it (start). */
 let sentAt = "";
+/** Its row's id, read back as she sent it: what the trainers' review screen
+ *  and builder ask about once it's gone from their lists (reviewTakenBack). */
+let requestId = "";
 const isIt = (s: SentProgram) => s.programId === CARA_PLAN.id && s.sentAtISO === sentAt;
 /** A request is refused once it's gone ("no longer available"), or by the
  *  database when it was withdrawn (see returnReview); Got it, once changes
@@ -99,6 +102,10 @@ function expected(m: Model): View {
     ? (m.note ? { kind: "removed", note: m.note } : null)
     : m.exists && m.returns > 0 && m.comments ? { kind: "comments", note: m.comments } : null;
   const v: View = {
+    // A trainer who had it open, leaving it (the review screen, the builder:
+    // user request, 2026-11-22), finds it taken back once Cara has, and only
+    // then: never once they've removed it themselves, or sent it back.
+    takenBack: Object.fromEntries((m.kind === "group" ? ["Tara", "Cole"] : ["Tara"]).map(n => [n, !m.exists])),
     caraWaiting: m.exists && m.returns === 0 && !notReviewed(m),
     caraNotReviewed: notReviewed(m),
     caraNote,
@@ -179,6 +186,11 @@ async function observe(kind: Kind): Promise<View> {
   await on(TARA, async () => {
     v.taraInbox = trainerCardOf((await TARA.app.loadSentPrograms()).find(isIt));
   });
+  const takenBack: Record<string, boolean> = {};
+  for (const t of kind === "group" ? [TARA, COLE] : [TARA]) {
+    await on(t, async () => { takenBack[t.name] = await t.app.reviewTakenBack(requestId); });
+  }
+  v.takenBack = takenBack;
   if (kind === "group") {
     const hub: Record<string, unknown> = {};
     const groupPage: Record<string, unknown> = {};
@@ -308,6 +320,11 @@ async function caraPrograms() {
 function caraActions(kind: Kind): Action<Model>[] {
   return [
     {
+      // Take Back, on Sent for Review, the Trainer tab's Programs page, and a
+      // group's Programs page for one of its own (user request, 2026-11-22:
+      // there was none there): one call, removeSentProgram, after
+      // utils/reviewRemoval.ts confirmTakeBack's prompt. A trainer with it
+      // open finds it taken back as they leave (the view's takenBack).
       label: "Cara withdraws it (Sent to Trainer)",
       kinds: [kind],
       enabled: m => m.exists && m.returns === 0,
@@ -463,6 +480,7 @@ export function reviewFlow(kind: Kind): Flow<Model> {
           : { kind: "trainer", trainer: { id: TARA.uid, name: TARA.name, initials: "T" } },
       ));
       sentAt = sent.sentAtISO;
+      requestId = (await on(CARA, () => CARA.app.loadSentPrograms())).find(isIt)?.id ?? "";
     },
     fresh: () => ({
       kind, exists: true, closed: false, draft: null, returned: null, returns: 0,

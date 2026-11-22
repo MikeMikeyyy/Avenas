@@ -28,11 +28,11 @@
 //                      sessions arrive (syncMerge.ts undoStaleAutoPause).
 //
 // Runs on the phone and in the node harness (scripts/verify-two-phones.ts):
-// storage only, through utils/storage.ts. The four lists themselves are read
+// storage only, through utils/storage.ts. The five lists themselves are read
 // by lib/cloud.ts (readLocalCopy).
 
 import { getJSON, removeKey, setJSON } from "./storage";
-import type { CompletedWorkout, SavedProgram } from "../constants/programs";
+import type { CompletedWorkout, SavedProgram, SavedWorkout } from "../constants/programs";
 import type { JournalEntry } from "../constants/journal";
 import type { CustomExercise } from "../constants/exercises";
 import { itemId, mergeTombstones, naturalKey, type SyncBase, type SyncKind, type Tombstone } from "./syncMerge";
@@ -76,7 +76,8 @@ export function addTombstones(more: Tombstone[]): Promise<void> {
 }
 
 type ItemOf<K extends SyncKind> =
-  K extends "programs" ? SavedProgram : K extends "workouts" ? CompletedWorkout : K extends "journal" ? JournalEntry : CustomExercise;
+  K extends "programs" ? SavedProgram : K extends "workouts" ? CompletedWorkout : K extends "journal" ? JournalEntry
+    : K extends "saved" ? SavedWorkout : CustomExercise;
 
 /**
  * Record that `items` are being deleted, so the delete reaches the account's
@@ -106,10 +107,6 @@ export function writeSyncState(s: SyncState): Promise<void> {
 
 /** The keys that go with the account's data (lib/cloud.ts clearLocalUserData). */
 export const SYNC_ACCOUNT_KEYS = [SYNC_STATE_KEY, SYNC_DELETED_KEY, SYNC_CHANGED_AT_KEY, AUTO_PAUSE_KEY];
-
-export async function clearSyncState(): Promise<void> {
-  await removeKey(SYNC_STATE_KEY);
-}
 
 // ─── When this phone last changed something ─────────────────────────────────
 

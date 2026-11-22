@@ -6,9 +6,12 @@
 //
 // What goes in, most useful first:
 //   - the unit they use, and today
+//   - the Program Builder's only: what they told it before (utils/aiProfile.ts)
 //   - the running program: its name, week, today's workout, and each day's
 //     exercises with their sets
 //   - their own custom exercises (names and muscles) and the slots left
+//   - the Program Builder's only: the programs they've run before, how far
+//     each got, its days and how its lifts went
 //   - their last workout, each lift against the previous time, and its PRs
 //   - how the running program is going: sessions done and missed, its lifts
 //     from their first session in it to their latest
@@ -25,8 +28,10 @@ import { getCurrentWeek, type CompletedExercise, type CompletedSet, type Complet
 import { MAX_CUSTOM, type CustomExercise } from "../constants/exercises";
 import { liveCustoms } from "./customExercises";
 import { isAssisted, liftBeats } from "./assisted";
-import { daysBetweenYMD } from "./dates";
+import { PROFILE_FIELDS, type BuilderProfile, type ProfileField } from "./aiProfile";
+import { daysBetweenYMD, toYMD } from "./dates";
 import { buildProgramHistory } from "./programHistory";
+import { programRunViews } from "./programRuns";
 import { computeSessionRecords, type SessionRecord } from "./workoutSummary";
 import { RADAR_GROUPS } from "./muscleGroups";
 import { computeMuscleGroupStats } from "./progressStats";
@@ -44,6 +49,13 @@ export const AI_CONTEXT_BUDGET = 12_000;
 const MAX_SESSIONS = 12;
 /** Lifts listed with their best set. */
 const MAX_BESTS = 12;
+/** Past programs listed at most; the newest PAST_IN_FULL with their days and
+ *  lifts, the PAST_LIFTS done most in each. */
+const MAX_PAST = 6;
+const PAST_IN_FULL = 3;
+const PAST_LIFTS = 6;
+/** Characters the past programs may take, so the rest still has room. */
+const PAST_BUDGET = 4_000;
 
 export type TrainingData = {
   history: readonly CompletedWorkout[];
@@ -53,6 +65,9 @@ export type TrainingData = {
   /** Today's change-day / free-workout pick, if any. */
   override?: DayOverride | null;
   now?: Date;
+  /** The Program Builder's summary (user ask, 2026-11-22), with what they told
+   *  it before and the programs they've run. Insights' has neither. */
+  builder?: { profile: BuilderProfile | null };
 };
 
 const num = (s: string | undefined): number => {
@@ -73,16 +88,17 @@ function loggedSet(ex: CompletedExercise, weight: string, reps: string, isKg: bo
 }
 
 /** A program exercise's working sets, collapsed: "4 x 6-8 @ 80 kg",
- *  "3 x 8, 1 x 6", "3 x 30s". Warm-ups counted, not listed. */
-function prescription(ex: Exercise, isKg: boolean): string {
+ *  "3 x 8, 1 x 6", "3 x 30s". Warm-ups counted, not listed. `brief` leaves
+ *  out the weights and the warm-ups (a past program's days). */
+function prescription(ex: Exercise, isKg: boolean, brief = false): string {
   const working = (ex.sets ?? []).filter(s => s.type === "working");
-  const warmups = (ex.sets ?? []).length - working.length;
+  const warmups = brief ? 0 : (ex.sets ?? []).length - working.length;
   const parts: { text: string; count: number }[] = [];
   for (const s of working) {
     const reps = s.repMode === "range" && (s.repsMin || s.repsMax)
       ? `${s.repsMin ?? "?"}-${s.repsMax ?? "?"}`
       : s.reps || "?";
-    const load = s.weightKg && num(s.weightKg)
+    const load = !brief && s.weightKg && num(s.weightKg)
       ? (() => { const w = prescribedWeight(s.weightKg, s.weightUnit, isKg); return ` @ ${w.text} ${unitLabel(w.unit)}`; })()
       : "";
     const text = ex.isIsometric ? `${reps}s${load}` : `${reps}${load}`;
@@ -237,9 +253,18 @@ function programProgressSection(data: TrainingData, today: string, program: Save
 
   // Oldest first: each lift's first session in the program and its latest.
   const sessions = run.weeks.flatMap(w => w.sessions).sort((a, b) => a.completedAt.localeCompare(b.completedAt));
-  // Every lift done in its sessions, planned or swapped in (what they really
-  // trained), in the order first done.
-  const lifts: string[] = [];
+  const lifts = liftJourneys(sessions, data.isKg).map(l => `  - ${l.line}`);
+  if (lifts.length) lines.push("- Its lifts, best set in their first session of the program against their latest:", ...lifts);
+  return lines;
+}
+
+/**
+ * Every lift done in at least two of `sessions` (oldest first), planned or
+ * swapped in (what they really trained), in the order first done: its best
+ * set in the first of them against the last, and how many it was done in.
+ */
+function liftJourneys(sessions: readonly CompletedWorkout[], isKg: boolean): { line: string; times: number }[] {
+  const out: { line: string; times: number }[] = [];
   const seen = new Set<string>();
   for (const ex0 of sessions.flatMap(w => w.exercises)) {
     const id = exerciseIdentity(ex0);
@@ -255,9 +280,91 @@ function programProgressSection(data: TrainingData, today: string, program: Save
     const from = bestSet(setsOf(first, id), assisted, hold);
     const to = bestSet(setsOf(latest, id), assisted, hold);
     if (!from || !to) continue;
-    lifts.push(`  - ${ex.name}: ${loggedSet(ex, from.weight, from.reps, data.isKg)} (${first.date}) to ${loggedSet(ex, to.weight, to.reps, data.isKg)} (${latest.date}), ${versus(to, from, assisted, hold, data.isKg)}`);
+    out.push({
+      line: `${ex.name}: ${loggedSet(ex, from.weight, from.reps, isKg)} (${first.date}) to ${loggedSet(ex, to.weight, to.reps, isKg)} (${latest.date}), ${versus(to, from, assisted, hold, isKg)}`,
+      times: done.length,
+    });
   }
-  if (lifts.length) lines.push("- Its lifts, best set in their first session of the program against their latest:", ...lifts);
+  return out;
+}
+
+/** How each thing the Program Builder remembers reads to it. */
+const REMEMBERED_AS: Record<ProfileField, string> = {
+  experience: "Experience",
+  equipment: "Where they train",
+  injuries: "Injuries or limits",
+  likes: "Likes",
+  avoids: "Wants to avoid",
+  preferences: "Preferences",
+  schedule: "Last program's schedule",
+};
+
+/** What they told the Program Builder before (utils/aiProfile.ts), and as of
+ *  when: its prompt says never to ask it again (user ask, 2026-11-22). */
+function rememberedSection(profile: BuilderProfile | null): string[] {
+  if (!profile) return [];
+  const rows = PROFILE_FIELDS.filter(f => profile[f]).map(f => `- ${REMEMBERED_AS[f]}: ${profile[f]}`);
+  if (!rows.length) return [];
+  const on = profile.updatedAtISO ? toYMD(new Date(profile.updatedAtISO)) : "";
+  return [`What they told the Program Builder before${on ? ` (as of ${on})` : ""}:`, ...rows];
+}
+
+/**
+ * The programs they've run before, newest first (user ask, 2026-11-22: the
+ * Program Builder looks at them, to build on one or offer something else):
+ * each run that finished or was stopped with sessions in it
+ * (utils/programRuns.ts; a program run twice is two), its dates, how it ended
+ * and its sessions; the newest also with the program's days (once a program)
+ * and their lifts from the run's first session to its last. The running
+ * program's run so far isn't one. Kept to PAST_BUDGET: every run's line
+ * first, then the detail, newest first, while there's room (the days alone
+ * when the lifts don't fit as well).
+ */
+function pastProgramsSection(data: TrainingData): string[] {
+  const runs = data.programs
+    .flatMap(program => programRunViews(program, data.history).map(view => ({ program, view })))
+    .filter(({ view }) => (view.program.status === "completed" || view.program.status === "paused") && view.sessions.length > 0)
+    .sort((a, b) => (b.view.endYMD ?? b.view.startYMD).localeCompare(a.view.endYMD ?? a.view.startYMD)
+      || b.view.startYMD.localeCompare(a.view.startYMD))
+    .slice(0, MAX_PAST);
+  if (!runs.length) return [];
+
+  const title = "Past programs, newest first:";
+  const sizeOf = (lines: readonly string[]) => lines.reduce((n, l) => n + l.length + 1, 0);
+  const daysListed = new Set<string>();
+  const entries = runs.map(({ program, view }, i) => {
+    const run = view.program;
+    const end = view.endYMD ?? view.startYMD;
+    const weeks = Math.min(run.totalWeeks, Math.max(1, Math.ceil(((daysBetweenYMD(view.startYMD, end) ?? 0) + 1) / 7)));
+    const how = view.finished ? "finished" : `stopped in week ${weeks} of ${run.totalWeeks}`;
+    const count = view.sessions.length;
+    const head = `- "${program.name}"${view.number ? ` (run ${view.number})` : ""}: ${run.totalWeeks} weeks, ${program.trainingDays} training days in a ${run.cycleDays} day cycle; ${view.startYMD} to ${end}, ${how}, ${count} session${count === 1 ? "" : "s"}.`;
+    const days: string[] = [];
+    const lifts: string[] = [];
+    if (i < PAST_IN_FULL) {
+      if (!daysListed.has(program.id)) {
+        daysListed.add(program.id);
+        const list = programDays(program).filter(ref => ref.index >= 0).map(ref => {
+          const exercises = dayExercises(program.workouts, ref.index, ref.label).map(e => `${e.name} ${prescription(e, data.isKg, true)}`).join(", ");
+          return `${ref.label}: ${exercises || "no exercises"}`;
+        });
+        if (list.length) days.push(`  Days: ${list.join("; ")}`);
+      }
+      const best = liftJourneys(view.sessions, data.isKg).sort((a, b) => b.times - a.times).slice(0, PAST_LIFTS);
+      if (best.length) lifts.push("  Lifts, best set in its first session against its last:", ...best.map(l => `  - ${l.line}`));
+    }
+    return { head, days, lifts };
+  });
+
+  // Every run's line has room (the oldest go first if even those don't fit).
+  while (entries.length > 1 && sizeOf([title, ...entries.map(e => e.head)]) > PAST_BUDGET) entries.pop();
+  let room = PAST_BUDGET - sizeOf([title, ...entries.map(e => e.head)]);
+  const lines = [title];
+  for (const e of entries) {
+    const detail = sizeOf([...e.days, ...e.lifts]) <= room ? [...e.days, ...e.lifts] : sizeOf(e.days) <= room ? e.days : [];
+    room -= sizeOf(detail);
+    lines.push(e.head, ...detail);
+  }
   return lines;
 }
 
@@ -360,12 +467,14 @@ export function buildTrainingSummary(data: TrainingData): string {
   const lines: string[] = [];
   const add = (section: string[]) => { if (section.length) lines.push(...section, ""); };
   add([`Weights are in ${unitLabel(unitOf(data.isKg))}.`, `Today is ${today}.`]);
+  if (data.builder) add(rememberedSection(data.builder.profile));
   add(active ? programSection(data, today, active) : ["No program running."]);
   add(customsSection(data.customs));
   if (!data.history.length) {
     add(["Nothing logged yet."]);
     return lines.join("\n").trim().slice(0, AI_CONTEXT_BUDGET);
   }
+  if (data.builder) add(pastProgramsSection(data));
   add(lastWorkoutSection(data));
   if (active) add(programProgressSection(data, today, active));
   add(frequencySection(data.history, today));

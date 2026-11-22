@@ -6,7 +6,6 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../constants/floatingBars";
 import { useFloatingBarsReach } from "../hooks/useFloatingBars";
-import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import Reanimated from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
@@ -152,7 +151,7 @@ const SECTIONS: { title: string; items: { q: string; a: string }[] }[] = [
       },
       {
         q: "How do I choose which notifications I get?",
-        a: "Open Notifications in Settings to turn each kind on or off, like workout reminders, streak reminders and messages, and to set the time of your workout reminder.",
+        a: "Open Notifications in Settings to turn each kind on or off, like workout reminders, streak reminders, messages and group chats, and to set the time of your workout reminder. To mute one person or group, open their page and tap Mute notifications in the ⋯ menu (or the bell on your trainer's card). A bell with a line through it shows next to anyone you've muted.",
       },
       {
         q: "How do I delete my account?",
@@ -213,7 +212,6 @@ export default function HelpFaqScreen() {
   const insets = useSafeAreaInsets();
   // How far up the workout bar reaches, so the page scrolls clear of it.
   const barsReach = useFloatingBarsReach();
-  const router = useRouter();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
 

@@ -18,9 +18,10 @@ import { completeIfFinished } from "./programFinish";
 import { UNIT_KEY } from "./units";
 import { getEffectiveToday } from "./workout";
 import {
-  completedFromDraft, draftIsOver, noticeFor, sessionSpan,
+  clockLive, completedFromDraft, draftIsOver, noticeFor, sessionSpan,
   type SavedClock, type UnfinishedNotice, type WorkoutDraft,
 } from "./unfinishedSession";
+import { heldCustomWorkout } from "./customWorkout";
 
 /**
  * Adds a session to the history (newest first) and its day to the workout
@@ -46,6 +47,24 @@ export async function saveSessionToHistory(completed: CompletedWorkout, isKg: bo
   // session. Fire and forget: it never throws, and a failure mustn't block.
   void awardWorkoutAchievements(completed, history, isKg);
   return next;
+}
+
+/**
+ * A session just logged, tied to the saved workout its finish summary saved
+ * it as (CompletedWorkout.savedId; user request, 2026-11-22): saved after it
+ * was finished, it was logged without one, so a rename of that saved workout
+ * before it was done again left it behind. The caller waits for its own write
+ * of the session first (the Workout tab's Finish); read → write, as every
+ * history write is. Nothing when it's gone (deleted meanwhile) or already
+ * tied to it. Throws if storage does.
+ */
+export async function linkSessionToSaved(sessionId: string, savedId: string): Promise<void> {
+  const histRaw = await AsyncStorage.getItem(WORKOUT_HISTORY_KEY);
+  const history: CompletedWorkout[] = histRaw ? JSON.parse(histRaw) : [];
+  const at = history.findIndex(w => w.id === sessionId);
+  if (at < 0 || history[at].savedId === savedId) return;
+  await AsyncStorage.setItem(WORKOUT_HISTORY_KEY, JSON.stringify(history.map((w, i) => (i === at ? { ...w, savedId } : w))));
+  scheduleCloudPush();
 }
 
 /** A custom workout's name added to a program's other workouts
@@ -86,6 +105,22 @@ export async function loadDraft(): Promise<WorkoutDraft | null> {
   const draft = JSON.parse(raw) as WorkoutDraft | null;
   if (!draft || typeof draft !== "object" || !draft.log || !draft.workoutInfo) return null;
   return draft;
+}
+
+/** The custom workout the Workout tab holds, if any (utils/customWorkout.ts
+ *  heldCustomWorkout), under way once its clock is going too: what a program
+ *  made active replaces (app/programs.tsx, app/new-program.tsx), asking first
+ *  once it's started. Read from storage, so a page needn't follow the clock.
+ *  Never throws. */
+export async function loadHeldCustomWorkout(): Promise<{ name: string; started: boolean } | null> {
+  try {
+    const [draft, clock] = await Promise.all([loadDraft(), loadSavedClock()]);
+    const held = heldCustomWorkout(draft);
+    return held && clockLive(clock) ? { ...held, started: true } : held;
+  } catch (e) {
+    if (__DEV__) console.warn("[avenas]", "loadHeldCustomWorkout", WORKOUT_DRAFT_KEY, e);
+    return null;
+  }
 }
 
 // Told when a workout is filed while the app is open (the Workout tab's day

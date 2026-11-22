@@ -168,13 +168,6 @@ function currentRun(runs: ProgramRun[], programId: string): ProgramRun | null {
 const ids = (xs: { id: string }[]) => xs.map(x => x.id).sort().join(",");
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
-/** Roughly how wide a date label is drawn: Nunito at 10pt. */
-function labelWidth(text: string): number {
-  let w = 0;
-  for (const ch of text) w += /[0-9]/.test(ch) ? 5.6 : ch === "/" ? 3.4 : /[A-Z]/.test(ch) ? 6.6 : 5.4;
-  return w;
-}
-
 // ─── The state a check reads ─────────────────────────────────────────────────
 
 export type Snapshot = {

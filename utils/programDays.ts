@@ -63,6 +63,39 @@ export function customDayKey(w: Pick<CompletedWorkout, "programId" | "programNam
 }
 
 /**
+ * Which day of Custom workouts each session in no program is on, read off the
+ * whole history: customDayKey, but a saved workout's sessions are one day
+ * whatever they were called (CompletedWorkout.savedId; user request,
+ * 2026-11-22: renamed, it split in two, its old name and its new), and a free
+ * session with none, of a name one saved workout was done under, is that
+ * workout's (done before it was saved). A name two saved workouts were done
+ * under (one deleted, another saved with its name) says nothing, so such a
+ * session keeps its own day. Progress's days of Custom workouts, the cards'
+ * counts and Exercise History's filter all read it, so they agree.
+ */
+export function customDayKeyer(
+  history: readonly Pick<CompletedWorkout, "savedId" | "workoutName">[],
+): (w: Pick<CompletedWorkout, "programId" | "programName" | "dayId" | "workoutName" | "savedId">) => string {
+  const savedByName = new Map<string, Set<string>>();
+  for (const w of history) {
+    if (!w.savedId) continue;
+    const name = normalizeDayName(displayWorkoutName(w.workoutName));
+    const ids = savedByName.get(name) ?? new Set<string>();
+    ids.add(w.savedId);
+    savedByName.set(name, ids);
+  }
+  return w => {
+    if (w.savedId) return `saved:${w.savedId}`;
+    // A plain free workout: not a deleted program's, no slot of its own.
+    if (!w.programName && !w.programId && !w.dayId) {
+      const ids = savedByName.get(normalizeDayName(displayWorkoutName(w.workoutName)));
+      if (ids?.size === 1) return `saved:${[...ids][0]}`;
+    }
+    return customDayKey(w);
+  };
+}
+
+/**
  * Deterministic id for the slot at `index` of a program that predates `dayIds`.
  *
  * Deliberately derived from the position alone: two devices that run the

@@ -4,7 +4,6 @@ import {
   Text,
   StyleSheet,
   Keyboard,
-  TextInput,
   type TextInputInstance,
 } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";

@@ -75,19 +75,27 @@ export default function HistoryFilterSheet({ visible, onClose, options, programs
   // A close already sliding down: another tap mustn't start a second.
   const closing = useRef(false);
 
-  // Each opening starts from what the page shows.
+  // Each opening starts from what the page shows, set as it opens rather
+  // than in an effect after.
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) {
+      setDraft(picks);
+      setDraftRange(range);
+    }
+  }
+
   useEffect(() => {
     if (!visible) return;
     closing.current = false;
-    setDraft(picks);
-    setDraftRange(range);
     slideY.setValue(600);
     backdropOpacity.setValue(0);
     Animated.parallel([
       Animated.timing(slideY, { toValue: 0, duration: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
       Animated.timing(backdropOpacity, { toValue: 1, duration: 320, easing: Easing.out(Easing.ease), useNativeDriver: true }),
     ]).start();
-  }, [visible, slideY, backdropOpacity]); // picks and range are read as they stand when it opens
+  }, [visible, slideY, backdropOpacity]);
 
   // Slides down, then hands over to the page, which closes it.
   const animateClose = (after: () => void) => {

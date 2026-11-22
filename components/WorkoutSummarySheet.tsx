@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  View, Text, StyleSheet, Modal, Animated, Easing, useWindowDimensions,
+  View, Text, StyleSheet, Modal, Animated, Easing, ScrollView, useWindowDimensions,
   type NativeSyntheticEvent, type NativeScrollEvent,
 } from "react-native";
 import Reanimated, { useSharedValue, useAnimatedScrollHandler } from "react-native-reanimated";
@@ -13,13 +13,17 @@ import BounceButton from "./BounceButton";
 import PagerDots from "./onboarding/PagerDots";
 import Confetti from "./onboarding/Confetti";
 import MedalIcon from "./icons/MedalIcon";
-import { APP_LIGHT, APP_DARK, ACCT, FontFamily } from "../constants/theme";
-import { darkGlow } from "../constants/buttons";
+import SavedWorkoutList from "./SavedWorkoutList";
+import { APP_LIGHT, APP_DARK, ACCT, FontFamily, ON_FILL, accentTextColor } from "../constants/theme";
+import { darkGlow, PILL_H, PILL_SHADOW, pill } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import { useUnit } from "../contexts/UnitContext";
+import { useSavedWorkouts } from "../hooks/useSavedWorkouts";
 import { getJSON } from "../utils/storage";
 import { displayWorkoutName } from "../utils/programDays";
-import { WORKOUT_HISTORY_KEY, type CompletedWorkout } from "../constants/programs";
+import { SAVED_WORKOUTS_MAX, isSavedAsIs, roomNeeded } from "../utils/savedWorkouts";
+import { confirmDeleteSaved, saveAfterRoom, saveCustomWorkout, savedMessage, type SaveDone, type SaveRequest } from "../utils/savedWorkoutPrompts";
+import { WORKOUT_HISTORY_KEY, type CompletedWorkout, type Exercise, type SavedWorkout } from "../constants/programs";
 import type { SelectableMuscle } from "../constants/exercises";
 import { loadKnownCustomExercises } from "../lib/exerciseMedia";
 import type { MuscleGroupStat } from "../constants/progress";
@@ -36,6 +40,12 @@ import { toDisplayWeight, trimNumber } from "../utils/units";
 // records / muscle split) over the locked completed view, with an always-
 // visible Done button. Stats only — deliberately no sharing, usernames, or
 // branding.
+//
+// A custom workout's has Save Workout beside Done (user request, 2026-11-21;
+// utils/savedWorkouts.ts), to do it again or build a program from it. Its
+// questions are utils/savedWorkoutPrompts.ts's; with five kept, the page
+// becomes Make Room (each saved one's delete, Back, and Save once there's
+// room), and what the save did is said under the buttons.
 
 // The one-rep max is an estimate worked out from a set, never a lift anyone
 // did, so it says so: "Best One Rep Max" read as a max actually lifted (user
@@ -67,14 +77,22 @@ type SummaryData = {
   workoutNumber: number;
   records: SessionRecord[];
   muscleStats: Record<SelectableMuscle, MuscleGroupStat>;
+  /** Every session logged, this one with them: Make Room's "Last done". */
+  history: CompletedWorkout[];
 };
 
 export default function WorkoutSummarySheet({
-  visible, workout, onDone,
+  visible, workout, onDone, save, onSaved,
 }: {
   visible: boolean;
   workout: CompletedWorkout;
   onDone: () => void;
+  /** A custom workout's: what Save Workout keeps of it (made as it was
+   *  finished). None, no Save Workout. */
+  save?: SaveRequest | null;
+  /** Saved: the saved workout it is now, which the session just logged is
+   *  then tied to (CompletedWorkout.savedId). */
+  onSaved?: (saved: SavedWorkout) => void;
 }) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -84,6 +102,43 @@ export default function WorkoutSummarySheet({
   const { width } = useWindowDimensions();
 
   const [data, setData] = useState<SummaryData | null>(null);
+
+  // ── Save Workout ───────────────────────────────────────────────────────────
+  const [saveDone, setSaveDone] = useState<SaveDone | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [room, setRoom] = useState<{ name: string; exercises: Exercise[] } | null>(null);
+  // Read as it opens: Save Workout isn't offered for a workout that's its
+  // saved one as saved (saved before it was finished, or begun from one and
+  // not changed: user request, 2026-11-21), only once something's changed.
+  const { saved: savedList, loaded: savedRead, reload } = useSavedWorkouts(!!save);
+  const offersSave = !!save && savedRead && (saveDone !== null || !isSavedAsIs(save, savedList));
+  const need = roomNeeded(savedList.length);
+  const saveWorkout = async () => {
+    if (!save || saving || saveDone) return;
+    setSaving(true);
+    const outcome = await saveCustomWorkout(save);
+    setSaving(false);
+    if (outcome.kind === "room") {
+      await reload();
+      setRoom({ name: outcome.name, exercises: outcome.exercises });
+    } else if (outcome.kind !== "cancelled") {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setSaveDone(outcome);
+      onSaved?.(outcome.saved);
+    }
+  };
+  const saveIntoRoom = async () => {
+    if (!room || saving) return;
+    setSaving(true);
+    const made = await saveAfterRoom(room.name, room.exercises);
+    setSaving(false);
+    // Another phone's merged in meanwhile: still no room.
+    if (!made) { void reload(); return; }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setRoom(null);
+    setSaveDone({ kind: "saved", saved: made, updated: false, first: false });
+    onSaved?.(made);
+  };
 
   // Records / muscle split need history + custom exercises from storage (your
   // own, and a trainer's that your programs carry). The just-finished workout
@@ -101,6 +156,7 @@ export default function WorkoutSummarySheet({
         workoutNumber: prior.length + 1,
         records,
         muscleStats: computeMuscleGroupStats([workout], customs),
+        history: [workout, ...prior],
       });
       // The PR NOTIFICATION no longer comes from here: it fired for every record
       // on this sheet, first-time logs included. Achievements (the notification
@@ -117,24 +173,24 @@ export default function WorkoutSummarySheet({
   // Confetti celebrates the finish, then gets out of the way: fade it out
   // after 5s and unmount (the shared Confetti component itself loops forever).
   const [confettiVisible, setConfettiVisible] = useState(true);
-  const confettiOpacity = useRef(new Animated.Value(1)).current;
+  const [confettiOpacity] = useState(() => new Animated.Value(1));
   useEffect(() => {
     const timer = setTimeout(() => {
       Animated.timing(confettiOpacity, { toValue: 0, duration: 500, useNativeDriver: true })
         .start(() => setConfettiVisible(false));
     }, 5000);
     return () => clearTimeout(timer);
-  }, []);
+  }, [confettiOpacity]);
 
   // Enter: fade + slight rise. Exit: fade, then hand control back to the parent.
-  const enterOpacity = useRef(new Animated.Value(0)).current;
-  const enterY = useRef(new Animated.Value(24)).current;
+  const [enterOpacity] = useState(() => new Animated.Value(0));
+  const [enterY] = useState(() => new Animated.Value(24));
   useEffect(() => {
     Animated.parallel([
       Animated.timing(enterOpacity, { toValue: 1, duration: 280, easing: Easing.out(Easing.ease), useNativeDriver: true }),
       Animated.timing(enterY, { toValue: 0, duration: 320, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
     ]).start();
-  }, []);
+  }, [enterOpacity, enterY]);
 
   const closing = useRef(false);
   const handleDone = () => {
@@ -314,8 +370,58 @@ export default function WorkoutSummarySheet({
     if (muscleRows.length > 0) pages.push(renderMuscles());
   }
 
+  const doneButton = (paired: boolean) => (
+    <BounceButton onPress={handleDone} style={paired ? styles.half : undefined} accessibilityRole="button" accessibilityLabel="Done">
+      <View style={paired ? [styles.pairBtn, styles.fillBtn, darkGlow(styles.fillBtn, isDark)] : [styles.doneBtn, darkGlow(styles.doneBtn, isDark)]}>
+        <Text style={paired ? [styles.pairText, { color: ON_FILL }] : styles.doneText}>Done</Text>
+      </View>
+    </BounceButton>
+  );
+
+  // Make Room: in place of the stats, five saved and one waiting.
+  const roomPage = room ? (
+    <>
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: t.tp }]}>Make Room</Text>
+        <Text style={[styles.roomSub, { color: t.ts }]}>
+          {need === 0
+            ? `There's room to save ${room.name} now.`
+            : `You can keep ${SAVED_WORKOUTS_MAX} saved workouts. Delete ${need === 1 ? "one" : need} to save ${room.name}.`}
+        </Text>
+      </View>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.roomList} showsVerticalScrollIndicator={false}>
+        <SavedWorkoutList
+          saved={savedList}
+          history={data?.history ?? [workout]}
+          today={workout.date}
+          onDelete={s => { void confirmDeleteSaved(s).then(gone => { if (gone) void reload(); }); }}
+        />
+      </ScrollView>
+      <View style={[styles.footer, styles.pairRow]}>
+        <BounceButton onPress={() => setRoom(null)} style={styles.half} accessibilityRole="button" accessibilityLabel="Back">
+          <View style={[styles.pairBtn, { backgroundColor: t.ctrl }, PILL_SHADOW]}>
+            <Text style={[styles.pairText, { color: t.tp }]}>Back</Text>
+          </View>
+        </BounceButton>
+        <BounceButton
+          onPress={need > 0 || saving ? undefined : () => void saveIntoRoom()}
+          style={styles.half}
+          accessibilityRole="button"
+          accessibilityLabel={`Save ${room.name}`}
+          accessibilityState={{ disabled: need > 0 || saving }}
+        >
+          <View style={[styles.pairBtn, styles.fillBtn, darkGlow(styles.fillBtn, isDark), (need > 0 || saving) && styles.off]}>
+            <Text style={[styles.pairText, { color: ON_FILL }]}>{`Save ${room.name}`}</Text>
+          </View>
+        </BounceButton>
+      </View>
+    </>
+  ) : null;
+
+  const name = displayWorkoutName(workout.workoutName);
+
   return (
-    <Modal visible={visible} transparent presentationStyle="overFullScreen" statusBarTranslucent animationType="none" onRequestClose={handleDone}>
+    <Modal visible={visible} transparent presentationStyle="overFullScreen" statusBarTranslucent animationType="none" onRequestClose={room ? () => setRoom(null) : handleDone}>
       <Animated.View
         style={[
           styles.root,
@@ -334,6 +440,8 @@ export default function WorkoutSummarySheet({
           </Animated.View>
         )}
 
+        {roomPage ?? (
+        <>
         <View style={styles.header}>
           <Text style={[styles.title, { color: t.tp }]}>Nice work!</Text>
           <Text style={[styles.subtitle, { color: t.ts }]}>
@@ -360,12 +468,31 @@ export default function WorkoutSummarySheet({
 
         <View style={styles.footer}>
           <PagerDots count={Math.max(pages.length, 1)} width={width} scrollX={scrollX} dark={isDark} />
-          <BounceButton onPress={handleDone} accessibilityRole="button" accessibilityLabel="Done">
-            <View style={[styles.doneBtn, darkGlow(styles.doneBtn, isDark)]}>
-              <Text style={styles.doneText}>Done</Text>
+          {save && offersSave ? (
+            <View style={styles.saveFoot}>
+              <Text style={[styles.saveLine, { color: t.ts }]}>
+                {saveDone ? savedMessage(saveDone).message : `Save ${name} to do it again, or to build a program from it.`}
+              </Text>
+              <View style={styles.pairRow}>
+                <BounceButton
+                  onPress={saveDone || saving ? undefined : () => void saveWorkout()}
+                  style={styles.half}
+                  accessibilityRole="button"
+                  accessibilityLabel={saveDone ? "Saved" : "Save Workout"}
+                  accessibilityState={{ disabled: !!saveDone || saving }}
+                >
+                  <View style={[styles.pairBtn, { backgroundColor: t.ctrl }, PILL_SHADOW]}>
+                    <Ionicons name={saveDone ? "checkmark" : "bookmark-outline"} size={18} color={saveDone ? accentTextColor(isDark) : t.tp} />
+                    <Text style={[styles.pairText, { color: t.tp }]}>{saveDone ? "Saved" : "Save Workout"}</Text>
+                  </View>
+                </BounceButton>
+                {doneButton(true)}
+              </View>
             </View>
-          </BounceButton>
+          ) : doneButton(false)}
         </View>
+        </>
+        )}
       </Animated.View>
     </Modal>
   );
@@ -428,4 +555,20 @@ const styles = StyleSheet.create({
     shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.55, shadowRadius: 8, elevation: 8,
   },
   doneText: { fontFamily: FontFamily.bold, fontSize: 17, letterSpacing: 0.3, color: "#fff" },
+
+  // A custom workout's Save Workout beside Done, and Make Room's Back / Save.
+  saveFoot: { gap: 12 },
+  saveLine: { fontFamily: FontFamily.semibold, fontSize: 13, lineHeight: 18, textAlign: "center" },
+  pairRow: { flexDirection: "row", gap: 12 },
+  half: { flex: 1 },
+  // A workout's name wraps in its Save rather than being cut short.
+  pairBtn: { ...pill(PILL_H), paddingVertical: 10, gap: 8 },
+  pairText: { fontFamily: FontFamily.bold, fontSize: 16, textAlign: "center", flexShrink: 1 },
+  fillBtn: {
+    backgroundColor: ACCT,
+    shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.55, shadowRadius: 8, elevation: 8,
+  },
+  off: { opacity: 0.45 },
+  roomSub: { fontFamily: FontFamily.semibold, fontSize: 15, lineHeight: 21, textAlign: "center", marginTop: 2 },
+  roomList: { paddingHorizontal: 24, paddingTop: 16, paddingBottom: 16 },
 });

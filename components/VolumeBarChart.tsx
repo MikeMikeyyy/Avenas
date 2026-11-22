@@ -104,10 +104,13 @@ export default function VolumeBarChart({ buckets, unit, slotsCount, rangeText, m
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
 
-  // Reset focused index if the bucket count changes (range / scope switch).
-  useEffect(() => {
+  // Nothing focused once the bucket count changes (range / scope switch), set
+  // as it renders rather than in an effect after.
+  const [bucketCount, setBucketCount] = useState(buckets.length);
+  if (buckets.length !== bucketCount) {
+    setBucketCount(buckets.length);
     setFocusedIndex(null);
-  }, [buckets.length]);
+  }
 
   const axis = useMemo(() => {
     const max = buckets.reduce((m, b) => (b.total > m ? b.total : m), 0);
@@ -141,11 +144,11 @@ export default function VolumeBarChart({ buckets, unit, slotsCount, rangeText, m
   // the wrapper expansion finishes in lock-step with the bars growing.
   const startBodyHeightAnim = (from: number, to: number) => {
     animating.current = true;
-    bodyHeight.value = from;
-    bodyHeight.value = withTiming(to, { duration: 350 }, finished => {
+    bodyHeight.set(from);
+    bodyHeight.set(withTiming(to, { duration: 350 }, finished => {
       "worklet";
       if (finished) runOnJS(clearAnimating)();
-    });
+    }));
   };
 
   useEffect(() => {
@@ -163,7 +166,7 @@ export default function VolumeBarChart({ buckets, unit, slotsCount, rangeText, m
     // overshoot and require a corrective snap at the end — visible as flicker.
     // Snap to `from` now so the new content is clipped to the previous height;
     // onMeasureBody will pick up from here and animate to the real height.
-    bodyHeight.value = from;
+    bodyHeight.set(from);
     pendingFrom.current = from;
     // Fallback for the onLayout/useEffect race: onMeasureBody for the new state
     // can fire BEFORE this passive effect runs (notably on the first async data
@@ -208,7 +211,7 @@ export default function VolumeBarChart({ buckets, unit, slotsCount, rangeText, m
     }
     // First-ever measurement on initial mount.
     if (bodyHeight.value < 0) {
-      bodyHeight.value = h;
+      bodyHeight.set(h);
       return;
     }
     // Mid-animation: if the chart's natural height shifts (gifted-charts'
@@ -217,10 +220,10 @@ export default function VolumeBarChart({ buckets, unit, slotsCount, rangeText, m
     // end at a stale target and snap at the end. Ignore sub-pixel jitter.
     if (animating.current) {
       if (Math.abs(bodyHeight.value - h) > 1) {
-        bodyHeight.value = withTiming(h, { duration: 150 }, finished => {
+        bodyHeight.set(withTiming(h, { duration: 150 }, finished => {
           "worklet";
           if (finished) runOnJS(clearAnimating)();
-        });
+        }));
       }
       return;
     }
@@ -543,7 +546,7 @@ function GlowBars({
 }) {
   const progress = useSharedValue(0);
   useEffect(() => {
-    progress.value = withTiming(1, { duration: 350 });
+    progress.set(withTiming(1, { duration: 350 }));
   }, [progress]);
 
   return (

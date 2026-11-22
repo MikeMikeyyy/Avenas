@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useState } from "react";
 import { Animated, TouchableOpacity, StyleSheet, StyleProp, ViewStyle, AccessibilityRole, AccessibilityState } from "react-native";
 import * as Haptics from "expo-haptics";
 import { alertOffline, useOffline } from "../contexts/ConnectivityContext";
@@ -34,7 +34,9 @@ const OUTER_KEYS = new Set([
 export default function BounceButton({
   onPress, style, children, accessibilityLabel, accessibilityRole, accessibilityState, needsConnection,
 }: BounceButtonProps) {
-  const scale = useRef(new Animated.Value(1)).current;
+  // In state, not a ref read during render: that kept the React Compiler off
+  // every button in the app.
+  const [scale] = useState(() => new Animated.Value(1));
   const offline = useOffline();
   const blocked = !!needsConnection && offline;
 

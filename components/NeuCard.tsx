@@ -1,5 +1,4 @@
-import { Platform, StyleSheet, View } from "react-native";
-import { StyleProp, ViewStyle } from "react-native";
+import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { CARD_EDGE_DARK, CARD_GLOW, CARD_SHADE, CARD_SHADE_DARK, NEU_BG, NEU_BG_DARK } from "../constants/theme";
 
 // Re-exported for files that import NEU_BG from NeuCard directly
@@ -27,7 +26,7 @@ function rgba(hex: string, alpha: number): string {
  * their border. It draws `boxShadow` (Android 9+) instead. The blur is twice
  * iOS's shadowRadius, the usual conversion between the two.
  */
-function toBoxShadow(s: IosShadow): string | null {
+export function toBoxShadow(s: IosShadow): string | null {
   if (!s.shadowColor || !s.shadowOpacity) return null;
   const { width = 0, height = 0 } = s.shadowOffset ?? {};
   return `${width}px ${height}px ${2 * (s.shadowRadius ?? 0)}px ${rgba(s.shadowColor, s.shadowOpacity)}`;

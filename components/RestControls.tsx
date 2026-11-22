@@ -45,11 +45,11 @@ export function useRestProgress(): SharedValue<number> {
   const progress = useSharedValue(1);
   // A new rest starts full.
   useEffect(() => {
-    if (restBannerActive) progress.value = 1;
+    if (restBannerActive) progress.set(1);
   }, [restBannerActive, progress]);
   useEffect(() => {
     if (restTotal > 0) {
-      progress.value = withTiming(Math.min(1, Math.max(0, restDisplay / restTotal)), { duration: 950, easing: Easing.linear });
+      progress.set(withTiming(Math.min(1, Math.max(0, restDisplay / restTotal)), { duration: 950, easing: Easing.linear }));
     }
   }, [restDisplay, restTotal, progress]);
   return progress;

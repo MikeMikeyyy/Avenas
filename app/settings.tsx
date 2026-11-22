@@ -109,7 +109,6 @@ const SECTIONS: { title: string; items: SettingsItem[] }[] = [
       { icon: "warning-outline",       label: "Report a Bug",      route: "/report-bug"       },
       { icon: "bulb-outline",          label: "Request a Feature", route: "/request-feature"  },
       // Dev-only backend test harness — must never ship to users.
-      ...(__DEV__ ? [{ icon: "cloud-outline" as const, label: "Cloud sync (test)", route: "/cloud-test" }] : []),
       // App Store only: Android copies are sent by hand, with no store listing to rate.
       ...(Platform.OS === "ios"
         ? [{ icon: "star-outline", label: "Rate Avenas", onPress: openAppStoreReview } as SettingsItem]

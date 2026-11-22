@@ -35,6 +35,20 @@
 //      may change only what the app changes for them; archiving, closing and
 //      sending back are the security-definer functions' alone, and nobody can
 //      re-address a row.
+//  14. WHAT THE SECURITY AUDIT CLOSED (0064): nobody sends a notification
+//      but the triggers; nobody asks who blocked whom; storage lists only your
+//      own files; a block holds against new requests; nobody files a program
+//      under a group they aren't in; and once connected, account type moves
+//      only through change_account_type, so nobody makes themselves a
+//      "trainer" to read someone's journal.
+//  15. REPORTS FROM THE APP (0065, appReports below): errors, bug reports and
+//      feature requests go in only through send_app_report(), signed in, so
+//      many a day; nobody reads them through the API; they go with the account.
+//  16. SAVED WORKOUTS (0066, in twoPhones below): every field comes back from a
+//      backup, a backup that sends none of them (an app from before them)
+//      leaves them be, an empty list empties them, only the owner reads them
+//      and only the backup writes them, nobody signed out backs up or
+//      restores, and they go with the account.
 //
 // Supabase-only pieces are stood in for by SUPABASE_STANDINS in
 // scripts/harness/db.ts (the auth and storage schemas, pg_net, the API roles),
@@ -48,7 +62,7 @@
 
 import { PGlite } from "@electric-sql/pglite";
 
-import type { CompletedWorkout, SavedProgram } from "../constants/programs";
+import type { CompletedWorkout, SavedProgram, SavedWorkout } from "../constants/programs";
 import type { JournalEntry } from "../constants/journal";
 import type { CustomExercise } from "../constants/exercises";
 import type { CustomExerciseRow, JournalRow, MyBackupPayload, ProgramRow, WorkoutRow } from "../lib/database.types";
@@ -56,6 +70,7 @@ import {
   customFromRow,
   journalFromRow,
   journalFromRows,
+  savedFromRow,
   snapshotFromRows,
   toReplaceUserDataPayload,
 } from "../lib/mappers";
@@ -227,6 +242,9 @@ const fullWorkout: Required<CompletedWorkout> = {
   // The name its program had, kept as that program was deleted (0052): after
   // a restore it's all that says where the session was logged.
   programName: "Push Pull Legs",
+  // The saved workout it was begun from or saved as (0067): lost in a
+  // backup, a saved workout renamed since splits from its sessions again.
+  savedId: "sw_push_a",
 };
 const oldBlockWorkout: CompletedWorkout = {
   id: "workout_2", date: "2026-08-01", completedAt: "2026-08-01T09:00:00.000Z", workoutName: "Upper",
@@ -270,10 +288,27 @@ const recreated: CustomExercise = { id: "cx_band_2", name: "Band Pull-Apart", mu
  *  it has none, and must come back without one (it's known by its name). */
 const stepless: CustomExercise = { name: "Cable Fly", muscles: ["Chest"] };
 
+/** A saved workout with every field (0066): set rows of both kinds, a hold, a
+ *  superset, rest and a custom exercise, all of which must come back. */
+const fullSaved: Required<SavedWorkout> = {
+  id: "sw_push_a",
+  name: "Push A",
+  exercises: [
+    { id: "sw_1", name: "Bench Press", sets: [{ type: "warmup" }, { type: "working" }, { type: "working" }], restSeconds: 120 },
+    { id: "sw_2", name: "Cable Fly", sets: [{ type: "working" }, { type: "working" }], supersetId: "ss_a", restSeconds: 60 },
+    { id: "sw_3", name: "Band Pull-Apart", customId: "cx_band_1", sets: [{ type: "working" }], supersetId: "ss_a", restSeconds: 60 },
+    { id: "sw_4", name: "Plank", sets: [{ type: "working" }], isIsometric: true },
+  ],
+  createdAt: "2026-11-20T18:30:00.000Z",
+  updatedAt: "2026-11-21T07:15:00.000Z",
+};
+/** Nothing in it yet. */
+const bareSaved: SavedWorkout = { id: "sw_empty", name: "Custom Workout", exercises: [], createdAt: "2026-11-21T08:00:00.000Z", updatedAt: "2026-11-21T08:00:00.000Z" };
+
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 /** Timestamps come back in Postgres's form ("+00:00"), so they're compared as instants. */
-const INSTANT_FIELDS = new Set(["completedAt", "createdAt"]);
+const INSTANT_FIELDS = new Set(["completedAt", "createdAt", "updatedAt"]);
 
 /** Field-by-field, so a failure names the field that didn't survive. */
 function sameFields(label: string, actual: object, expected: object, skip: string[] = []) {
@@ -922,12 +957,21 @@ async function main() {
     "exercise media: ...and not into anyone else's");
   eq(/row-level security/.test((await putMedia(TRAINER, `exercise_icon_3.jpg`)) ?? ""), true,
     "exercise media: ...nor outside a folder");
-  await as(CLIENT);
-  await db.exec("set role authenticated");
-  const seen = (await db.query<{ n: number }>(
-    `select count(*)::int as n from storage.objects where bucket_id = 'exercise-media' and name = $1`, [`${TRAINER}/exercise_icon_1.jpg`])).rows[0].n;
-  await db.exec("reset role");
-  eq(seen, 1, "exercise media: anyone can read it, which is how the client sees the trainer's photo");
+  // Everyone reads a photo or clip by its link, which a public bucket serves
+  // without asking any policy. Through the API an account lists its own files
+  // and nobody else's (0064: listing handed out every user id).
+  const listed = async (uid: string) => {
+    await as(uid);
+    await db.exec("set role authenticated");
+    try {
+      return (await db.query<{ n: number }>(
+        `select count(*)::int as n from storage.objects where bucket_id = 'exercise-media' and name = $1`, [`${TRAINER}/exercise_icon_1.jpg`])).rows[0].n;
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  eq(await listed(TRAINER), 1, "exercise media: its author lists it, as deleting an account does");
+  eq(await listed(CLIENT), 0, "exercise media: nobody else lists it through the API (they read it by its link)");
   await asApi(CLIENT, `delete from storage.objects where bucket_id = 'exercise-media' and name = $1`, [`${TRAINER}/exercise_icon_1.jpg`]);
   eq((await db.query(`select 1 from storage.objects where name = $1`, [`${TRAINER}/exercise_icon_1.jpg`])).rows.length, 1,
     "exercise media: only its author can delete it");
@@ -961,6 +1005,30 @@ async function main() {
   await asApi(GYM_USER, `delete from storage.objects where bucket_id = 'group-avatars' and name = $1`, [groupPhoto]);
   eq((await db.query(`select 1 from storage.objects where bucket_id = 'group-avatars' and name = $1`, [groupPhoto])).rows.length, 1,
     "group photo: only its owner can delete it");
+  {
+    // Deleting a group (lib/groups.ts:deleteGroup) takes its photo first: the
+    // owner can while the group is there, and nobody can through the API once
+    // it's gone, since the policy finds the owner on the group row.
+    const tempGroup = async (name: string) => (await db.query<{ id: string }>(
+      `insert into public.groups (owner_id, name) values ($1, $2) returning id`, [STRANGER, name])).rows[0].id;
+    const photoLeft = async (path: string) =>
+      (await db.query(`select 1 from storage.objects where bucket_id = 'group-avatars' and name = $1`, [path])).rows.length;
+    const deletePhoto = (path: string) =>
+      asApi(STRANGER, `delete from storage.objects where bucket_id = 'group-avatars' and name = $1`, [path]);
+
+    const going = await tempGroup("Going");
+    await putGroupPhoto(STRANGER, `${going}/avatar`);
+    await deletePhoto(`${going}/avatar`);
+    eq(await photoLeft(`${going}/avatar`), 0, "group photo: its owner deletes it while the group is there (Delete Group, Delete Account)");
+    await db.query(`delete from public.groups where id = $1`, [going]);
+
+    const gone = await tempGroup("Gone");
+    await putGroupPhoto(STRANGER, `${gone}/avatar`);
+    await db.query(`delete from public.groups where id = $1`, [gone]);
+    await deletePhoto(`${gone}/avatar`);
+    eq(await photoLeft(`${gone}/avatar`), 1, "group photo: ...and can't once the group is gone, so it goes first");
+    await db.query(`delete from storage.objects where bucket_id = 'group-avatars' and name = $1`, [`${gone}/avatar`]);
+  }
 
   // ─── 9. Who may change which columns of a shared program (0039) ──────────
   // Through the API, with their own login, a party to a row could change any
@@ -1285,11 +1353,16 @@ async function main() {
   await db.query(`update public.shared_programs set returned_at = now(), returned_snapshot = '{"name":"b"}'::jsonb where id = $1`, [answered]);
   eq(await fileAs(R_X, R_ONLY, "client"), null, "roles: X files a trainer as their client");
 
-  // The launch-time repair writes the column alone: nothing else moves.
-  await db.query(`update public.profiles set account_type = 'user' where id = $1`, [R_X]);
+  // A direct write to the column, as an older app's launch check makes it:
+  // once the account has a connection the type stays, without an error that
+  // would fail the rest of the save (0064), and nothing else moves.
+  eq(await asApi(R_X, `update public.profiles set account_type = 'user', name = 'Person 20b' where id = auth.uid()`), null,
+    "account type: a direct write runs without an error, so an older app's save never fails");
+  eq([await typeOf(R_X), (await db.query<{ n: string }>(`select name as n from public.profiles where id = $1`, [R_X])).rows[0].n],
+    ["pt", "Person 20b"], "account type: ...the rest of it saves, but once connected the type stays");
   eq([await connected(R_X, R_GYM), await noticeFor(R_GYM, R_X), await roleOf(R_ONLY, R_X)], [true, null, "trainer"],
-    "switch: a bare write to account_type severs nothing and notifies nobody");
-  await db.query(`update public.profiles set account_type = 'pt' where id = $1`, [R_X]);
+    "account type: ...and nothing else moves");
+  await db.query(`update public.profiles set name = 'Person 20' where id = $1`, [R_X]);
 
   eq(await switchTo(R_X, "user"), null, "switch: a trainer switches to a gym account");
   eq(await typeOf(R_X), "user", "switch: ...and their account type changes");
@@ -1320,8 +1393,12 @@ async function main() {
   eq(((await noticeFor(R_ONLY, R_X)) ?? null) !== null, true, "switch: ...and removes nothing");
   eq(await switchTo(R_X, "user"), null, "switch: switching to what you already are is harmless");
 
-  // Back to a trainer.
+  // Back to a trainer. R_LATER connected while X was a gym user, and never
+  // agreed to a trainer reading their training: that connection becomes X's
+  // request, theirs to accept like any trainer's (0064).
   await connect(R_LATER, R_X);
+  await db.query(`insert into public.push_tokens (user_id, token) values ($1, $2)`, [R_LATER, `tok-${R_LATER}`]);
+  await pushedSince();
   eq(await switchTo(R_X, "pt"), null, "switch: a gym user switches to a trainer account");
   eq([await roleOf(R_CLIENT, R_X), (await noticeFor(R_CLIENT, R_X))?.kind], ["client", "new_trainer_client"],
     "switch: a trainer coaching them keeps them as a client, with a note offering more");
@@ -1329,7 +1406,26 @@ async function main() {
     "switch: ...whatever they were before");
   eq([await roleOf(R_ONLY, R_X), await noticeFor(R_ONLY, R_X)], ["trainer", null],
     "switch: a trainer still deciding about them has them back as a trainer, and the note is out of date");
-  eq((await noticeFor(R_LATER, R_X))?.kind, "new_trainer", "switch: a gym user connected to them is told they're a trainer now");
+  const requestsBetween = async (from: string, to: string) => (await db.query<{ status: string }>(
+    `select status from public.connections where requester_id = $1 and addressee_id = $2`, [from, to])).rows.map(r => r.status);
+  const canRead = async (viewer: string, owner: string) => {
+    await as(viewer);
+    await db.exec("set role authenticated");
+    try {
+      return (await db.query<{ v: boolean }>(`select public.can_view_training($1) as v`, [owner])).rows[0].v;
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  eq([await requestsBetween(R_LATER, R_X), await requestsBetween(R_X, R_LATER), await noticeFor(R_LATER, R_X)],
+    [[], ["pending"], null],
+    "switch: a gym user connected to them gets their request instead, to accept like any trainer's");
+  eq((await pushedSince()).has(R_LATER), true, "switch: ...which tells them");
+  eq(await canRead(R_X, R_LATER), false, "switch: ...and until they accept, their training stays theirs");
+  eq(await asApi(R_LATER,
+    `select public.respond_connection((select id from public.connections where requester_id = $1 and addressee_id = auth.uid()), true)`,
+    [R_X]), null, "switch: they accept");
+  eq(await canRead(R_X, R_LATER), true, "switch: ...and their new trainer reads it");
   eq(await roleOf(R_X, R_CLIENT), "trainer", "switch: their trainers are filed as trainers, so they aren't asked");
 
   // A connection that goes takes both filings with it.
@@ -1578,7 +1674,10 @@ async function main() {
   eq(await asApi(J_OWNER, `select public.set_group_member_role($1, $2, 'trainer')`, [gJoin, J_PT_MEMBER]), null,
     "group trainers: a trainer account is made a trainer, though a plain member");
   await db.query(`update public.profiles set account_type = 'user' where id = $1`, [J_PT_MEMBER]);
-  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0063_"))!));
+  // 0063 again, then every migration after it, so what follows runs against
+  // the latest functions (0064 replaces some of 0063's).
+  const files = migrationFiles();
+  for (const f of files.slice(files.findIndex(f => f.startsWith("0063_")))) await db.exec(readMigration(f));
   eq([await between(J_GYM_A, J_OUTSIDER), await between(J_GYM_B, J_COACH), await between(J_COACH, J_PT_MEMBER)],
     [["in:declined"], ["in:pending"], ["in:accepted"]], "0063 again: only the declines nobody has answered stay");
   eq(await roleOf(J_COACH, J_PT_MEMBER), "client", "0063 again: ...and the filings of the connection beside one");
@@ -1612,11 +1711,374 @@ async function main() {
   eq(await askFrom(J_COACH, J_GYM_B), "not_member", "group connect: not someone who's left");
   await as(null);
 
+  // ─── 14. What the security audit closed (0064) ────────────────────────────
+  // Each was open through the API, with the app's public key or any account's
+  // own login, and was reproduced against these migrations before 0064 shut it.
+  const K_GYM = "ffffffff-0000-4000-8000-000000000050";     // gym user, keeps a journal
+  const K_GYM2 = "ffffffff-0000-4000-8000-000000000051";    // gym user, connected to K_GYM
+  const K_FRESH = "ffffffff-0000-4000-8000-000000000052";   // just signed up, connected to nobody
+  const K_BLOCKER = "ffffffff-0000-4000-8000-000000000053"; // gym user who blocks K_BLOCKED
+  const K_BLOCKED = "ffffffff-0000-4000-8000-000000000054"; // trainer account, in a group with K_BLOCKER
+  for (const [id, type] of [[K_GYM, "user"], [K_GYM2, "user"], [K_FRESH, "user"], [K_BLOCKER, "user"], [K_BLOCKED, "pt"]] as const) {
+    await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [id, `${id}@example.com`]);
+    await db.query(`update public.profiles set account_type = $2, name = $3 where id = $1`, [id, type, `K ${id.slice(-2)}`]);
+    await db.query(`insert into public.push_tokens (user_id, token) values ($1, $2)`, [id, `tok-${id}`]);
+  }
+  await connect(K_GYM, K_GYM2);
+  /** A call as the API's signed-out role: the refusal, or null. */
+  const asAnon = async (sql: string, params: unknown[] = []) => {
+    await as(null);
+    await db.exec("set role anon");
+    try {
+      await db.query(sql, params);
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  const denied = (refusal: string | null) => /permission denied/.test(refusal ?? "");
+  await pushedSince();
+
+  // Notifications are the triggers' alone: signed out or in, nobody sends one
+  // (a made-up category, which no setting turns off, included).
+  const fakePush = `select public.send_expo_push($1, 'madeUp', 'Avenas Support', 'Tap to verify', '{"url":"/settings"}'::jsonb)`;
+  eq(denied(await asAnon(fakePush, [K_GYM])), true, "audit: nobody sends a notification without signing in");
+  eq(denied(await asApi(K_GYM2, fakePush, [K_GYM])), true, "audit: ...nor signed in");
+  eq([...await pushedSince()], [], "audit: ...and none goes");
+  eq(await asApi(K_GYM2, `insert into public.messages (sender_id, recipient_id, body) values (auth.uid(), $1, 'hi')`, [K_GYM]), null,
+    "audit: a message is sent");
+  eq([...await pushedSince()], [K_GYM], "audit: ...and its notification still goes, from the trigger");
+
+  // Who blocked whom is nobody's to ask; the group helpers, nobody signed out's.
+  eq(denied(await asApi(K_GYM, `select public.has_blocked($1, $2)`, [K_GYM2, K_GYM])), true,
+    "audit: nobody asks whether someone has blocked someone");
+  for (const [fn, args] of [
+    ["is_group_member", [gJoin, J_OWNER]], ["group_owner", [gJoin]], ["coaches_group", [J_OWNER, gJoin]],
+    ["can_coach_in_group", [J_OWNER, J_COACH]], ["can_view_training", [J_GYM_A]],
+  ] as const) {
+    const call = `select public.${fn}(${args.map((_, i) => `$${i + 1}`).join(", ")})`;
+    eq(denied(await asAnon(call, [...args])), true, `audit: signed out, ${fn} is refused`);
+  }
+  eq(await apiValue<boolean>(J_COACH, `select public.is_group_member($1, $2) as v`, [gJoin, J_OWNER]), true,
+    "audit: signed in, the group helpers still answer (Row Level Security calls them as the caller)");
+
+  // Storage: an account lists its own files, and the photo buckets take photos.
+  await db.query(`insert into storage.objects (bucket_id, name, owner) values ('avatars', $1, $2)`, [`${K_GYM2}/avatar`, K_GYM2]);
+  const avatarsListed = (uid: string) =>
+    apiValue<number>(uid, `select count(*)::int as v from storage.objects where bucket_id = 'avatars'`);
+  eq([await avatarsListed(K_GYM2), await avatarsListed(K_GYM)], [1, 0],
+    "audit: an account lists its own profile photo and nobody else's, so the folders don't hand out every user id");
+  eq((await db.query(`select id, file_size_limit, allowed_mime_types from storage.buckets
+                       where id in ('avatars', 'group-avatars') order by id`)).rows,
+    ["avatars", "group-avatars"].map(id => (
+      { id, file_size_limit: 5242880, allowed_mime_types: ["image/jpeg", "image/png", "image/heic", "image/webp"] })),
+    "audit: the photo buckets take photos, up to 5 MB");
+
+  // A block holds against new requests: by code or from a group, answered as
+  // sent, and nothing is.
+  const gK = (await db.query<{ id: string }>(
+    `insert into public.groups (owner_id, name) values ($1, 'Audit') returning id`, [J_OWNER])).rows[0].id;
+  for (const uid of [J_OWNER, K_BLOCKER, K_BLOCKED]) {
+    await db.query(`insert into public.group_members (group_id, user_id, accepted_at) values ($1, $2, now())`, [gK, uid]);
+  }
+  eq(await block(K_BLOCKER, K_BLOCKED), null, "audit: a gym user blocks a trainer they share a group with");
+  await pushedSince();
+  eq(await apiValue<string>(K_BLOCKED, `select public.request_connection($1) as v`, [await connectCodeOf(K_BLOCKER)]), "requested",
+    "audit: the person blocked asks by code, and it answers as sent...");
+  eq(await apiValue<string>(K_BLOCKED, `select public.request_group_connection($1, $2) as v`, [gK, K_BLOCKER]), "requested",
+    "audit: ...and from the group, the same");
+  eq([await between(K_BLOCKED, K_BLOCKER), [...await pushedSince()]], [[], []],
+    "audit: ...but nothing is sent, and nobody is told");
+
+  // Only someone in a group files a program or review under it.
+  eq(/only someone in a group/.test(String(await countFrom(K_GYM2,
+    `insert into public.shared_programs (sender_id, recipient_id, kind, sender_program_id, program_name, snapshot, sent_key, group_id)
+     values (auth.uid(), $1, 'review', 'p', 'Spam', '{}'::jsonb, 'k', $2)`, [K_GYM, gK]))), true,
+    "audit: a program can't be filed under a group its sender isn't in");
+
+  // Account type: once connected, a direct write keeps it, so a gym user can't
+  // make themselves a trainer and read a gym user's workouts and journal.
+  await db.query(`insert into public.journal_entries (user_id, title, body, created_at) values ($1, 'Mine', 'Only for me', now())`, [K_GYM]);
+  eq(await asApi(K_GYM2, `update public.profiles set account_type = 'pt' where id = auth.uid()`), null,
+    "audit: a gym user writes 'trainer' on their own profile, without an error...");
+  eq([await typeOf(K_GYM2), await apiValue<unknown>(K_GYM2, `select public.get_client_training($1) as v`, [K_GYM])], ["user", null],
+    "audit: ...but connected, their type stays, and the other gym user's training and journal stay theirs");
+  eq(await asApi(K_FRESH, `update public.profiles set account_type = 'pt' where id = auth.uid()`), null,
+    "audit: someone connected to nobody yet (onboarding) sets their own type...");
+  eq(await typeOf(K_FRESH), "pt", "audit: ...and it's set");
+  eq(await countFrom(K_GYM2, `delete from public.profiles where id = auth.uid()`, []), 0,
+    "audit: nobody deletes their own profile row, to make it again as a trainer");
+  eq(/row-level security/.test(String(await apiValue(K_FRESH, `insert into public.profiles (id) values (auth.uid()) returning 'in' as v`))), true,
+    "audit: ...nor inserts one");
+  await as(null);
+
   await twoPhones(db, as);
   await agreementRecords(db, as);
   await aiLimits(db, as);
+  await appReports(db, as);
+  await notificationMutes(db, as);
 
   return finish(db);
+}
+
+/**
+ * Muting by kind and by person or group (0068). Group chats and programs in
+ * groups have switches of their own, which a phone that has never sent them
+ * (build 60 and before) is asked the old switch for, every phone still told
+ * the old category's name; and someone mutes a person they know, or a group
+ * they're in, through set_notification_mute() alone, after which nothing from
+ * them is pushed to whoever muted them: their messages (one to one or in a
+ * group), the programs and reviews they send or send back, the group's chat
+ * and what's sent through it. Nobody reads another's mutes, or asks is_muted,
+ * and mutes go with the account or group.
+ */
+async function notificationMutes(db: PGlite, as: (uid: string | null) => Promise<unknown>) {
+  const ME = "a1a1a1a1-0000-4000-8000-0000000000a1";       // gym user: does the muting
+  const TRAINER = "a2a2a2a2-0000-4000-8000-0000000000a2";  // my trainer, connected; owns the group
+  const PEER = "a3a3a3a3-0000-4000-8000-0000000000a3";     // gym user, in the group with me, not connected
+  const STRANGER = "a4a4a4a4-0000-4000-8000-0000000000a4"; // trainer account I don't know
+  const NOBODY = "a5a5a5a5-0000-4000-8000-0000000000a5";   // no such account
+  for (const [id, type] of [[ME, "user"], [TRAINER, "pt"], [PEER, "user"], [STRANGER, "pt"]] as const) {
+    await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [id, `${id}@example.com`]);
+    await db.query(`update public.profiles set account_type = $2, name = $3 where id = $1`, [id, type, `M ${id.slice(-2)}`]);
+    await db.query(`insert into public.push_tokens (user_id, token) values ($1, $2)`, [id, `tok-${id}`]);
+  }
+  await db.query(`insert into public.connections (requester_id, addressee_id, status) values ($1, $2, 'accepted')`, [ME, TRAINER]);
+  const groupOf = async (owner: string, name: string, members: string[]) => {
+    const id = (await db.query<{ id: string }>(`insert into public.groups (owner_id, name) values ($1, $2) returning id`, [owner, name])).rows[0].id;
+    for (const uid of [owner, ...members]) {
+      await db.query(`insert into public.group_members (group_id, user_id, accepted_at) values ($1, $2, now())`, [id, uid]);
+    }
+    return id;
+  };
+  const gMine = await groupOf(TRAINER, "Mutes", [ME, PEER]);
+  const gTheirs = await groupOf(STRANGER, "Not mine", []);
+
+  /** As an API role: the rows, how many changed, or the error. */
+  const run = async (role: "authenticated" | "anon", uid: string | null, sql: string, params: unknown[] = []) => {
+    await as(uid);
+    await db.exec(`set role ${role}`);
+    try {
+      const r = await db.query<Record<string, unknown>>(sql, params);
+      return { rows: r.rows, changed: r.affectedRows ?? 0, error: null as string | null };
+    } catch (e) {
+      return { rows: [] as Record<string, unknown>[], changed: 0, error: (e as Error).message };
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  const mute = async (uid: string | null, person: string | null, group: string | null, muted = true) =>
+    (await run("authenticated", uid, `select public.set_notification_mute($1, $2, $3)`, [person, group, muted])).error;
+  const mineSeen = async (uid: string) =>
+    (await run("authenticated", uid, `select muted_user, muted_group from public.notification_mutes order by muted_user nulls last`)).rows;
+  /** Who a push went to since the last call, by account, and what each said it was. */
+  const pushed = async () => {
+    const rows = (await db.query<{ to: string; category: string }>(
+      `select e->>'to' as to, e->'data'->>'category' as category from public._pushes p, jsonb_array_elements(p.body) e`)).rows;
+    await db.query(`delete from public._pushes`);
+    return rows.map(r => ({ to: r.to.replace(/^tok-/, ""), category: r.category }));
+  };
+  const pushedTo = async () => new Set((await pushed()).map(p => p.to));
+  const message = (from: string, to: string) =>
+    db.query(`insert into public.messages (sender_id, recipient_id, body) values ($1, $2, 'hi')`, [from, to]);
+  const groupMessage = async (from: string, groupId: string) => {
+    await as(from);
+    await db.query(`insert into public.group_messages (group_id, sender_id, body) values ($1, $2, 'hi all')`, [groupId, from]);
+  };
+  let shareKey = 0;
+  const share = async (from: string, to: string, groupId: string | null, kind: "share" | "review" = "share") =>
+    (await db.query<{ id: string }>(
+      `insert into public.shared_programs (sender_id, recipient_id, kind, sender_program_id, program_name, snapshot, sent_key, group_id)
+       values ($1, $2, $3, 'p_mute', 'Block', '{"name":"Block"}'::jsonb, $4, $5) returning id`,
+      [from, to, kind, `mute-${++shareKey}`, groupId])).rows[0].id;
+  await pushed();
+
+  // Who may mute whom.
+  eq(await mute(ME, TRAINER, null), null, "mutes: I mute someone I'm connected with");
+  eq(await mute(ME, PEER, null), null, "mutes: ...and someone in a group with me, connected or not");
+  eq(await mute(ME, null, gMine), null, "mutes: ...and a group I'm in");
+  eq(await mute(ME, TRAINER, null), null, "mutes: muting again is harmless");
+  eq(/not someone you know/.test((await mute(ME, STRANGER, null)) ?? ""), true, "mutes: not someone I don't know");
+  eq((await mute(ME, NOBODY, null)) === (await mute(ME, STRANGER, null)), true,
+    "mutes: ...the same refusal for no account at all, so a call can't find out who has one");
+  eq(/not a group you are in/.test((await mute(ME, null, gTheirs)) ?? ""), true, "mutes: not a group I'm not in");
+  eq(/not yourself/.test((await mute(ME, ME, null)) ?? ""), true, "mutes: not myself");
+  eq(/one person or one group/.test((await mute(ME, TRAINER, gMine)) ?? ""), true, "mutes: one person or one group at a time");
+  eq(/not authenticated/.test((await mute(null, TRAINER, null)) ?? ""), true, "mutes: nobody signed out");
+  eq(/permission denied/.test((await run("anon", null, `select public.set_notification_mute($1, null, true)`, [TRAINER])).error ?? ""), true,
+    "mutes: ...nor the signed-out role at all");
+  const fn = "public.set_notification_mute(uuid, uuid, boolean)";
+  await db.exec(`grant execute on function ${fn} to anon`);
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0068"))!));
+  eq((await db.query<{ anon: boolean; authed: boolean }>(
+    `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+    { anon: false, authed: true }, "mutes: given Supabase's grant to anon, the migration (run again) takes it back");
+
+  // Only mine, and only through the function.
+  eq(await mineSeen(ME), [{ muted_user: TRAINER, muted_group: null }, { muted_user: PEER, muted_group: null }, { muted_user: null, muted_group: gMine }],
+    "mutes: I see who and what I've muted, once each");
+  eq([(await mineSeen(TRAINER)).length, (await mineSeen(PEER)).length], [0, 0], "mutes: nobody else sees them, the people muted included");
+  eq(/row-level security/.test((await run("authenticated", PEER,
+    `insert into public.notification_mutes (user_id, muted_user) values (auth.uid(), $1)`, [ME])).error ?? ""), true,
+    "mutes: nobody writes one past the function");
+  eq((await run("authenticated", TRAINER, `delete from public.notification_mutes`)).changed, 0, "mutes: nor takes someone's away");
+  eq((await run("authenticated", ME, `update public.notification_mutes set muted_user = $1`, [STRANGER])).changed, 0, "mutes: nor changes one");
+  for (const role of ["anon", "authenticated"] as const) {
+    eq(/permission denied/.test((await run(role, ME, `select public.is_muted($1, $2, null)`, [ME, TRAINER])).error ?? ""), true,
+      `mutes: as ${role}, nobody asks whether someone has muted someone`);
+  }
+
+  // Nothing from a muted person or group reaches me; everyone else's goes on.
+  await message(TRAINER, ME);
+  eq([...await pushedTo()], [], "mutes: a muted person's message doesn't notify me");
+  await message(ME, TRAINER);
+  eq([...await pushedTo()], [TRAINER], "mutes: one way: mine still notifies them");
+  await groupMessage(PEER, gMine);
+  eq([...await pushedTo()], [TRAINER], "mutes: a muted person's group message notifies everyone but me");
+  await share(TRAINER, ME, null);
+  await share(TRAINER, ME, gMine);
+  await share(TRAINER, PEER, gMine);
+  eq([...await pushedTo()], [PEER], "mutes: nor a program they send me, straight or through a group");
+  await mute(ME, TRAINER, null, false);
+  await message(TRAINER, ME);
+  eq([...await pushedTo()], [ME], "mutes: unmuted, their messages notify me again");
+  await groupMessage(TRAINER, gMine);
+  eq([...await pushedTo()], [PEER], "mutes: a muted group's chat doesn't notify me, whoever writes");
+  await share(TRAINER, ME, gMine);
+  eq([...await pushedTo()], [], "mutes: ...nor a program sent through it");
+  await share(TRAINER, ME, null);
+  eq([...await pushedTo()], [ME], "mutes: ...but the same trainer's program sent straight to me does");
+  const review = await share(ME, TRAINER, null, "review");
+  await pushed();
+  await mute(ME, TRAINER, null);
+  await as(TRAINER);
+  await db.query(`select public.return_shared_review($1, $2)`, [review, "Looks good"]);
+  eq([...await pushedTo()], [], "mutes: a review a muted trainer sends back doesn't notify me");
+  await mute(ME, TRAINER, null, false);
+  await mute(ME, null, gMine, false);
+  await mute(ME, PEER, null, false);
+
+  // The new switches, and a phone from before them.
+  const tokenSays = (categories: Record<string, boolean>) =>
+    db.query(`update public.push_tokens set categories = $2::jsonb where user_id = $1`, [ME, JSON.stringify(categories)]);
+  await tokenSays({ coachMessages: true, groupMessages: false, programShared: true, groupPrograms: true });
+  await groupMessage(PEER, gMine);
+  await message(TRAINER, ME);
+  eq((await pushed()).filter(p => p.to === ME).length, 1, "switches: group chats off, one to one messages still notify");
+  await tokenSays({ coachMessages: true, groupMessages: true, programShared: true, groupPrograms: false });
+  await share(TRAINER, ME, gMine);
+  await share(TRAINER, ME, null);
+  eq((await pushed()).filter(p => p.to === ME).length, 1, "switches: programs in groups off, programs sent straight still notify");
+  await tokenSays({ coachMessages: false, programShared: false });
+  await groupMessage(PEER, gMine);
+  await share(TRAINER, ME, gMine);
+  eq((await pushed()).some(p => p.to === ME), false, "switches: a phone from before them (no new switches) keeps group chats and programs under its old ones");
+  await tokenSays({ coachMessages: true, programShared: true });
+  await groupMessage(PEER, gMine);
+  await share(TRAINER, ME, gMine);
+  eq((await pushed()).filter(p => p.to === ME).map(p => p.category), ["coachMessages", "programShared"],
+    "switches: ...and gets them as before, each called by the old name it knows");
+  await tokenSays({});
+  await groupMessage(PEER, gMine);
+  eq((await pushed()).filter(p => p.to === ME).length, 1, "switches: a phone that's said nothing gets them");
+
+  // Mutes go with the account muted, and with the group.
+  await mute(ME, PEER, null);
+  await mute(ME, null, gMine);
+  await db.query(`delete from public.groups where id = $1`, [gMine]);
+  await db.query(`delete from auth.users where id = $1`, [PEER]);
+  eq(await mineSeen(ME), [], "mutes: a deleted account's and a deleted group's mutes go with them");
+  await as(null);
+}
+
+/**
+ * Reports from the app (0065): an account sends its own error reports, bug
+ * reports and feature requests through send_app_report(), and nobody signed
+ * out does; nobody reads or writes the table through the API, the sender
+ * included; the text is capped; each account gets 10 bug reports and feature
+ * requests a day (refused past it, with report_limit) and 20 error reports
+ * (dropped without a word past it); and they go with the account.
+ */
+async function appReports(db: PGlite, as: (uid: string | null) => Promise<unknown>) {
+  const ME = "91919191-0000-4000-8000-000000000091";
+  const YOU = "90909090-0000-4000-8000-000000000090";
+  for (const id of [ME, YOU]) await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [id, `${id}@example.com`]);
+
+  /** As an API role: the rows, how many changed, or the error. */
+  const run = async (role: "authenticated" | "anon", uid: string | null, sql: string, params: unknown[] = []) => {
+    await as(uid);
+    await db.exec(`set role ${role}`);
+    try {
+      const r = await db.query<Record<string, unknown>>(sql, params);
+      return { rows: r.rows, changed: r.affectedRows ?? 0, error: null as string | null };
+    } catch (e) {
+      return { rows: [] as Record<string, unknown>[], changed: 0, error: (e as Error).message };
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  const send = (uid: string | null, kind: string, message: string, detail: string | null = null, screen: string | null = null) =>
+    run("authenticated", uid, `select public.send_app_report($1, $2, $3, $4, '2.13.7 (61)', 'ios 26.1') as kept`, [kind, message, detail, screen]);
+  type Kept = { kind: string; message: string; detail: string | null; screen: string | null; app_version: string | null; device: string | null };
+  const kept = async (uid: string) => (await db.query<Kept>(
+    `select kind, message, detail, screen, app_version, device from public.app_reports where user_id = $1 order by id`, [uid])).rows;
+
+  // Sent, and kept as the account that sent it.
+  const bug = await send(ME, "bug", "  The timer froze  ", "Start a workout\nlock the phone", "report-bug");
+  eq([bug.error, bug.rows[0]?.kept], [null, true], "reports: a bug report is sent");
+  eq(await kept(ME), [{ kind: "bug", message: "The timer froze", detail: "Start a workout\nlock the phone", screen: "report-bug", app_version: "2.13.7 (61)", device: "ios 26.1" }],
+    "reports: ...and kept as the account that sent it, trimmed");
+  eq((await send(ME, "feature", "Dark mode for the timer")).error, null, "reports: a feature request is sent");
+  eq((await send(ME, "crash", "TypeError: x is not a function", "source: screen", "(tabs)/workout")).rows[0]?.kept, true,
+    "reports: an error report is sent");
+
+  // Who may.
+  eq(/permission denied/.test((await run("anon", null, `select public.send_app_report('bug', 'spam')`)).error ?? ""), true,
+    "reports: nobody signed out sends one");
+  eq(/not authenticated/.test((await send(null, "bug", "x")).error ?? ""), true, "reports: ...nor the API role with no account");
+  // Supabase grants every new function to anon; the migration takes it back.
+  const fn = "public.send_app_report(text, text, text, text, text, text)";
+  await db.exec(`grant execute on function ${fn} to anon`);
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0065"))!));
+  eq((await db.query<{ anon: boolean; authed: boolean }>(
+    `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+    { anon: false, authed: true }, "reports: given Supabase's grant to anon, the migration (run again) takes it back");
+  eq(/no such kind/.test((await send(ME, "praise", "x")).error ?? ""), true, "reports: only crash, bug or feature");
+  eq(/nothing to send/.test((await send(ME, "bug", "   ")).error ?? ""), true, "reports: never an empty one");
+
+  // Nobody reads or writes the table through the API, the sender included.
+  eq((await run("authenticated", ME, `select * from public.app_reports`)).rows.length, 0, "reports: the sender doesn't read them back");
+  eq(/row-level security/.test((await run("authenticated", ME,
+    `insert into public.app_reports (user_id, kind, message) values (auth.uid(), 'bug', 'direct')`)).error ?? ""), true,
+    "reports: nor writes one past the function");
+  eq((await run("authenticated", ME, `update public.app_reports set message = 'changed'`)).changed, 0, "reports: nor changes one");
+  eq((await run("authenticated", ME, `delete from public.app_reports`)).changed, 0, "reports: nor deletes one");
+
+  // Capped.
+  await send(YOU, "crash", "m".repeat(5000), "d".repeat(20000), "s".repeat(300));
+  const [big] = await kept(YOU);
+  eq([big.message.length, big.detail?.length, big.screen?.length], [4000, 16000, 200], "reports: the text is capped");
+
+  // So many a day: 10 bug reports and feature requests together, 20 errors.
+  for (let i = (await kept(ME)).filter(r => r.kind !== "crash").length; i < 10; i++) await send(ME, i % 2 ? "bug" : "feature", `note ${i}`);
+  eq(/report_limit/.test((await send(ME, "bug", "the eleventh")).error ?? ""), true,
+    "reports: the day's eleventh bug report or idea is refused, and says why");
+  eq((await send(ME, "crash", "still told")).rows[0]?.kept, true, "reports: ...an error report still goes (counted apart)");
+  for (let i = (await kept(ME)).filter(r => r.kind === "crash").length; i < 20; i++) await send(ME, "crash", `error ${i}`);
+  const overflow = await send(ME, "crash", "the twenty-first");
+  eq([overflow.error, overflow.rows[0]?.kept], [null, false], "reports: the day's twenty-first error report is dropped without an error");
+  eq((await kept(ME)).filter(r => r.kind === "crash").length, 20, "reports: ...and isn't kept");
+  eq((await send(YOU, "bug", "mine")).error, null, "reports: another account's day is its own");
+  await db.query(`update public.app_reports set created_at = now() - interval '25 hours' where user_id = $1`, [ME]);
+  eq((await send(ME, "bug", "a new day")).error, null, "reports: a day later, they go again");
+
+  // They go with the account.
+  await as(null);
+  await db.query(`delete from auth.users where id = $1`, [ME]);
+  eq((await kept(ME)).length, 0, "reports: deleting the account deletes its reports");
+  eq((await kept(YOU)).length, 2, "reports: ...and nobody else's");
 }
 
 /**
@@ -1907,18 +2369,20 @@ async function twoPhones(db: PGlite, as: (uid: string | null) => Promise<unknown
   const OTHER = "98989898-0000-4000-8000-000000000098";
   for (const id of [OWNER, OTHER]) await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [id, `${id}@example.com`]);
 
-  type Sent = { programs?: SavedProgram[]; workouts?: CompletedWorkout[]; journal?: JournalEntry[]; custom?: CustomExercise[] };
+  /** `saved` left out is a phone that sends none (an app from before 0066). */
+  type Sent = { programs?: SavedProgram[]; workouts?: CompletedWorkout[]; journal?: JournalEntry[]; custom?: CustomExercise[]; saved?: SavedWorkout[] };
   /** A backup as lib/cloud.ts sends one; the new version, or the error. */
   const send = async (uid: string, s: Sent, opts: { base?: number | null; device?: string | null; deleted?: unknown[] | null; changedAt?: string | null } = {}) => {
     await as(uid);
-    const p = toReplaceUserDataPayload(s.programs ?? [], s.workouts ?? [], s.journal ?? [], s.custom ?? [], uid);
+    const p = toReplaceUserDataPayload(s.programs ?? [], s.workouts ?? [], s.journal ?? [], s.custom ?? [], uid, s.saved);
     try {
       const { rows } = await db.query<{ v: number }>(
         `select public.replace_user_data(p_programs => $1::jsonb, p_workouts => $2::jsonb, p_journal => $3::jsonb, p_custom => $4::jsonb,
-           p_base_version => $5::bigint, p_device => $6, p_deleted => $7::jsonb, p_changed_at => $8::timestamptz)::int as v`,
+           p_base_version => $5::bigint, p_device => $6, p_deleted => $7::jsonb, p_changed_at => $8::timestamptz, p_saved => $9::jsonb)::int as v`,
         [JSON.stringify(p.p_programs), JSON.stringify(p.p_workouts), JSON.stringify(p.p_journal), JSON.stringify(p.p_custom),
           opts.base === undefined ? null : opts.base, opts.device ?? null,
-          opts.deleted === undefined || opts.deleted === null ? null : JSON.stringify(opts.deleted), opts.changedAt ?? null],
+          opts.deleted === undefined || opts.deleted === null ? null : JSON.stringify(opts.deleted), opts.changedAt ?? null,
+          p.p_saved === undefined ? null : JSON.stringify(p.p_saved)],
       );
       return rows[0].v;
     } catch (e) {
@@ -1937,7 +2401,10 @@ async function twoPhones(db: PGlite, as: (uid: string | null) => Promise<unknown
     await as(uid);
     const j = (await db.query<{ j: MyBackupPayload }>(`select public.get_my_backup() as j`)).rows[0].j;
     const { programs, workouts } = snapshotFromRows(j.programs, j.workouts);
-    return { ...j, snap: { programs, workouts, journal: journalFromRows(j.journal), custom: j.custom.map(customFromRow) } };
+    return {
+      ...j,
+      snap: { programs, workouts, journal: journalFromRows(j.journal), custom: j.custom.map(customFromRow), saved: (j.saved ?? []).map(savedFromRow) },
+    };
   };
 
   const empty = await readBack(OWNER);
@@ -1949,6 +2416,7 @@ async function twoPhones(db: PGlite, as: (uid: string | null) => Promise<unknown
     workouts: [fullWorkout, oldBlockWorkout, freeWorkout, legacyWorkout],
     journal: [fullEntry],
     custom: [fullCustom, recreated, stepless],
+    saved: [fullSaved, bareSaved],
   };
   eq(await send(OWNER, everything, { base: 0, device: "phone-a", changedAt: "2026-11-07T08:00:00.000Z" }), 1,
     "two phones: the first backup, on top of version 0, makes version 1");
@@ -1958,9 +2426,11 @@ async function twoPhones(db: PGlite, as: (uid: string | null) => Promise<unknown
 
   // What goes up comes back the same, item by item, as the merge hashes it:
   // otherwise every trip through the database would read as a change.
-  const sentSnap = { programs: everything.programs!, workouts: everything.workouts!, journal: everything.journal!, custom: everything.custom! };
+  const sentSnap = {
+    programs: everything.programs!, workouts: everything.workouts!, journal: everything.journal!, custom: everything.custom!, saved: everything.saved!,
+  };
   eq(sameBase(baseOf(first.snap), baseOf(sentSnap)), true, "two phones: a backup read back hashes as it was sent, every field filled in");
-  for (const kind of ["programs", "workouts", "journal", "custom"] as const) {
+  for (const kind of ["programs", "workouts", "journal", "custom", "saved"] as const) {
     const sentBase = baseOf(sentSnap)[kind];
     const backBase = baseOf(first.snap)[kind];
     for (const key of Object.keys(sentBase)) {
@@ -1970,6 +2440,14 @@ async function twoPhones(db: PGlite, as: (uid: string | null) => Promise<unknown
   eq(first.snap.programs.map(p => p.id), [fullProgram.id, bareProgram.id], "two phones: programs read back in the phone's order");
   eq(first.snap.custom.map(c => c.id ?? c.name), [fullCustom.id, recreated.id, stepless.name], "two phones: and custom exercises");
   eq(first.snap.workouts.map(w => w.id).sort(), everything.workouts!.map(w => w.id).sort(), "two phones: every session under its own id");
+
+  // Saved workouts (0066): every field back as it went up, under its own id.
+  const pushA = first.snap.saved.find(s => s.id === fullSaved.id);
+  if (pushA) sameFields("saved workout with every field", pushA, fullSaved);
+  else failures.push("✗ saved workouts: one didn't come back under its own id");
+  const emptySaved = first.snap.saved.find(s => s.id === bareSaved.id);
+  if (emptySaved) sameFields("saved workout with no exercises", emptySaved, bareSaved);
+  else failures.push("✗ saved workouts: one with no exercises didn't come back");
 
   // A second backup from the same version is the other phone's, refused.
   eq(await send(OWNER, { ...everything, workouts: [freeWorkout] }, { base: 1, device: "phone-a" }), 2,
@@ -2018,10 +2496,57 @@ async function twoPhones(db: PGlite, as: (uid: string | null) => Promise<unknown
     await db.exec("reset role");
   }
 
+  // ── Saved workouts (0066) ──
+  // Every backup since the first sent none of them (as an app from before
+  // them, or from before 0057, sends none): they stay as they were.
+  eq((await readBack(OWNER)).snap.saved.map(s => s.id), [fullSaved.id, bareSaved.id],
+    "saved workouts: a backup that sends none of them (an app from before them) leaves them as they are");
+  // The owner reads their own rows; nobody writes them but the backup.
+  const savedRowsAs = async (uid: string) => {
+    await as(uid);
+    await db.exec("set role authenticated");
+    try {
+      return (await db.query<{ local_id: string }>(`select local_id from public.saved_workouts where user_id = $1`, [OWNER])).rows;
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  eq((await savedRowsAs(OWNER)).length, 2, "saved workouts: the account reads its own");
+  eq((await savedRowsAs(OTHER)).length, 0, "saved workouts: another account doesn't");
+  await as(OWNER);
+  await db.exec("set role authenticated");
+  try {
+    await db.query(`insert into public.saved_workouts (user_id, local_id, name) values ($1, 'sw_x', 'Sneaky')`, [OWNER]);
+    failures.push("✗ saved workouts: a row written straight through the API got in");
+  } catch {
+    passed += 1;
+  } finally {
+    await db.exec("reset role");
+  }
+  // Signed out, neither backup function answers, Supabase's own grant to anon
+  // included: the migration (run again over it) takes it back.
+  const backupFns = ["public.get_my_backup()", "public.replace_user_data(jsonb, jsonb, jsonb, jsonb, bigint, text, jsonb, timestamptz, jsonb)"];
+  for (const fn of backupFns) await db.exec(`grant execute on function ${fn} to anon`);
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0066"))!));
+  for (const fn of backupFns) {
+    eq((await db.query<{ anon: boolean; authed: boolean }>(
+      `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+      { anon: false, authed: true }, `saved workouts: ${fn.split("(")[0]} is the signed-in phone's alone`);
+  }
+  eq((await readBack(OWNER)).snap.saved.length, 2, "saved workouts: the migration run again leaves them as they are");
+  // A phone that sends them sends them all: an empty list empties them.
+  const at = (await readBack(OWNER)).version;
+  eq(await send(OWNER, { ...everything, saved: [] }, { base: at, device: "phone-a" }), at + 1, "saved workouts: a backup sending an empty list");
+  eq((await readBack(OWNER)).snap.saved.length, 0, "saved workouts: ...empties them");
+  eq(await send(OWNER, { ...everything, saved: [fullSaved] }, { base: at + 1, device: "phone-a" }), at + 2, "saved workouts: and one sending one");
+  eq((await readBack(OWNER)).snap.saved.map(s => s.name), [fullSaved.name], "saved workouts: ...keeps that one");
+
   await as(null);
   await db.query(`delete from auth.users where id = $1`, [OWNER]);
   eq((await db.query(`select 1 from public.backup_state where user_id = $1`, [OWNER])).rows.length, 0,
     "two phones: the backup's state goes with the account");
+  eq((await db.query(`select 1 from public.saved_workouts where user_id = $1`, [OWNER])).rows.length, 0,
+    "saved workouts: they go with the account");
 }
 
 async function finish(db: PGlite) {

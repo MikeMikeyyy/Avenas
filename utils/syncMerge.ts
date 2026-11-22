@@ -40,25 +40,28 @@
 // hashes the same, and only real changes count (scripts/verify-db.ts checks it
 // against the real database).
 
-import type { CompletedWorkout, SavedProgram } from "../constants/programs";
+import type { CompletedWorkout, SavedProgram, SavedWorkout } from "../constants/programs";
 import type { JournalEntry } from "../constants/journal";
 import type { CustomExercise } from "../constants/exercises";
-import { customToRow, journalToRow, programToRow, workoutToRow } from "../lib/mappers";
+import { customToRow, journalToRow, programToRow, savedToRow, workoutToRow } from "../lib/mappers";
 import { exerciseKey } from "./exerciseNames";
+import { normalizeDayName } from "./programDays";
 import { idleDays } from "./programHolds";
 
-export type SyncKind = "programs" | "workouts" | "journal" | "custom";
-export const SYNC_KINDS: readonly SyncKind[] = ["programs", "workouts", "journal", "custom"];
+export type SyncKind = "programs" | "workouts" | "journal" | "custom" | "saved";
+export const SYNC_KINDS: readonly SyncKind[] = ["programs", "workouts", "journal", "custom", "saved"];
 
-/** The four things a backup holds, as the phone holds them. */
+/** The five things a backup holds, as the phone holds them. Saved workouts
+ *  since 0066. */
 export type SyncSnapshot = {
   programs: SavedProgram[];
   workouts: CompletedWorkout[];
   journal: JournalEntry[];
   custom: CustomExercise[];
+  saved: SavedWorkout[];
 };
 
-type Item = SavedProgram | CompletedWorkout | JournalEntry | CustomExercise;
+type Item = SavedProgram | CompletedWorkout | JournalEntry | CustomExercise | SavedWorkout;
 
 /** A deletion: of what, its id, what it is (naturalKey, for a copy the backup
  *  holds under another id), and when (ISO). */
@@ -179,6 +182,11 @@ function customRow(c: CustomExercise): Record<string, unknown> {
   return row;
 }
 
+function savedRow(s: SavedWorkout): Record<string, unknown> {
+  const { user_id: _u, local_id: _l, ...row } = savedToRow(s, "");
+  return { ...row, created_at: instant(row.created_at), updated_at: instant(row.updated_at) };
+}
+
 function pick(row: Record<string, unknown>, columns: string[]): Record<string, unknown> {
   return Object.fromEntries(columns.map(c => [c, row[c]]));
 }
@@ -211,7 +219,8 @@ function hashOf(kind: SyncKind, item: Item, programIds: ReadonlySet<string>): st
   if (known !== undefined) return known;
   const h = kind === "workouts" ? hashValue(workoutRow(item as CompletedWorkout, programIds))
     : kind === "journal" ? hashValue(journalRow(item as JournalEntry))
-      : hashValue(customRow(item as CustomExercise));
+      : kind === "saved" ? hashValue(savedRow(item as SavedWorkout))
+        : hashValue(customRow(item as CustomExercise));
   if (memo.size >= MEMO_MAX) memo.clear();
   memo.set(key, h);
   return h;
@@ -226,8 +235,9 @@ const msOf = (iso: string) => {
 
 /** What an item is, for a copy held under another id: a session's day, finish
  *  and name; an entry's moment; a live exercise's name (live names are unique,
- *  so two phones' "Band Pull-Apart" are one exercise). Programs have kept their
- *  id since 0044, so they go by it alone. */
+ *  so two phones' "Band Pull-Apart" are one exercise); a saved workout's name
+ *  (one of each name is kept, so "Push A" saved on both phones is one).
+ *  Programs have kept their id since 0044, so they go by it alone. */
 export function naturalKey(kind: SyncKind, item: Item): string | undefined {
   switch (kind) {
     case "workouts": {
@@ -239,6 +249,7 @@ export function naturalKey(kind: SyncKind, item: Item): string | undefined {
       const c = item as CustomExercise;
       return c.deletedAt ? undefined : `live|${exerciseKey(c.name)}`;
     }
+    case "saved": return `name|${normalizeDayName((item as SavedWorkout).name)}`;
     default: return undefined;
   }
 }
@@ -451,7 +462,7 @@ export function mergeSnapshots(input: MergeInput): MergeResult {
   const backupsChange = (): "local" | "remote" => (olderApp ? "local" : "remote");
   let conflicts = 0;
 
-  const merged = { programs: [], workouts: [], journal: [], custom: [] } as unknown as SyncSnapshot;
+  const merged = { programs: [], workouts: [], journal: [], custom: [], saved: [] } as unknown as SyncSnapshot;
   const changes = {} as SyncChanges;
   const localIds = programIdsOf(local);
   const remoteIds = programIdsOf(remote);

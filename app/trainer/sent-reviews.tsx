@@ -22,7 +22,7 @@
 // It reads and saves the same page copy as the Trainer tab (utils/trainerHub.ts).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../../constants/floatingBars";
@@ -47,10 +47,9 @@ import { darkGlow, pill, pillGlow, PILL_H_SM } from "../../constants/buttons";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useAuth } from "../../contexts/AuthContext";
 import { EMPTY_GYM_HUB, fetchGymHub, peekGymHub, saveGymHub, type GymHubData } from "../../utils/trainerHub";
-import { acceptedChangesProgramId, removeSentProgram, type SentProgram } from "../../utils/trainerStore";
+import { acceptedChangesProgramId, type SentProgram } from "../../utils/trainerStore";
 import { firstName, reviewStage, sentForReviewList } from "../../utils/trainerLists";
-import { askRemoveReturned } from "../../utils/reviewRemoval";
-import { alertMessage } from "../../utils/errors";
+import { askRemoveReturned, confirmTakeBack } from "../../utils/reviewRemoval";
 import { fmtAgo } from "../../utils/dates";
 
 export default function SentForReviewScreen() {
@@ -124,31 +123,13 @@ export default function SentForReviewScreen() {
   // Worded to match the button that opens it ("Remove"), and saying plainly
   // that your own copy is safe, since that's the worry a red button raises.
   // One not reviewed is already off the trainer's list: this clears it here.
+  // Every page's (utils/reviewRemoval.ts confirmTakeBack): it said "your
+  // trainer" for a group's too. A failure is said there, and it stays: it
+  // used to leave the list whatever happened, while the trainer still had it.
   const handleUnsend = useCallback((entry: SentProgram) => {
-    Alert.alert(
-      "Remove Program",
-      reviewStage(entry) === "removed"
-        ? `Remove "${entry.programName}" from this list? Your own copy stays in your programs.`
-        : `Remove "${entry.programName}" from your trainer? They won't see it any more. Your own copy stays in your programs.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Remove",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              await removeSentProgram(entry.id);
-            } catch (e) {
-              // It used to leave the list whatever happened, while the trainer
-              // still had it.
-              Alert.alert("Couldn't remove it", alertMessage(e, "Check your connection and try again."));
-              return;
-            }
-            setHub(h => h && { ...h, sent: h.sent.filter(s => s.id !== entry.id) });
-          },
-        },
-      ],
-    );
+    void confirmTakeBack(entry).then(gone => {
+      if (gone) setHub(h => h && { ...h, sent: h.sent.filter(s => s.id !== entry.id) });
+    });
   }, []);
 
   const handleRemoveAccepted = useCallback((entry: SentProgram) => {

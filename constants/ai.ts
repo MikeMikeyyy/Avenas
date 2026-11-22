@@ -21,6 +21,13 @@ export const AI_CHATS_BY_ACCOUNT_KEY = "@avenas/ai_chats_by_account";
  *  Programs), kept as Insights' are but apart from them (user ask, 2026-11-13). */
 export const AI_BUILDER_CHATS_BY_ACCOUNT_KEY = "@avenas/ai_builder_chats_by_account";
 
+/** Record<accountId, BuilderProfile>: what the Program Builder remembers about
+ *  each account (utils/aiProfile.ts: how long they've lifted, where they
+ *  train, injuries, likes, avoids, preferences, last schedule), so it doesn't
+ *  ask again (user ask, 2026-11-22). Brought up to date by each build; on this
+ *  phone only, like the chats (never synced or backed up), until Forget. */
+export const AI_BUILDER_PROFILE_BY_ACCOUNT_KEY = "@avenas/ai_builder_profile_by_account";
+
 /** Record<accountId, ChatMessage[]>: the one Insights conversation each account
  *  had before chats were kept as a list (2026-11-13). Read once to become that
  *  account's first chat, then removed; never written. */

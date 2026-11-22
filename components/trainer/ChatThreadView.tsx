@@ -271,7 +271,7 @@ export default function ChatThreadView<T extends ThreadMessage>({
               multiline
             />
           </View>
-          <MicButton dictation={dictation} size={FIELD_H} />
+          <MicButton dictation={dictation} size={FIELD_H} gap={styles.inputBar.gap} />
           <TouchableOpacity onPress={send} disabled={!canSend} activeOpacity={0.8} accessibilityLabel="Send message" accessibilityRole="button">
             <View style={[styles.sendGlow, pillGlow(grad[1], 0.4, isDark), { opacity: canSend ? 1 : 0.4 }]}>
               <LinearGradient colors={grad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.sendBtn}>

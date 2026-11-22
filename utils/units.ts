@@ -94,11 +94,6 @@ export function toDisplayWeight(kg: number, isKg: boolean): number {
   return isKg ? kg : kg * LB_PER_KG;
 }
 
-/** Numeric value in the active unit → kg. Inverse of toDisplayWeight. */
-export function toKgWeight(display: number, isKg: boolean): number {
-  return isKg ? display : display * KG_PER_LB;
-}
-
 /**
  * Reinterpret a DISPLAY-unit weight string from one unit into another, keeping
  * the underlying load constant (via canonical kg). Used when the unit toggle

@@ -21,10 +21,10 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@supabase/supabase-js";
-import { CHAT_SYSTEM, INTERVIEW_SYSTEM, PROGRAM_SYSTEM, trainingBlock } from "./prompts.ts";
+import { SYSTEMS, trainingBlock } from "./prompts.ts";
 import {
-  costMicros, ERRORS, isOutOfCredit, LIMITS, limitCode, MODELS, parseRequest, PROGRAM_SCHEMA, sseLine,
-  type AskFeature, type ErrorCode, type StreamEvent, type Usage,
+  costMicros, ERRORS, isOutOfCredit, LIMITS, limitCode, MODELS, parseRequest, PROGRAM_SCHEMA, PROGRAM_SCHEMA_V1, sseLine,
+  type ErrorCode, type StreamEvent, type Usage,
 } from "./request.ts";
 
 const anthropic = new Anthropic({
@@ -40,9 +40,6 @@ const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const fail = (code: ErrorCode) => json(ERRORS[code], { error: code });
-
-/** Each feature's instructions. */
-const SYSTEMS: Record<AskFeature, string> = { chat: CHAT_SYSTEM, interview: INTERVIEW_SYSTEM, program: PROGRAM_SYSTEM };
 
 /** What the person is told when the model (and its fallback) declines. */
 const DECLINED = "I can't help with that one. Ask me anything about your training.";
@@ -113,11 +110,13 @@ Deno.serve(async (req) => {
     });
   const takeBack = () => admin.rpc("ai_finish", { p_id: callId, p_ok: false });
 
-  // 4. The model.
+  // 4. The model, with the prompts the app was made for (request.ts
+  // PromptVersion): an older app is never sent a reply it can't read.
+  const schema = ask.version >= 2 ? PROGRAM_SCHEMA : PROGRAM_SCHEMA_V1;
   const params: Anthropic.Beta.MessageCreateParamsNonStreaming = {
     model: setup.model,
     max_tokens: setup.maxTokens,
-    system: SYSTEMS[ask.feature],
+    system: SYSTEMS[ask.version][ask.feature],
     // The training data rides on the first message, so everything before the
     // newest question stays the same from one turn to the next (the cache).
     messages: ask.messages.map((m, i) => ({
@@ -126,7 +125,7 @@ Deno.serve(async (req) => {
     })),
     // A program comes back as JSON of exactly PROGRAM_SCHEMA's shape.
     output_config: ask.feature === "program"
-      ? { effort: setup.effort, format: { type: "json_schema", schema: PROGRAM_SCHEMA as unknown as Record<string, unknown> } }
+      ? { effort: setup.effort, format: { type: "json_schema", schema: schema as unknown as Record<string, unknown> } }
       : { effort: setup.effort },
     cache_control: { type: "ephemeral" },
     // A request the model declines for safety is retried on Anthropic's

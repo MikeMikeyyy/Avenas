@@ -252,6 +252,17 @@ eq(occurrencesOfDay(program, "nope", MON_W3), [], "a day id that isn't in the cy
   const t = track([session("w1", MON_W1), session("w2", MON_W2), session("w3", WED_W3)], WED_W3, resumed);
   eq(["w1", "w2", "w3"].map(id => t.numberById[id]), [1, 2, 3], "after a resume: each session is its own occurrence");
   eq(t.missed, [], "after a resume: the hold invents no missed one");
+
+  // A session logged on a day it was held (the Journal can log one, and a
+  // finished run carried on holds the days since it ended): placed by the slot
+  // that day had as it was, before the hold was resumed. Read through the
+  // resume, a held day replays the days before the hold (Wednesday read as
+  // Monday), and resuming moved the session on to the next occurrence (found
+  // by the solo flows, 2026-11-21).
+  const held: SavedProgram = { ...program, pausedAt: "2026-09-15" };
+  const inHold = [session("w1", MON_W1), session("w2", MON_W2), session("h", "2026-09-16")];
+  eq([track(inHold, "2026-09-16", held).numberById["h"], track(inHold, WED_W3, resumed).numberById["h"]], [2, 2],
+    "a session logged while held keeps its number once the hold is resumed");
 }
 
 // ─── a hold resumed before holds were kept ───────────────────────────────────

@@ -34,7 +34,7 @@ import { isStreakRiskDay } from "../utils/streak";
 import { idleDays } from "../utils/programHolds";
 import { buildWeekSchedule } from "../utils/weekSchedule";
 import { currentScopeProgram } from "../utils/progressStats";
-import { programRunViews } from "../utils/programRuns";
+import { programRunViews, takesSessionOn } from "../utils/programRuns";
 import { runStatus } from "../utils/programCompare";
 import { addDaysYMD, toYMD } from "../utils/dates";
 
@@ -129,6 +129,23 @@ const FRIDAY_SESSION: CompletedWorkout = {
   eq(week.days.map(d => `${d.dateYMD.slice(8)} ${d.workoutName}${d.completed ? " done" : ""}`),
     ["16 Rest", "17 Rest", "18 Rest", "19 Rest", "20 Lower done", "21 Rest", "22 Rest"], "home's week: Friday's workout stays Friday's, the weekend rest");
   eq(runStatus(programRunViews(p, history).at(-1)!, FRI), "Starts Mon 23 Nov", "compare: a run that hasn't begun says when it starts");
+
+  // A session joins it only from its start (utils/programRuns.ts
+  // takesSessionOn; found by verify-training-months --deep, 2026-11-21): a
+  // custom workout added to it the Saturday before read as a finished run of
+  // it, which Compare offered and took as the green one.
+  const satAdded: CompletedWorkout = { ...FRIDAY_SESSION, id: "workout_3", date: SAT, completedAt: `${SAT}T08:00:00.000Z`, workoutName: "Arms", programId: "new", dayId: undefined };
+  eq(programRunViews(p, [...history, satAdded]).map(v => [v.ref.run, v.finished]), [["earlier", true], ["latest", false]],
+    "takes a session: (why) one dated before its start reads as a finished run of it");
+  eq([SAT, SUN, MON, NEXT_MON].map(d => takesSessionOn(p, d)), [false, false, true, true], "takes a session: not before its start, from it on");
+  eq([takesSessionOn(OLD, "2026-11-06"), takesSessionOn(OLD, "2026-11-07"), takesSessionOn(OLD, "2026-11-25")], [false, true, true],
+    "takes a session: a finished one, from its start");
+  eq(takesSessionOn(NEW, "2026-11-01"), true, "takes a session: one never made active, any day (it's read from what's logged onto it)");
+  const again: SavedProgram = {
+    ...p, runs: [{ startDate: "01 Oct 2026", totalWeeks: 4, cycleDays: 3, cyclePattern: p.cyclePattern, currentWeek: 4, status: "completed", endDate: "2026-10-28" }],
+  };
+  eq(["2026-09-30", "2026-10-01", "2026-10-28", "2026-11-10", MON].map(d => takesSessionOn(again, d)), [false, true, true, false, true],
+    "takes a session: run again, inside its earlier run too, never before it nor between");
 }
 
 // ─── 3. Let go before it began ──────────────────────────────────────────────

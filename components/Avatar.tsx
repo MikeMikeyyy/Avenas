@@ -11,6 +11,8 @@ import { Image as ExpoImage } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 import { avatarColors } from "../constants/theme";
 import { useTheme } from "../contexts/ThemeContext";
+import { SUPABASE_URL } from "../lib/supabase";
+import { isShowablePhoto } from "../utils/photoLinks";
 
 export default function Avatar({
   uri,
@@ -40,7 +42,8 @@ export default function Avatar({
         style,
       ]}
     >
-      {uri ? (
+      {/* Only from this project's storage or this phone (utils/photoLinks.ts). */}
+      {isShowablePhoto(uri, SUPABASE_URL) ? (
         <ExpoImage
           source={{ uri }}
           style={{ width: size, height: size, borderRadius: radius }}

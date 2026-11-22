@@ -82,7 +82,7 @@ async function doPush(reason: SyncReason): Promise<PushOutcome> {
     // owner === null means a pre-backend / not-yet-reconciled cache; reconcile
     // sets it on sign-in, so treat a mismatch (not absence) as "don't push".
     if (owner !== null && owner !== uid) return "skipped";
-    const outcome = await syncBackup(uid, reason, { owed });
+    const outcome = await syncBackup(uid, reason);
     if (outcome === "skipped") return "skipped";
     if (changes === changesAtStart) await removeKey(BACKUP_OWED_KEY);
     lastBackup = { uid, at: Date.now() };

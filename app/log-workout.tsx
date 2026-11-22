@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import Reanimated, { useSharedValue, useAnimatedStyle, withTiming, Easing as ReEasing } from "react-native-reanimated";
+import Reanimated, { useSharedValue, useAnimatedStyle, useAnimatedReaction, withTiming, Easing as ReEasing } from "react-native-reanimated";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   TextInput, Modal, Animated, Easing, KeyboardAvoidingView,
@@ -71,6 +72,9 @@ const ADD_SIZE = 44;
  *  row's 4 and half the 36pt column. The gap is the card's 20pt bottom margin. */
 const SUPERSET_LINE_X = 38;
 const EX_CARD_GAP = 20;
+/** The session notes card opening on its own (no keyboard rising to follow):
+ *  decelerating as it grows out of its button. */
+const NOTES_OPEN = { duration: 320, easing: ReEasing.out(ReEasing.cubic) };
 
 // A card's exercise and sets, and what the page loads and saves, are
 // utils/logWorkout.ts's (pure, so the solo flows run them).
@@ -95,8 +99,10 @@ function TimePickerSheet({ visible, isDark, initialTime, onConfirm, onClear, onC
 }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
-  const slideY = useRef(new Animated.Value(600)).current;
-  const backdropOp = useRef(new Animated.Value(0)).current;
+  // In state, not a ref's `.current`: read during render, a ref keeps the
+  // React Compiler off the whole sheet (hooks/useSheetDrag.ts).
+  const [slideY] = useState(() => new Animated.Value(600));
+  const [backdropOp] = useState(() => new Animated.Value(0));
 
   const makeDefault = (): WorkoutTime => {
     const now = new Date();
@@ -110,11 +116,17 @@ function TimePickerSheet({ visible, isDark, initialTime, onConfirm, onClear, onC
     };
   };
 
-  const [wt, setWt] = useState<WorkoutTime>(initialTime ?? makeDefault());
+  const [wt, setWt] = useState<WorkoutTime>(() => initialTime ?? makeDefault());
+  // Each opening starts from the time given (or now), set as it opens rather
+  // than in an effect after, which drew the last time for a frame first.
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) setWt(initialTime ?? makeDefault());
+  }
 
   useEffect(() => {
     if (visible) {
-      setWt(initialTime ?? makeDefault());
       slideY.setValue(600);
       backdropOp.setValue(0);
       Animated.parallel([
@@ -122,14 +134,14 @@ function TimePickerSheet({ visible, isDark, initialTime, onConfirm, onClear, onC
         Animated.timing(backdropOp, { toValue: 1, duration: 300, useNativeDriver: true }),
       ]).start();
     }
-  }, [visible]);
+  }, [visible, slideY, backdropOp]);
 
   const dismiss = useCallback(() => {
     Animated.parallel([
       Animated.timing(slideY, { toValue: 600, duration: 220, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
       Animated.timing(backdropOp, { toValue: 0, duration: 200, useNativeDriver: true }),
     ]).start(() => { slideY.setValue(600); backdropOp.setValue(0); onClose(); });
-  }, [onClose]);
+  }, [onClose, slideY, backdropOp]);
   // Held by its top (the handle and the title row) and dragged down, it closes.
   const drag = useSheetDrag({ slideY, backdrop: backdropOp, onClose: dismiss });
 
@@ -254,7 +266,7 @@ function ExpandablePanel({ expanded, children, duration = 280, clip = false }: {
               const h = e.nativeEvent?.layout?.height;
               if (h == null || h <= 0 || measuredHeight === null || h === measuredHeight) return;
               setMeasuredHeight(h);
-              if (expanded) height.value = withTiming(h, { duration: 200, easing: ReEasing.out(ReEasing.cubic) });
+              if (expanded) height.set(withTiming(h, { duration: 200, easing: ReEasing.out(ReEasing.cubic) }));
             }}
           >
             {children}
@@ -268,7 +280,7 @@ function ExpandablePanel({ expanded, children, duration = 280, clip = false }: {
 // ─── CheckboxCell ──────────────────────────────────────────────────────────────
 
 function CheckboxCell({ done, isDark, onToggle }: { done: boolean; isDark: boolean; onToggle: () => void }) {
-  const scale = useRef(new Animated.Value(1)).current;
+  const [scale] = useState(() => new Animated.Value(1));
   const wasDone = useRef(done);
 
   useEffect(() => {
@@ -279,7 +291,7 @@ function CheckboxCell({ done, isDark, onToggle }: { done: boolean; isDark: boole
       ]).start();
     }
     wasDone.current = done;
-  }, [done]);
+  }, [done, scale]);
 
   return (
     <TouchableOpacity
@@ -361,10 +373,16 @@ function ExerciseCard({
   const repsRefs = useRef<(TextInputInstance | null)[]>([]);
 
   const [collapsingSetIdx, setCollapsingSetIdx] = useState<number | null>(null);
-  const prevSetCount = useRef(ex.sets.length);
-  const newlyAddedIdx = ex.sets.length > prevSetCount.current ? ex.sets.length - 1 : null;
-  const setRowHeight = useRef(0);
-  useEffect(() => { prevSetCount.current = ex.sets.length; }, [ex.sets.length]);
+  // The set just added grows open (CollapsibleCard reads `expanding` as it
+  // mounts), as tall as a set row was measured: in state, set as the count
+  // changes, not refs read during render (the program builder's rows do the same).
+  const [setCount, setSetCount] = useState(ex.sets.length);
+  const [newlyAddedIdx, setNewlyAddedIdx] = useState<number | null>(null);
+  if (ex.sets.length !== setCount) {
+    setSetCount(ex.sets.length);
+    setNewlyAddedIdx(ex.sets.length > setCount ? ex.sets.length - 1 : null);
+  }
+  const [setRowHeight, setSetRowHeight] = useState(0);
 
   let workingCounter = 0;
 
@@ -438,13 +456,13 @@ function ExerciseCard({
                 isCollapsing={idx === collapsingSetIdx}
                 onCollapsed={() => { setCollapsingSetIdx(null); onRemoveLastSet(); }}
                 expanding={idx === newlyAddedIdx}
-                naturalHeight={idx === newlyAddedIdx ? setRowHeight.current : undefined}
+                naturalHeight={idx === newlyAddedIdx ? setRowHeight : undefined}
               >
                 <View
                   style={s.setRow}
                   onLayout={(idx !== newlyAddedIdx && idx !== collapsingSetIdx) ? e => {
                     const h = e.nativeEvent?.layout?.height;
-                    if (h != null && h > 0) setRowHeight.current = h;
+                    if (h != null && h > 0) setSetRowHeight(h);
                   } : undefined}
                 >
                   {/* Type badge */}
@@ -683,9 +701,11 @@ export default function LogWorkoutScreen() {
   // Latch the bottom inset to its stable max so pinned bottom UI (notes cluster,
   // floating card, Save button) doesn't jump when the exercise-picker modal
   // presents/dismisses and safe-area-context momentarily re-emits a smaller value.
-  const safeBottomRef = useRef(insets.bottom);
-  if (insets.bottom > safeBottomRef.current) safeBottomRef.current = insets.bottom;
-  const safeBottom = safeBottomRef.current;
+  // Held in state (read during render, a ref keeps the React Compiler off the
+  // whole screen), and the larger of it and this render's inset is used now.
+  const [latchedBottom, setLatchedBottom] = useState(insets.bottom);
+  if (insets.bottom > latchedBottom) setLatchedBottom(insets.bottom);
+  const safeBottom = Math.max(latchedBottom, insets.bottom);
   // Save Workout, and the notes and + above it, stand on the workout bar while
   // it shows, as one; the notes card opens out of its button wherever it is.
   // From the live inset, as the bar places itself.
@@ -729,23 +749,52 @@ export default function LogWorkoutScreen() {
   // close animation) — an always-mounted absoluteFill overlay makes the bottom UI
   // recomposite/stutter when the exercise-picker modal dismisses over it.
   const [notesMounted, setNotesMounted] = useState(false);
-  // Floating Session Notes card animation — matches the workout screen (scales out
-  // of / sucks back into the Session Notes button; notesKbShift lifts it above the
-  // keyboard as a separate animated offset so closing never jumps).
+  // Floating Session Notes card animation, as the Workout tab's: it scales out
+  // of / sucks back into the Session Notes button, and rises onto the keyboard
+  // with it. Its place is worked out every frame from the keyboard's own height
+  // as it moves, and while it opens with the keyboard rising under it, so is
+  // how far open it is (user report, 2026-11-21: a timed lift begun once the
+  // keyboard said its height, and a card that had all but opened before the
+  // keyboard started, came up in two stages).
   const sessionNotesInputRef = useRef<TextInputInstance | null>(null);
   const notesAnim = useSharedValue(0);
-  const notesKbShift = useSharedValue(0);
+  /** 1 while the card opens with the keyboard rising under it: it grows as the
+   *  keyboard comes up, rather than on a clock of its own. */
+  const notesFollowKb = useSharedValue(0);
+  const { height: keyboardAnim, progress: keyboardProgress } = useReanimatedKeyboardAnimation();
+  // Where it rests: over its button, which stands on the workout bar while it shows.
+  const notesRestBottom = safeBottom + 140 + pinnedLift;
   const notesCardStyle = useAnimatedStyle(() => {
-    const v = notesAnim.value;
+    const v = Math.max(notesAnim.value, notesFollowKb.value * keyboardProgress.value);
+    const lift = Math.max(notesRestBottom, -keyboardAnim.value + 12) - notesRestBottom;
     return {
       opacity: Math.min(1, v * 1.6),
       transform: [
-        { translateY: notesKbShift.value + (1 - v) * 48 },
+        { translateY: -lift + (1 - v) * 48 },
         { scale: 0.3 + v * 0.7 },
       ],
     };
   });
-  const notesBackdropStyle = useAnimatedStyle(() => ({ opacity: notesAnim.value * 0.5 }));
+  const notesBackdropStyle = useAnimatedStyle(() => ({
+    opacity: Math.max(notesAnim.value, notesFollowKb.value * keyboardProgress.value) * 0.5,
+  }));
+  // Once the keyboard is all the way up, the card stays open on its own clock,
+  // so it doesn't fold away if the keyboard goes while the card is still open.
+  useAnimatedReaction(
+    () => keyboardProgress.value,
+    p => {
+      if (p >= 0.99 && notesFollowKb.value === 1) {
+        notesAnim.value = 1;
+        notesFollowKb.value = 0;
+      }
+    },
+  );
+  // The keyboard's tools ride on the keyboard the same way, coming up and going
+  // down with it, faded in and out over the first and last quarter of its way.
+  const kbToolsStyle = useAnimatedStyle(() => ({
+    opacity: Math.min(1, keyboardProgress.value * 4),
+    transform: [{ translateY: keyboardAnim.value }],
+  }));
   const [saving, setSaving] = useState(false);
   const [workoutTime, setWorkoutTime] = useState<WorkoutTime | null>(null);
   const [timePickerVisible, setTimePickerVisible] = useState(false);
@@ -802,8 +851,9 @@ export default function LogWorkoutScreen() {
   // Draft persistence — sets/notes/time entered here are autosaved per (date, workoutName)
   // so a full app exit doesn't lose them. Cleared on successful save.
   const draftLockedRef = useRef(false);
-  const [draftRestored, setDraftRestored] = useState(false);
   const draftKey = date && workoutName ? logDraftKey(date, workoutName) : null;
+  // With no draft to look for (the route gave no day), there's nothing to wait on.
+  const [draftRestored, setDraftRestored] = useState(() => !draftKey);
   const nextFnRef = useRef<(() => void) | null>(null);
   const prevFnRef = useRef<(() => void) | null>(null);
   const handleInputFocus = useCallback((fn: (() => void) | null, prevFn: (() => void) | null = null) => {
@@ -828,28 +878,53 @@ export default function LogWorkoutScreen() {
   const openNotes = () => {
     setShowNotes(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setTimeout(() => sessionNotesInputRef.current?.focus(), 70);
+    // Focused as soon as the box is there: the keyboard rising is what opens
+    // the card (notesCardStyle), so it should start straight away.
+    setTimeout(() => sessionNotesInputRef.current?.focus(), 0);
   };
   const closeNotes = () => {
     Keyboard.dismiss();
     setShowNotes(false);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   };
+  // (get() / set() rather than .value here: the React Compiler reads a
+  // `.value =` in an effect as changing something React holds.)
   useEffect(() => {
-    notesAnim.value = withTiming(showNotes ? 1 : 0, {
-      duration: showNotes ? 320 : 240,
-      easing: showNotes ? ReEasing.out(ReEasing.cubic) : ReEasing.in(ReEasing.cubic),
-    });
-  }, [showNotes]);
+    if (showNotes) {
+      // Opening with the keyboard down: the card follows the keyboard up
+      // (notesCardStyle). With it already up (from a set's field), or with none
+      // coming (a hardware keyboard), it opens on its own.
+      if (keyboardProgress.get() > 0.01) {
+        notesFollowKb.set(0);
+        notesAnim.set(withTiming(1, NOTES_OPEN));
+        return;
+      }
+      notesFollowKb.set(1);
+      const noKeyboard = setTimeout(() => {
+        if (keyboardProgress.get() >= 0.01) return;
+        notesFollowKb.set(0);
+        notesAnim.set(withTiming(1, NOTES_OPEN));
+      }, 200);
+      return () => clearTimeout(noKeyboard);
+    }
+    // Close: from wherever it's got to, accelerating as it gets sucked back
+    // into the button (ease-in), the keyboard going down under it.
+    notesAnim.set(Math.max(notesAnim.get(), notesFollowKb.get() * keyboardProgress.get()));
+    notesFollowKb.set(0);
+    notesAnim.set(withTiming(0, { duration: 240, easing: ReEasing.in(ReEasing.cubic) }));
+  }, [showNotes, notesAnim, notesFollowKb, keyboardProgress]);
+  // Mounted as it opens (set during render, not in an effect a frame later),
+  // and kept 300ms past closing for its animation.
+  if (showNotes && !notesMounted) setNotesMounted(true);
   useEffect(() => {
-    if (showNotes) { setNotesMounted(true); return; }
+    if (showNotes) return;
     const id = setTimeout(() => setNotesMounted(false), 300);
     return () => clearTimeout(id);
   }, [showNotes]);
 
   // Restore an in-progress log draft (if any) before the program-template loader runs.
   useEffect(() => {
-    if (!draftKey) { setDraftRestored(true); return; }
+    if (!draftKey) return;
     AsyncStorage.getItem(draftKey).then(raw => {
       if (raw) {
         try {
@@ -955,18 +1030,12 @@ export default function LogWorkoutScreen() {
   }, []);
 
   useEffect(() => {
-    const show = Keyboard.addListener("keyboardWillShow", e => {
-      setKbHeight(e.endCoordinates.height);
-      // Lift the floating notes card above the keyboard (animated → no jump).
-      const base = safeBottom + 140 + pinnedLift;
-      notesKbShift.value = withTiming(Math.min(0, base - (e.endCoordinates.height + 12)), { duration: e.duration || 250, easing: ReEasing.out(ReEasing.cubic) });
-    });
-    const hide = Keyboard.addListener("keyboardWillHide", e => {
+    const show = Keyboard.addListener("keyboardWillShow", e => setKbHeight(e.endCoordinates.height));
+    const hide = Keyboard.addListener("keyboardWillHide", () => {
       setKbHeight(0); setHasNext(false); setHasPrev(false); nextFnRef.current = null; prevFnRef.current = null;
-      notesKbShift.value = withTiming(0, { duration: (e && e.duration) || 250, easing: ReEasing.out(ReEasing.cubic) });
     });
     return () => { show.remove(); hide.remove(); };
-  }, [safeBottom, pinnedLift]);
+  }, []);
 
   // Load custom exercises
   useEffect(() => {
@@ -1364,13 +1433,23 @@ export default function LogWorkoutScreen() {
 
       {/* Floating Session Notes card (same as the workout screen). Mounted only
           while open (plus a brief close-animation window) so no full-screen overlay
-          lingers in the tree. Tick / backdrop tap both save-and-close. */}
+          lingers in the tree. The keyboard's down key closes it, and so does a tap
+          on the dimmed page around it. There's no save button: notes are kept in
+          `notes` as they're typed and saved with the workout (user decision,
+          2026-11-21: the tick did what the down key does, and read as if the note
+          had to be confirmed). */}
       {notesMounted && (<>
       <Reanimated.View
         pointerEvents={showNotes ? "auto" : "none"}
         style={[StyleSheet.absoluteFill, { backgroundColor: "#000", zIndex: 20 }, notesBackdropStyle]}
       >
-        <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={closeNotes} />
+        <TouchableOpacity
+          style={{ flex: 1 }}
+          activeOpacity={1}
+          onPress={closeNotes}
+          accessibilityRole="button"
+          accessibilityLabel="Close session notes"
+        />
       </Reanimated.View>
       <Reanimated.View
         pointerEvents={showNotes ? "auto" : "none"}
@@ -1390,11 +1469,6 @@ export default function LogWorkoutScreen() {
           <View style={s.notesHeaderActions}>
             {/* Last time's session note, as on the Workout tab. */}
             <ReuseNoteChip value={notes} onChange={setNotes} prevNote={prevSessionNote} isDark={isDark} />
-            <BounceButton onPress={closeNotes} accessibilityLabel="Save notes">
-              <View style={[s.notesTickBtn, darkGlow(s.notesTickBtn, isDark)]}>
-                <Ionicons name="checkmark" size={18} color="#fff" />
-              </View>
-            </BounceButton>
           </View>
         </View>
         <TextInput
@@ -1412,8 +1486,14 @@ export default function LogWorkoutScreen() {
       </>)}
 
       {/* Keyboard toolbar */}
-      {kbHeight > 0 && Platform.OS === "ios" && (
-        <View style={{ position: "absolute", right: 10, bottom: kbHeight + 8, flexDirection: "row", gap: 8, zIndex: 999 }}>
+      {Platform.OS === "ios" && (
+        // Always there, riding on the keyboard (kbToolsStyle) and only touchable
+        // while it's up, so it goes down with the keyboard rather than vanish
+        // the moment the keyboard starts to.
+        <Reanimated.View
+          pointerEvents={kbHeight > 0 ? "box-none" : "none"}
+          style={[{ position: "absolute", right: 10, bottom: 8, flexDirection: "row", gap: 8, zIndex: 999 }, kbToolsStyle]}
+        >
           {/* Arrows only where there's a set input to step to, as on the
               Workout tab: a notes box gets the dismiss key alone. */}
           {(hasPrev || hasNext) && (
@@ -1437,15 +1517,17 @@ export default function LogWorkoutScreen() {
             </>
           )}
           <TouchableOpacity
-            // Typing session notes, this is the card's tick (as on the Workout
-            // tab): put the keyboard away AND close the card.
+            // Typing session notes, this closes the card too (as on the Workout
+            // tab): puts the keyboard away AND closes it.
             onPress={() => (showNotes && sessionNotesInputRef.current?.isFocused() ? closeNotes() : Keyboard.dismiss())}
+            accessibilityRole="button"
+            accessibilityLabel={showNotes ? "Close session notes" : "Hide keyboard"}
             activeOpacity={0.75}
             style={[s.kbFloatBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff" }]}
           >
             <KeyboardDismissIcon color={isDark ? "#fff" : "#333"} />
           </TouchableOpacity>
-        </View>
+        </Reanimated.View>
       )}
 
       {/* Save Workout — floating above safe area */}
@@ -1606,7 +1688,6 @@ const s = StyleSheet.create({
   notesHeaderActions: { flexDirection: "row", alignItems: "center", gap: 10 },
   notesTitleRow:  { flexDirection: "row", alignItems: "baseline", gap: 6, flexShrink: 1 },
   notesFloatCard: { position: "absolute", left: 20, right: 20, borderRadius: 16, padding: 16, zIndex: 21, transformOrigin: "left bottom", shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.3, shadowRadius: 18 },
-  notesTickBtn:   { width: 32, height: 32, borderRadius: 16, backgroundColor: ACCT, alignItems: "center", justifyContent: "center", shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.5, shadowRadius: 6 },
 
   // Keyboard toolbar
   kbFloatBtn: { minWidth: 52, height: 42, borderRadius: 12, paddingHorizontal: 14, alignItems: "center", justifyContent: "center", shadowColor: "#000", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.15, shadowRadius: 4 },

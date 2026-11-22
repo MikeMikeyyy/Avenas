@@ -10,8 +10,8 @@ import { getJSON, removeKey, setJSON } from "../utils/storage";
 import { ACHIEVEMENTS_KEY } from "../constants/achievements";
 import {
   PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, WORKOUT_DRAFT_KEY, WORKOUT_DAY_OVERRIDE_KEY,
-  UNFINISHED_NOTICE_KEY, IMPORT_LOG_KEY,
-  type CompletedWorkout, type SavedProgram,
+  UNFINISHED_NOTICE_KEY, IMPORT_LOG_KEY, SAVED_WORKOUTS_KEY,
+  type CompletedWorkout, type SavedProgram, type SavedWorkout,
 } from "../constants/programs";
 import { JOURNAL_KEY, type JournalEntry } from "../constants/journal";
 import { CUSTOM_KEY, EXERCISE_MEDIA_UPLOADS_KEY, type CustomExercise } from "../constants/exercises";
@@ -20,18 +20,17 @@ import { refreshAssisted } from "../utils/assistedStore";
 import {
   customFromRow,
   journalFromRows,
+  savedFromRow,
   snapshotFromRows,
   toReplaceUserDataPayload,
 } from "./mappers";
-import type {
-  BackupStateRow, CustomExerciseRow, JournalRow, MyBackupPayload, ProgramRow, WorkoutRow,
-} from "./database.types";
+import type { BackupStateRow, MyBackupPayload } from "./database.types";
 import {
   applyChanges, baseOfInSlices, datesAfter, droppedWithoutDelete, hashText, mergeSnapshots, sameBase, sameTombstones,
   undoStaleAutoPause, type MergeResult, type SyncSnapshot, type Tombstone,
 } from "../utils/syncMerge";
 import {
-  SYNC_ACCOUNT_KEYS, addTombstones, clearAutoPause, clearSyncState, deviceId, readAutoPause, readLocalChangedAt,
+  SYNC_ACCOUNT_KEYS, addTombstones, clearAutoPause, deviceId, readAutoPause, readLocalChangedAt,
   readSyncState, readTombstones, writeSyncState,
 } from "../utils/syncLocal";
 import { emitSyncedDataChanged } from "../utils/syncEvents";
@@ -45,10 +44,9 @@ import {
 import { clearChatData } from "../utils/chatStore";
 import { clearModerationData } from "../utils/moderation";
 import { clearProgressSessions } from "../utils/progressSession";
-import { deleteGroup, fetchMyGroups } from "./groups";
-import { deleteShareRow, fetchMyShareRows, getMyUid } from "./shares";
 import { unregisterPushToken } from "./push";
 import { deleteMyExerciseMedia } from "./exerciseMedia";
+import { removeOwnedGroupPhotos } from "./groups";
 
 export type SyncCounts = {
   programs: number;
@@ -59,8 +57,8 @@ export type SyncCounts = {
 
 /**
  * Make this phone's copy the account's backup, whatever another phone has
- * backed up (Keep Device Data on the "Data found on this device" prompt, the
- * test screen). Every other backup goes through syncBackup, which merges.
+ * backed up (Keep Device Data on the "Data found on this device" prompt).
+ * Every other backup goes through syncBackup, which merges.
  *
  * replace_user_data (migration 0004) replaces the whole copy in ONE
  * transaction, so a failure rolls back instead of leaving it wiped or partial;
@@ -85,14 +83,14 @@ export async function cloudCounts(userId: string): Promise<SyncCounts> {
     if (error) throw new Error(`count ${table}: ${error.message}`);
     return c ?? 0;
   };
-  // A server without 0048 has no deleted_at to filter on: there, all of them.
   const liveCustomCount = async () => {
     const { count: c, error } = await supabase
       .from("custom_exercises")
       .select("id", { count: "exact", head: true })
       .eq("user_id", userId)
       .is("deleted_at", null);
-    return error ? count("custom_exercises") : c ?? 0;
+    if (error) throw new Error(`count custom_exercises: ${error.message}`);
+    return c ?? 0;
   };
   const [programs, workouts, journal, customExercises] = await Promise.all([
     count("programs"),
@@ -103,84 +101,19 @@ export async function cloudCounts(userId: string): Promise<SyncCounts> {
   return { programs, workouts, journal, customExercises };
 }
 
-/** The most rows the API hands back for one read (Supabase's "max rows"). */
-const PAGE_ROWS = 1000;
-
-/**
- * Every one of `userId`'s rows in `table`, a page at a time, in `column`'s
- * order and then by id, so a tie never straddles two pages (and comes back
- * twice, or not at all). A read without pages stopped at 1000 rows: a restore
- * of an account with more workouts kept only the newest 1000, and the next
- * backup then deleted the rest from the account (found 2026-10-23, as
- * importing another app's history made that many likely).
- */
-async function selectEvery(
-  table: "workouts" | "journal_entries",
-  userId: string,
-  column: "completed_at" | "created_at",
-  ascending: boolean,
-): Promise<unknown[]> {
-  const rows: unknown[] = [];
-  for (let from = 0; ; from += PAGE_ROWS) {
-    const { data, error } = await supabase
-      .from(table).select("*").eq("user_id", userId)
-      .order(column, { ascending })
-      .order("id", { ascending: true })
-      .range(from, from + PAGE_ROWS - 1);
-    if (error) throw new Error(`pull ${table}: ${error.message}`);
-    rows.push(...(data ?? []));
-    if (!data || data.length < PAGE_ROWS) return rows;
-  }
-}
-
 /** Everything the cloud holds for one account, fetched but not yet written. */
 type CloudSnapshot = SyncSnapshot;
 
 /**
- * The account's backup table by table: a server without 0057, which has no
- * get_my_backup. Network only, and throws on ANY failure without touching
- * local storage.
+ * Download the account's whole backup with its version (get_my_backup, 0057:
+ * one read, one snapshot, no row cap), `backup` being what syncBackup merges
+ * on top of. Network only: throws on ANY failure WITHOUT touching local
+ * storage, so callers get an all-or-nothing snapshot and a failed download can
+ * never leave the device half-written or wiped.
  */
-async function fetchTables(userId: string): Promise<CloudSnapshot> {
-  const { data: progRows, error: pe } = await supabase
-    .from("programs").select("*").eq("user_id", userId)
-    // Oldest-first, matching how local writes append to @avenas/programs (a
-    // backup inserts them in that order). Without this the pull returned rows
-    // in whatever order Postgres chose, so "newest first" in the programs list
-    // was arbitrary after any sync.
-    .order("created_at", { ascending: true });
-  if (pe) throw new Error(`pull programs: ${pe.message}`);
-
-  // History is newest-first.
-  const woRows = await selectEvery("workouts", userId, "completed_at", false);
-  const jRows = await selectEvery("journal_entries", userId, "created_at", false);
-
-  const { data: cRows, error: ce } = await supabase.from("custom_exercises").select("*").eq("user_id", userId);
-  if (ce) throw new Error(`pull custom exercises: ${ce.message}`);
-
-  // Each program under its own id, and each workout pointing at it by that id:
-  // the row ids are minted afresh by every backup, and taken as the ids, a
-  // restore renamed every program (mappers.snapshotFromRows, migration 0044).
-  const { programs, workouts } = snapshotFromRows((progRows ?? []) as ProgramRow[], woRows as WorkoutRow[]);
-  return {
-    programs,
-    workouts,
-    journal: journalFromRows(jRows as JournalRow[]),
-    custom: ((cRows ?? []) as CustomExerciseRow[]).map(customFromRow),
-  };
-}
-
-/**
- * Download the account's whole backup: in one read with its version where
- * the server has 0057 (`backup` is then what syncBackup needs to merge on top
- * of it), table by table where it doesn't (`backup` null). Network only:
- * throws on ANY failure WITHOUT touching local storage, so callers get an
- * all-or-nothing snapshot and a failed download can never leave the device
- * half-written or wiped.
- */
-async function fetchAllFromCloud(userId: string): Promise<{ snap: CloudSnapshot; backup: Backup | null }> {
+async function fetchAllFromCloud(): Promise<{ snap: CloudSnapshot; backup: Backup }> {
   const backup = await fetchBackup();
-  return backup ? { snap: backup.snap, backup } : { snap: await fetchTables(userId), backup: null };
+  return { snap: backup.snap, backup };
 }
 
 /** Overwrite the local cache with a fetched snapshot (cloud is the source of
@@ -193,41 +126,18 @@ async function writeSnapshotToLocal(snap: CloudSnapshot): Promise<void> {
   await setJSON(WORKOUT_DATES_KEY, Array.from(new Set(snap.workouts.map((w) => w.date))));
   await setJSON(JOURNAL_KEY, snap.journal);
   await setJSON(CUSTOM_KEY, snap.custom);
+  await setJSON(SAVED_WORKOUTS_KEY, snap.saved);
   await relinkSharesAfterRestore();
   // Which custom exercises are assisted, as restored (utils/assisted.ts).
   await refreshAssisted();
 }
 
 /** After the phone took the backup whole (a restore, an account switch): it
- *  has seen this version, and knows its deletions. With no version (a server
- *  without 0057) there's nothing to merge on top of. */
-async function recordBackupTaken(userId: string, backup: Backup | null): Promise<void> {
-  if (!backup) {
-    await clearSyncState();
-    return;
-  }
+ *  has seen this version, and knows its deletions. */
+async function recordBackupTaken(userId: string, backup: Backup): Promise<void> {
   await addTombstones(backup.deleted);
   const { raw } = await readLocalCopy();
   await writeSyncState({ uid: userId, version: backup.version, base: await baseOfInSlices(backup.snap), raw });
-}
-
-const snapshotCounts = (s: CloudSnapshot): SyncCounts => ({
-  programs: s.programs.length,
-  workouts: s.workouts.length,
-  journal: s.journal.length,
-  customExercises: liveCustoms(s.custom).length,
-});
-
-/**
- * Pull this user's cloud data down and OVERWRITE the local AsyncStorage cache
- * with it. All four datasets are fetched before anything is written, so a
- * network failure mid-pull leaves local storage exactly as it was.
- */
-export async function pullAllFromCloud(userId: string): Promise<SyncCounts> {
-  const { snap, backup } = await fetchAllFromCloud(userId);
-  await writeSnapshotToLocal(snap);
-  await recordBackupTaken(userId, backup);
-  return snapshotCounts(snap);
 }
 
 /** Row counts currently in local AsyncStorage. */
@@ -247,27 +157,6 @@ export async function localCounts(): Promise<SyncCounts> {
 }
 
 const total = (c: SyncCounts) => c.programs + c.workouts + c.journal + c.customExercises;
-
-/**
- * First-login reconciliation — runs automatically on SIGNED_IN. NON-DESTRUCTIVE:
- * it only seeds whichever side is empty, so it can never silently overwrite data.
- *   - cloud empty, local has data  → push (this device seeds the cloud)
- *   - local empty, cloud has data  → pull (a fresh device gets its data)
- *   - both have data (or both empty) → noop (leave both; resolved later by the
- *     ongoing per-write sync, or a manual push/pull)
- */
-export async function syncOnLogin(
-  userId: string,
-): Promise<{ direction: "pushed" | "pulled" | "noop"; counts: SyncCounts }> {
-  const [cloud, local] = await Promise.all([cloudCounts(userId), localCounts()]);
-  if (total(cloud) === 0 && total(local) > 0) {
-    return { direction: "pushed", counts: await pushAllLocalDataToCloud(userId) };
-  }
-  if (total(local) === 0 && total(cloud) > 0) {
-    return { direction: "pulled", counts: await pullAllFromCloud(userId) };
-  }
-  return { direction: "noop", counts: cloud };
-}
 
 // ── Two phones on one account (migration 0057) ─────────────────────────────────
 //
@@ -289,28 +178,16 @@ export class StaleBackupError extends Error {
   }
 }
 
-/** The server has no 0057 (no versions, no get_my_backup): backups replace
- *  the copy as they always did. PostgREST names a missing function or table by
- *  code; Postgres itself (the harness) by message. */
-function isMissing(e: { message?: string; code?: string } | null): boolean {
-  if (!e) return false;
-  if (e.code === "PGRST202" || e.code === "PGRST205" || e.code === "42883" || e.code === "42P01") return true;
-  return /could not find the (function|table)|does not exist/i.test(e.message ?? "");
-}
-
 /** The account's backup as the server holds it now: the version, the phone
  *  that sent it, when that phone last changed something. */
 type Head = { version: number; device: string | null; changedAt: number };
 type Backup = Head & { snap: SyncSnapshot; deleted: Tombstone[] };
 
-/** One small row: has another phone backed up since? null on a server without 0057. */
-async function fetchBackupHead(userId: string): Promise<Head | null> {
+/** One small row: has another phone backed up since? */
+async function fetchBackupHead(userId: string): Promise<Head> {
   const { data, error } = await supabase
     .from("backup_state").select("version, device, changed_at, backed_up_at").eq("user_id", userId).maybeSingle();
-  if (error) {
-    if (isMissing(error)) return null;
-    throw new Error(`backup state: ${error.message}`);
-  }
+  if (error) throw new Error(`backup state: ${error.message}`);
   const row = data as Pick<BackupStateRow, "version" | "device" | "changed_at" | "backed_up_at"> | null;
   if (!row) return { version: 0, device: null, changedAt: 0 };
   return {
@@ -321,13 +198,10 @@ async function fetchBackupHead(userId: string): Promise<Head | null> {
 }
 
 /** The whole backup and its version in one read (get_my_backup: one snapshot,
- *  and no 1000-row cap). null on a server without 0057. */
-async function fetchBackup(): Promise<Backup | null> {
+ *  and no 1000-row cap). */
+async function fetchBackup(): Promise<Backup> {
   const { data, error } = await supabase.rpc("get_my_backup");
-  if (error) {
-    if (isMissing(error)) return null;
-    throw new Error(`pull backup: ${error.message}`);
-  }
+  if (error) throw new Error(`pull backup: ${error.message}`);
   const p = data as MyBackupPayload | null;
   if (!p) throw new Error("pull backup: nothing came back");
   // Each program and session under its own id (mappers.snapshotFromRows).
@@ -337,58 +211,72 @@ async function fetchBackup(): Promise<Backup | null> {
     device: p.device ?? null,
     changedAt: Date.parse(p.changed_at ?? p.backed_up_at ?? "") || 0,
     deleted: Array.isArray(p.deleted) ? (p.deleted as Tombstone[]) : [],
-    snap: { programs, workouts, journal: journalFromRows(p.journal ?? []), custom: (p.custom ?? []).map(customFromRow) },
+    snap: {
+      programs, workouts, journal: journalFromRows(p.journal ?? []), custom: (p.custom ?? []).map(customFromRow),
+      // A server before 0066 sends none.
+      saved: (p.saved ?? []).map(savedFromRow),
+    },
   };
 }
 
 /**
  * Send `snap` as the account's backup on top of `baseVersion`, the version
  * this phone last saw. Refused with StaleBackupError when another phone's has
- * landed since. Returns the new version, or null from a server without 0057,
- * where it went the old way (replacing, unchecked).
+ * landed since. Returns the new version.
  */
 async function sendBackup(
   userId: string,
   snap: SyncSnapshot,
   opts: { baseVersion: number; device: string; deleted: Tombstone[]; changedAt: number },
-): Promise<number | null> {
+): Promise<number> {
   // Sent as whoever is signed in now: an account switched mid-backup must
   // never be sent this account's copy.
   const { data: { session } } = await supabase.auth.getSession();
   if (session?.user.id !== userId) throw new Error("backup: signed in as someone else");
-  const payload = toReplaceUserDataPayload(snap.programs, snap.workouts, snap.journal, snap.custom, userId);
-  const { data, error } = await supabase.rpc("replace_user_data", {
-    ...payload,
+  const payload = toReplaceUserDataPayload(snap.programs, snap.workouts, snap.journal, snap.custom, userId, snap.saved);
+  const send = (p: typeof payload) => supabase.rpc("replace_user_data", {
+    ...p,
     p_base_version: opts.baseVersion,
     p_device: opts.device,
     p_deleted: opts.deleted,
     p_changed_at: new Date(opts.changedAt || Date.now()).toISOString(),
   });
+  let { data, error } = await send(payload);
+  // A server before 0066 has no replace_user_data taking saved workouts: the
+  // backup goes without them (left as they are, as an app before them leaves
+  // them), so the rest still backs up; they stay on the phone until it has.
+  if (error && missingFunction(error)) {
+    const { p_saved: _later, ...without } = payload;
+    ({ data, error } = await send(without));
+  }
   if (!error) return Number(data);
   if (/stale backup/i.test(error.message)) throw new StaleBackupError();
-  if (!isMissing(error)) throw new Error(`replace_user_data: ${error.message}`);
-  const { error: old } = await supabase.rpc("replace_user_data", payload);
-  if (old) throw new Error(`replace_user_data: ${old.message}`);
-  return null;
+  throw new Error(`replace_user_data: ${error.message}`);
+}
+
+/** PostgREST found no function of the arguments sent (PGRST202). */
+function missingFunction(error: { code?: string; message: string }): boolean {
+  return error.code === "PGRST202" || /could not find the function/i.test(error.message);
 }
 
 /** Never let an empty copy replace a backup with things in it unless every
  *  one of them was deleted: an empty phone almost always means "not loaded
  *  yet" or "just cleared for another account", not "deleted everything". */
 async function emptyOverFull(userId: string, snap: SyncSnapshot, deleted: Tombstone[], backup: SyncSnapshot | null): Promise<boolean> {
-  if (snap.programs.length + snap.workouts.length + snap.journal.length + snap.custom.length > 0) return false;
+  if (snap.programs.length + snap.workouts.length + snap.journal.length + snap.custom.length + snap.saved.length > 0) return false;
   if (backup) {
     const gone = new Set(deleted.map(t => `${t.k}|${t.id}`));
     const left = backup.programs.filter(p => !gone.has(`programs|${p.id}`)).length
       + backup.workouts.filter(w => !gone.has(`workouts|${w.id}`)).length
       + backup.journal.filter(j => !gone.has(`journal|${j.id}`)).length
-      + backup.custom.length;
+      + backup.custom.length
+      + backup.saved.filter(s => !gone.has(`saved|${s.id}`)).length;
     return left > 0;
   }
   return total(await cloudCounts(userId)) > 0;
 }
 
-const LIST_KEYS = [PROGRAMS_KEY, WORKOUT_HISTORY_KEY, JOURNAL_KEY, CUSTOM_KEY] as const;
+const LIST_KEYS = [PROGRAMS_KEY, WORKOUT_HISTORY_KEY, JOURNAL_KEY, CUSTOM_KEY, SAVED_WORKOUTS_KEY] as const;
 
 function listFrom(raw: string | null): unknown[] {
   if (!raw) return [];
@@ -400,8 +288,8 @@ function listFrom(raw: string | null): unknown[] {
   }
 }
 
-/** The four lists a backup holds, as this phone holds them now, with their
- *  fingerprint (one hash of all four, so "nothing changed" is quick). An
+/** The five lists a backup holds, as this phone holds them now, with their
+ *  fingerprint (one hash of all five, so "nothing changed" is quick). An
  *  unreadable list reads as empty: the merge then finds everything the backup
  *  has gone with no delete, and writes it back. */
 async function readLocalCopy(): Promise<{ snap: SyncSnapshot; raw: string }> {
@@ -413,6 +301,7 @@ async function readLocalCopy(): Promise<{ snap: SyncSnapshot; raw: string }> {
       workouts: listFrom(raws[1]) as CompletedWorkout[],
       journal: listFrom(raws[2]) as JournalEntry[],
       custom: listFrom(raws[3]) as CustomExercise[],
+      saved: listFrom(raws[4]) as SavedWorkout[],
     },
     raw: hashText(raws.map(r => r ?? "").join("\u0000")),
   };
@@ -442,6 +331,9 @@ async function writeMergeHere(result: MergeResult): Promise<void> {
   if (changed("custom")) {
     await write(CUSTOM_KEY, applyChanges("custom", await getJSON<CustomExercise[]>(CUSTOM_KEY, []), c.custom));
   }
+  if (changed("saved")) {
+    await write(SAVED_WORKOUTS_KEY, applyChanges("saved", await getJSON<SavedWorkout[]>(SAVED_WORKOUTS_KEY, []), c.saved));
+  }
   // A program the other phone accepted from a trainer: which send it came
   // from is the phone's own to know, learnt from its origin as after a restore.
   if (changed("programs")) await relinkSharesAfterRestore();
@@ -455,8 +347,9 @@ async function writeMergeHere(result: MergeResult): Promise<void> {
  *  changes in (the app opening or coming back to the front, Back Up Now).
  *  "replace": this phone's copy becomes the backup, unmerged. */
 export type SyncReason = "push" | "check" | "replace";
-/** "skipped": nothing could be decided (an import choice still open, a
- *  server without 0057 with nothing owed). */
+/** "skipped": nothing was decided (an import choice still open, an empty
+ *  copy that would replace a full backup, the phone's data now another
+ *  account's). */
 export type SyncOutcome = "pushed" | "merged" | "upToDate" | "skipped";
 
 /** An account whose sign-in found unclaimed data on the phone and is waiting
@@ -469,17 +362,15 @@ let syncQueue: Promise<unknown> = Promise.resolve();
 /**
  * Bring this phone and the account's backup together, one sync at a time:
  * send this phone's changes, and when another phone has backed up since, merge
- * its copy in first. `owed` says this phone has changes the backup hasn't
- * (lib/syncManager.ts BACKUP_OWED_KEY), for a "check" on a server without 0057,
- * where only a backup can be sent.
+ * its copy in first.
  */
-export function syncBackup(userId: string, reason: SyncReason, opts: { owed?: boolean } = {}): Promise<SyncOutcome> {
-  const run = syncQueue.then(() => runSync(userId, reason, opts.owed ?? false), () => runSync(userId, reason, opts.owed ?? false));
+export function syncBackup(userId: string, reason: SyncReason): Promise<SyncOutcome> {
+  const run = syncQueue.then(() => runSync(userId, reason), () => runSync(userId, reason));
   syncQueue = run.catch(() => {});
   return run;
 }
 
-async function runSync(userId: string, reason: SyncReason, owed: boolean): Promise<SyncOutcome> {
+async function runSync(userId: string, reason: SyncReason): Promise<SyncOutcome> {
   if (choosing === userId) return "skipped";
   const device = await deviceId();
 
@@ -508,9 +399,8 @@ async function runSync(userId: string, reason: SyncReason, owed: boolean): Promi
         return "skipped";
       }
       try {
-        const v = await sendBackup(userId, here.snap, { baseVersion: head?.version ?? 0, device, deleted: here.deleted, changedAt: here.changedAt });
-        if (v === null || !head) await clearSyncState();
-        else await seen(v, here.snap, here.raw);
+        const v = await sendBackup(userId, here.snap, { baseVersion: head.version, device, deleted: here.deleted, changedAt: here.changedAt });
+        await seen(v, here.snap, here.raw);
         return "pushed";
       } catch (e) {
         if (!(e instanceof StaleBackupError)) throw e;
@@ -534,7 +424,6 @@ async function runSync(userId: string, reason: SyncReason, owed: boolean): Promi
 
     if (!merge && reason === "check") {
       const head = await fetchBackupHead(userId);
-      if (!head) return owed ? legacyPush(userId, here) : "skipped";
       if (state && head.version !== state.version) merge = true;
       else if (unchanged) return "upToDate";
     }
@@ -546,7 +435,6 @@ async function runSync(userId: string, reason: SyncReason, owed: boolean): Promi
       }
       try {
         const v = await sendBackup(userId, here.snap, { baseVersion: state.version, device, deleted: here.deleted, changedAt: here.changedAt });
-        if (v === null) { await clearSyncState(); return "pushed"; }
         await writeSyncState({ uid: userId, version: v, base: hereBase, raw: here.raw });
         await clearAutoPause();
         return "pushed";
@@ -557,7 +445,6 @@ async function runSync(userId: string, reason: SyncReason, owed: boolean): Promi
     }
 
     const backup = await fetchBackup();
-    if (!backup) return reason === "check" && !owed ? "skipped" : legacyPush(userId, here);
     // The phone's data moved on to another account while this ran: leave it.
     // No owner at all is a phone signed in since before the marker existed
     // (an unclaimed one waiting on its import choice never gets here): its
@@ -601,7 +488,6 @@ async function runSync(userId: string, reason: SyncReason, owed: boolean): Promi
     }
     try {
       const v = await sendBackup(userId, after.snap, { baseVersion: backup.version, device, deleted: after.deleted, changedAt: after.changedAt });
-      if (v === null) { await clearSyncState(); return "pushed"; }
       await writeSyncState({ uid: userId, version: v, base: afterBase, raw: after.raw });
       await clearAutoPause();
       return "merged";
@@ -612,17 +498,6 @@ async function runSync(userId: string, reason: SyncReason, owed: boolean): Promi
     }
   }
   throw new StaleBackupError();
-}
-
-/** A server without 0057: the whole copy replaces the backup, as before it. */
-async function legacyPush(userId: string, here: { snap: SyncSnapshot; deleted: Tombstone[]; changedAt: number }): Promise<SyncOutcome> {
-  if (await emptyOverFull(userId, here.snap, here.deleted, null)) {
-    if (__DEV__) console.warn("[avenas] skipped empty backup over a full one");
-    return "skipped";
-  }
-  await sendBackup(userId, here.snap, { baseVersion: 0, device: await deviceId(), deleted: here.deleted, changedAt: here.changedAt });
-  await clearSyncState();
-  return "pushed";
 }
 
 // Which user the local AsyncStorage cache currently belongs to. Used to detect
@@ -658,6 +533,8 @@ export async function deleteAccount(): Promise<void> {
     if (user) {
       const { error: photoError } = await supabase.storage.from("avatars").remove([`${user.id}/avatar`]);
       if (photoError && __DEV__) console.warn("[avenas] delete avatar", photoError.message);
+      // And the photos of the groups this account owns, which go with it.
+      await removeOwnedGroupPhotos(user.id);
       // Same reason for the custom exercise photos and videos sent with programs.
       await deleteMyExerciseMedia(user.id);
     }
@@ -689,6 +566,7 @@ export async function clearLocalUserData(): Promise<void> {
     removeKey(WORKOUT_DATES_KEY),
     removeKey(JOURNAL_KEY),
     removeKey(CUSTOM_KEY),
+    removeKey(SAVED_WORKOUTS_KEY),
     removeKey(EXERCISE_MEDIA_UPLOADS_KEY),
     removeKey(WORKOUT_DRAFT_KEY),
     removeKey(WORKOUT_DAY_OVERRIDE_KEY),
@@ -755,9 +633,9 @@ export async function reconcileOnSignIn(userId: string): Promise<ReconcileResult
     return "import_choice";
   }
 
-  let fetched: { snap: CloudSnapshot; backup: Backup | null };
+  let fetched: { snap: CloudSnapshot; backup: Backup };
   try {
-    fetched = await fetchAllFromCloud(userId);
+    fetched = await fetchAllFromCloud();
   } catch (e) {
     throw new AccountSwitchLoadError(e instanceof Error ? e.message : String(e));
   }
@@ -780,7 +658,7 @@ export async function keepDeviceData(userId: string): Promise<void> {
  *  cloud copy. Fetch-first, so a failed download leaves the device untouched.
  *  (Not `use`-prefixed — it would read as a React hook.) */
 export async function replaceWithCloudData(userId: string): Promise<void> {
-  const { snap, backup } = await fetchAllFromCloud(userId);
+  const { snap, backup } = await fetchAllFromCloud();
   await clearLocalUserData();
   await writeSnapshotToLocal(snap);
   await setCacheOwner(userId);
@@ -823,18 +701,6 @@ export async function pushProfile(
   if (error) throw new Error(`save profile: ${error.message}`);
 }
 
-/** Update just the self-declared role on this account's profile. Separate from
- *  pushProfile (the onboarding write) so the Profile screen's Member/Trainer
- *  toggle can change this one column. Requires migration 0015 — before that, the
- *  0008 trigger rejected any account_type change once onboarding completed. */
-export async function pushAccountType(userId: string, accountType: AccountType): Promise<void> {
-  const { error } = await supabase
-    .from("profiles")
-    .update({ account_type: toDbAccountType(accountType) })
-    .eq("id", userId);
-  if (error) throw new Error(`save account type: ${error.message}`);
-}
-
 /** Write this account's kg/lb preference (profiles.unit), which a trainer reads
  *  to show a client's numbers in the client's unit (migration 0036). Called on
  *  every Settings toggle. No-op when signed out; fails soft, since the next
@@ -874,29 +740,31 @@ export async function reconcileUnit(): Promise<void> {
 }
 
 /**
- * Make the server's account_type match the one this device is actually using.
+ * The account type this phone should be on, when it isn't: the server's.
  *
- * The Member/Trainer toggle in Profile was local-only for a long time, so any
- * account that switched to Trainer after onboarding kept `account_type = 'user'`
- * in the cloud. That column is what every OTHER account sees through
- * get_my_connections(), so such a trainer appeared to their connections as a
- * member and could never be bucketed as a trainer (utils/roster.ts). This runs
- * on launch and on every foreground to repair the drift. The local value wins:
- * it's the one the user actually sees in the app.
+ * The server's is the real one. Once an account has a connection its type
+ * moves only through change_account_type (migration 0064), so a phone that
+ * disagrees is out of date: an old build's switch, or one made on the
+ * account's other phone. This launch check used to push the phone's own type
+ * instead, which let a second phone quietly undo a switch made on the first,
+ * without anything the switch does. A phone found to be a trainer's on a gym
+ * account drops its coaching data, as the Profile switch does.
  *
- * No-ops when signed out, offline, mid-onboarding, or already in sync.
+ * Null when signed out, offline, mid-onboarding, or already in step.
  */
-export async function reconcileAccountType(): Promise<void> {
+export async function accountTypeToAdopt(): Promise<AccountType | null> {
   try {
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!user) return null;
     const local = await AsyncStorage.getItem(ACCOUNT_TYPE_KEY);
-    if (local !== "pt" && local !== "gym_user") return;
+    if (local !== "pt" && local !== "gym_user") return null;
     const profile = await pullProfile(user.id);
-    if (!profile?.complete || profile.accountType === local) return;
-    await pushAccountType(user.id, local);
+    if (!profile?.complete || profile.accountType === local) return null;
+    if (local === "pt") await clearCoachingData();
+    return profile.accountType;
   } catch (e) {
-    if (__DEV__) console.warn("[avenas] reconcileAccountType", e);
+    if (__DEV__) console.warn("[avenas] accountTypeToAdopt", e);
+    return null;
   }
 }
 
@@ -910,21 +778,16 @@ export async function reconcileAccountType(): Promise<void> {
  * programs they've RECEIVED and accepted, their library, and their membership
  * of other people's groups.
  *
- * What goes:
- *   - the local client roster and each client's cached data
- *   - trainers they had taken on as clients
- *   - groups they OWN (deleted for every member, since nobody else can run them)
- *   - programs they SENT (recipients keep any copy they already accepted)
+ * What goes from this phone:
+ *   - the client roster and each client's cached data
+ *   - trainers they had taken on as clients, and their filings
+ *   - the programs they SENT (recipients keep any copy they already accepted)
  *
- * Lives here rather than in trainerStore because lib/groups.ts imports that
- * module, so the dependency has to run this direction.
- *
- * Local removal happens first and unconditionally; the cloud steps are
- * best-effort per item, so one failure can't strand the rest half-done. Since
- * migration 0041 the server's change_account_type has already done the cloud
- * half (and disconnected gym-user clients, withdrawn waiting reviews and left
- * everyone a note), so here it finds nothing left; it stays for a server
- * without 0041, where the switch is a bare column write.
+ * This phone's copies only. The server's half (the groups, the programs sent,
+ * gym-user clients disconnected, waiting reviews withdrawn, everyone told) is
+ * change_account_type's, done whole in one call (migration 0041), so this
+ * never touches anyone else's data: it's safe to run whenever the phone finds
+ * itself on a gym account (lib/cloud.ts:accountTypeToAdopt).
  */
 export async function clearCoachingData(): Promise<void> {
   const allKeys = await AsyncStorage.getAllKeys();
@@ -939,34 +802,6 @@ export async function clearCoachingData(): Promise<void> {
     await setJSON(SHARED_PROGRAMS_KEY, local.filter(s => !!s.receivedFromCoachId));
   } catch (e) {
     if (__DEV__) console.warn("[avenas] clearCoachingData local shares", e);
-  }
-
-  const uid = await getMyUid();
-  if (!uid) return; // signed out: the local wipe above is all we can do
-
-  try {
-    for (const g of (await fetchMyGroups(uid)).filter(g => g.isOwner)) {
-      try {
-        await deleteGroup(g.id);
-      } catch (e) {
-        if (__DEV__) console.warn("[avenas] clearCoachingData group", g.id, e);
-      }
-    }
-  } catch (e) {
-    if (__DEV__) console.warn("[avenas] clearCoachingData groups", e);
-  }
-
-  try {
-    const rows = await fetchMyShareRows(uid);
-    for (const r of rows.filter(r => r.sender_id === uid && r.kind === "share")) {
-      try {
-        await deleteShareRow(r.id);
-      } catch (e) {
-        if (__DEV__) console.warn("[avenas] clearCoachingData share", r.id, e);
-      }
-    }
-  } catch (e) {
-    if (__DEV__) console.warn("[avenas] clearCoachingData shares", e);
   }
 }
 

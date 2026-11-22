@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
   Modal,
   Animated,
-  PanResponder,
   Easing,
   TouchableWithoutFeedback,
   TextInput,
@@ -21,6 +20,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../constants/floatingBars";
 import { useFloatingBarsReach } from "../hooks/useFloatingBars";
+import { useSheetDrag } from "../hooks/useSheetDrag";
 import { useRouter, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Path } from "react-native-svg";
@@ -47,6 +47,7 @@ import {
 } from "../constants/programs";
 import { programDays } from "../utils/programDays";
 import { getEffectiveToday, getWorkoutForDate, type DayOverride } from "../utils/workout";
+import { takesSessionOn } from "../utils/programRuns";
 import { plannedThisWeek } from "../utils/trainingTotals";
 import { fmtDayDate } from "../utils/dates";
 import { applyRestDay, clearRestDay, isDatePushed, isDateSkipped } from "../utils/restDay";
@@ -61,7 +62,6 @@ import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 // Dev-only warning helper. Compiled out of release builds via `__DEV__`.
 function warnStorage(op: string, key: string, err: unknown) {
   if (__DEV__) {
-    // eslint-disable-next-line no-console
     console.warn("[avenas]", op, key, err);
   }
 }
@@ -113,34 +113,19 @@ function DeleteSheet({ visible, isDark, entryTitle, onConfirm, onClose, title = 
 }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
-  const slideY = useRef(new Animated.Value(400)).current;
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  // In state, not a ref's `.current`: read during render, a ref keeps the
+  // React Compiler off the whole sheet (hooks/useSheetDrag.ts).
+  const [slideY] = useState(() => new Animated.Value(400));
+  const [backdropOpacity] = useState(() => new Animated.Value(0));
 
   const dismiss = useCallback(() => {
     Animated.parallel([
       Animated.timing(slideY, { toValue: 400, duration: 220, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
       Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
     ]).start(() => { slideY.setValue(400); backdropOpacity.setValue(0); onClose(); });
-  }, [onClose]);
-
-  const panResponder = useRef(PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: (_, g) => g.dy > 0 && Math.abs(g.dy) > Math.abs(g.dx),
-    onPanResponderMove: (_, g) => { if (g.dy > 0) { slideY.setValue(g.dy); backdropOpacity.setValue(Math.max(0, 1 - g.dy / 200)); } },
-    onPanResponderRelease: (_, g) => {
-      if (g.dy > 80 || g.vy > 0.8) {
-        Animated.parallel([
-          Animated.timing(slideY, { toValue: 400, duration: 220, useNativeDriver: true }),
-          Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-        ]).start(() => { slideY.setValue(400); backdropOpacity.setValue(0); onClose(); });
-      } else {
-        Animated.parallel([
-          Animated.spring(slideY, { toValue: 0, useNativeDriver: true, bounciness: 4 }),
-          Animated.timing(backdropOpacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-        ]).start();
-      }
-    },
-  })).current;
+  }, [onClose, slideY, backdropOpacity]);
+  // Held by its handle and dragged down, it closes (hooks/useSheetDrag.ts).
+  const drag = useSheetDrag({ slideY, backdrop: backdropOpacity, onClose: dismiss });
 
   useEffect(() => {
     if (visible) {
@@ -149,7 +134,7 @@ function DeleteSheet({ visible, isDark, entryTitle, onConfirm, onClose, title = 
         Animated.timing(backdropOpacity, { toValue: 1, duration: 280, useNativeDriver: true }),
       ]).start();
     }
-  }, [visible]);
+  }, [visible, slideY, backdropOpacity]);
 
   return (
     <Modal visible={visible} animationType="none" transparent onRequestClose={dismiss}>
@@ -158,13 +143,13 @@ function DeleteSheet({ visible, isDark, entryTitle, onConfirm, onClose, title = 
       </TouchableWithoutFeedback>
       <Animated.View style={[styles.deleteSheet, sheetSurface(t.bg), { paddingBottom: sheetFootGap(insets.bottom) + 12, transform: [{ translateY: slideY }] }]}>
         <SheetGlass />
-        <View {...panResponder.panHandlers}>
+        <View {...drag}>
           <View style={styles.handleArea}><View style={styles.handle} /></View>
         </View>
         <View style={{ paddingHorizontal: 24, paddingTop: 8, paddingBottom: 20, gap: 8 }}>
           <Text style={[styles.deleteTitle, { color: t.tp }]}>{title}</Text>
           <Text style={[styles.deleteSubtitle, { color: t.ts }]} numberOfLines={2}>
-            "{entryTitle}" will be permanently removed.
+            “{entryTitle}” will be permanently removed.
           </Text>
         </View>
         <View style={{ paddingHorizontal: 20, gap: 10 }}>
@@ -198,7 +183,7 @@ function restActionFor(program: SavedProgram | null, ymd: string, history: Compl
   return getWorkoutForDate(program, ymd) ? "rest" : null;
 }
 
-function WorkoutPickerSheet({ visible, isDark, date, activeProgram, programs, restAction, onSelect, onRestDay, onClose }: {
+function WorkoutPickerSheet({ visible, isDark, date, activeProgram: active, programs, restAction, onSelect, onRestDay, onClose }: {
   visible: boolean; isDark: boolean;
   /** The tapped day, "YYYY-MM-DD": shown under the title, so you can see it's
    *  the day you meant before logging to it. */
@@ -215,8 +200,10 @@ function WorkoutPickerSheet({ visible, isDark, date, activeProgram, programs, re
 }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
-  const slideY = useRef(new Animated.Value(600)).current;
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  // In state, not a ref's `.current`: read during render, a ref keeps the
+  // React Compiler off the whole sheet (hooks/useSheetDrag.ts).
+  const [slideY] = useState(() => new Animated.Value(600));
+  const [backdropOpacity] = useState(() => new Animated.Value(0));
   const customInputRef = useRef<TextInputInstance>(null);
 
   const [step, setStep] = useState<PickerStep>("menu");
@@ -224,14 +211,17 @@ function WorkoutPickerSheet({ visible, isDark, date, activeProgram, programs, re
   const [customName, setCustomName] = useState("");
   const [assocProgramId, setAssocProgramId] = useState<string | null>(null);
 
-  // Reset internal state each time sheet opens
-  useEffect(() => {
+  // Each opening starts afresh on the menu, set as it opens rather than in
+  // an effect after (which drew the last step for a frame first).
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (visible) {
       setStep("menu");
       setCustomName("");
       setAssocProgramId(null);
     }
-  }, [visible, activeProgram]);
+  }
 
   // Focus + select all when custom step opens
   useEffect(() => {
@@ -245,26 +235,9 @@ function WorkoutPickerSheet({ visible, isDark, date, activeProgram, programs, re
       Animated.timing(slideY, { toValue: 600, duration: 220, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
       Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
     ]).start(() => { slideY.setValue(600); backdropOpacity.setValue(0); onClose(); });
-  }, [onClose]);
-
-  const panResponder = useRef(PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: (_, g) => g.dy > 0 && Math.abs(g.dy) > Math.abs(g.dx),
-    onPanResponderMove: (_, g) => { if (g.dy > 0) { slideY.setValue(g.dy); backdropOpacity.setValue(Math.max(0, 1 - g.dy / 300)); } },
-    onPanResponderRelease: (_, g) => {
-      if (g.dy > 100 || g.vy > 0.8) {
-        Animated.parallel([
-          Animated.timing(slideY, { toValue: 600, duration: 220, useNativeDriver: true }),
-          Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-        ]).start(() => { slideY.setValue(600); backdropOpacity.setValue(0); onClose(); });
-      } else {
-        Animated.parallel([
-          Animated.spring(slideY, { toValue: 0, useNativeDriver: true, bounciness: 4 }),
-          Animated.timing(backdropOpacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-        ]).start();
-      }
-    },
-  })).current;
+  }, [onClose, slideY, backdropOpacity]);
+  // Held by its handle and dragged down, it closes (hooks/useSheetDrag.ts).
+  const drag = useSheetDrag({ slideY, backdrop: backdropOpacity, onClose: dismiss });
 
   useEffect(() => {
     if (visible) {
@@ -273,9 +246,15 @@ function WorkoutPickerSheet({ visible, isDark, date, activeProgram, programs, re
         Animated.timing(backdropOpacity, { toValue: 1, duration: 280, useNativeDriver: true }),
       ]).start();
     }
-  }, [visible]);
+  }, [visible, slideY, backdropOpacity]);
 
-  const otherPrograms = programs.filter(p => p.id !== activeProgram?.id);
+  // Only programs that take a session on this date (utils/programRuns.ts
+  // takesSessionOn): one logged before a program began read as a finished run
+  // of it on Compare. The active program set to start later is offered from
+  // its start; until then the day logs as a custom workout of its own.
+  const takesDate = (p: SavedProgram) => !date || takesSessionOn(p, date);
+  const activeProgram = active && takesDate(active) ? active : null;
+  const otherPrograms = programs.filter(p => p.id !== active?.id && takesDate(p));
   // Every training slot, not a name-deduped set: a cycle that schedules "Upper"
   // twice offers both, and each logs against its own day.
   const activeWorkouts = activeProgram ? programDays(activeProgram) : [];
@@ -441,7 +420,7 @@ function WorkoutPickerSheet({ visible, isDark, date, activeProgram, programs, re
           <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={dismiss} />
           <Animated.View style={[styles.pickerSheet, sheetSurface(t.bg), { paddingBottom: sheetFootGap(insets.bottom) + 8, transform: [{ translateY: slideY }] }]}>
             <SheetGlass />
-            <View {...panResponder.panHandlers}>
+            <View {...drag}>
               <View style={styles.handleArea}><View style={styles.handle} /></View>
             </View>
             {renderStep()}

@@ -25,7 +25,7 @@
 // they keep going with this closed and across the tab's two layouts.
 
 import { useEffect, useRef, useState } from "react";
-import { AppState, Keyboard, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { AppState, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Reanimated, {
   Easing, ReduceMotion, useAnimatedProps, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withSpring, withTiming,
 } from "react-native-reanimated";
@@ -37,7 +37,7 @@ import * as Haptics from "expo-haptics";
 import AuroraBackdrop from "./AuroraBackdrop";
 import BounceButton from "./BounceButton";
 import GlassButton, { GlassSurface } from "./GlassButton";
-import NeuCard from "./NeuCard";
+import NeuCard, { toBoxShadow } from "./NeuCard";
 import StopwatchIcon from "./StopwatchIcon";
 import { WheelPicker } from "./TimeWheelPicker";
 import { BACK_LEFT, BACK_SIZE, BACK_TOP } from "./BackButton";
@@ -75,7 +75,7 @@ import {
   type WheelPlace,
 } from "../utils/workoutTimer";
 import {
-  ACCT, APP_DARK, APP_LIGHT, BTN_SLATE, BTN_SLATE_DARK, CARD_SHADE, CUE_INK, CUE_INK_DARK, FontFamily, NEU_BG_DARK,
+  ACCT, APP_DARK, APP_LIGHT, BTN_SLATE, BTN_SLATE_DARK, CARD_GLOW, CARD_SHADE, CUE_INK, CUE_INK_DARK, FontFamily, NEU_BG_DARK,
   TIMER_GRADIENT, WARMUP_ORANGE, accentTextColor, replacedTextColor, timerDialInk,
 } from "../constants/theme";
 import { darkGlow, PILL_RADIUS } from "../constants/buttons";
@@ -424,6 +424,47 @@ function ModeSwitch({ mode, onChange, isDark }: { mode: TimerMode; onChange: (m:
 
 // ─── The dial ────────────────────────────────────────────────────────────────
 
+/**
+ * The dial's face: a raised circle lit from the top left, standing well off
+ * the page (timerDialInk: `face`, `rim`, `faceShadows`). Lighter where the
+ * light falls and shading off to the bottom right, the light catching its
+ * top-left edge, a wide soft shadow with a tight one at its foot. It was
+ * inset, whose dark shadow cast up-left read as a smudge (user request,
+ * 2026-11-21), then a card's depth, at which it blended into the page (the
+ * same day). iOS draws one shadow a layer; Android draws none of iOS's shadow
+ * props, so there the same shadows go as one boxShadow (NeuCard's toBoxShadow).
+ */
+function DialFace({ size, isDark }: { size: number; isDark: boolean }) {
+  const ink = timerDialInk(isDark);
+  const round = { width: size, height: size, borderRadius: size / 2, backgroundColor: ink.face[1] };
+  const shadowLayers = Platform.OS === "android"
+    ? [{ boxShadow: ink.faceShadows.map(toBoxShadow).filter(Boolean).join(", ") }]
+    : ink.faceShadows;
+  return (
+    <View style={{ width: size, height: size }} pointerEvents="none">
+      {shadowLayers.map((shadow, i) => (
+        <View key={i} style={[StyleSheet.absoluteFill, round, shadow]} />
+      ))}
+      <View style={[StyleSheet.absoluteFill, round, { overflow: "hidden" }]}>
+        <Svg width={size} height={size}>
+          <Defs>
+            <LinearGradient id="timerFace" x1="0.15" y1="0.15" x2="0.85" y2="0.85">
+              <Stop offset="0" stopColor={ink.face[0]} />
+              <Stop offset="1" stopColor={ink.face[1]} />
+            </LinearGradient>
+            <LinearGradient id="timerRim" x1="0.2" y1="0.2" x2="0.8" y2="0.8">
+              <Stop offset="0" stopColor={CARD_GLOW} stopOpacity={ink.rim} />
+              <Stop offset="0.5" stopColor={CARD_GLOW} stopOpacity={0} />
+            </LinearGradient>
+          </Defs>
+          <Circle cx={size / 2} cy={size / 2} r={size / 2} fill="url(#timerFace)" />
+          <Circle cx={size / 2} cy={size / 2} r={size / 2 - 0.75} fill="none" stroke="url(#timerRim)" strokeWidth={1.5} />
+        </Svg>
+      </View>
+    </View>
+  );
+}
+
 function Dial({
   size, view, isDark, syncAt, editing, editFrom, onWheel, onEdit, onDone,
 }: {
@@ -497,7 +538,7 @@ function Dial({
 
   return (
     <View style={{ width: size, height: size }}>
-      <NeuCard dark={isDark} variant="inset" bg={t.bg} radius={size / 2} fill style={{ width: size, height: size }} />
+      <DialFace size={size} isDark={isDark} />
       {/* Its own layer for the glow: a shadow on a view with no fill follows
           what it draws, so only the ring glows. */}
       <View

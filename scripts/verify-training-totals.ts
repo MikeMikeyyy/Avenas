@@ -237,6 +237,18 @@ eq(
     session("2026-11-10", [ex("Bench Press", [set("77.5", "6")])]),
   ], TODAY), null, "nothing come on, no line: never a lift going backwards");
 
+  // A bodyweight lift with weight added now and then (found by
+  // verify-training-months --deep): left out, added weight or not.
+  const weighted = thenAndNow([
+    session("2026-08-12", [ex("Pull-Up", [set("", "8"), set("10", "6")]), ex("Lat Pulldown", [set("50", "10")])]),
+    session("2026-11-12", [ex("Pull-Up", [set("10", "8"), set("", "8")]), ex("Lat Pulldown", [set("52.5", "10")])]),
+  ], TODAY);
+  eq(weighted && weighted.exerciseName, "Lat Pulldown", "a Pull-Up's added weight doesn't make it a weighted lift");
+  eq(thenAndNow([
+    session("2026-08-12", [ex("Hanging Leg Raise", [set("9.072", "12")])]),
+    session("2026-11-12", [ex("Hanging Leg Raise", [set("9.072", "15")])]),
+  ], TODAY), null, "...nor a Hanging Leg Raise's, all its sets weighted");
+
   const reps = thenAndNow([
     session("2026-08-10", [ex("Bench Press", [set("80", "6")])]),
     session("2026-11-10", [ex("Bench Press", [set("80", "8")])]),

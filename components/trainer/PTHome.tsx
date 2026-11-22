@@ -25,6 +25,7 @@ import NeuCard from "../NeuCard";
 import GlassButton from "../GlassButton";
 import Avatar from "../Avatar";
 import FavouriteStar from "../FavouriteStar";
+import MutedBell from "../MutedBell";
 import UnreadBadge from "../UnreadBadge";
 import OfflineBanner from "../OfflineBanner";
 import PeopleIcon from "../icons/PeopleIcon";
@@ -39,6 +40,7 @@ import GroupAvatar from "./GroupAvatar";
 import MemberStack from "./MemberStack";
 import { useUnreadMessages } from "../../hooks/useUnreadMessages";
 import { useConnectionPresence } from "../../hooks/useConnectionPresence";
+import { useNotificationMutes } from "../../hooks/useNotificationMutes";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily, NEU_BG, NEU_BG_DARK } from "../../constants/theme";
 import { PILL_SHADOW } from "../../constants/buttons";
 import { CARD_META, CARD_TITLE, SUMMARY_ROW } from "../../constants/cards";
@@ -69,6 +71,8 @@ export default function PTHome() {
   // tab remounts it when the account changes (app/(tabs)/trainer-hub.tsx).
   const { userId } = useAuth();
   const owner = userId ?? "";
+  // The groups and clients I've muted (0068), whose rows show the muted bell.
+  const mutes = useNotificationMutes(owner);
 
   /**
    * Everything on this page, as ONE value (utils/trainerHub.ts).
@@ -393,8 +397,9 @@ export default function PTHome() {
                       shared with me, a review to pick up. The same red count
                       the Messages button wears. */}
                   <UnreadBadge count={groupAlerts[g.id] ?? 0} />
-                  {/* Display only, and only once starred: favouriting is done
-                      inside the group, from its options menu. */}
+                  {/* Display only, and only once muted or starred: both are
+                      done inside the group, from its options menu. */}
+                  {mutes.groups.has(g.id) ? <MutedBell size={15} /> : null}
                   {favourites.has(g.id) ? <FavouriteStar size={15} /> : null}
                   <Ionicons name="chevron-forward" size={16} color={t.ts} />
                 </TouchableOpacity>
@@ -475,8 +480,9 @@ export default function PTHome() {
                       <Text style={[styles.rowMeta, styles.metaText, { color: t.ts }]} numberOfLines={1}>{meta}</Text>
                     </View>
                   </View>
-                  {/* Display only, and only once starred: starring is done on the
-                      client's own page, from its ⋯ menu. */}
+                  {/* Display only, and only once muted or starred: both are done
+                      on the client's own page, from its ⋯ menu. */}
+                  {mutes.people.has(c.id) ? <MutedBell size={15} /> : null}
                   {favouriteMembers.has(c.id) ? <FavouriteStar size={15} /> : null}
                   <Ionicons name="chevron-forward" size={16} color={t.ts} />
                 </TouchableOpacity>

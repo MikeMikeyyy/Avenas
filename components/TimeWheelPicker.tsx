@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from "react";
+import { useRef, useEffect, useLayoutEffect, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, type ScrollViewInstance, type StyleProp, type TextStyle } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import MaskedView from "./MaskedView";
@@ -39,7 +39,7 @@ export function WheelPicker({ items, initialIdx, onSelect, isDark, width, rowH =
   const scrollRef = useRef<ScrollViewInstance>(null);
   // Keep latest onSelect in a ref so the commit closure is never stale
   const onSelectRef = useRef(onSelect);
-  onSelectRef.current = onSelect;
+  useLayoutEffect(() => { onSelectRef.current = onSelect; });
 
   // The wheel opens on its starting item from its first frame. It used to open
   // at the top and scroll there 60ms later, so a timer set to 2 minutes opened

@@ -12,14 +12,16 @@ import { useEffect, useState } from "react";
 import { loadCachedClientData } from "../utils/trainerStore";
 
 export function useClientUnit(clientId: string | undefined): boolean | undefined {
-  const [isKg, setIsKg] = useState<boolean | undefined>(undefined);
+  // Kept with the client it was read for, so another client's (or none) never
+  // shows while theirs is read.
+  const [read, setRead] = useState<{ clientId: string; isKg: boolean | undefined } | null>(null);
   useEffect(() => {
-    if (!clientId) { setIsKg(undefined); return; }
+    if (!clientId) return;
     let cancelled = false;
     loadCachedClientData(clientId)
-      .then(d => { if (!cancelled) setIsKg(d.unit ? d.unit === "kg" : undefined); })
+      .then(d => { if (!cancelled) setRead({ clientId, isKg: d.unit ? d.unit === "kg" : undefined }); })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [clientId]);
-  return isKg;
+  return clientId && read?.clientId === clientId ? read.isKg : undefined;
 }

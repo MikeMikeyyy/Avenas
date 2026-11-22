@@ -17,7 +17,6 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 function warn(key: string, op: string, err: unknown) {
   if (__DEV__) {
-    // eslint-disable-next-line no-console
     console.warn("[avenas]", op, key, err);
   }
 }

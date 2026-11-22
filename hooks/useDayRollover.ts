@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { AppState } from "react-native";
 import { LATE_NIGHT_GRACE_HOUR } from "../utils/workout";
 
@@ -14,7 +14,9 @@ import { LATE_NIGHT_GRACE_HOUR } from "../utils/workout";
 // timeout to the next of those rather than polling on an interval.
 export function useDayRollover(onRollover: () => void) {
   const cbRef = useRef(onRollover);
-  cbRef.current = onRollover;
+  // Kept up to date after each render (not during it, which the React
+  // Compiler can't follow), before any effect or tap reads it.
+  useLayoutEffect(() => { cbRef.current = onRollover; });
 
   useEffect(() => {
     let timeout: ReturnType<typeof setTimeout> | null = null;

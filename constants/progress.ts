@@ -209,11 +209,6 @@ export type PRs = {
   mostReps: PRSet | null;          // most reps in one working set, bodyweight included; a hold's longest ("Most reps")
 };
 
-// Synthetic sentinel — never used as a real program id, currently reserved for
-// future "Custom" grouping if we ever surface it as a scope choice. The Progress
-// page itself only uses kind: "current" | "all" | "program".
-export const CUSTOM_PROGRAM_ID = "__custom__";
-
 // The Progress drill-down's selection: a (workout day, exercise) pair. The day
 // is part of the identity because the same exercise can be programmed on two
 // different days (e.g. lateral raises on both Push and Arms) and each day's

@@ -20,7 +20,6 @@ import {
   pullDate,
   pushDate,
   skipDate,
-  toggleSkippedDate,
   unskipDate,
   isSettledMove,
 } from "../utils/skippedDates";
@@ -92,8 +91,8 @@ eq(skipDate(skipDate(base, TUE), TUE).skippedDates, [TUE], "skipDate is idempote
 eq(skipDate(skipDate(base, THU), TUE).skippedDates, [TUE, THU], "list is kept sorted");
 eq(unskipDate(skipDate(base, TUE), TUE).skippedDates, undefined, "unskipping the last one clears the field");
 eq(unskipDate(base, TUE) === base, true, "unskipping a date that wasn't skipped returns the same object");
-eq(toggleSkippedDate(base, TUE).skippedDates, [TUE], "toggle on");
-eq(toggleSkippedDate(toggleSkippedDate(base, TUE), TUE).skippedDates, undefined, "toggle off");
+eq(skipDate(base, TUE).skippedDates, [TUE], "skip a date");
+eq(unskipDate(skipDate(base, TUE), TUE).skippedDates, undefined, "and take it back");
 // Never mutates its input — callers hold the program in state.
 {
   const before = JSON.stringify(base);

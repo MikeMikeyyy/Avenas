@@ -13,15 +13,16 @@ import {
   Keyboard,
   Animated,
   Easing,
-  PanResponder,
   Pressable,
   ScrollView,
+  type GestureResponderEvent,
   type ScrollViewInstance,
   type TextInputInstance,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../constants/floatingBars";
 import { useFloatingBarsReach, usePinnedLift } from "../hooks/useFloatingBars";
+import { useSheetDrag } from "../hooks/useSheetDrag";
 import { useRouter, useFocusEffect, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
@@ -33,6 +34,14 @@ import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_
 import { cardButton, CARD_BUTTON_BORDER, darkGlow, glowOpacity, pill, pillGlow, PILL_H_CHIP, PILL_H_SM, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../constants/buttons";
 import { CUSTOM_KEY, type CarriedExercise, type CustomExercise } from "../constants/exercises";
 import { PROGRAMS_KEY, CYCLE_COACHMARK_KEY, WORKOUTS_COACHMARK_KEY, WARMUP_TIP_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_HISTORY_KEY, NEW_PROGRAM_DRAFT_KEY, type CompletedWorkout, type SavedProgram, type Exercise, type ProgramSet, type WorkoutMap, getCurrentWeek, normaliseSets, programFinishDate } from "../constants/programs";
+import { SAVED_WORKOUTS_MAX } from "../utils/savedWorkouts";
+import {
+  MAX_CYCLE_DAYS, changedDays, dayFrom, daysInWords, daysOfSources, openDayFor, programSources, savedSource, withSourceOnDay, withSourceTakenOff,
+  type BuilderCycle, type DaySource,
+} from "../utils/reuseDays";
+import { useSavedWorkouts } from "../hooks/useSavedWorkouts";
+import { useReusablePrograms } from "../hooks/useReusablePrograms";
+import ReuseDaySheet, { type ReuseProgram, type ReuseStep } from "../components/ReuseDaySheet";
 import { activateProgram, carryOnProgram, minTotalWeeks, withTotalWeeks, type FinishedProgram } from "../utils/programLifecycle";
 import { replaceMessage, storedStart } from "../utils/programStart";
 import ProgramStartSheet from "../components/ProgramStartSheet";
@@ -41,7 +50,8 @@ import { getJSON } from "../utils/storage";
 import { marksAfterEdit } from "../utils/skippedDates";
 import { scheduleCloudPush } from "../lib/syncManager";
 import { awardProgramAchievement } from "../utils/achievementStore";
-import { batchKeyOf, loadGroupReviewPrograms, loadSentPrograms, loadSharedPrograms, updateSentProgram, updateSharedProgramBatch, type SentProgram, type SharedProgram } from "../utils/trainerStore";
+import { batchKeyOf, loadGroupReviewPrograms, loadSentPrograms, loadSharedPrograms, reviewTakenBack, ReviewWithdrawnError, updateSentProgram, updateSharedProgramBatch, type SentProgram } from "../utils/trainerStore";
+import { useOffline } from "../contexts/ConnectivityContext";
 import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
 import GlassButton, { GLASS, GlassSurface } from "../components/GlassButton";
@@ -62,6 +72,9 @@ import PenIcon from "../components/PenIcon";
 import ExerciseImage from "../components/ExerciseImage";
 import { useTheme } from "../contexts/ThemeContext";
 import { UnitLens, useUnit } from "../contexts/UnitContext";
+import { useWorkoutActions } from "../contexts/WorkoutTimerContext";
+import { customWorkoutGoes } from "../utils/customWorkout";
+import { loadHeldCustomWorkout } from "../utils/unfinishedSessionStore";
 import { formatWeightForDisplay, parseWeightToKg, stampWeightUnits, unitLabel, unitOf, type WeightUnit } from "../utils/units";
 import { fetchPeopleUnits } from "../lib/clientTraining";
 import { formatStoredDate, todayYMD } from "../utils/dates";
@@ -97,7 +110,6 @@ const PLUS_ABOVE_CREATE = 12;
 // Dev-only warning helper. Compiled out of release builds via `__DEV__`.
 function warnStorage(op: string, key: string, err: unknown) {
   if (__DEV__) {
-    // eslint-disable-next-line no-console
     console.warn("[avenas]", op, key, err);
   }
 }
@@ -383,8 +395,11 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
   // withTiming that never reported `finished` left the row invisible AND the
   // button dead for the rest of the session. The ref latch keeps the animation
   // callback and the safety timer from both trimming a set.
+  // The sets as of the last commit, for the timer that trims one. Kept up in a
+  // layout effect rather than written during render, which keeps the React
+  // Compiler off the whole row.
   const setsRef = useRef(sets);
-  setsRef.current = sets;
+  useLayoutEffect(() => { setsRef.current = sets; }, [sets]);
   const setRemovalPending = useRef(false);
   const setCollapseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitRemoveSet = useCallback(() => {
@@ -403,10 +418,16 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
   }, [commitRemoveSet]);
   useEffect(() => () => { if (setCollapseTimer.current) clearTimeout(setCollapseTimer.current); }, []);
 
-  const prevSetCount = useRef(sets.length);
-  const newlyAddedIdx = sets.length > prevSetCount.current ? sets.length - 1 : null;
-  const setRowHeight = useRef(0);
-  useEffect(() => { prevSetCount.current = sets.length; }, [sets.length]);
+  // The set just added grows open (CollapsibleCard, which reads `expanding` as
+  // it mounts), as tall as a set row was measured. Both in state, set as the
+  // count changes, not refs read during render.
+  const [setCount, setSetCount] = useState(sets.length);
+  const [newlyAddedIdx, setNewlyAddedIdx] = useState<number | null>(null);
+  if (sets.length !== setCount) {
+    setSetCount(sets.length);
+    setNewlyAddedIdx(sets.length > setCount ? sets.length - 1 : null);
+  }
+  const [setRowHeight, setSetRowHeight] = useState(0);
 
   // Refs for keyboard prev/next navigation across set inputs
   const weightRefs  = useRef<Array<TextInputInstance | null>>([]);
@@ -572,11 +593,11 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
             isCollapsing={idx === collapsingSetIdx}
             onCollapsed={commitRemoveSet}
             expanding={idx === newlyAddedIdx}
-            naturalHeight={idx === newlyAddedIdx ? setRowHeight.current : undefined}
+            naturalHeight={idx === newlyAddedIdx ? setRowHeight : undefined}
           >
           <View
             style={[styles.exSetRow, { borderTopColor: divider }]}
-            onLayout={(idx !== newlyAddedIdx && idx !== collapsingSetIdx) ? e => { const h = e.nativeEvent.layout.height; if (h > 0) setRowHeight.current = h; } : undefined}
+            onLayout={(idx !== newlyAddedIdx && idx !== collapsingSetIdx) ? e => { const h = e.nativeEvent.layout.height; if (h > 0) setSetRowHeight(h); } : undefined}
           >
             {/* Set type badge */}
             <View style={styles.exSetBadgeCol}>
@@ -794,6 +815,22 @@ function StepIndicator({ step, isDark, canStep2, onStepPress }: {
   );
 }
 
+/** Where a day came from (utils/reuseDays.ts): the bookmark for a saved
+ *  workout, the layers (Progress's program icon, its filter docked) for a day
+ *  of another program. Outlines both, the bookmark as on Save Workout (user
+ *  decision, 2026-11-22: a filled bookmark beside the outline layers looked
+ *  out of place). */
+function FromMark({ kind, isDark, size = 13, label }: { kind: "saved" | "program"; isDark: boolean; size?: number; label?: string }) {
+  return (
+    <Ionicons
+      name={kind === "saved" ? "bookmark-outline" : "layers-outline"}
+      size={size}
+      color={accentTextColor(isDark)}
+      accessibilityLabel={label}
+    />
+  );
+}
+
 // ─── Step 1 ───────────────────────────────────────────────────────────────────
 
 function Step1({
@@ -802,6 +839,7 @@ function Step1({
   cycleDays, onCycleDaysChange,
   cyclePattern, isTrainingDay, onToggleDay, onSetDayName,
   onInputFocus,
+  programCount, savedCount, onReuse, cameFrom,
   isDark,
 }: {
   name: string; setName: (v: string) => void;
@@ -816,6 +854,14 @@ function Step1({
   onToggleDay: (i: number) => void; onSetDayName: (i: number, t: string) => void;
   /** The floating keyboard bar's back / forward arrows (see handleInputFocus). */
   onInputFocus: (nextFn: (() => void) | null, prevFn: (() => void) | null) => void;
+  /** Reusing a day (utils/reuseDays.ts): the card above the cycle, From Other
+   *  Programs while a program has a day to copy, From Saved Workouts while one
+   *  is saved. Neither, no card. */
+  programCount: number;
+  savedCount: number;
+  onReuse: (from: ReuseStep) => void;
+  /** Where each day came from (utils/reuseDays.ts dayFrom): its mark. */
+  cameFrom: ReadonlyMap<number, DaySource>;
   isDark: boolean;
 }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -857,12 +903,17 @@ function Step1({
   }, [onInputFocus, dayAfter, focusDayAfter]);
   const hasRendered = useRef(false);
   useEffect(() => { hasRendered.current = true; }, []);
-  const prevCycleDays = useRef(cycleDays);
-  const expandingIdx = cycleDays > prevCycleDays.current ? cycleDays - 1 : null;
-  useEffect(() => { prevCycleDays.current = cycleDays; }, [cycleDays]);
+  // The day just added grows open, as tall as a day row was measured: in
+  // state, set as the count changes, as the exercise rows' sets are.
+  const [dayCount, setDayCount] = useState(cycleDays);
+  const [expandingIdx, setExpandingIdx] = useState<number | null>(null);
+  if (cycleDays !== dayCount) {
+    setDayCount(cycleDays);
+    setExpandingIdx(cycleDays > dayCount ? cycleDays - 1 : null);
+  }
   const [cycleCollapsingIdx, setCycleCollapsingIdx] = useState<number | null>(null);
   const pendingCycleDays = useRef<number | null>(null);
-  const dayRowHeight = useRef(0);
+  const [dayRowHeight, setDayRowHeight] = useState(0);
 
   const handleCycleDecrement = useCallback(() => {
     if (cycleCollapsingIdx !== null) return;
@@ -879,6 +930,24 @@ function Step1({
     onCycleDaysChange(next);
   }, [onCycleDaysChange]);
   const trainingIndices = cyclePattern.map((_, i) => i).filter(i => isTrainingDay[i]);
+
+  // One of the card's two buttons: its icon (the day marks', so a day copied
+  // shows where from in the same picture), what it does, a chevron to its
+  // sheet.
+  const reuseRow = (from: ReuseStep, title: string, sub: string, lined: boolean) => (
+    <BounceButton key={from} onPress={() => onReuse(from)} accessibilityRole="button" accessibilityLabel={`${title}. ${sub}`}>
+      <View style={[styles.reuseRow, lined && { borderTopWidth: 1, borderTopColor: t.div }]}>
+        <View style={[styles.reuseIcon, { backgroundColor: `${ACCT}24` }]}>
+          <FromMark kind={from === "saved" ? "saved" : "program"} size={18} isDark={isDark} />
+        </View>
+        <View style={styles.reuseText}>
+          <Text style={[styles.reuseTitle, { color: t.tp }]}>{title}</Text>
+          <Text style={[styles.reuseSub, { color: t.ts }]}>{sub}</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={t.ts} />
+      </View>
+    </BounceButton>
+  );
 
   return (
     <>
@@ -920,6 +989,20 @@ function Step1({
       </View>
       {weeksNote ? <Text style={[styles.weeksNote, { color: t.ts }]}>{weeksNote}</Text> : null}
 
+      {/* Reusing a day (user request and picks, 2026-11-22, the Saved
+          Workouts canvas's row 4): above the cycle, two buttons so the card
+          never grows however many programs or saved workouts there are, each
+          opening the ReuseDaySheet. A button with nothing behind it isn't
+          there; with neither, no card. */}
+      {programCount > 0 || savedCount > 0 ? (
+        <NeuCard dark={isDark} radius={16} style={styles.reuseCard}>
+          <View style={styles.reuseList}>
+            {programCount > 0 ? reuseRow("programs", "From Other Programs", "Copy a day from one of your programs", false) : null}
+            {savedCount > 0 ? reuseRow("saved", "From Saved Workouts", `${savedCount} of ${SAVED_WORKOUTS_MAX} saved`, programCount > 0) : null}
+          </View>
+        </NeuCard>
+      ) : null}
+
       <Text style={[styles.sectionHeading, { color: t.tp }]}>Cycle Pattern</Text>
       <NeuCard dark={isDark} radius={16} style={styles.cycleCard}>
         <View style={styles.cycleCardInner}>
@@ -931,12 +1014,12 @@ function Step1({
                 isCollapsing={cycleCollapsingIdx === i}
                 onCollapsed={handleCycleCollapsed}
                 expanding={expandingIdx === i}
-                naturalHeight={i === expandingIdx ? dayRowHeight.current : undefined}
+                naturalHeight={i === expandingIdx ? dayRowHeight : undefined}
               >
               <View
                 onLayout={e => {
                   const h = e.nativeEvent.layout.height;
-                  if (h > 0 && i !== expandingIdx) dayRowHeight.current = h;
+                  if (h > 0 && i !== expandingIdx) setDayRowHeight(h);
                 }}
                 style={[
                   styles.dayRow,
@@ -962,6 +1045,15 @@ function Step1({
                           if (nextIdx !== undefined) dayInputRefs.current[nextIdx]?.focus();
                         }}
                       />
+                      {/* Where it came from, while it's still as it was
+                          copied (utils/reuseDays.ts). */}
+                      {(() => {
+                        const src = cameFrom.get(i);
+                        if (!src) return null;
+                        return src.from.kind === "saved"
+                          ? <FromMark kind="saved" isDark={isDark} label="From a saved workout" />
+                          : <FromMark kind="program" isDark={isDark} label={`From ${src.from.programName}`} />;
+                      })()}
                       <PenIcon size={12} color={t.ts} />
                       {/* Absolutely positioned — zero layout impact, text stays centred */}
                       <View style={[styles.nameUnderline, { backgroundColor: t.ts }]} />
@@ -1030,87 +1122,95 @@ function DraggableDayList({ cyclePattern, isTrainingDay, workouts, customExercis
   const activeIdxRef = useRef<number | null>(null);
   const hoverIdxRef = useRef<number | null>(null);
   const rowHeightRef = useRef(62);
+  /** Where the dragging finger came down (pageY): how far it's gone is from here. */
+  const dragFromY = useRef(0);
   const count = cyclePattern.length;
 
   // Rows are uniform height and reorder commits on release, so index-keyed
   // Animated.Values are safe here (the exercise list keys by id because its
-  // rows carry identity; a cycle slot IS its position).
-  const rowAnims = useRef<Animated.Value[]>([]);
-  while (rowAnims.current.length < count) rowAnims.current.push(new Animated.Value(0));
+  // rows carry identity; a cycle slot IS its position). Made afresh when the
+  // count changes: they all rest at 0 between drags, so nothing carries over.
+  const rowAnims = useMemo(() => Array.from({ length: count }, () => new Animated.Value(0)), [count]);
 
+  // The latest count and callbacks, for the drag's handlers: kept up after
+  // each commit, never written during render (which keeps the React Compiler
+  // off the whole list).
   const countRef = useRef(count);
-  countRef.current = count;
   const onReorderRef = useRef(onReorder);
-  onReorderRef.current = onReorder;
   const onDragStateRef = useRef(onDragStateChange);
-  onDragStateRef.current = onDragStateChange;
+  useLayoutEffect(() => {
+    countRef.current = count;
+    onReorderRef.current = onReorder;
+    onDragStateRef.current = onDragStateChange;
+  });
 
   // Unmounting mid-drag skips the release, so the parent's scroll lock would
   // stay on with no gesture left to lift it: hand it back on the way out.
   useEffect(() => () => { onDragStateRef.current(false); }, []);
 
   useLayoutEffect(() => {
-    rowAnims.current.forEach(a => a.setValue(0));
-  }, [cyclePattern, isTrainingDay]);
+    rowAnims.forEach(a => a.setValue(0));
+  }, [rowAnims, cyclePattern, isTrainingDay]);
 
-  const panResponders = useMemo(() =>
-    cyclePattern.map((_, idx) =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onStartShouldSetPanResponderCapture: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponderCapture: () => true,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: () => {
-          activeIdxRef.current = idx;
-          hoverIdxRef.current = idx;
-          rowAnims.current.forEach(a => a.setValue(0));
-          setActiveIdx(idx);
-          onDragStateRef.current(true);
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        },
-        onPanResponderMove: (_, gs) => {
-          rowAnims.current[idx]?.setValue(gs.dy);
-          const rh = rowHeightRef.current;
-          const newHover = Math.max(0, Math.min(countRef.current - 1, Math.round(idx + gs.dy / rh)));
-          if (newHover !== hoverIdxRef.current) {
-            hoverIdxRef.current = newHover;
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            for (let i = 0; i < countRef.current; i++) {
-              if (i === idx) continue;
-              let toVal = 0;
-              if (newHover > idx && i > idx && i <= newHover) toVal = -rh;
-              else if (newHover < idx && i < idx && i >= newHover) toVal = rh;
-              Animated.spring(rowAnims.current[i], {
-                toValue: toVal, useNativeDriver: false, damping: 20, stiffness: 280,
-              }).start();
-            }
-          }
-        },
-        onPanResponderRelease: () => {
-          const from = activeIdxRef.current!;
-          const to = hoverIdxRef.current ?? from;
-          if (to !== from) {
-            onReorderRef.current(from, to);
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-          } else {
-            rowAnims.current.forEach(a => a.setValue(0));
-          }
-          activeIdxRef.current = null;
-          hoverIdxRef.current = null;
-          setActiveIdx(null);
-          onDragStateRef.current(false);
-        },
-        onPanResponderTerminate: () => {
-          rowAnims.current.forEach(a => a.setValue(0));
-          activeIdxRef.current = null;
-          hoverIdxRef.current = null;
-          setActiveIdx(null);
-          onDragStateRef.current(false);
-        },
-      })
-    ),
-  [cyclePattern]);
+  const endDrag = () => {
+    activeIdxRef.current = null;
+    hoverIdxRef.current = null;
+    setActiveIdx(null);
+    onDragStateRef.current(false);
+  };
+  // A row's handle, held and dragged: the view's own responder props, as
+  // hooks/useSheetDrag.ts reads them. A PanResponder is made during render,
+  // and the refs its handlers read kept the React Compiler off the list.
+  const dragHandle = (idx: number) => ({
+    onStartShouldSetResponder: () => true,
+    onStartShouldSetResponderCapture: () => true,
+    onMoveShouldSetResponder: () => true,
+    onMoveShouldSetResponderCapture: () => true,
+    onResponderTerminationRequest: () => false,
+    onResponderGrant: (e: GestureResponderEvent) => {
+      dragFromY.current = e.nativeEvent.pageY;
+      activeIdxRef.current = idx;
+      hoverIdxRef.current = idx;
+      rowAnims.forEach(a => a.setValue(0));
+      setActiveIdx(idx);
+      onDragStateRef.current(true);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    },
+    onResponderMove: (e: GestureResponderEvent) => {
+      const dy = e.nativeEvent.pageY - dragFromY.current;
+      rowAnims[idx]?.setValue(dy);
+      const rh = rowHeightRef.current;
+      const newHover = Math.max(0, Math.min(countRef.current - 1, Math.round(idx + dy / rh)));
+      if (newHover !== hoverIdxRef.current) {
+        hoverIdxRef.current = newHover;
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        for (let i = 0; i < countRef.current; i++) {
+          if (i === idx) continue;
+          let toVal = 0;
+          if (newHover > idx && i > idx && i <= newHover) toVal = -rh;
+          else if (newHover < idx && i < idx && i >= newHover) toVal = rh;
+          Animated.spring(rowAnims[i], {
+            toValue: toVal, useNativeDriver: false, damping: 20, stiffness: 280,
+          }).start();
+        }
+      }
+    },
+    onResponderRelease: () => {
+      const from = activeIdxRef.current!;
+      const to = hoverIdxRef.current ?? from;
+      if (to !== from) {
+        onReorderRef.current(from, to);
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      } else {
+        rowAnims.forEach(a => a.setValue(0));
+      }
+      endDrag();
+    },
+    onResponderTerminate: () => {
+      rowAnims.forEach(a => a.setValue(0));
+      endDrag();
+    },
+  });
 
   // The lines between the days: a sheet's (t.sheetLine). A faint tint of
   // their own all but vanished on the glass sheet (user request, 2026-11-06:
@@ -1134,7 +1234,7 @@ function DraggableDayList({ cyclePattern, isTrainingDay, workouts, customExercis
             style={[
               styles.sumDayRow,
               i < count - 1 && { borderBottomWidth: 1, borderBottomColor: isActive ? "transparent" : divider },
-              { transform: [{ translateY: rowAnims.current[i] }], zIndex: isActive ? 10 : 1 },
+              { transform: [{ translateY: rowAnims[i] }], zIndex: isActive ? 10 : 1 },
               isActive && {
                 backgroundColor: isDark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.04)",
                 borderRadius: 8,
@@ -1146,7 +1246,7 @@ function DraggableDayList({ cyclePattern, isTrainingDay, workouts, customExercis
             ]}
             onLayout={i === 0 ? (e) => { rowHeightRef.current = e.nativeEvent.layout.height; } : undefined}
           >
-            <View {...panResponders[i].panHandlers} style={styles.dragHandleArea}>
+            <View {...dragHandle(i)} style={styles.dragHandleArea}>
               <DragHandleIcon color={t.ts} />
             </View>
             {/* The pop-ups' faded green number, its words' green so it reads
@@ -1199,17 +1299,27 @@ function ProgramSummarySheet({ visible, isDark, t, programName, cyclePattern, is
   onJumpToDay: (cycleIdx: number) => void;
   onClose: () => void;
 }) {
-  const slideY = useRef(new Animated.Value(600)).current;
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  // In state, not a ref's `.current`: read during render, a ref keeps the
+  // React Compiler off the whole sheet (hooks/useSheetDrag.ts).
+  const [slideY] = useState(() => new Animated.Value(600));
+  const [backdropOpacity] = useState(() => new Animated.Value(0));
   // null = days overview; a cycle index = that day's exercise list.
   const [detailIdx, setDetailIdx] = useState<number | null>(null);
   // The sheet's ScrollView must not fight row drags — same trick as Step 2.
   const [listScrollEnabled, setListScrollEnabled] = useState(true);
-
-  useEffect(() => {
+  // Each opening starts on the overview, set as it opens rather than in an
+  // effect after (which drew the last day's list for a frame first).
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (visible) {
       setDetailIdx(null);
       setListScrollEnabled(true);
+    }
+  }
+
+  useEffect(() => {
+    if (visible) {
       slideY.setValue(600);
       backdropOpacity.setValue(0);
       Animated.parallel([
@@ -1217,7 +1327,7 @@ function ProgramSummarySheet({ visible, isDark, t, programName, cyclePattern, is
         Animated.timing(backdropOpacity, { toValue: 1, duration: 320, easing: Easing.out(Easing.ease), useNativeDriver: true }),
       ]).start();
     }
-  }, [visible]);
+  }, [visible, slideY, backdropOpacity]);
 
   const animateOut = useCallback((cb: () => void) => {
     Animated.parallel([
@@ -1227,26 +1337,7 @@ function ProgramSummarySheet({ visible, isDark, t, programName, cyclePattern, is
   }, [slideY, backdropOpacity]);
 
   const closeSheet = useCallback(() => animateOut(onClose), [animateOut, onClose]);
-
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 0 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_, g) => {
-        if (g.dy > 0) { slideY.setValue(g.dy); backdropOpacity.setValue(Math.max(0, 1 - g.dy / 300)); }
-      },
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 120 || g.vy > 0.8) {
-          animateOut(onClose);
-        } else {
-          Animated.parallel([
-            Animated.spring(slideY, { toValue: 0, useNativeDriver: true, bounciness: 4 }),
-            Animated.timing(backdropOpacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-          ]).start();
-        }
-      },
-    })
-  ).current;
+  const drag = useSheetDrag({ slideY, backdrop: backdropOpacity, onClose: closeSheet });
 
   // The line under the header, as the day list's below it (t.sheetLine).
   const divider = t.sheetLine;
@@ -1282,11 +1373,13 @@ function ProgramSummarySheet({ visible, isDark, t, programName, cyclePattern, is
         <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={closeSheet} />
         <Animated.View style={[styles.summarySheet, sheetSurface(t.bg), { transform: [{ translateY: slideY }] }]}>
           <SheetGlass />
-          <View {...panResponder.panHandlers} style={styles.restHandleArea}>
+          {/* Held by its handle or title and dragged down, it closes
+              (hooks/useSheetDrag.ts). */}
+          <View {...drag} style={styles.restHandleArea}>
             <View style={styles.reorderHandle} />
           </View>
 
-          <View style={[styles.sumHeader, { borderBottomColor: divider }]}>
+          <View {...drag} style={[styles.sumHeader, { borderBottomColor: divider }]}>
             {detailIdx != null ? (
               <TouchableOpacity
                 onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setDetailIdx(null); }}
@@ -1409,6 +1502,10 @@ interface DayCardProps {
    *  holds the first exercise on the page. */
   warmupTip: WarmupTipPhase | null;
   onWarmupTipDone: () => void;
+  /** Where it came from while it's still as copied (utils/reuseDays.ts
+   *  dayFrom), said under its name: a saved workout, or `fromProgram`'s day. */
+  fromKind?: "saved" | "program";
+  fromProgram?: string;
 }
 
 // One day's heading + full exercise list (always expanded — no collapsed/summary
@@ -1426,7 +1523,7 @@ const DayCard = memo(function DayCard({
   onOpenPicker, onEditExercise, onUpdateExercise, onUpdateExerciseSets,
   onRemoveExercise,
   onInputFocus, onOpenOptions, onOpenDays, onMeasureDay,
-  warmupTip, onWarmupTipDone,
+  warmupTip, onWarmupTipDone, fromKind, fromProgram,
 }: DayCardProps) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   // Each card's place in its superset, for the line joining them.
@@ -1465,6 +1562,15 @@ const DayCard = memo(function DayCard({
               )}
             </View>
           </View>
+          {fromKind ? (
+            <View style={styles.fromRow}>
+              <FromMark kind={fromKind} isDark={isDark} />
+              {/* A program's name wraps, never cut short. */}
+              <Text style={[styles.fromText, { color: accentTextColor(isDark) }]}>
+                {fromKind === "saved" ? "From your saved workout" : `From ${fromProgram ?? "another program"}`}
+              </Text>
+            </View>
+          ) : null}
         </NeuCard>
       </BounceButton>
 
@@ -1526,9 +1632,11 @@ const DayCard = memo(function DayCard({
 });
 
 function Step2({
-  workouts, onOpenPicker, onEditExercise, onUpdateExercise, onUpdateExerciseSets, onRemoveExercise, isDark, collapsingIds, onInputFocus, customImageById, onMeasureDay, onOpenOptions, onOpenDays, warmupTip, onWarmupTipDone,
+  workouts, onOpenPicker, onEditExercise, onUpdateExercise, onUpdateExerciseSets, onRemoveExercise, isDark, collapsingIds, onInputFocus, customImageById, onMeasureDay, onOpenOptions, onOpenDays, warmupTip, onWarmupTipDone, cameFrom,
 }: {
   workouts: WorkoutMap;
+  /** Where each day (by place) came from (utils/reuseDays.ts dayFrom). */
+  cameFrom: ReadonlyMap<number, DaySource>;
   onOpenPicker: (day: string) => void;
   onEditExercise: (day: string, id: string) => void;
   onUpdateExercise: (day: string, id: string, field: keyof Exercise, value: string | number | boolean) => void;
@@ -1553,7 +1661,9 @@ function Step2({
 
   return (
     <>
-      {days.map((day) => (
+      {days.map((day) => {
+        const src = cameFrom.get(parseDayKey(day)?.idx ?? -1);
+        return (
         <DayCard
           key={day}
           day={day}
@@ -1572,8 +1682,11 @@ function Step2({
           onMeasureDay={onMeasureDay}
           warmupTip={day === tipDay ? warmupTip : null}
           onWarmupTipDone={onWarmupTipDone}
+          fromKind={src?.from.kind}
+          fromProgram={src?.from.kind === "program" ? src.from.programName : undefined}
         />
-      ))}
+        );
+      })}
 
       {/* No "Create Program" button down here any more — it's a floating pill
           paired with Summary at the bottom of the screen, so it's reachable
@@ -1593,6 +1706,12 @@ export default function NewProgramScreen() {
   const router = useRouter();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
+  // Whether leaving a review can ask the server if it's been taken back.
+  const offline = useOffline();
+  // A program made active here replaces a custom workout under way on the
+  // Workout tab (utils/customWorkout.ts). The actions alone: useWorkoutTimer
+  // would draw this page again every second of a workout.
+  const { replaceWorkout } = useWorkoutActions();
   const { id: editId, reviewId, sharedId, groupId } = useLocalSearchParams<{ id?: string; reviewId?: string; sharedId?: string; groupId?: string }>();
   const isEditMode = !!editId;
   const isReviewMode = !!reviewId && !editId;
@@ -1828,7 +1947,8 @@ export default function NewProgramScreen() {
   // (see forkChangedDayIds). It is deliberately NOT part of `hasChanges` — ids
   // are internal, and a program whose ids were just filled in by the one-shot
   // backfill must not read as edited.
-  const originalEdit = useRef<{ name: string; totalWeeks: number; cycleDays: number; isTrainingDay: boolean[]; cyclePattern: string[]; dayIds: string[]; workouts: WorkoutMap } | null>(null);
+  // State, not a ref: the Update button reads it as it renders (hasChanges).
+  const [originalEdit, setOriginalEdit] = useState<{ name: string; totalWeeks: number; cycleDays: number; isTrainingDay: boolean[]; cyclePattern: string[]; dayIds: string[]; workouts: WorkoutMap } | null>(null);
   // Remembers the picker that was open before navigating to create-custom-exercise:
   // its day, and for a change the exercise being changed, so coming back from
   // making a new exercise mid-swap reopens the swap rather than an Add.
@@ -1863,7 +1983,7 @@ export default function NewProgramScreen() {
 
   const hasChanges = useMemo(() => {
     if (!isEditMode && !isReviewMode && !isSharedEditMode) return false;
-    const orig = originalEdit.current;
+    const orig = originalEdit;
     if (!orig) return false;
     return (
       name !== orig.name ||
@@ -1873,14 +1993,14 @@ export default function NewProgramScreen() {
       JSON.stringify(cyclePattern) !== JSON.stringify(orig.cyclePattern) ||
       !workoutsEqual(workouts, orig.workouts)
     );
-  }, [isEditMode, isReviewMode, isSharedEditMode, name, totalWeeks, cycleDays, isTrainingDay, cyclePattern, workouts]);
+  }, [isEditMode, isReviewMode, isSharedEditMode, originalEdit, name, totalWeeks, cycleDays, isTrainingDay, cyclePattern, workouts]);
 
   const updateBtnScale = useSharedValue(0);
   const updateBtnStyle = useAnimatedStyle(() => ({
     transform: [{ scale: updateBtnScale.value }],
   }));
   useEffect(() => {
-    updateBtnScale.value = withSpring(hasChanges ? 1 : 0, { damping: 18, stiffness: 280, mass: 0.8 });
+    updateBtnScale.set(withSpring(hasChanges ? 1 : 0, { damping: 18, stiffness: 280, mass: 0.8 }));
   }, [hasChanges, updateBtnScale]);
 
   const [kbHeight, setKbHeight] = useState(0);
@@ -1913,11 +2033,8 @@ export default function NewProgramScreen() {
         // rename has already reached the saved copy, so the edit's baseline
         // takes it as well: it isn't an unsaved change.
         setWorkouts(prev => withCurrentCustomNames(prev, list));
-        if (isEditMode && originalEdit.current) {
-          originalEdit.current = {
-            ...originalEdit.current,
-            workouts: withCurrentCustomNames(originalEdit.current.workouts, list),
-          };
+        if (isEditMode) {
+          setOriginalEdit(prev => prev ? { ...prev, workouts: withCurrentCustomNames(prev.workouts, list) } : prev);
         }
       }
     }).catch((e) => warnStorage("getItem", CUSTOM_KEY, e));
@@ -1971,7 +2088,7 @@ export default function NewProgramScreen() {
             setCyclePattern(names);
             setDayIds(normalizeDayIds(snap.dayIds, snap.cyclePattern.length));
             setWorkouts(canonicalWorkouts);
-            originalEdit.current = {
+            setOriginalEdit({
               name: snap.name,
               totalWeeks: snap.totalWeeks,
               cycleDays: snap.cycleDays,
@@ -1979,7 +2096,7 @@ export default function NewProgramScreen() {
               cyclePattern: names,
               dayIds: normalizeDayIds(snap.dayIds, snap.cyclePattern.length),
               workouts: canonicalWorkouts,
-            };
+            });
           }
         } else if (isReviewMode && reviewId) {
           // Review mode — load the SentProgram snapshot the gym user sent.
@@ -2000,7 +2117,7 @@ export default function NewProgramScreen() {
             setCyclePattern(names);
             setDayIds(normalizeDayIds(snap.dayIds, snap.cyclePattern.length));
             setWorkouts(canonicalWorkouts);
-            originalEdit.current = {
+            setOriginalEdit({
               name: snap.name,
               totalWeeks: snap.totalWeeks,
               cycleDays: snap.cycleDays,
@@ -2008,7 +2125,7 @@ export default function NewProgramScreen() {
               cyclePattern: names,
               dayIds: normalizeDayIds(snap.dayIds, snap.cyclePattern.length),
               workouts: canonicalWorkouts,
-            };
+            });
           }
         } else if (editId) {
           // Edit mode — check for an in-progress draft first, then fall back to saved program
@@ -2075,7 +2192,7 @@ export default function NewProgramScreen() {
             // so they win unless the draft carried its own (a cycle resize mid-
             // draft, say). Never mint a fresh set here.
             if (!draftDayIds) setDayIds(normalizeDayIds(program.dayIds, program.cyclePattern.length));
-            originalEdit.current = {
+            setOriginalEdit({
               name: program.name,
               totalWeeks: program.totalWeeks,
               cycleDays: program.cycleDays,
@@ -2083,7 +2200,7 @@ export default function NewProgramScreen() {
               cyclePattern: names,
               dayIds: normalizeDayIds(program.dayIds, program.cyclePattern.length),
               workouts: canonicalWorkouts,
-            };
+            });
           }
         } else {
           // Create mode — load draft (ignore drafts that belong to an edit session)
@@ -2156,7 +2273,23 @@ export default function NewProgramScreen() {
   const unsaved = isEditMode || isReviewMode || isSharedEditMode
     ? hasChanges
     : name.trim().length > 0 || step === 2 || Object.values(workouts).some(exs => exs.length > 0);
-  const standDownLeaveGuard = usePreventRemove(!leaving && unsaved, ({ repeat }) => {
+  const standDownLeaveGuard = usePreventRemove(!leaving && unsaved, async ({ repeat }) => {
+    // A review its asker has taken back (user request, 2026-11-22) has
+    // nowhere to save to: it leaves without asking, and the review screen
+    // under it says who took it back. Asked only when the server can answer,
+    // and never for long: with no answer it asks as always, so nothing edited
+    // is let go on a guess.
+    if (isReviewMode && reviewId && !offline) {
+      const gone = await Promise.race([
+        reviewTakenBack(reviewId),
+        new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2500)),
+      ]);
+      if (gone) {
+        setLeaving(true);
+        repeat();
+        return;
+      }
+    }
     Alert.alert(
       "Unsaved Changes",
       "Would you like to save your progress or discard it?",
@@ -2207,9 +2340,15 @@ export default function NewProgramScreen() {
                 };
                 await updateSentProgram(reviewId, { programSnapshot: updatedSnap, programName, lastEditedAtISO: new Date().toISOString() });
               } catch (err) {
+                // Taken back meanwhile: nowhere to save it, so it leaves, and
+                // the review screen says who took it back.
+                if (err instanceof ReviewWithdrawnError) {
+                  setLeaving(true);
+                  repeat();
+                  return;
+                }
                 // Stay put and say so: leaving looked like a save that
-                // worked (withdrawn meanwhile, or offline). Discard is still
-                // there to leave without it.
+                // worked (offline). Discard is still there to leave without it.
                 Alert.alert("Couldn't save", alertMessage(err, "Check your connection and try again."));
                 return;
               }
@@ -2249,6 +2388,86 @@ export default function NewProgramScreen() {
   const setDayName = useCallback((index: number, text: string) => {
     setCyclePattern(prev => { const next = [...prev]; next[index] = text; return next; });
   }, []);
+
+  // ── Reusing a day (user request, 2026-11-22; utils/reuseDays.ts) ──
+  // Setup's From Other Programs and From Saved Workouts, for a program of your
+  // own (not one being reviewed or a send being edited): a day copied from
+  // another of your programs (never this one, never an archived one) or from
+  // a saved workout. Ticked is read off the days themselves (daysOfSources),
+  // so a draft brought back or a program opened to edit shows the same, and a
+  // day changed since is the program's own. Cheap on every keystroke: a day's
+  // exercises are compared only with a source of its name. One can be on
+  // several days (user request, 2026-11-21: Push twice a week, then one of
+  // them changed a little), each a copy of its own.
+  const offersReuse = !isReviewMode && !isSharedEditMode;
+  const { saved: savedList, reload: reloadSaved } = useSavedWorkouts(offersReuse);
+  // Back on this page, one may have been saved meanwhile (the Workout tab's
+  // under it in the stack). The programs are read again on focus by the hook.
+  useFocusEffect(useCallback(() => {
+    if (offersReuse) void reloadSaved();
+  }, [offersReuse, reloadSaved]));
+  const otherPrograms = useReusablePrograms(offersReuse, editId);
+  const savedSources = useMemo(() => savedList.map(savedSource), [savedList]);
+  const reusePrograms = useMemo<ReuseProgram[]>(
+    () => otherPrograms.map(p => ({ id: p.id, name: p.name, days: programSources(p) })),
+    [otherPrograms],
+  );
+  // Saved workouts first: a day holding one shows its bookmark.
+  const reuseSources = useMemo(() => [...savedSources, ...reusePrograms.flatMap(p => p.days)], [savedSources, reusePrograms]);
+  const sourceDays = useMemo(
+    () => daysOfSources({ cyclePattern, isTrainingDay, dayIds, workouts }, reuseSources),
+    [reuseSources, cyclePattern, isTrainingDay, dayIds, workouts],
+  );
+  const cameFrom = useMemo(() => dayFrom(reuseSources, sourceDays), [reuseSources, sourceDays]);
+  // The ReuseDaySheet, by the step it opened on; null while it's shut.
+  const [reuseOpen, setReuseOpen] = useState<ReuseStep | null>(null);
+
+  const applyReuseCycle = useCallback((next: BuilderCycle) => {
+    setCyclePattern(next.cyclePattern);
+    setIsTrainingDay(next.isTrainingDay);
+    setDayIds(next.dayIds);
+    setWorkouts(next.workouts);
+    if (next.cyclePattern.length !== cycleDays) setCycleDays(next.cyclePattern.length);
+  }, [cycleDays]);
+  // A copy of it on the next open training day (openDayFor): its tick, and
+  // its + once it's on one already.
+  const placeSource = useCallback((s: DaySource) => {
+    const cycle: BuilderCycle = { cyclePattern, isTrainingDay, dayIds, workouts };
+    const at = openDayFor(cycle);
+    if (at === null) {
+      Alert.alert(
+        "No Day for It",
+        `Every day of the cycle has a workout, and a cycle can't be longer than ${MAX_CYCLE_DAYS} days. Clear a day to put ${s.name} on it.`,
+      );
+      return;
+    }
+    applyReuseCycle(withSourceOnDay(cycle, at, s, makeExerciseId()));
+  }, [cyclePattern, isTrainingDay, dayIds, workouts, applyReuseCycle]);
+  const toggleSource = useCallback((s: DaySource) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (!sourceDays.has(s.key)) {
+      placeSource(s);
+      return;
+    }
+    // Unticked: off every day holding it, each open again. Nothing of the
+    // program's own goes with it (a day changed since isn't one), but numbers
+    // or notes put in since would, so that asks first.
+    const cycle: BuilderCycle = { cyclePattern, isTrainingDay, dayIds, workouts };
+    const takeOff = () => applyReuseCycle(withSourceTakenOff(cycle, s));
+    const changed = changedDays(cycle, s);
+    if (changed.length === 0) {
+      takeOff();
+      return;
+    }
+    Alert.alert(
+      `Take ${s.name} Off?`,
+      `${daysInWords(changed)} ${changed.length === 1 ? "has" : "have"} weights, reps or notes put in since it was added, and they'd go with it.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Take Off", style: "destructive", onPress: takeOff },
+      ],
+    );
+  }, [cyclePattern, isTrainingDay, dayIds, workouts, sourceDays, applyReuseCycle, placeSource]);
 
   const handleNext = useCallback(() => {
     const days = trainingDayKeys(cyclePattern, isTrainingDay);
@@ -2530,7 +2749,7 @@ export default function NewProgramScreen() {
     // alone, re-stocking alone, and moving a day to another slot all keep the id
     // (and so keep one continuous trend). Only meaningful against a program that
     // already exists: a fresh one has no sessions to strand.
-    const editedFrom = originalEdit.current;
+    const editedFrom = originalEdit;
     const savedDayIds = editedFrom
       ? forkChangedDayIds(
           { cyclePattern: editedFrom.cyclePattern, dayIds: editedFrom.dayIds, workouts: editedFrom.workouts },
@@ -2610,6 +2829,13 @@ export default function NewProgramScreen() {
           };
           await updateSentProgram(reviewId, { programSnapshot: updatedSnap, programName, lastEditedAtISO: new Date().toISOString() });
         } catch (e) {
+          // Taken back while it was open (user request, 2026-11-22): nowhere
+          // to save it. It leaves, and the review screen says who took it
+          // back; "Save failed" left the trainer on a page with nothing to do.
+          if (e instanceof ReviewWithdrawnError) {
+            leaveSaved();
+            return;
+          }
           Alert.alert("Save failed", alertMessage(e, "Please try again."));
           return;
         }
@@ -2669,9 +2895,12 @@ export default function NewProgramScreen() {
       // Cancel leaves the builder as it is, nothing saved.
       const confirmCarryOn = async (existing: SavedProgram[], stored: SavedProgram) => {
         const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
+        // The edit made by carryOnProgram, which reads where the run left off
+        // from the program as it finished.
         const { programs: carried, finished } = carryOnProgram(
-          existing.map(p => (p.id === stored.id ? edit(p) : p)),
+          existing,
           stored.id,
+          edit,
           Array.isArray(history) ? history : [],
           todayYMD(),
         );
@@ -2683,24 +2912,32 @@ export default function NewProgramScreen() {
           : currentWeek >= current.totalWeeks
             ? ` "${current.name}" has reached its last week, so it will be marked complete.`
             : ` "${current.name}" stops being your active program, and making it active again later starts it over from week 1.`;
+        // Made active, it replaces a custom workout on the Workout tab, as
+        // My Programs' Make Active does: one under way is said here.
+        const custom = await loadHeldCustomWorkout();
+        const started = custom?.started ? custom : null;
         Alert.alert(
           "Carry On?",
-          `"${programName}" is complete. Saving ${totalWeeks} weeks picks it back up as your active program from where it finished, in week ${getCurrentWeek(resumed)} of ${totalWeeks}. The days since it finished don't count.${replacing}`,
+          `"${programName}" is complete. Saving ${totalWeeks} weeks picks it back up as your active program from where it finished, in week ${getCurrentWeek(resumed)} of ${totalWeeks}. The days since it finished don't count.${replacing}${started ? `\n\n${customWorkoutGoes(started.name, programName, true)}` : ""}`,
           [
             { text: "Cancel", style: "cancel" },
             {
               text: "Carry On",
-              style: current ? "destructive" : "default",
+              style: current || started ? "destructive" : "default",
               onPress: async () => {
                 try {
                   await write(carried);
                   // A day picked for today belonged to the program that was
-                  // active, as when another is made active.
+                  // active, as when another is made active, and a custom
+                  // workout's goes, the custom workout with it while it
+                  // isn't started (utils/heldSession.ts).
                   await AsyncStorage.removeItem(WORKOUT_DAY_OVERRIDE_KEY);
                 } catch (e) {
                   Alert.alert("Save failed", alertMessage(e, "Please try again."));
                   return;
                 }
+                // Under way, the Workout tab keeps it until told, after the pick.
+                if (started) replaceWorkout();
                 // The one it replaced, run to its end, finishes as Mark
                 // Complete would finish it.
                 if (finished) void awardProgramAchievement(finished.program, finished.week);
@@ -2730,8 +2967,9 @@ export default function NewProgramScreen() {
     };
 
     // `startYMD`: the day picked for it to start (utils/programStart.ts), when
-    // it's made active.
-    const save = async (makeActive: boolean, startYMD?: string) => {
+    // it's made active. `replaceStarted`: a custom workout under way on the
+    // Workout tab, which the prompt said goes.
+    const save = async (makeActive: boolean, startYMD?: string, replaceStarted = false) => {
       try {
         const raw = await AsyncStorage.getItem(PROGRAMS_KEY);
         const existing: SavedProgram[] = raw ? JSON.parse(raw) : [];
@@ -2748,10 +2986,14 @@ export default function NewProgramScreen() {
         }
         await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
         // A same-day change-day override belongs to the demoted program — clear
-        // it so the workout tab shows the new program's scheduled day.
+        // it so the workout tab shows the new program's scheduled day. A
+        // custom workout's goes too, and the custom workout with it while it
+        // isn't started (utils/heldSession.ts); under way, the tab keeps it
+        // until told, after the pick.
         if (makeActive) {
-          AsyncStorage.removeItem(WORKOUT_DAY_OVERRIDE_KEY)
+          await AsyncStorage.removeItem(WORKOUT_DAY_OVERRIDE_KEY)
             .catch((err) => warnStorage("removeItem", WORKOUT_DAY_OVERRIDE_KEY, err));
+          if (replaceStarted) replaceWorkout();
         }
         scheduleCloudPush();
         // Same as programs.tsx handleMakeActive: replacing a program that ran
@@ -2781,15 +3023,32 @@ export default function NewProgramScreen() {
       } catch (e) {
         warnStorage("getItem", PROGRAMS_KEY, e);
       }
-      if (!current) {
+      // It replaces a custom workout on the Workout tab too, as My Programs'
+      // Make Active does (utils/customWorkout.ts): one under way is asked
+      // about, and keeping it saves this one, not active.
+      const custom = await loadHeldCustomWorkout();
+      const started = custom?.started ? custom : null;
+      if (!current && !started) {
         void save(true, startYMD);
+        return;
+      }
+      if (!current) {
+        Alert.alert(
+          "Replace your custom workout?",
+          customWorkoutGoes(started!.name, programName, false),
+          [
+            { text: "Replace", style: "destructive", onPress: () => save(true, startYMD, true) },
+            { text: "Keep Custom Workout", onPress: () => save(false) },
+            { text: "Cancel", style: "cancel" },
+          ],
+        );
         return;
       }
       Alert.alert(
         "Replace your active program?",
-        replaceMessage(current, programName, startYMD),
+        `${replaceMessage(current, programName, startYMD)}${started ? `\n\n${customWorkoutGoes(started.name, programName, true)}` : ""}`,
         [
-          { text: "Replace", style: "destructive", onPress: () => save(true, startYMD) },
+          { text: "Replace", style: "destructive", onPress: () => save(true, startYMD, !!started) },
           { text: "Keep Current Program", onPress: () => save(false) },
           { text: "Cancel", style: "cancel" },
         ],
@@ -2817,7 +3076,7 @@ export default function NewProgramScreen() {
         { text: "Cancel", style: "cancel" },
       ]
     );
-  }, [name, totalWeeks, cycleDays, cyclePattern, dayIds, isTrainingDay, workouts, leaveSaved, isEditMode, editId, isReviewMode, reviewId, isSharedEditMode, sharedId, loadReviewEntry, stampForSave]);
+  }, [name, totalWeeks, cycleDays, cyclePattern, dayIds, isTrainingDay, workouts, originalEdit, leaveSaved, isEditMode, editId, isReviewMode, reviewId, isSharedEditMode, sharedId, loadReviewEntry, stampForSave, replaceWorkout]);
 
   const handleBack = () => { if (step === 2) setStep(1); else router.back(); };
 
@@ -2837,7 +3096,9 @@ export default function NewProgramScreen() {
   const [scrollY] = useState(() => new Animated.Value(0));
   const scrollRef = useRef<ScrollViewInstance>(null);
   const dayOffsets = useRef<Record<string, number>>({});
-  const [offsetsVersion, bumpOffsets] = useState(0);
+  // What render reads of them: a copy, taken once a frame as they settle (the
+  // ref itself is read only by handlers, never while rendering).
+  const [offsets, setOffsets] = useState<Record<string, number>>({});
   const daysOrder = useMemo(() => Object.keys(workouts), [workouts]);
   const PIN_TOP = insets.top + BACK_TOP;   // screen-Y where a day docks (aligns with back button)
   const PIN_H = 40;                  // one title row's height / roll distance
@@ -2851,7 +3112,7 @@ export default function NewProgramScreen() {
     if (bumpFrame.current !== null) return;
     bumpFrame.current = requestAnimationFrame(() => {
       bumpFrame.current = null;
-      bumpOffsets(v => v + 1);
+      setOffsets({ ...dayOffsets.current });
     });
   }, []);
   useEffect(() => () => {
@@ -2865,7 +3126,7 @@ export default function NewProgramScreen() {
   // to the next's over the same stretch of scroll the names roll over. It's
   // there once the first day docks, iOS dissolving it in (and out again above
   // it). Read off the scroll in JS, the names' roll staying native.
-  const nameWidths = useRef<Record<string, number>>({});
+  const [nameWidths, setNameWidths] = useState<Record<string, number>>({});
   // The bar's width: the names' filmstrip spans it, past the pill's edge.
   const [pinBarW, setPinBarW] = useState(0);
   const pinWidth = useSharedValue(0);
@@ -2876,7 +3137,7 @@ export default function NewProgramScreen() {
   const placePin = useCallback((y: number) => {
     lastScrollY.current = y;
     const docks = daysOrder.map(d => dayOffsets.current[d]);
-    const widths = daysOrder.map(d => nameWidths.current[d]);
+    const widths = daysOrder.map(d => nameWidths[d]);
     // Only on Workouts, so it's gone when Setup is and starts afresh back here.
     const ready = step === 2 && docks.length > 0 && docks.every(o => o != null) && widths.every(w => w != null);
     const at = ready ? docks.map(o => (o as number) - PIN_TOP) : [];   // scrollY at which each day docks
@@ -2895,14 +3156,14 @@ export default function NewProgramScreen() {
       w = ws[i - 1] + (ws[i] - ws[i - 1]) * t;
     }
     pinWidth.set(w);
-  }, [daysOrder, PIN_TOP, pinWidth, step]);
+  }, [daysOrder, PIN_TOP, pinWidth, step, nameWidths]);
   // Again whenever the days move or are renamed, from where the page is.
-  useEffect(() => { placePin(lastScrollY.current); }, [placePin, offsetsVersion]);
+  useEffect(() => { placePin(lastScrollY.current); }, [placePin, offsets]);
+  // A name measured anew: kept, and placePin changing with it puts the glass
+  // right from where the page is (the effect above).
   const onMeasureName = useCallback((day: string, w: number) => {
-    if (nameWidths.current[day] === w) return;
-    nameWidths.current[day] = w;
-    placePin(lastScrollY.current);
-  }, [placePin]);
+    setNameWidths(prev => (prev[day] === w ? prev : { ...prev, [day]: w }));
+  }, []);
   useEffect(() => {
     const id = scrollY.addListener(({ value }) => placePin(value));
     return () => scrollY.removeListener(id);
@@ -2973,7 +3234,7 @@ export default function NewProgramScreen() {
   // over the last PIN_H before day i+1 docks. Piecewise + fully scroll-linked, so
   // it's symmetric both ways.
   const dayBoundaries = daysOrder.map(d => {
-    const off = dayOffsets.current[d];
+    const off = offsets[d];
     return off != null ? off - PIN_TOP : null;   // scrollY at which this day docks
   });
   let stripReady = dayBoundaries.length >= 1 && dayBoundaries.every(b => b != null);
@@ -3013,7 +3274,7 @@ export default function NewProgramScreen() {
   const updateBtnGap = isEditMode || isReviewMode || isSharedEditMode;   // leave room for the Update button
   // Is a modal surface already presented? Nothing else may mount its <Modal>
   // while this is true — see the single-modal note where these states are declared.
-  const sheetUp = summaryOpen || reorderDay !== null || goToDayOpen || optionsFor !== null;
+  const sheetUp = summaryOpen || reorderDay !== null || goToDayOpen || optionsFor !== null || reuseOpen !== null;
   // The exercise the ··· sheet is for, and its place in its day. A stale day
   // key (the days re-keyed under it) falls back to the day holding the id, as
   // removeExercise does.
@@ -3184,6 +3445,8 @@ export default function NewProgramScreen() {
             cyclePattern={cyclePattern} isTrainingDay={isTrainingDay}
             onToggleDay={toggleDay} onSetDayName={setDayName}
             onInputFocus={handleInputFocus}
+            programCount={offersReuse ? reusePrograms.length : 0} savedCount={offersReuse ? savedList.length : 0}
+            onReuse={setReuseOpen} cameFrom={cameFrom}
             isDark={isDark}
           />
         ) : (
@@ -3237,6 +3500,7 @@ export default function NewProgramScreen() {
             onOpenDays={openGoToDay}
             warmupTip={warmupTip}
             onWarmupTipDone={doneWithWarmupTip}
+            cameFrom={cameFrom}
           />
           </UnitLens>
           </>
@@ -3357,6 +3621,19 @@ export default function NewProgramScreen() {
         onAddExercise={openPickerForDay}
         onJumpToDay={(i) => { setSummaryOpen(false); jumpToDay(i); }}
         onClose={() => setSummaryOpen(false)}
+      />
+
+      {/* Setup's From Other Programs and From Saved Workouts
+          (utils/reuseDays.ts): ticking a day copies it onto the cycle behind
+          the sheet as you go. */}
+      <ReuseDaySheet
+        opensOn={reuseOpen}
+        onClose={() => setReuseOpen(null)}
+        saved={savedSources}
+        programs={reusePrograms}
+        daysOf={sourceDays}
+        onToggle={toggleSource}
+        onAddAgain={placeSource}
       />
 
       {/* Set as Active's when it starts (utils/programStart.ts). */}
@@ -3579,6 +3856,16 @@ const styles = StyleSheet.create({
   togglePill:       { flexDirection: "row", alignItems: "center", gap: 5, borderRadius: 20, paddingHorizontal: 10, paddingVertical: 6 },
   togglePillText:   { fontFamily: FontFamily.semibold, fontSize: 12 },
 
+  // Reusing a day: the card of two buttons above the cycle, its rows as
+  // SavedWorkoutList draws a row that opens something.
+  reuseCard:        { marginBottom: 24, borderRadius: 16 },
+  reuseList:        { paddingHorizontal: 16 },
+  reuseRow:         { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 64, paddingVertical: 10 },
+  reuseIcon:        { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  reuseText:        { flex: 1, gap: 1 },
+  reuseTitle:       { fontFamily: FontFamily.bold, fontSize: 16 },
+  reuseSub:         { fontFamily: FontFamily.regular, fontSize: 13 },
+
   // Primary button
   primaryBtnWrap:   { borderRadius: PILL_RADIUS, backgroundColor: ACCT, ...pillGlow(ACCT, 0.4) },
   primaryBtn:       { ...pill(), backgroundColor: ACCT, gap: 8 },
@@ -3592,6 +3879,9 @@ const styles = StyleSheet.create({
   dayHeadingCard:       { borderRadius: 16, marginBottom: 8 },
   dayHeadingCardInner:  { paddingVertical: 12, paddingHorizontal: 16 },
   dayHeadingRow:        { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  // Under a day's name: where it came from, while it's as it was copied.
+  fromRow:              { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 6, marginLeft: 13 },
+  fromText:             { flexShrink: 1, fontFamily: FontFamily.bold, fontSize: 12 },
   dayHeadingLeft:       { flexDirection: "row", alignItems: "center", gap: 10, flex: 1 },
   dayAccentBar:         { width: 3, height: 18, borderRadius: 2 },
   dayHeading:           { fontFamily: FontFamily.bold, fontSize: 16, letterSpacing: 1.2 },

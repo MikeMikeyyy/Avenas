@@ -1,11 +1,11 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import Reanimated, { useSharedValue, useAnimatedStyle, withSpring, withTiming, withRepeat, withDelay, Easing as ReEasing } from "react-native-reanimated";
+import Reanimated, { useSharedValue, useAnimatedStyle, useAnimatedReaction, withSpring, withTiming, withRepeat, withDelay, Easing as ReEasing } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import {
   View, Text, StyleSheet, ScrollView, TextInput,
   TouchableOpacity, KeyboardAvoidingView, Platform,
   Alert, Animated, AppState, Keyboard, Modal,
-  PanResponder, Easing, useWindowDimensions,
+  Easing, useWindowDimensions,
   type ScrollViewInstance, type TextInputInstance,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,7 +29,7 @@ import ExerciseSheet from "../../components/ExerciseSheet";
 import NumberBadge from "../../components/NumberBadge";
 import ReorderExercisesSheet from "../../components/ReorderExercisesSheet";
 import SupersetLink from "../../components/SupersetLink";
-import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetSurface } from "../../components/SheetChrome";
+import { SHEET_DIM, SHEET_TOP_GAP, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetSurface } from "../../components/SheetChrome";
 import TrashIcon from "../../components/TrashIcon";
 import ExerciseNotesField, { PrevNoteTag, ReuseNoteChip, prevNotePlaceholder } from "../../components/ExerciseNotesField";
 import DumbbellIcon from "../../components/DumbbellIcon";
@@ -37,13 +37,16 @@ import StopwatchIcon from "../../components/StopwatchIcon";
 import SquarePenIcon from "../../components/SquarePenIcon";
 import TimeEditSheet from "../../components/TimeEditSheet";
 import WorkoutSummarySheet from "../../components/WorkoutSummarySheet";
+import CustomWorkoutSheet, { type CustomStart } from "../../components/CustomWorkoutSheet";
+import SavedWorkoutList from "../../components/SavedWorkoutList";
+import { useSavedWorkouts } from "../../hooks/useSavedWorkouts";
 import { stampSession } from "../../components/TimeWheelPicker";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, PAUSED_ORANGE, DANGER_BRIGHT, CARD_SHADE, CARD_SHADE_DARK } from "../../constants/theme";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, PAUSED_ORANGE, DANGER_BRIGHT, CARD_SHADE, CARD_SHADE_DARK, dangerTextColor } from "../../constants/theme";
 import { darkGlow, glowOpacity, haloGlow, pill, pillGlow, PILL_H, PILL_H_SM, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../../constants/buttons";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useUnit } from "../../contexts/UnitContext";
-import { PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_DRAFT_KEY, WORKOUT_VIEW_MODE_KEY, WORKOUT_AUTOFILL_KEY, LIVE_ACTIVITY_KEY, type SavedProgram, type Exercise, type ProgramSet, type CompletedWorkout, type ProgramDayRef, type PlannedExercise, normaliseSets, getCurrentWeek } from "../../constants/programs";
-import { programDays, workoutKey } from "../../utils/programDays";
+import { PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_DRAFT_KEY, WORKOUT_VIEW_MODE_KEY, WORKOUT_AUTOFILL_KEY, LIVE_ACTIVITY_KEY, type SavedProgram, type SavedWorkout, type Exercise, type ProgramSet, type CompletedWorkout, type ProgramDayRef, type PlannedExercise, normaliseSets, getCurrentWeek } from "../../constants/programs";
+import { displayWorkoutName, programDays, workoutKey } from "../../utils/programDays";
 import { useWorkoutLiveActivity } from "../../hooks/useWorkoutLiveActivity";
 import { buildLiveActivityPayload, logWithLockScreenTicks } from "../../utils/liveActivity";
 import { nextSetOf } from "../../utils/nextSet";
@@ -51,6 +54,7 @@ import { firstRows, flatIndexOf, nextRows, prevFillFor, rowTypesOf, rowsChanged,
 import { ABOVE_KEYBOARD_TOOLS, ABOVE_REST_ON_KEYBOARD, BAR_STACK_GAP, KEYBOARD_TOOLS_GAP } from "../../constants/floatingBars";
 import { useFieldAboveKeyboard } from "../../hooks/useFieldAboveKeyboard";
 import { useTabBar } from "../../hooks/useTabBar";
+import { useSheetDrag } from "../../hooks/useSheetDrag";
 import { tabScreen } from "../../components/TabScreen";
 import type { LiveActivityTickAction } from "../../modules/avenas-live-activity";
 import { CUSTOM_KEY, type CustomExercise } from "../../constants/exercises";
@@ -59,14 +63,19 @@ import { getEffectiveToday, resolveWorkoutForDate, buildPrevSetsLookup, buildPre
 import { lastTimeCues, planForDay, planOf, sessionChanges, type LastTimeCue, type SessionCue } from "../../utils/exerciseChanges";
 import { LastTimeCueLine, SessionCueLine, SkippedRow } from "../../components/ChangeCue";
 import { keepsHeldSession } from "../../utils/heldSession";
+import { CUSTOM_WORKOUT_NAME, customPick, withSetsCleared } from "../../utils/customWorkout";
+import { SAVED_WORKOUTS_MAX, isSavedAsIs, roomNeeded, savedExercises, withFreshIds } from "../../utils/savedWorkouts";
+import { confirmDeleteSaved, saveAfterRoom, saveCustomWorkout, sayWorkoutSaved, type SaveDone, type SaveRequest } from "../../utils/savedWorkoutPrompts";
+import { getJSON, removeKey, setJSON } from "../../utils/storage";
 import { completedExercises, draftIsOver, hasEnteredSets, lastActivityAt, sessionSpan, type WorkoutDraft } from "../../utils/unfinishedSession";
-import { addExtraWorkout, fileStaleDraft, loadSavedClock, saveSessionToHistory } from "../../utils/unfinishedSessionStore";
+import { addExtraWorkout, fileStaleDraft, linkSessionToSaved, loadSavedClock, saveSessionToHistory } from "../../utils/unfinishedSessionStore";
 import { completeIfFinished, reopenIfUnfinished } from "../../utils/programFinish";
 import { deleteCustomExercise as deleteCustomEverywhere } from "../../utils/customExerciseStore";
 import { resumeWithPrompt } from "../../utils/programPause";
 import { exercisePageParams, exerciseSummaryParams } from "../../utils/customExerciseDetails";
 import { applyRestDay, clearRestDay, isDateSkipped } from "../../utils/restDay";
 import { startDay, startsLabel, startsLater } from "../../utils/programStart";
+import { takesSessionOn } from "../../utils/programRuns";
 import { formatWeightForDisplay, formatPrevHint, reinterpretWeightUnit, prescribedPlaceholder, parseWeightToKg } from "../../utils/units";
 import { bestLiftsBefore, prSetsOfWorkout, prTrophySets } from "../../utils/achievements";
 import { repBestsBefore, repPrSets, repPrSetsOfWorkout } from "../../utils/repPrs";
@@ -93,7 +102,6 @@ const WARMUP_ORANGE = "#ffbf0f";
 // Dev-only warning helper. Compiled out of release builds via `__DEV__`.
 function warnStorage(op: string, key: string, err: unknown) {
   if (__DEV__) {
-    // eslint-disable-next-line no-console
     console.warn("[avenas]", op, key, err);
   }
 }
@@ -124,6 +132,10 @@ const FOCUS_NAV_BTN = 56;
  *  to leave 22 there, under 24 between card and buttons, so the page scrolled
  *  on well past the card. */
 const FOCUS_STACK_GAP = 12;
+
+/** The session notes card opening on its own (no keyboard rising to follow):
+ *  decelerating as it grows out of its button. */
+const NOTES_OPEN = { duration: 320, easing: ReEasing.out(ReEasing.cubic) };
 
 /** The space under each exercise card (styles.exCard). */
 const EX_CARD_GAP = 20;
@@ -257,36 +269,65 @@ function KeyboardDismissIcon({ color }: { color: string }) {
 
 // ─── WorkoutOptionsSheet ───────────────────────────────────────────────────────
 
-function WorkoutOptionsSheet({ visible, isDark, t, onStartCustom, onChangeDay, onClose, focusMode, onToggleFocusMode }: {
-  visible: boolean; isDark: boolean; t: typeof APP_LIGHT | typeof APP_DARK;
-  onStartCustom: () => void; onChangeDay: () => void; onClose: () => void;
-  focusMode: boolean; onToggleFocusMode: (next: boolean) => void;
-}) {
-  const slideY = useRef(new Animated.Value(500)).current;
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
+/** The + on a custom workout: its own options in place of Custom Workout
+ *  (user request, 2026-11-21; utils/customWorkout.ts). Reset, Delete and
+ *  Choose a Program run once the sheet has slid away, for the prompt or the
+ *  page they open. Save Workout asks its questions over the sheet
+ *  (utils/savedWorkoutPrompts.ts), and with five kept the sheet's next step
+ *  is Make Room. */
+type CustomWorkoutOptions = {
+  /** Under way: its clock, a set ticked or typed, a session note. */
+  started: boolean;
+  /** Anything in it to reset: an exercise, or it's started. */
+  hasContent: boolean;
+  /** An exercise in it: something to save. */
+  hasExercises: boolean;
+  onRename: () => void;
+  onReset: () => void;
+  onDelete: () => void;
+  /** With no program active: My Programs, to make one active in its place. */
+  onChooseProgram?: () => void;
+  /** Save Workout: what's kept of it (utils/savedWorkouts.ts savedExercises),
+   *  made as it's tapped; null with no exercise in it to keep. */
+  saveRequest: () => SaveRequest | null;
+  /** Saved: the saved workout it now is, which the next Save asks about. */
+  onSaved: (saved: SavedWorkout) => void;
+};
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 0 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_, g) => {
-        if (g.dy > 0) { slideY.setValue(g.dy); backdropOpacity.setValue(Math.max(0, 1 - g.dy / 300)); }
-      },
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 120 || g.vy > 0.8) {
-          Animated.parallel([
-            Animated.timing(slideY, { toValue: 500, duration: 220, useNativeDriver: true }),
-            Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-          ]).start(() => { slideY.setValue(500); backdropOpacity.setValue(0); onClose(); });
-        } else {
-          Animated.parallel([
-            Animated.spring(slideY, { toValue: 0, useNativeDriver: true, bounciness: 4 }),
-            Animated.timing(backdropOpacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-          ]).start();
-        }
-      },
-    })
-  ).current;
+function WorkoutOptionsSheet({ visible, isDark, t, onStartCustom, onChangeDay, onClose, focusMode, onToggleFocusMode, custom, history, today }: {
+  visible: boolean; isDark: boolean; t: typeof APP_LIGHT | typeof APP_DARK;
+  onStartCustom: () => void;
+  /** With a program active. */
+  onChangeDay?: () => void;
+  onClose: () => void;
+  focusMode: boolean; onToggleFocusMode: (next: boolean) => void;
+  custom?: CustomWorkoutOptions | null;
+  /** The sessions logged and the training day, for Make Room's lines. */
+  history: readonly CompletedWorkout[];
+  today: string;
+}) {
+  const insets = useSafeAreaInsets();
+  // In state, not a ref's `.current`: read during render, a ref keeps the
+  // React Compiler off the whole component (hooks/useSheetDrag.ts).
+  const [slideY] = useState(() => new Animated.Value(500));
+  const [backdropOpacity] = useState(() => new Animated.Value(0));
+
+  // Make Room: what's waiting to be saved once there's room. The saved list
+  // is read as the sheet opens, for Make Room and for whether Save Workout is
+  // offered: not while the workout is its saved one as saved (isSavedAsIs),
+  // only once something's changed (user request, 2026-11-21).
+  const [room, setRoom] = useState<{ name: string; exercises: Exercise[] } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const { saved, loaded: savedRead, reload } = useSavedWorkouts(visible && !!custom);
+  const saveRequest = custom?.saveRequest() ?? null;
+  const offersSave = savedRead && !!saveRequest && !isSavedAsIs(saveRequest, saved);
+  // Each opening starts on the options, set as it opens rather than in an
+  // effect after.
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) { setRoom(null); setSaving(false); }
+  }
 
   useEffect(() => {
     if (visible) {
@@ -297,45 +338,165 @@ function WorkoutOptionsSheet({ visible, isDark, t, onStartCustom, onChangeDay, o
         Animated.timing(backdropOpacity, { toValue: 1, duration: 320, easing: Easing.out(Easing.ease), useNativeDriver: true }),
       ]).start();
     }
-  }, [visible]);
+  }, [visible, slideY, backdropOpacity]);
 
-  const closeSheet = useCallback(() => {
+  const animateOut = useCallback((then: () => void) => {
     Animated.parallel([
       Animated.timing(slideY, { toValue: 500, duration: 220, useNativeDriver: true }),
       Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-    ]).start(() => { slideY.setValue(500); backdropOpacity.setValue(0); onClose(); });
-  }, [slideY, backdropOpacity, onClose]);
+    ]).start(() => { slideY.setValue(500); backdropOpacity.setValue(0); then(); });
+  }, [slideY, backdropOpacity]);
+  const closeSheet = useCallback(() => animateOut(onClose), [animateOut, onClose]);
+  const drag = useSheetDrag({ slideY, backdrop: backdropOpacity, onClose: closeSheet });
+
+  // Saved: the sheet slides away, then says so.
+  const savedAndGone = (outcome: SaveDone) => {
+    custom?.onSaved(outcome.saved);
+    animateOut(() => { onClose(); sayWorkoutSaved(outcome); });
+  };
+  const saveWorkout = async () => {
+    const req = custom?.saveRequest();
+    if (!req || saving) return;
+    setSaving(true);
+    const outcome = await saveCustomWorkout(req);
+    setSaving(false);
+    if (outcome.kind === "room") {
+      await reload();
+      setRoom({ name: outcome.name, exercises: outcome.exercises });
+    } else if (outcome.kind !== "cancelled") {
+      savedAndGone(outcome);
+    }
+  };
+  const saveIntoRoom = async () => {
+    if (!room || saving) return;
+    setSaving(true);
+    const made = await saveAfterRoom(room.name, room.exercises);
+    setSaving(false);
+    // Another phone's merged in meanwhile: still no room.
+    if (!made) { void reload(); return; }
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    savedAndGone({ kind: "saved", saved: made, updated: false, first: false });
+  };
+  const need = roomNeeded(saved.length);
 
   return (
     <Modal visible={visible} transparent presentationStyle="overFullScreen" statusBarTranslucent animationType="none" onRequestClose={closeSheet}>
       <View style={styles.woReorderBackdrop}>
         <Animated.View style={[StyleSheet.absoluteFill, styles.woReorderOverlay, { opacity: backdropOpacity }]} />
-        <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={closeSheet} />
-        <Animated.View style={[styles.woReorderSheet, sheetSurface(t.bg), { transform: [{ translateY: slideY }] }]}>
+        {/* Never shorter than the status bar and SHEET_TOP_GAP: a taller
+            sheet (Make Room after a merge left more than five) gives way,
+            its list scrolling, as SimpleSheet does. */}
+        <TouchableOpacity style={{ flex: 1, minHeight: insets.top + SHEET_TOP_GAP }} activeOpacity={1} onPress={closeSheet} />
+        <Animated.View style={[styles.woReorderSheet, styles.woOptionsSheet, sheetSurface(t.bg), { transform: [{ translateY: slideY }] }]}>
           <SheetGlass />
-          <View {...panResponder.panHandlers} style={styles.woReorderHandleArea}>
-            <View style={styles.woReorderHandle} />
+          {/* Held here and dragged down, it closes (hooks/useSheetDrag.ts). */}
+          <View {...drag}>
+            <View style={styles.woReorderHandleArea}>
+              <View style={styles.woReorderHandle} />
+            </View>
+            {room ? (
+              <View style={[styles.woStepHeader, styles.woRoomHeader]}>
+                <TouchableOpacity onPress={() => setRoom(null)} style={styles.woStepBackBtn} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Back to Workout Options">
+                  <Ionicons name="chevron-back" size={20} color={t.tp} />
+                </TouchableOpacity>
+                <View style={styles.woRoomTitles}>
+                  <Text style={[styles.woRoomTitle, { color: t.tp }]}>Make Room</Text>
+                  <Text style={[styles.woRoomSub, { color: t.ts }]}>
+                    {need === 0
+                      ? `There's room to save ${room.name} now.`
+                      : `You can keep ${SAVED_WORKOUTS_MAX} saved workouts. Delete ${need === 1 ? "one" : need} to save ${room.name}.`}
+                  </Text>
+                </View>
+                <View style={styles.woStepBackBtn} />
+              </View>
+            ) : (
+              <Text style={[styles.woPickerTitle, { color: t.tp }]}>Workout Options</Text>
+            )}
           </View>
-          <Text style={[styles.woPickerTitle, { color: t.tp }]}>Workout Options</Text>
+          {room ? (
+            <>
+              <ScrollView style={styles.woRoomScroll} contentContainerStyle={styles.woRoomList} showsVerticalScrollIndicator={false}>
+                <SavedWorkoutList
+                  saved={saved}
+                  history={history}
+                  today={today}
+                  onDelete={s => { void confirmDeleteSaved(s).then(gone => { if (gone) void reload(); }); }}
+                />
+              </ScrollView>
+              <View style={[styles.woRoomFoot, styles.woPickerList]}>
+                <SheetPill label={`Save ${room.name}`} variant="primary" disabled={need > 0 || saving} onPress={() => void saveIntoRoom()} />
+                <SheetPill label="Cancel" variant="cancel" onPress={closeSheet} />
+              </View>
+            </>
+          ) : (
           <View style={[styles.woPickerContent, styles.woPickerList]}>
-            <SheetPill
-              label="Change Workout Day"
-              icon={c => <Ionicons name="swap-horizontal-outline" size={18} color={c} />}
-              onPress={onChangeDay}
-            />
-            <SheetPill
-              label="Custom Workout"
-              icon={c => <SquarePenIcon size={18} color={c} />}
-              onPress={onStartCustom}
-            />
+            {/* Not over a custom workout under way: what's logged in it would
+                go without a word. Delete Workout first. */}
+            {onChangeDay && !custom?.started && (
+              <SheetPill
+                label="Change Workout Day"
+                icon={c => <Ionicons name="swap-horizontal-outline" size={18} color={c} />}
+                onPress={onChangeDay}
+              />
+            )}
+            {custom ? (
+              <>
+                <SheetPill
+                  label="Rename Workout"
+                  icon={c => <SquarePenIcon size={18} color={c} />}
+                  onPress={custom.onRename}
+                />
+                {/* Gone while it's its saved workout as saved; with no
+                    exercise yet, there but dimmed. */}
+                {offersSave || (savedRead && !custom.hasExercises) ? (
+                  <SheetPill
+                    label="Save Workout"
+                    icon={c => <Ionicons name="bookmark-outline" size={18} color={c} />}
+                    sub="Do it again, or build a program from it"
+                    disabled={!custom.hasExercises || saving}
+                    onPress={() => void saveWorkout()}
+                  />
+                ) : null}
+                <SheetPill
+                  label="Reset Workout"
+                  icon={c => <Ionicons name="refresh-outline" size={18} color={c} />}
+                  disabled={!custom.hasContent}
+                  onPress={() => animateOut(custom.onReset)}
+                />
+                {custom.onChooseProgram && (
+                  <SheetPill
+                    label="Choose a Program"
+                    icon={c => <Ionicons name="albums-outline" size={18} color={c} />}
+                    sub={custom.started ? "Making one active deletes this workout" : "Making one active replaces this workout"}
+                    subTint={custom.started ? dangerTextColor(isDark) : undefined}
+                    onPress={() => animateOut(custom.onChooseProgram!)}
+                  />
+                )}
+              </>
+            ) : (
+              <SheetPill
+                label="Custom Workout"
+                icon={c => <SquarePenIcon size={18} color={c} />}
+                onPress={onStartCustom}
+              />
+            )}
             <SheetToggle
               label="Focus Mode"
               icon={c => <Ionicons name="eye-outline" size={18} color={c} />}
               value={focusMode}
               onChange={onToggleFocusMode}
             />
+            {custom && (
+              <SheetPill
+                label="Delete Workout"
+                tint={DANGER_BRIGHT}
+                icon={c => <TrashIcon size={17} color={c} />}
+                onPress={() => animateOut(custom.onDelete)}
+              />
+            )}
             <SheetPill label="Cancel" variant="cancel" onPress={closeSheet} />
           </View>
+          )}
           <SheetCloseButton onPress={closeSheet} />
         </Animated.View>
       </View>
@@ -345,19 +506,32 @@ function WorkoutOptionsSheet({ visible, isDark, t, onStartCustom, onChangeDay, o
 
 // ─── ChangeDaySheet ────────────────────────────────────────────────────────────
 
-function ChangeDaySheet({ visible, isDark, t, activeProgram, programs, currentWorkoutName, currentDayId, onSelectDay, onClose, onDismiss }: {
+function ChangeDaySheet({ visible, isDark, t, activeProgram, programs, today, currentWorkoutName, currentDayId, onSelectDay, onClose, onDismiss }: {
   visible: boolean; isDark: boolean; t: typeof APP_LIGHT | typeof APP_DARK;
-  activeProgram: SavedProgram; programs: SavedProgram[]; currentWorkoutName: string;
+  activeProgram: SavedProgram; programs: SavedProgram[];
+  /** The day being changed (the effective today). */
+  today: string;
+  currentWorkoutName: string;
   /** Stable id of the day currently loaded, so the tick lands on the right row
    *  when the cycle schedules the same name twice. */
   currentDayId?: string;
   onSelectDay: (day: ProgramDayRef | "Rest", fromProgram?: SavedProgram) => void;
   onClose: () => void; onDismiss: () => void;
 }) {
-  const slideY = useRef(new Animated.Value(500)).current;
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const [slideY] = useState(() => new Animated.Value(500));
+  const [backdropOpacity] = useState(() => new Animated.Value(0));
   const [step, setStep] = useState<"menu" | "others" | "program">("menu");
   const [focusedProgram, setFocusedProgram] = useState<SavedProgram | null>(null);
+  // Each opening starts on the menu, set as it opens rather than in an effect
+  // after (which drew the last step for a frame first).
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) {
+      setStep("menu");
+      setFocusedProgram(null);
+    }
+  }
 
   const animateOut = useCallback((cb: () => void) => {
     Animated.parallel([
@@ -365,34 +539,10 @@ function ChangeDaySheet({ visible, isDark, t, activeProgram, programs, currentWo
       Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
     ]).start(() => { slideY.setValue(500); backdropOpacity.setValue(0); cb(); });
   }, [slideY, backdropOpacity]);
-
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 0 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_, g) => {
-        if (g.dy > 0) { slideY.setValue(g.dy); backdropOpacity.setValue(Math.max(0, 1 - g.dy / 300)); }
-      },
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 120 || g.vy > 0.8) {
-          Animated.parallel([
-            Animated.timing(slideY, { toValue: 500, duration: 220, useNativeDriver: true }),
-            Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-          ]).start(() => { slideY.setValue(500); backdropOpacity.setValue(0); onDismiss(); });
-        } else {
-          Animated.parallel([
-            Animated.spring(slideY, { toValue: 0, useNativeDriver: true, bounciness: 4 }),
-            Animated.timing(backdropOpacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-          ]).start();
-        }
-      },
-    })
-  ).current;
+  const drag = useSheetDrag({ slideY, backdrop: backdropOpacity, onClose: () => animateOut(onDismiss) });
 
   useEffect(() => {
     if (visible) {
-      setStep("menu");
-      setFocusedProgram(null);
       slideY.setValue(500);
       backdropOpacity.setValue(0);
       Animated.parallel([
@@ -400,16 +550,24 @@ function ChangeDaySheet({ visible, isDark, t, activeProgram, programs, currentWo
         Animated.timing(backdropOpacity, { toValue: 1, duration: 320, easing: Easing.out(Easing.ease), useNativeDriver: true }),
       ]).start();
     }
-  }, [visible]);
+  }, [visible, slideY, backdropOpacity]);
 
   // Every training slot, NOT deduped by name: a cycle that schedules "Upper"
   // twice has two distinct days with their own exercises, and collapsing them
   // made the second one unreachable (and resolved a tap onto the first).
-  const workoutDays = useMemo(() => programDays(activeProgram), [activeProgram]);
+  // Only days of programs that take a session today (utils/programRuns.ts
+  // takesSessionOn): before the active program starts its days aren't offered
+  // ("Until then, your days are rest days"), since a session from before its
+  // start read as a finished run of it on Compare.
+  const activeTakes = takesSessionOn(activeProgram, today);
+  const workoutDays = useMemo(() => (activeTakes ? programDays(activeProgram) : []), [activeProgram, activeTakes]);
 
   // Archived programs stay out of the way here as on My Programs
   // (utils/programArchive.ts).
-  const otherPrograms = useMemo(() => programs.filter(p => p.id !== activeProgram.id && !p.archivedAt), [programs, activeProgram]);
+  const otherPrograms = useMemo(
+    () => programs.filter(p => p.id !== activeProgram.id && !p.archivedAt && takesSessionOn(p, today)),
+    [programs, activeProgram, today],
+  );
 
   const headerTitle = step === "menu" ? "Change Workout Day" : step === "others" ? "Other Programs" : (focusedProgram?.name ?? "");
   const headerSubtitle = step === "menu" ? activeProgram.name : null;
@@ -460,18 +618,21 @@ function ChangeDaySheet({ visible, isDark, t, activeProgram, programs, currentWo
         <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={() => animateOut(onDismiss)} />
         <Animated.View style={[styles.woReorderSheet, sheetSurface(t.bg), { transform: [{ translateY: slideY }] }]}>
           <SheetGlass />
-          <View {...panResponder.panHandlers} style={styles.woReorderHandleArea}>
-            <View style={styles.woReorderHandle} />
-          </View>
-          <View style={styles.woStepHeader}>
-            <TouchableOpacity onPress={handleBack} style={styles.woStepBackBtn} activeOpacity={0.7}>
-              <Ionicons name="chevron-back" size={20} color={t.tp} />
-            </TouchableOpacity>
-            <View style={{ flex: 1, alignItems: "center" }}>
-              <Text style={[styles.woReorderTitle, { color: t.tp }]}>{headerTitle}</Text>
-              {headerSubtitle && <Text style={[styles.woReorderSubtitle, { color: t.ts }]}>{headerSubtitle}</Text>}
+          {/* Held here and dragged down, it closes (hooks/useSheetDrag.ts). */}
+          <View {...drag}>
+            <View style={styles.woReorderHandleArea}>
+              <View style={styles.woReorderHandle} />
             </View>
-            <View style={styles.woStepBackBtn} />
+            <View style={styles.woStepHeader}>
+              <TouchableOpacity onPress={handleBack} style={styles.woStepBackBtn} activeOpacity={0.7}>
+                <Ionicons name="chevron-back" size={20} color={t.tp} />
+              </TouchableOpacity>
+              <View style={{ flex: 1, alignItems: "center" }}>
+                <Text style={[styles.woReorderTitle, { color: t.tp }]}>{headerTitle}</Text>
+                {headerSubtitle && <Text style={[styles.woReorderSubtitle, { color: t.ts }]}>{headerSubtitle}</Text>}
+              </View>
+              <View style={styles.woStepBackBtn} />
+            </View>
           </View>
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.woPickerContent, styles.woPickerList]}>
             {step === "menu" && (
@@ -510,146 +671,10 @@ function ChangeDaySheet({ visible, isDark, t, activeProgram, programs, currentWo
   );
 }
 
-// ─── CustomWorkoutNameSheet ────────────────────────────────────────────────────
-
-function CustomWorkoutNameSheet({ visible, isDark, t, activeProgram, onStart, onClose, onBack }: {
-  visible: boolean; isDark: boolean; t: typeof APP_LIGHT | typeof APP_DARK;
-  activeProgram: SavedProgram | null;
-  onStart: (name: string, addToProgram: boolean) => void;
-  onClose: () => void;
-  onBack?: () => void;
-}) {
-  // Empty, with "Custom Workout" as its placeholder and the name a blank one
-  // takes. It used to open holding "Custom Workout", and typing could add to
-  // it: sessions were saved as "Custom WorkoutLegs" (user report, 2026-10-22).
-  const [nameInput, setNameInput] = useState("");
-  const [addToProgram, setAddToProgram] = useState(false);
-  const inputRef = useRef<TextInputInstance>(null);
-
-  const slideY = useRef(new Animated.Value(500)).current;
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (visible) {
-      setNameInput("");
-      setAddToProgram(false);
-      slideY.setValue(500);
-      backdropOpacity.setValue(0);
-      Animated.parallel([
-        Animated.timing(slideY, { toValue: 0, duration: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(backdropOpacity, { toValue: 1, duration: 320, easing: Easing.out(Easing.ease), useNativeDriver: true }),
-      ]).start(() => setTimeout(() => inputRef.current?.focus(), 50));
-    }
-  }, [visible]);
-
-  const animateOut = useCallback((cb: () => void) => {
-    Keyboard.dismiss();
-    Animated.parallel([
-      Animated.timing(slideY, { toValue: 500, duration: 220, useNativeDriver: true }),
-      Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-    ]).start(() => { slideY.setValue(500); backdropOpacity.setValue(0); cb(); });
-  }, [slideY, backdropOpacity]);
-
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 0 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_, g) => {
-        if (g.dy > 0) { slideY.setValue(g.dy); backdropOpacity.setValue(Math.max(0, 1 - g.dy / 300)); }
-      },
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 120 || g.vy > 0.8) {
-          animateOut(onClose);
-        } else {
-          Animated.parallel([
-            Animated.spring(slideY, { toValue: 0, useNativeDriver: true, bounciness: 4 }),
-            Animated.timing(backdropOpacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-          ]).start();
-        }
-      },
-    })
-  ).current;
-
-  // Left blank, it's a "Custom Workout".
-  const workoutName = nameInput.trim() || "Custom Workout";
-  const divider = isDark ? "rgba(255,255,255,0.12)" : t.div;
-
-  return (
-    <Modal visible={visible} transparent presentationStyle="overFullScreen" statusBarTranslucent animationType="none" onRequestClose={() => animateOut(onClose)}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
-      <View style={styles.woReorderBackdrop}>
-        <Animated.View style={[StyleSheet.absoluteFill, styles.woReorderOverlay, { opacity: backdropOpacity }]} />
-        <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={() => animateOut(onClose)} />
-        <Animated.View style={[styles.woReorderSheet, sheetSurface(t.bg), { transform: [{ translateY: slideY }] }]}>
-          <SheetGlass />
-          <View {...panResponder.panHandlers} style={styles.woReorderHandleArea}>
-            <View style={styles.woReorderHandle} />
-          </View>
-          <View style={styles.woStepHeader}>
-            {onBack ? (
-              <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); animateOut(onBack); }} style={styles.woStepBackBtn} activeOpacity={0.7}>
-                <Ionicons name="chevron-back" size={20} color={t.tp} />
-              </TouchableOpacity>
-            ) : <View style={styles.woStepBackBtn} />}
-            <Text style={[styles.woStepTitle, { color: t.tp }]}>Name Your Workout</Text>
-            <View style={styles.woStepBackBtn} />
-          </View>
-
-          <View style={{ paddingHorizontal: 20, paddingTop: 16 }}>
-            <View style={[styles.cnNameInputWrap, { backgroundColor: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)", borderColor: isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)" }]}>
-              <TextInput
-                ref={inputRef}
-                style={[styles.cnNameInput, { color: t.tp }]}
-                value={nameInput}
-                onChangeText={setNameInput}
-                placeholder="Custom Workout"
-                placeholderTextColor={t.ts}
-                autoCapitalize="words"
-                returnKeyType="done"
-                onSubmitEditing={() => animateOut(() => onStart(workoutName, addToProgram))}
-              />
-            </View>
-          </View>
-
-          {activeProgram && (
-            <TouchableOpacity
-              activeOpacity={0.75}
-              onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setAddToProgram(v => !v); }}
-              style={[styles.cnToggleRow, { borderTopColor: divider, borderBottomColor: divider }]}
-            >
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.cnToggleTitle, { color: t.tp }]}>Add to {activeProgram.name}</Text>
-                <Text style={[styles.cnToggleSub, { color: t.ts }]}>Saves stats under this program in your journal</Text>
-              </View>
-              <View style={[styles.cnToggle, addToProgram
-                ? { backgroundColor: ACCT, borderColor: ACCT, shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: glowOpacity(0.5, isDark), shadowRadius: 6 }
-                : { backgroundColor: "transparent", borderColor: isDark ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.15)" }
-              ]}>
-                {addToProgram && <Ionicons name="checkmark" size={14} color="#fff" />}
-              </View>
-            </TouchableOpacity>
-          )}
-
-          <View style={styles.woReorderDoneRow}>
-            <SheetPill
-              label="Custom Workout"
-              variant="primary"
-              onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); animateOut(() => onStart(workoutName, addToProgram)); }}
-            />
-          </View>
-          <View style={{ height: 12 }} />
-          <SheetCloseButton onPress={() => animateOut(onClose)} />
-        </Animated.View>
-      </View>
-      </KeyboardAvoidingView>
-    </Modal>
-  );
-}
-
 // ─── CheckboxCell ──────────────────────────────────────────────────────────────
 
 function CheckboxCell({ done, isDark, isActive, onToggle }: { done: boolean; isDark: boolean; isActive?: boolean; onToggle: () => void }) {
-  const scale = useRef(new Animated.Value(1)).current;
+  const [scale] = useState(() => new Animated.Value(1));
   const wasDone = useRef(done);
 
   useEffect(() => {
@@ -660,7 +685,7 @@ function CheckboxCell({ done, isDark, isActive, onToggle }: { done: boolean; isD
       ]).start();
     }
     wasDone.current = done;
-  }, [done]);
+  }, [done, scale]);
 
   return (
     <TouchableOpacity
@@ -1133,9 +1158,11 @@ function WorkoutScreen() {
   // portrait, but react-native-safe-area-context can momentarily re-emit a smaller
   // value while a modal (the exercise picker) presents/dismisses — which would make
   // the pinned bottom UI (cluster, notes card, nav) jump. Latching keeps them put.
-  const safeBottomRef = useRef(insets.bottom);
-  if (insets.bottom > safeBottomRef.current) safeBottomRef.current = insets.bottom;
-  const safeBottom = safeBottomRef.current;
+  // Held in state (read during render, a ref keeps the React Compiler off the
+  // whole screen), and the larger of it and this render's inset is used now.
+  const [latchedBottom, setLatchedBottom] = useState(insets.bottom);
+  if (insets.bottom > latchedBottom) setLatchedBottom(insets.bottom);
+  const safeBottom = Math.max(latchedBottom, insets.bottom);
   // The page's pinned buttons stand on the tab bar, Apple's on iOS 26 and
   // later or the app's own, so they're placed from where it is. Focus mode's
   // ‹ › row sits in the rest timer's own place over the bar (`clearance`), so
@@ -1149,7 +1176,7 @@ function WorkoutScreen() {
   const { isDark } = useTheme();
   const { isKg } = useUnit();
   const t = isDark ? APP_DARK : APP_LIGHT;
-  const { isRunning, isPaused, elapsedSeconds, startEpochMs, discardCount, startTimer, startTimerAt, pauseTimer, resumeTimer, stopTimer } = useWorkoutTimer();
+  const { isRunning, isPaused, elapsedSeconds, startEpochMs, discardCount, replaceCount, startTimer, startTimerAt, pauseTimer, resumeTimer, stopTimer, discardWorkout } = useWorkoutTimer();
   const { startRestTimer, dismissRestTimer, restEndsAt, restTotal, restBannerActive } = useRestTimer();
 
   const [activeProgram, setActiveProgram] = useState<SavedProgram | null>(null);
@@ -1177,7 +1204,9 @@ function WorkoutScreen() {
   // in order (CompletedWorkout.plan): saved with the session, it's what the
   // Journal's "Planned 2nd" and next week's "Last week:" lines read against.
   // It rides in the draft with the rest, so a restored session keeps it.
-  const [workoutInfo, setWorkoutInfo] = useState<{ name: string; exercises: SessionExercise[]; programId?: string; dayId?: string; plan?: PlannedExercise[] } | null>(null);
+  // `savedId`: the saved workout a custom workout was started from, which its
+  // Save Workout offers to update (utils/savedWorkoutPrompts.ts).
+  const [workoutInfo, setWorkoutInfo] = useState<{ name: string; exercises: SessionExercise[]; programId?: string; dayId?: string; plan?: PlannedExercise[]; savedId?: string } | null>(null);
   const [log, setLog] = useState<WorkoutLog>({});
   // Latest committed log for reads inside the stable set-handlers below. Updated
   // in an effect (post-commit), so handlers fired from user events always see
@@ -1227,12 +1256,18 @@ function WorkoutScreen() {
   // makes the bottom UI recomposite/stutter when other modals (the exercise picker)
   // dismiss over it.
   const [notesMounted, setNotesMounted] = useState(false);
+  // Declared before anything that sets them (loadData, openReorder), so the
+  // React Compiler can follow them.
+  const [prevHistory, setPrevHistory] = useState<CompletedWorkout[]>([]);
+  const [reorderOpen, setReorderOpen] = useState(false);
   const [todaysCompletedWorkout, setTodaysCompletedWorkout] = useState<CompletedWorkout | null>(null);
   const [isFreeWorkout, setIsFreeWorkout] = useState(false);
   const [freeWorkoutAddToProgram, setFreeWorkoutAddToProgram] = useState(false);
   const [workoutOptionsOpen, setWorkoutOptionsOpen] = useState(false);
   const [changeDayOpen, setChangeDayOpen] = useState(false);
   const [customWorkoutNamingOpen, setCustomWorkoutNamingOpen] = useState(false);
+  // The naming sheet renaming the custom workout here, not beginning one.
+  const [renamingCustom, setRenamingCustom] = useState(false);
   // Workout-complete confirmation sheet (replaces the native finish alert).
   // `pendingComplete` is the in-memory CompletedWorkout captured at Finish; the
   // sheet lets the user adjust its start/end times before it's persisted.
@@ -1241,6 +1276,21 @@ function WorkoutScreen() {
   // Post-finish celebratory stats carousel, shown over the locked completed
   // view. Transient — not persisted, so it only appears right after Finish.
   const [summaryWorkout, setSummaryWorkout] = useState<CompletedWorkout | null>(null);
+  // A custom workout's Save Workout on the summary: what's kept of it, made
+  // as it was finished (the session's torn down after).
+  const [summarySave, setSummarySave] = useState<SaveRequest | null>(null);
+  // Finish's writes in the background (finalizeComplete), for what follows
+  // them: a save from the summary tying the session to its saved workout.
+  // Read only in callbacks.
+  const finishWriting = useRef<Promise<unknown>>(Promise.resolve());
+  // Saved from the summary: the session just logged is that saved workout's
+  // (CompletedWorkout.savedId), written after Finish's own write of it.
+  const linkSummarySession = (sessionId: string, saved: SavedWorkout) => {
+    void finishWriting.current
+      .then(() => linkSessionToSaved(sessionId, saved.id))
+      .then(() => setPrevHistory(h => h.map(w => (w.id === sessionId ? { ...w, savedId: saved.id } : w))))
+      .catch(e => warnStorage("linkSessionToSaved", WORKOUT_HISTORY_KEY, e));
+  };
   const [focusMode, setFocusModeState] = useState(false);
   const [focusIndex, setFocusIndex] = useState(0);
   // Auto-fill sets (Settings toggle): typing a value fills the not-yet-done
@@ -1332,7 +1382,7 @@ function WorkoutScreen() {
   }, [todaysCompletedWorkout, isKg]);
   // What today's finished session did with its plan, read the way its Journal
   // page reads it (utils/exerciseChanges.ts): a line under each card it moved,
-  // swapped or added, and a dashed row where it left an exercise out (user
+  // swapped or added, and a Skipped slot where it left an exercise out (user
   // decision, 2026-10-14). Index-aligned with lockedData's cards.
   const lockedChanges = useMemo(
     () => (todaysCompletedWorkout ? sessionChanges(todaysCompletedWorkout) : null),
@@ -1367,21 +1417,13 @@ function WorkoutScreen() {
   // Floating Session Notes card animation (0 = hidden/in-button, 1 = shown), driven
   // by showNotes. The card scales from its bottom-left corner (transformOrigin set in
   // styles.notesFloatCard) while sliding down toward the Session Notes button, so it
-  // looks pulled out of / sucked back into that button. `notesKbShift` lifts the card
-  // above the keyboard as a separate animated offset (so closing never jumps).
+  // looks pulled out of / sucked back into that button. Its lift above the keyboard
+  // follows the keyboard frame by frame, and so does its opening while the
+  // keyboard rises with it (notesCardStyle, below the keyboard's value).
   const notesAnim = useSharedValue(0);
-  const notesKbShift = useSharedValue(0);
-  const notesCardStyle = useAnimatedStyle(() => {
-    const v = notesAnim.value;
-    return {
-      opacity: Math.min(1, v * 1.6),
-      transform: [
-        { translateY: notesKbShift.value + (1 - v) * 48 },
-        { scale: 0.3 + v * 0.7 },
-      ],
-    };
-  });
-  const notesBackdropStyle = useAnimatedStyle(() => ({ opacity: notesAnim.value * 0.5 }));
+  /** 1 while the card opens with the keyboard rising under it: it grows as the
+   *  keyboard comes up, rather than on a clock of its own. */
+  const notesFollowKb = useSharedValue(0);
 
   const pendingChangingExId = useRef<string | null>(null);
   // Draft persistence — survives full app exit so sets/notes/exercise edits aren't lost.
@@ -1401,18 +1443,23 @@ function WorkoutScreen() {
   const liveRef = useRef(false);
   const startedRef = useRef(false);
   const workoutInfoRef = useRef(workoutInfo);
+  const customRef = useRef(false);
   const [draftRestored, setDraftRestored] = useState(false);
   // Started: the clock is going, a set has numbers or a tick, a session note is
-  // written, a custom workout is begun, or the draft it came from had started.
-  // Shaping it beforehand (moving, swapping, adding or removing exercises and
-  // sets) doesn't start it: no clock, no in-progress bar, no lock-screen card.
+  // written, or the draft it came from had started. Shaping it beforehand
+  // (moving, swapping, adding or removing exercises and sets) doesn't start it:
+  // no clock, no in-progress bar, no lock-screen card. Nor does beginning a
+  // custom workout, which went straight to the lock screen as it was named
+  // (user request, 2026-11-21): until it starts it's kept as a shaped one
+  // (utils/customWorkout.ts).
   const sessionStarted = restoredStarted || isRunning || isPaused
-    || hasEnteredSets(log) || notes.trim().length > 0 || isFreeWorkout;
+    || hasEnteredSets(log) || notes.trim().length > 0;
   useEffect(() => {
     startedRef.current = sessionStarted;
     liveRef.current = isRunning || isPaused;
     workoutInfoRef.current = workoutInfo;
-  }, [sessionStarted, isRunning, isPaused, workoutInfo]);
+    customRef.current = isFreeWorkout;
+  }, [sessionStarted, isRunning, isPaused, workoutInfo, isFreeWorkout]);
 
   // The debounced draft write (see the autosave below): what's waiting to be
   // written, and its timer.
@@ -1492,27 +1539,32 @@ function WorkoutScreen() {
       // What the day schedules now: the template a rebuild uses, and what a
       // session shaped before starting has to still be to stay. Pass the full
       // program list so a change-day override that picked a day from a
-      // NON-active program re-resolves to that program's exercises.
-      const workout = found ? resolveWorkoutForDate(found, override, effective, programs) : null;
+      // NON-active program re-resolves to that program's exercises. With no
+      // program active, only a custom workout's pick schedules anything.
+      const resolved = resolveWorkoutForDate(found, override, effective, programs);
+      const workout = found || resolved?.custom ? resolved : null;
 
       // Re-resolve the scheduled template unless the session held here is
       // kept (utils/heldSession.ts): one started on its own day (don't
       // clobber a workout the user is mid-way through), one shaped before
-      // starting while the day still schedules it, or one from another day
-      // whose clock is still going. A just-finished session is no longer
-      // started — finalizeComplete clears the log — so this correctly
-      // advances to the new day after a completion.
+      // starting while the day still schedules it, a custom workout while
+      // the day's pick is still it, or one from another day whose clock is
+      // still going. A just-finished session is no longer started —
+      // finalizeComplete clears the log — so this correctly advances to the
+      // new day after a completion.
       const started = startedRef.current;
       const shaped = draftLockedRef.current && !started;
+      const custom = customRef.current;
       const keep = !forceReload && keepsHeldSession({
         day: sessionDayRef.current,
         live: liveRef.current,
         lastActivityAt: lastActivityRef.current,
         started,
         shaped,
+        custom,
         workout: workoutInfoRef.current,
       }, effective, workout);
-      if (!keep && sessionDayRef.current !== null && (sessionDayRef.current !== effective || shaped)) {
+      if (!keep && sessionDayRef.current !== null && (sessionDayRef.current !== effective || shaped || custom)) {
         // A session from another day goes, its order, swaps and adds with it,
         // and its sets, note, custom-workout flags and draft: the day starts
         // again in the program's own order. Kept whenever it judged itself in
@@ -1547,7 +1599,18 @@ function WorkoutScreen() {
           sessionDayRef.current = null;
         }
       }
-      if (found && !keep) {
+      if (!keep && workout?.custom) {
+        // The day's pick is a custom workout the tab doesn't hold (its saved
+        // session was lost): it's that custom workout, empty, as Home names
+        // the day, never an empty workout of no program.
+        setIsFreeWorkout(true);
+        setFreeWorkoutAddToProgram(false);
+        setWorkoutInfo({ name: workout.name, exercises: [] });
+        setLog({});
+        setIsometricExIds(new Set());
+        markShaped();
+        sessionDayRef.current = effective;
+      } else if (found && !keep) {
         setWorkoutInfo(workout ? {
           name: workout.name,
           exercises: withProgramIds(workout.exercises),
@@ -1560,6 +1623,11 @@ function WorkoutScreen() {
           setLog(initLog(workout.exercises));
         }
         sessionDayRef.current = effective;
+      } else if (forceReload) {
+        // No program and no custom workout: there's no workout to build, and
+        // the one that was here is gone (a custom workout deleted).
+        setWorkoutInfo(null);
+        sessionDayRef.current = null;
       }
     }).catch((e) => warnStorage("getItem", PROGRAMS_KEY, e));
 
@@ -1568,7 +1636,7 @@ function WorkoutScreen() {
       const parsed: unknown = JSON.parse(v);
       if (Array.isArray(parsed)) setCustomExercises(parsed as CustomExercise[]);
     }).catch((e) => warnStorage("getItem", CUSTOM_KEY, e));
-  }, [clearDraft, flushDraft, stopTimer]);
+  }, [clearDraft, flushDraft, stopTimer, markShaped]);
 
   // Restore an in-progress workout draft (if any) before loadData runs, so the
   // template loader doesn't clobber a workout the user was mid-way through.
@@ -1645,26 +1713,75 @@ function WorkoutScreen() {
   // Pre-load on mount so data is ready before user navigates here
   useEffect(() => { if (draftRestored) loadData(); }, [draftRestored, loadData]);
 
-  // React to discard triggered from the global WorkoutActiveBar (another tab)
+  // The day's pick a custom workout writes (utils/customWorkout.ts customPick)
+  // as it's begun, renamed, reset or binned: Home names the day by it, and it
+  // keeps the custom workout here until it starts (utils/heldSession.ts). One
+  // begun before picks said so has a pick that doesn't, put right by any of
+  // these once it's no longer started.
+  const writeCustomPick = useCallback((name: string) => {
+    void setJSON(WORKOUT_DAY_OVERRIDE_KEY, customPick(sessionDayRef.current ?? effectiveTodayRef.current, name));
+  }, []);
+
+  // The session held here goes whole, its clock with it, and the day is read
+  // again (loadData), which builds what it schedules now: a program's day
+  // discarded, the workout replaced by another day (replaceWorkout: Set
+  // Workout Date, a program made active), or a custom workout deleted.
+  const dropSession = useCallback(() => {
+    endUpTo();
+    stopTimer();
+    setIsFreeWorkout(false);
+    setFreeWorkoutAddToProgram(false);
+    customRef.current = false;
+    // Its sets and note go too. loadData only rebuilds the log when the day
+    // has a workout, so a discard landing on a rest day (Set Workout Date can
+    // do that) kept the old log, which still read as a session in progress;
+    // and a leftover note re-saved itself as a draft, which the tab's own bin
+    // left behind until 2026-11-21 (the workout bar's cleared it).
+    setLog({});
+    setNotes("");
+    setIsometricExIds(new Set());
+    // And a draft write still queued from just before, which landing after it
+    // would bring the session back.
+    clearDraft();
+    loadData(true);
+  }, [endUpTo, stopTimer, clearDraft, loadData]);
+
+  // A custom workout's bin (user request, 2026-11-21): what was logged in it
+  // goes and its clock stops, its name and exercises staying, as a program
+  // day's bin starts the day again from the program. It's then not started,
+  // saved as shaped (utils/customWorkout.ts withSetsCleared).
+  const clearCustomSets = useCallback(() => {
+    endUpTo();
+    stopTimer();
+    setLog(prev => withSetsCleared(prev));
+    setNotes("");
+    clearDraft();
+    markShaped();
+    const name = workoutInfoRef.current?.name;
+    if (name) writeCustomPick(name);
+  }, [endUpTo, stopTimer, clearDraft, markShaped, writeCustomPick]);
+
+  // A discard, from the bin here (handleDiscard), the workout bar's on another
+  // page, or "Forgot to finish?" (discardWorkout, which has already stopped
+  // the clock and removed the draft).
   const prevDiscardCount = useRef(0);
   useEffect(() => {
     if (discardCount > 0 && discardCount !== prevDiscardCount.current) {
       prevDiscardCount.current = discardCount;
-      endUpTo();
-      setIsFreeWorkout(false);
-      setFreeWorkoutAddToProgram(false);
-      // The discarded session's sets and note go too. loadData only rebuilds
-      // the log when the day has a workout, so a discard landing on a rest day
-      // (Set Workout Date can do that) kept the old log, which still read as a
-      // session in progress; and a leftover note re-saved itself as a draft.
-      setLog({});
-      setNotes("");
-      // And a draft write still queued from just before, which landing after
-      // the discard would bring the session back.
-      clearDraft();
-      loadData(true);
+      if (customRef.current) clearCustomSets();
+      else dropSession();
     }
-  }, [discardCount, loadData, endUpTo, clearDraft]);
+  }, [discardCount, clearCustomSets, dropSession]);
+
+  // Another day in the workout's place (replaceWorkout), a custom workout's
+  // too: what's held here goes whole.
+  const prevReplaceCount = useRef(0);
+  useEffect(() => {
+    if (replaceCount > 0 && replaceCount !== prevReplaceCount.current) {
+      prevReplaceCount.current = replaceCount;
+      dropSession();
+    }
+  }, [replaceCount, dropSession]);
 
   // The account's other phone's changes merged in while the tab is open: read
   // again as a return to the tab does, which keeps a session under way.
@@ -1935,8 +2052,6 @@ function WorkoutScreen() {
     });
   }, [markShaped]);
 
-  const [reorderOpen, setReorderOpen] = useState(false);
-
   // The exercise sheet, from ··· on a card (components/ExerciseSheet.tsx): the
   // exercise it's open on. Its sets and the exercise itself change there; the
   // card only logs. The keyboard goes down first, or it would sit over the
@@ -2009,36 +2124,176 @@ function WorkoutScreen() {
   }, [markShaped]);
 
   const openCustomWorkoutNaming = () => {
+    setRenamingCustom(false);
     setCustomWorkoutNamingOpen(true);
     setWorkoutOptionsOpen(false);
   };
 
-  const confirmCustomWorkout = (name: string, addToProgram: boolean) => {
-    setFreeWorkoutAddToProgram(addToProgram);
+  // The program a custom workout can be added to today: the active one, once
+  // it has started (utils/programRuns.ts takesSessionOn). Before a program set
+  // to start later begins, Add to it isn't offered: a session from before its
+  // start read as a finished run of it on Compare.
+  const programTakingToday = activeProgram && takesSessionOn(activeProgram, effectiveToday) ? activeProgram : null;
+
+  const startCustomWorkout = ({ name, addToProgram, saved }: CustomStart) => {
+    const adding = addToProgram && !!programTakingToday;
+    setFreeWorkoutAddToProgram(adding);
     setIsFreeWorkout(true);
+    // A new one starts with no exercises, the user adding their own. One from
+    // a saved workout starts with a copy of its exercises (ids of the
+    // session's own: utils/savedWorkouts.ts withFreshIds), each set row as it
+    // was kept and empty, its holds marked; `savedId` is what Save Workout
+    // asks about updating.
+    const exercises: SessionExercise[] = saved ? withFreshIds(saved.exercises, `session_${Date.now()}`) : [];
     // A free workout only belongs to a program when the user opts to add it.
-    setWorkoutInfo({ name, exercises: [], programId: addToProgram ? activeProgram?.id : undefined });
+    setWorkoutInfo({ name, exercises, programId: adding ? programTakingToday.id : undefined, ...(saved ? { savedId: saved.id } : {}) });
     sessionDayRef.current = effectiveTodayRef.current;
-    // Clean slate: a custom workout always starts with no exercises so the user
-    // adds their own. Also wipe any leftover log / isometric flags / notes / draft
-    // from a just-finished workout or a program session we're switching away from,
-    // so nothing carries over into the fresh session.
-    setLog({});
-    setIsometricExIds(new Set());
+    // Clean slate: nothing left over from a just-finished workout or a program
+    // session being switched away from (a log, holds, notes, a draft) carries
+    // into the fresh session.
+    setLog(initLog(exercises));
+    setIsometricExIds(new Set(exercises.filter(e => e.isIsometric).map(e => e.id)));
     setNotes("");
     clearDraft();
-    AsyncStorage.setItem(WORKOUT_DAY_OVERRIDE_KEY, JSON.stringify({ date: effectiveTodayRef.current, workoutName: name }))
-      .catch((e) => warnStorage("setItem", WORKOUT_DAY_OVERRIDE_KEY, e));
+    // Begun, not started (sessionStarted): saved as shaped, kept here while
+    // the day's pick is it, and gone with nothing saved if its day ends before
+    // it starts (utils/customWorkout.ts).
+    markShaped();
+    writeCustomPick(name);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setCustomWorkoutNamingOpen(false);
   };
+
+  // ── A custom workout's + (user request, 2026-11-21; utils/customWorkout.ts) ──
+
+  const customName = displayWorkoutName(workoutInfo?.name ?? CUSTOM_WORKOUT_NAME);
+  /** Anything in it to lose: an exercise, or it's started. */
+  const customHasContent = (workoutInfo?.exercises.length ?? 0) > 0 || sessionStarted;
+
+  const openRenameCustom = () => {
+    setRenamingCustom(true);
+    setCustomWorkoutNamingOpen(true);
+    setWorkoutOptionsOpen(false);
+  };
+
+  // Reset Workout: as it was begun, its name kept: every exercise, set and
+  // note out, and its clock stopped.
+  const resetCustomWorkout = () => {
+    setWorkoutOptionsOpen(false);
+    const running = isRunning || isPaused;
+    Alert.alert(
+      "Reset Workout",
+      `Every exercise in "${customName}" is removed, with its sets and notes.${running ? " The timer stops." : ""}`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Reset", style: "destructive",
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            endUpTo();
+            stopTimer();
+            setWorkoutInfo(prev => (prev ? { ...prev, exercises: [] } : prev));
+            setLog({});
+            setNotes("");
+            setIsometricExIds(new Set());
+            clearDraft();
+            markShaped();
+            if (workoutInfo) writeCustomPick(workoutInfo.name);
+          },
+        },
+      ],
+    );
+  };
+
+  // Delete Workout: gone as if it was never begun, its pick with it, and the
+  // tab on what the day schedules (today's program day, or No Active Program).
+  const deleteCustomWorkout = () => {
+    setWorkoutOptionsOpen(false);
+    const run = async () => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      // The pick first: a custom one still there when the day is read again
+      // brings it back, empty.
+      const day = sessionDayRef.current ?? effectiveTodayRef.current;
+      const pick = await getJSON<DayOverride | null>(WORKOUT_DAY_OVERRIDE_KEY, null);
+      if (pick?.date === day) await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+      dropSession();
+    };
+    if (!customHasContent) { void run(); return; }
+    Alert.alert(
+      "Delete Workout",
+      `"${customName}" and everything in it is deleted. Nothing is saved.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Delete", style: "destructive", onPress: () => void run() },
+      ],
+    );
+  };
+
+  // Choose a Program, with none active: My Programs, where making one active
+  // replaces this custom workout, asking first once it's started
+  // (app/programs.tsx).
+  const chooseProgram = () => {
+    setWorkoutOptionsOpen(false);
+    router.navigate("/programs");
+  };
+
+  // Save Workout (user request, 2026-11-21; utils/savedWorkouts.ts): its
+  // exercises as they are now, each with the set rows it has (an exercise
+  // with no log yet, its own), its holds, rest and supersets; nothing typed
+  // or ticked. `savedId`: the saved workout it was started from, which Save
+  // offers to update.
+  const customSaveRequest = (): SaveRequest | null => {
+    if (!workoutInfo || workoutInfo.exercises.length === 0) return null;
+    const rows = new Map(workoutInfo.exercises.map(ex => {
+      const exLog = log[ex.id];
+      const own = normaliseSets(ex);
+      return [ex.id, exLog
+        ? { warmup: exLog.warmup.length, working: exLog.working.length }
+        : { warmup: own.filter(s => s.type === "warmup").length, working: own.filter(s => s.type === "working").length }];
+    }));
+    return {
+      name: workoutInfo.name,
+      exercises: savedExercises(workoutInfo.exercises, id => rows.get(id) ?? { warmup: 0, working: 0 }, isometricExIds),
+      savedId: workoutInfo.savedId,
+    };
+  };
+  // Saved: the session is now that saved workout's, so Save isn't offered
+  // again till it changes (isSavedAsIs), and then asks to update it. It takes
+  // the saved one's name: kept beside one of its name ("Arms 2", Keep Both),
+  // the two read as different, so Save came back at once, and the session
+  // would log as the other's.
+  const noteCustomSaved = (saved: SavedWorkout) => {
+    setWorkoutInfo(prev => (prev ? { ...prev, savedId: saved.id } : prev));
+    if (workoutInfo && workoutInfo.name !== saved.name) nameCustomWorkout(saved.name);
+  };
+
+  // A custom workout on the tab, not yet finished: the + is its own.
+  const customOnTab = isFreeWorkout && !!workoutInfo && !todaysCompletedWorkout;
+  const customOptions: CustomWorkoutOptions | null = customOnTab
+    ? {
+        started: sessionStarted,
+        hasContent: customHasContent,
+        hasExercises: (workoutInfo?.exercises.length ?? 0) > 0,
+        onRename: openRenameCustom,
+        onReset: resetCustomWorkout,
+        onDelete: deleteCustomWorkout,
+        onChooseProgram: activeProgram ? undefined : chooseProgram,
+        saveRequest: customSaveRequest,
+        onSaved: noteCustomSaved,
+      }
+    : null;
 
   // Change-day picker selection (shared by the rest-day and active-workout
   // renders). A "Rest" selection clears the workout so the rest screen shows;
   // resolveWorkoutForDate maps the stored "Rest" override back to null on reload.
   const handleSelectDay = useCallback((day: ProgramDayRef | "Rest", fromProgram?: SavedProgram) => {
-    setIsFreeWorkout(false);
-    setFreeWorkoutAddToProgram(false);
+    // A custom workout goes with the day it's on once another is set, not
+    // before: Rest asks first, and a Cancel there left it as a workout of no
+    // program, its own + gone.
+    const leaveCustom = () => {
+      setIsFreeWorkout(false);
+      setFreeWorkoutAddToProgram(false);
+    };
     if (day === "Rest") {
       setChangeDayOpen(false);
       const ymd = effectiveTodayRef.current;
@@ -2047,6 +2302,7 @@ function WorkoutScreen() {
       // here. A day already off only needs a pick made on it since replaced,
       // which is what the "Rest" override is for.
       const clearScreen = () => {
+        leaveCustom();
         // Edits made before starting were for the workout being let go.
         if (!startedRef.current) clearDraft();
         setWorkoutInfo(null);
@@ -2076,6 +2332,7 @@ function WorkoutScreen() {
       });
       return;
     }
+    leaveCustom();
     const src = fromProgram ?? activeProgram;
     // The ref already carries the exact slot — no `indexOf(name)`, which always
     // returned the first day of that name and so loaded the wrong exercises for
@@ -2162,6 +2419,9 @@ function WorkoutScreen() {
       dayId: workoutInfo.dayId,
       // What the program planned for the day, as the session was set up.
       ...(workoutInfo.plan ? { plan: workoutInfo.plan } : {}),
+      // The saved workout a custom workout was begun from or saved as: what
+      // ties it to that one however it's renamed (CompletedWorkout.savedId).
+      ...(workoutInfo.savedId ? { savedId: workoutInfo.savedId } : {}),
       durationSeconds: elapsedSeconds,
       // sessionNotes always saves whatever text was written — opening, leaving
       // open, or ticking the notes card all persist it. It's only dropped when
@@ -2197,6 +2457,7 @@ function WorkoutScreen() {
     // tick — persistence runs in the background.
     setTodaysCompletedWorkout(completed);
     setSummaryWorkout(completed);
+    setSummarySave(isFreeWorkout ? customSaveRequest() : null);
     const addTo = isFreeWorkout && freeWorkoutAddToProgram && activeProgram && workoutInfo
       ? { programId: activeProgram.id, name: workoutInfo.name }
       : null;
@@ -2205,8 +2466,9 @@ function WorkoutScreen() {
     // made one of the program's own, then whether it was the program's last
     // session, which ends it (utils/programFinish.ts; user decision,
     // 2026-11-05). Ended, the tab reads the programs again: the completed
-    // view stays, drawn from the session.
-    void (async () => {
+    // view stays, drawn from the session. Kept, so a save from the summary
+    // ties the session to its saved workout only once it's written.
+    finishWriting.current = (async () => {
       await persistCompletedWorkout(completed);
       if (addTo) {
         await addExtraWorkout(addTo.programId, addTo.name)
@@ -2218,7 +2480,7 @@ function WorkoutScreen() {
       // A finished custom workout shouldn't leave its name as a day-override —
       // otherwise the page could resurface that (now empty) custom day instead of
       // the program's scheduled workout. The completed view renders from history,
-      // and the next custom workout starts fresh via confirmCustomWorkout.
+      // and the next custom workout starts fresh via startCustomWorkout.
       AsyncStorage.removeItem(WORKOUT_DAY_OVERRIDE_KEY).catch((e) => warnStorage("removeItem", WORKOUT_DAY_OVERRIDE_KEY, e));
     }
     // Stopping the workout's timer also ends a rest still counting ("Finish
@@ -2267,6 +2529,10 @@ function WorkoutScreen() {
     }
   };
 
+  // The bin. The workout bar's discard on another page, so the two can't
+  // differ (answered by the discardCount effect: a custom workout keeps its
+  // name and exercises). This one had its own, which left the session note
+  // behind, still a session under way: its lock-screen card stayed up.
   const handleDiscard = () => {
     Alert.alert("Discard Workout", "All progress will be lost. Are you sure?", [
       { text: "Keep Going", style: "cancel" },
@@ -2274,11 +2540,8 @@ function WorkoutScreen() {
         text: "Discard", style: "destructive",
         onPress: () => {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-          stopTimer(); // and with it a running rest (RestTimerContext)
-          setIsFreeWorkout(false);
-          setFreeWorkoutAddToProgram(false);
-          clearDraft();
-          loadData(true);
+          // Its clock, and with it a running rest (RestTimerContext).
+          discardWorkout();
         },
       },
     ]);
@@ -2358,7 +2621,7 @@ function WorkoutScreen() {
   // further: two days that merely share a name keep their own numbers too.
   // Deriving (rather than storing the built map) keeps it correct when the day
   // changes mid-screen — change-day override, free workout, day rollover.
-  const [prevHistory, setPrevHistory] = useState<CompletedWorkout[]>([]);
+  // (prevHistory itself is declared up top, before loadData sets it.)
   // Resolved against the day's OWN program (change-day can pick a day from a
   // non-active one), which is what decides whether this day absorbs sessions
   // that recorded no dayId.
@@ -2646,8 +2909,9 @@ function WorkoutScreen() {
   const openNotes = () => {
     setShowNotes(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    // Focus shortly after the card starts emerging so the keyboard rises with it.
-    setTimeout(() => sessionNotesInputRef.current?.focus(), 70);
+    // Focused as soon as the box is there: the keyboard rising is what opens
+    // the card (notesCardStyle), so it should start straight away.
+    setTimeout(() => sessionNotesInputRef.current?.focus(), 0);
   };
   const closeNotes = () => {
     Keyboard.dismiss();
@@ -2673,11 +2937,59 @@ function WorkoutScreen() {
   // bar, or riding the keyboard's tools with the keyboard up, where they follow
   // the keyboard frame by frame as the rest timer does. With no rest they keep
   // their place, which the keyboard covers.
-  const { height: keyboardAnim } = useReanimatedKeyboardAnimation();
+  const { height: keyboardAnim, progress: keyboardProgress } = useReanimatedKeyboardAnimation();
   const focusNavStyle = useAnimatedStyle(() => {
     const onRest = Math.max(aboveRest, -keyboardAnim.value + ABOVE_REST_ON_KEYBOARD);
     return { transform: [{ translateY: -Math.max(0, onRest - focusNavBottom) * restShown.value }] };
   });
+  // The notes card's place, worked out every frame from the keyboard as it
+  // moves (user report, 2026-11-21: the card came up in two stages). It rests
+  // over its button (list mode's stands on the rest timer while one runs), and
+  // with the keyboard up sits just above it, or above the rest timer riding the
+  // keyboard's tools. It was lifted by a timed slide begun once the keyboard
+  // had said how tall it would be, a beat after it started to rise, so the card
+  // grew out of its button and then jumped up after the keyboard.
+  const notesRestBottom = safeBottom + 162;
+  const notesRestLift = focusMode ? 0 : clusterLift;
+  // How far open the card is: its own clock, or while it opens with the
+  // keyboard rising under it, the keyboard's own progress, so the card comes
+  // out of its button and up onto the keyboard as one motion with it (user
+  // report, 2026-11-21: on a clock of its own, it had all but opened before the
+  // keyboard started, then went up after it: "it opens once and then expands").
+  const notesCardStyle = useAnimatedStyle(() => {
+    const v = Math.max(notesAnim.value, notesFollowKb.value * keyboardProgress.value);
+    const rest = restShown.value;
+    const resting = notesRestBottom + notesRestLift * rest;
+    const onKeyboard = -keyboardAnim.value + 12 + (ABOVE_REST_ON_KEYBOARD - 12) * rest;
+    const lift = Math.max(resting, onKeyboard) - notesRestBottom;
+    return {
+      opacity: Math.min(1, v * 1.6),
+      transform: [
+        { translateY: -lift + (1 - v) * 48 },
+        { scale: 0.3 + v * 0.7 },
+      ],
+    };
+  });
+  const notesBackdropStyle = useAnimatedStyle(() => ({
+    opacity: Math.max(notesAnim.value, notesFollowKb.value * keyboardProgress.value) * 0.5,
+  }));
+  // Once the keyboard is all the way up, the card stays open on its own clock,
+  // so it doesn't fold away if the keyboard goes while the card is still open.
+  useAnimatedReaction(
+    () => keyboardProgress.value,
+    p => {
+      if (p >= 0.99 && notesFollowKb.value === 1) {
+        notesAnim.value = 1;
+        notesFollowKb.value = 0;
+      }
+    },
+  );
+  // The keyboard's tools ride on the keyboard the same way, coming up and going
+  // down with it, faded in and out over the first and last quarter of its way.
+  const kbToolsStyle = useAnimatedStyle(() => ({
+    opacity: Math.min(1, keyboardProgress.value * 4),
+    transform: [{ translateY: keyboardAnim.value }],
+  }));
   const clusterStyle = useAnimatedStyle(() => ({ transform: [{ translateY: -clusterLift * restShown.value }] }));
 
   // Cap the notes input so the card never grows past ~3/4 of the screen — and,
@@ -2697,16 +3009,38 @@ function WorkoutScreen() {
     72,
     Math.min(winH * 0.78, winH - notesCardBottom - insets.top - 8) - 74,
   );
+  // (get() / set() rather than .value here: the React Compiler reads a
+  // `.value =` in an effect as changing something React holds.)
   useEffect(() => {
-    // Open: decelerate as it grows out (ease-out). Close: accelerate as it gets
-    // sucked into the button (ease-in) — a true reverse of the opening motion.
-    notesAnim.value = withTiming(showNotes ? 1 : 0, {
-      duration: showNotes ? 320 : 240,
-      easing: showNotes ? ReEasing.out(ReEasing.cubic) : ReEasing.in(ReEasing.cubic),
-    });
-  }, [showNotes]);
+    if (showNotes) {
+      // Opening with the keyboard down: the card follows the keyboard up
+      // (notesCardStyle). With it already up (from a set's field), or with none
+      // coming (a hardware keyboard), it opens on its own: decelerating as it
+      // grows out (ease-out).
+      if (keyboardProgress.get() > 0.01) {
+        notesFollowKb.set(0);
+        notesAnim.set(withTiming(1, NOTES_OPEN));
+        return;
+      }
+      notesFollowKb.set(1);
+      const noKeyboard = setTimeout(() => {
+        if (keyboardProgress.get() >= 0.01) return;
+        notesFollowKb.set(0);
+        notesAnim.set(withTiming(1, NOTES_OPEN));
+      }, 200);
+      return () => clearTimeout(noKeyboard);
+    }
+    // Close: from wherever it's got to, accelerating as it gets sucked back
+    // into the button (ease-in), the keyboard going down under it.
+    notesAnim.set(Math.max(notesAnim.get(), notesFollowKb.get() * keyboardProgress.get()));
+    notesFollowKb.set(0);
+    notesAnim.set(withTiming(0, { duration: 240, easing: ReEasing.in(ReEasing.cubic) }));
+  }, [showNotes, notesAnim, notesFollowKb, keyboardProgress]);
+  // Mounted as it opens (set during render, not in an effect a frame later),
+  // and kept 300ms past closing for its animation.
+  if (showNotes && !notesMounted) setNotesMounted(true);
   useEffect(() => {
-    if (showNotes) { setNotesMounted(true); return; }
+    if (showNotes) return;
     const id = setTimeout(() => setNotesMounted(false), 300);
     return () => clearTimeout(id);
   }, [showNotes]);
@@ -2753,13 +3087,6 @@ function WorkoutScreen() {
     });
     return () => { show.remove(); hide.remove(); };
   }, []);
-  // Lift the floating notes card to `notesCardBottom` as an animated offset, so
-  // opening/closing with the keyboard up stays smooth (no layout jump), and so
-  // it moves when a rest starts or ends as well.
-  useEffect(() => {
-    notesKbShift.value = withTiming(safeBottom + 162 - notesCardBottom, { duration: 250, easing: ReEasing.out(ReEasing.cubic) });
-  }, [notesCardBottom, safeBottom, notesKbShift]);
-
   // Load persisted view mode preference once.
   useEffect(() => {
     AsyncStorage.getItem(WORKOUT_VIEW_MODE_KEY)
@@ -2767,12 +3094,36 @@ function WorkoutScreen() {
       .catch((e) => warnStorage("getItem", WORKOUT_VIEW_MODE_KEY, e));
   }, []);
 
-  // Clamp focus index when exercises change (e.g., user removes the currently-shown exercise).
-  useEffect(() => {
-    const n = workoutInfo?.exercises.length ?? 0;
-    if (n === 0) { if (focusIndex !== 0) setFocusIndex(0); return; }
-    if (focusIndex > n - 1) setFocusIndex(n - 1);
-  }, [workoutInfo?.exercises.length, focusIndex]);
+  // Back to the first exercise (but not the persisted view mode) when the
+  // workout changes; otherwise kept inside the list when exercises go (the one
+  // shown removed). Set during render, so it lands with the change rather than
+  // in an effect a frame later, and only one of the two per render: a clamp
+  // read off the old index would undo the reset. The "where you're up to"
+  // effect below still runs after, so on the render a draft lands in, its
+  // index is the one that sticks.
+  const [focusFor, setFocusFor] = useState(workoutInfo?.name);
+  if (workoutInfo?.name !== focusFor) {
+    setFocusFor(workoutInfo?.name);
+    if (focusIndex !== 0) setFocusIndex(0);
+  } else {
+    const exCount = workoutInfo?.exercises.length ?? 0;
+    const inList = exCount === 0 ? 0 : Math.min(focusIndex, exCount - 1);
+    if (inList !== focusIndex) setFocusIndex(inList);
+  }
+
+  // Rename Workout on a custom workout: the name alone, its exercises, sets,
+  // notes and clock as they were (user request, 2026-11-21). The same
+  // workout, so focus mode stays on the exercise it's on. Also a save's name
+  // taken (noteCustomSaved).
+  function nameCustomWorkout(name: string) {
+    setWorkoutInfo(prev => (prev ? { ...prev, name } : prev));
+    setFocusFor(name);
+    writeCustomPick(name);
+  }
+  const renameCustomWorkout = (name: string) => {
+    nameCustomWorkout(name);
+    setCustomWorkoutNamingOpen(false);
+  };
 
   // The step focus mode shows: the block holding the exercise it's on, a
   // superset whole (utils/supersets.ts blocksOf).
@@ -2782,12 +3133,10 @@ function WorkoutScreen() {
     return blocksOf(list).find(b => b.includes(idx)) ?? [idx];
   }, [workoutInfo, focusIndex]);
 
-  // Reset the focus index (but not the persisted view mode) when switching workouts.
-  useEffect(() => { setFocusIndex(0); }, [workoutInfo?.name]);
-
   // A restored session in focus mode opens on the exercise it's up to (see
-  // "Where you're up to"). Declared after the reset above so, on the render the
-  // draft lands in, this index is the one that sticks.
+  // "Where you're up to"). An effect, after the reset above (which happens in
+  // render), so on the render the draft lands in, this index is the one that
+  // sticks.
   useEffect(() => {
     const aim = upToRef.current;
     if (!focusMode || !aim || !workoutInfo) return;
@@ -2875,13 +3224,13 @@ function WorkoutScreen() {
           </BounceButton>
         </View>
 
-        <CustomWorkoutNameSheet
+        <CustomWorkoutSheet
           visible={customWorkoutNamingOpen}
-          isDark={isDark}
-          t={t}
-          activeProgram={activeProgram}
-          onStart={confirmCustomWorkout}
           onClose={() => setCustomWorkoutNamingOpen(false)}
+          program={programTakingToday}
+          history={prevHistory}
+          today={effectiveToday}
+          onStart={startCustomWorkout}
         />
       </FadeScreen>
     );
@@ -2938,13 +3287,13 @@ function WorkoutScreen() {
           </BounceButton>
         </View>
 
-        <CustomWorkoutNameSheet
+        <CustomWorkoutSheet
           visible={customWorkoutNamingOpen}
-          isDark={isDark}
-          t={t}
-          activeProgram={activeProgram}
-          onStart={confirmCustomWorkout}
           onClose={() => setCustomWorkoutNamingOpen(false)}
+          program={programTakingToday}
+          history={prevHistory}
+          today={effectiveToday}
+          onStart={startCustomWorkout}
         />
       </FadeScreen>
     );
@@ -3009,6 +3358,8 @@ function WorkoutScreen() {
           onClose={() => setWorkoutOptionsOpen(false)}
           focusMode={focusMode}
           onToggleFocusMode={(v) => { setFocusMode(v); if (v) setFocusIndex(0); }}
+          history={prevHistory}
+          today={effectiveToday}
         />
 
         {activeProgram && (
@@ -3018,6 +3369,7 @@ function WorkoutScreen() {
             t={t}
             activeProgram={activeProgram}
             programs={allPrograms}
+            today={effectiveToday}
             currentWorkoutName="Rest"
             onSelectDay={handleSelectDay}
             onClose={() => { setChangeDayOpen(false); setWorkoutOptionsOpen(true); }}
@@ -3025,14 +3377,14 @@ function WorkoutScreen() {
           />
         )}
 
-        <CustomWorkoutNameSheet
+        <CustomWorkoutSheet
           visible={customWorkoutNamingOpen}
-          isDark={isDark}
-          t={t}
-          activeProgram={activeProgram}
-          onStart={confirmCustomWorkout}
           onClose={() => setCustomWorkoutNamingOpen(false)}
           onBack={activeProgram ? () => { setCustomWorkoutNamingOpen(false); setWorkoutOptionsOpen(true); } : undefined}
+          program={programTakingToday}
+          history={prevHistory}
+          today={effectiveToday}
+          onStart={startCustomWorkout}
         />
       </FadeScreen>
     );
@@ -3049,6 +3401,17 @@ function WorkoutScreen() {
     if (!todaysCompletedWorkout && isFreeWorkout && !freeWorkoutAddToProgram) return null;
     return activeProgram;
   })();
+
+  // The + in the top bar: Workout Options, a custom workout's own on one.
+  const optionsButton = (
+    <GlassButton
+      onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setWorkoutOptionsOpen(true); }}
+      accessibilityLabel="Workout options"
+      solidStyle={PILL_SHADOW}
+    >
+      <Ionicons name="add" size={22} color={t.tp} />
+    </GlassButton>
+  );
 
   // ─── Workout ────────────────────────────────────────────────────────────────
   return (
@@ -3227,7 +3590,8 @@ function WorkoutScreen() {
             <View style={{ padding: 32, alignItems: "center", gap: 8 }}>
               <Text style={[styles.emptyTitle, { color: t.tp, fontSize: 16 }]}>No exercises added</Text>
               <Text style={[styles.emptySub, { color: t.ts, fontSize: 13 }]}>
-                Edit your program to add exercises to {workoutInfo.name}.
+                {/* A custom workout has no program to edit: its exercises are added here. */}
+                {isFreeWorkout ? "Add your exercises with the + below." : `Edit your program to add exercises to ${workoutInfo.name}.`}
               </Text>
             </View>
           </NeuCard>
@@ -3312,15 +3676,24 @@ function WorkoutScreen() {
 
       {/* Floating Session Notes card (both modes). Mounted only while open (plus a
           brief close-animation window) so no full-screen overlay lingers in the tree.
-          The tick saves-and-closes; tapping the backdrop does the same. Notes always
-          persist in `notes` state (committed on Finish). */}
+          The keyboard's down button closes it, and so does a tap on the dimmed
+          page around it. There's no save button: notes are kept in `notes` as
+          they're typed, and saved with the session on Finish (user decision,
+          2026-11-21: the card's green tick did exactly what the down button
+          does, and read as if the note had to be confirmed). */}
       {notesMounted && !todaysCompletedWorkout && workoutInfo && (
         <>
           <Reanimated.View
             pointerEvents={showNotes ? "auto" : "none"}
             style={[StyleSheet.absoluteFill, { backgroundColor: "#000", zIndex: 20 }, notesBackdropStyle]}
           >
-            <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={closeNotes} />
+            <TouchableOpacity
+              style={{ flex: 1 }}
+              activeOpacity={1}
+              onPress={closeNotes}
+              accessibilityRole="button"
+              accessibilityLabel="Close session notes"
+            />
           </Reanimated.View>
           <Reanimated.View
             pointerEvents={showNotes ? "auto" : "none"}
@@ -3345,11 +3718,6 @@ function WorkoutScreen() {
                 {/* Last time's session note, offered as the exercise notes
                     offer theirs: the empty box's placeholder, never its value. */}
                 <ReuseNoteChip value={notes} onChange={setNotes} prevNote={prevSessionNote} isDark={isDark} />
-                <BounceButton onPress={closeNotes} accessibilityLabel="Save notes">
-                  <View style={[styles.notesTickBtn, darkGlow(styles.notesTickBtn, isDark)]}>
-                    <Ionicons name="checkmark" size={18} color="#fff" />
-                  </View>
-                </BounceButton>
               </View>
             </View>
             <TextInput
@@ -3461,6 +3829,9 @@ function WorkoutScreen() {
               <GlassButton onPress={handleDiscard} accessibilityLabel="Discard workout" solidStyle={PILL_SHADOW}>
                 <TrashIcon size={18} color={t.ts} />
               </GlassButton>
+              {/* A custom workout keeps its + under way: its bin only empties
+                  it, so Delete Workout there is the way out of it. */}
+              {customOnTab && optionsButton}
             </View>
           ) : (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -3473,15 +3844,9 @@ function WorkoutScreen() {
               >
                 <Text style={[styles.workoutTimerText, { color: t.tp }]}>Start</Text>
               </GlassButton>
-              {activeProgram && (
-                <GlassButton
-                  onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setWorkoutOptionsOpen(true); }}
-                  accessibilityLabel="Workout options"
-                  solidStyle={PILL_SHADOW}
-                >
-                  <Ionicons name="add" size={22} color={t.tp} />
-                </GlassButton>
-              )}
+              {/* With no program, a custom workout's own: without it there was
+                  no way out of one but starting it and binning it. */}
+              {(activeProgram || customOnTab) && optionsButton}
             </View>
           )}
         </View>
@@ -3599,10 +3964,13 @@ function WorkoutScreen() {
         isDark={isDark}
         t={t}
         onStartCustom={openCustomWorkoutNaming}
-        onChangeDay={() => { setChangeDayOpen(true); setWorkoutOptionsOpen(false); }}
+        onChangeDay={activeProgram ? () => { setChangeDayOpen(true); setWorkoutOptionsOpen(false); } : undefined}
         onClose={() => setWorkoutOptionsOpen(false)}
         focusMode={focusMode}
         onToggleFocusMode={(v) => { setFocusMode(v); if (v) setFocusIndex(0); }}
+        custom={customOptions}
+        history={prevHistory}
+        today={effectiveToday}
       />
 
       {activeProgram && (
@@ -3612,6 +3980,7 @@ function WorkoutScreen() {
           t={t}
           activeProgram={activeProgram}
           programs={allPrograms}
+          today={effectiveToday}
           currentWorkoutName={workoutInfo?.name ?? ""}
           currentDayId={workoutInfo?.dayId}
           onSelectDay={handleSelectDay}
@@ -3620,14 +3989,17 @@ function WorkoutScreen() {
         />
       )}
 
-      <CustomWorkoutNameSheet
+      {/* Opened from Workout Options here, whose back it goes back to. */}
+      <CustomWorkoutSheet
         visible={customWorkoutNamingOpen}
-        isDark={isDark}
-        t={t}
-        activeProgram={activeProgram}
-        onStart={confirmCustomWorkout}
         onClose={() => setCustomWorkoutNamingOpen(false)}
-        onBack={activeProgram ? () => { setCustomWorkoutNamingOpen(false); setWorkoutOptionsOpen(true); } : undefined}
+        onBack={() => { setCustomWorkoutNamingOpen(false); setWorkoutOptionsOpen(true); }}
+        program={programTakingToday}
+        history={prevHistory}
+        today={effectiveToday}
+        onStart={startCustomWorkout}
+        renaming={renamingCustom ? workoutInfo?.name : undefined}
+        onRename={renameCustomWorkout}
       />
 
       {pendingComplete && (
@@ -3658,8 +4030,11 @@ function WorkoutScreen() {
         <WorkoutSummarySheet
           visible
           workout={summaryWorkout}
+          save={summarySave}
+          onSaved={saved => linkSummarySession(summaryWorkout.id, saved)}
           onDone={() => {
             setSummaryWorkout(null);
+            setSummarySave(null);
             // Land on Home after the celebration — it picks the finished
             // workout up on focus. navigate (not push) just switches tabs.
             router.navigate("/home");
@@ -3667,8 +4042,14 @@ function WorkoutScreen() {
         />
       )}
     </KeyboardAvoidingView>
-    {kbHeight > 0 && Platform.OS === "ios" && (
-      <View style={{ position: "absolute", right: 10, bottom: kbHeight + KEYBOARD_TOOLS_GAP, flexDirection: "row", gap: 8, zIndex: 999 }}>
+    {Platform.OS === "ios" && (
+      // Always there, riding on the keyboard (kbToolsStyle) and only touchable
+      // while it's up, so it can go down with the keyboard rather than vanish
+      // the moment the keyboard starts to.
+      <Reanimated.View
+        pointerEvents={kbHeight > 0 ? "box-none" : "none"}
+        style={[{ position: "absolute", right: 10, bottom: KEYBOARD_TOOLS_GAP, flexDirection: "row", gap: 8, zIndex: 999 }, kbToolsStyle]}
+      >
         {/* The arrows step between set inputs. A notes box (an exercise's or
             the session's) has nowhere to step to, so it gets the dismiss key
             alone rather than two greyed-out arrows. */}
@@ -3693,16 +4074,18 @@ function WorkoutScreen() {
           </>
         )}
         <TouchableOpacity
-          // Typing session notes, this is the card's tick: put the keyboard
-          // away AND close the card. Dismissing alone left it open over the
-          // workout with nothing left to type into.
+          // Typing session notes, this closes the card too: puts the keyboard
+          // away AND closes it. Dismissing alone left it open over the workout
+          // with nothing left to type into.
           onPress={() => (showNotes && sessionNotesInputRef.current?.isFocused() ? closeNotes() : Keyboard.dismiss())}
+          accessibilityRole="button"
+          accessibilityLabel={showNotes ? "Close session notes" : "Hide keyboard"}
           activeOpacity={0.75}
           style={[styles.kbFloatBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff" }]}
         >
           <KeyboardDismissIcon color={isDark ? "#fff" : "#333"} />
         </TouchableOpacity>
-      </View>
+      </Reanimated.View>
     )}
 
     </FadeScreen>
@@ -3778,7 +4161,6 @@ const styles = StyleSheet.create({
   notesHeaderActions: { flexDirection: "row", alignItems: "center", gap: 10 },
   notesTitleRow:  { flexDirection: "row", alignItems: "baseline", gap: 6, flexShrink: 1 },
   notesFloatCard: { position: "absolute", left: 20, right: 20, borderRadius: 16, padding: 16, zIndex: 21, transformOrigin: "left bottom", shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.3, shadowRadius: 18 },
-  notesTickBtn:   { width: 32, height: 32, borderRadius: 16, backgroundColor: ACCT, alignItems: "center", justifyContent: "center", shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.5, shadowRadius: 6 },
 
   // Bottom-left action cluster: Session Notes button + round green + Add Exercise
   actionCluster:      { flexDirection: "row", alignItems: "center", gap: 14 },
@@ -3835,6 +4217,15 @@ const styles = StyleSheet.create({
 
   // Shared step-header (matches journal pickerStepHeader style)
   woStepHeader:  { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 10 },
+  // Workout Options' Make Room step (a custom workout's Save Workout).
+  woOptionsSheet: { flexShrink: 1 },
+  woRoomHeader:   { alignItems: "flex-start" },
+  woRoomTitles:  { flex: 1, alignItems: "center", paddingTop: 4 },
+  woRoomTitle:    { fontFamily: FontFamily.bold, fontSize: 20, textAlign: "center" },
+  woRoomSub:      { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18, textAlign: "center", marginTop: 4 },
+  woRoomScroll:   { flexShrink: 1 },
+  woRoomList:     { paddingHorizontal: 20, paddingTop: 6, paddingBottom: 14 },
+  woRoomFoot:     { paddingHorizontal: 20, paddingTop: 4 },
   woStepBackBtn: { width: 36, height: 36, alignItems: "center", justifyContent: "center", borderRadius: 18 },
   woStepTitle:   { fontFamily: FontFamily.bold, fontSize: 17, textAlign: "center", flex: 1 },
 

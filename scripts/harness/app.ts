@@ -267,10 +267,22 @@ const supabase = {
     stopAutoRefresh() {},
   },
   storage: {
-    from: () => ({
+    from: (bucket: string) => ({
       getPublicUrl: (p: string) => ({ data: { publicUrl: `https://storage.test/${p}` } }),
       async list() { return { data: [], error: null }; },
-      async remove() { return { data: [], error: null }; },
+      // As the phone's account, so the bucket's policies decide what goes, as
+      // on Supabase, which answers with what it removed and no error for a
+      // file it may not touch (a group's photo deleted with the group,
+      // lib/groups.ts; scripts/verify-audit-flows.ts).
+      async remove(paths: string[]) {
+        try {
+          const rows = await request(
+            `delete from storage.objects where bucket_id = $1 and name = any($2::text[]) returning name`, [bucket, paths]);
+          return { data: rows, error: null };
+        } catch (e) {
+          return { data: null, error: { message: (e as Error).message } };
+        }
+      },
       async upload() { return { data: null, error: null }; },
     }),
   },

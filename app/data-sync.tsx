@@ -15,15 +15,15 @@
 // Exporting workouts (and importing another app's) is its own page, Settings >
 // Import & Export (app/import-export.tsx), which works signed out too.
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from "react-native";
+import { useCallback, useRef, useState } from "react";
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from "react-native";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../constants/floatingBars";
 import { useFloatingBarsReach } from "../hooks/useFloatingBars";
-import { useRouter, useFocusEffect } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
@@ -63,7 +63,6 @@ export default function DataSyncScreen() {
   const insets = useSafeAreaInsets();
   // How far up the workout bar reaches, so the page scrolls clear of it.
   const barsReach = useFloatingBarsReach();
-  const router = useRouter();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const { userId } = useAuth();
@@ -72,7 +71,7 @@ export default function DataSyncScreen() {
   const [counts, setCounts] = useState<SyncCounts | null>(null);
   const [countsFailed, setCountsFailed] = useState(false);
   // Re-renders the relative time ("5 minutes ago") while the page is open.
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const prevState = useRef<BackupStatus["state"]>("idle");
 
   const loadCounts = useCallback(async () => {
@@ -108,7 +107,7 @@ export default function DataSyncScreen() {
   );
 
   // Signing out from elsewhere while this page is open.
-  useEffect(() => { if (!userId) setCounts(null); }, [userId]);
+  if (!userId && counts) setCounts(null);
 
   const onBackUpNow = async () => {
     if (status.state === "backing_up") return;

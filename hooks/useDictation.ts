@@ -16,7 +16,7 @@
 // Only one screen listens at a time: the recognizer's events are the whole
 // app's, so each one is taken only by the hook that started it (`listener`).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert, AppState, Linking } from "react-native";
 import { useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 
@@ -32,6 +32,9 @@ export type Dictation = {
   /** Voice typing can work here: show the mic. */
   available: boolean;
   listening: boolean;
+  /** The box holds words, not just spaces: the mic folds away while it
+   *  isn't listening (components/MicButton.tsx). */
+  hasText: boolean;
   /** How loud they're speaking, 0 to 1, for the mic's rings (UI thread). */
   level: SharedValue<number>;
   /** Start listening, or stop and keep what was heard. */
@@ -57,8 +60,8 @@ function alertNoAccess(): void {
 export function useDictation(text: string, setText: (text: string) => void, max = Infinity): Dictation {
   const speech = speechRecognizer();
   const offline = useOffline();
-  const me = useRef(0);
-  if (!me.current) me.current = nextHook++;
+  // This hook's own number, for whose listening it is.
+  const [me] = useState(() => nextHook++);
 
   const [onDevice] = useState(() => {
     try { return !!speech?.supportsOnDeviceRecognition(); } catch { return false; }
@@ -77,7 +80,7 @@ export function useDictation(text: string, setText: (text: string) => void, max 
   const longest = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The latest of what the screen holds, for the listeners set up once.
   const latest = useRef({ text, setText, max });
-  latest.current = { text, setText, max };
+  useLayoutEffect(() => { latest.current = { text, setText, max }; });
 
   const clearTimers = useCallback(() => {
     if (silence.current) clearTimeout(silence.current);
@@ -89,15 +92,15 @@ export function useDictation(text: string, setText: (text: string) => void, max 
   /** Listening is over: what was heard stays in the box. */
   const finished = useCallback(() => {
     clearTimers();
-    if (listener === me.current) listener = 0;
+    if (listener === me) listener = 0;
     setListening(false);
-    level.value = withTiming(0, { duration: 200 });
-  }, [clearTimers, level]);
+    level.set(withTiming(0, { duration: 200 }));
+  }, [clearTimers, level, me]);
 
   const stop = useCallback(() => {
-    if (listener !== me.current) return;
+    if (listener !== me) return;
     try { speech?.stop(); } catch { finished(); }
-  }, [finished, speech]);
+  }, [finished, me, speech]);
 
   const begin = useCallback((deviceOnly: boolean) => {
     if (!speech) return;
@@ -119,7 +122,7 @@ export function useDictation(text: string, setText: (text: string) => void, max 
     if (!speech || listener) return;
     const access = await speech.requestPermissionsAsync().catch(() => null);
     if (!access?.granted) { alertNoAccess(); return; }
-    listener = me.current;
+    listener = me;
     before.current = latest.current.text;
     heard.current = NOTHING_HEARD;
     setListening(true);
@@ -128,7 +131,7 @@ export function useDictation(text: string, setText: (text: string) => void, max 
     } catch {
       finished();
     }
-  }, [begin, finished, onDevice, speech]);
+  }, [begin, finished, me, onDevice, speech]);
 
   const toggle = useCallback(() => {
     if (listening) stop();
@@ -136,15 +139,15 @@ export function useDictation(text: string, setText: (text: string) => void, max 
   }, [listening, start, stop]);
 
   const cancel = useCallback(() => {
-    if (listener !== me.current) return;
+    if (listener !== me) return;
     listener = 0;
     try { speech?.abort(); } catch { /* already stopped */ }
     finished();
-  }, [finished, speech]);
+  }, [finished, me, speech]);
 
   useEffect(() => {
     if (!speech) return;
-    const mine = () => listener === me.current;
+    const mine = () => listener === me;
     const subscriptions = [
       speech.addListener("result", event => {
         if (!mine()) return;
@@ -170,20 +173,20 @@ export function useDictation(text: string, setText: (text: string) => void, max 
       speech.addListener("end", () => { if (mine()) finished(); }),
     ];
     return () => subscriptions.forEach(s => s.remove());
-  }, [begin, finished, level, speech, stop]);
+  }, [begin, finished, level, me, speech, stop]);
 
   // Leaving the app, or the screen, ends it.
   useEffect(() => {
     const sub = AppState.addEventListener("change", state => { if (state !== "active") stop(); });
     return () => {
       sub.remove();
-      if (listener === me.current) {
+      if (listener === me) {
         listener = 0;
         try { speech?.abort(); } catch { /* already stopped */ }
       }
       clearTimers();
     };
-  }, [clearTimers, speech, stop]);
+  }, [clearTimers, me, speech, stop]);
 
-  return { available, listening, level, toggle, cancel };
+  return { available, listening, hasText: text.trim().length > 0, level, toggle, cancel };
 }

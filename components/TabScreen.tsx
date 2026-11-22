@@ -13,11 +13,16 @@
 // (WindowInsetsContext), and reports where Apple's bar is (hooks/useTabBar.ts)
 // for what stands on it.
 //
-// Below iOS 26 and on Android it hands back the page as it is.
+// Below iOS 26 and on Android the page keeps its own safe area.
+//
+// On every phone, a page that fails to draw shows "Something went wrong" in
+// its place (components/ErrorBoundary.tsx) with the tab bar still there, so
+// another tab still opens.
 
 import { createContext, useContext, useEffect, type ComponentType, type ReactNode } from "react";
 import { SafeAreaInsetsContext, useSafeAreaInsets, type EdgeInsets } from "react-native-safe-area-context";
 
+import { AppErrorBoundary } from "./ErrorBoundary";
 import { NATIVE_TAB_BAR, reportNativeTabBar } from "../hooks/useTabBar";
 
 /** The window's safe area, as the tabs layout reads it outside Apple's tabs. */
@@ -33,13 +38,13 @@ function WindowSafeArea({ children }: { children: ReactNode }) {
 }
 
 export function tabScreen<P extends object>(Screen: ComponentType<P>): ComponentType<P> {
-  if (!NATIVE_TAB_BAR) return Screen;
-  function NativeTabScreen(props: P) {
-    return (
-      <WindowSafeArea>
+  function TabPage(props: P) {
+    const page = (
+      <AppErrorBoundary fallback="tab">
         <Screen {...props} />
-      </WindowSafeArea>
+      </AppErrorBoundary>
     );
+    return NATIVE_TAB_BAR ? <WindowSafeArea>{page}</WindowSafeArea> : page;
   }
-  return NativeTabScreen;
+  return TabPage;
 }

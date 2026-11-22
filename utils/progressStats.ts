@@ -16,7 +16,7 @@
 import { CompletedWorkout, ProgramDayRef, SavedProgram } from "../constants/programs";
 import type { CustomExercise, SelectableMuscle } from "../constants/exercises";
 import { MONTH_NAMES, toYMD, parseStoredDate } from "./dates";
-import { customDayKey, historicalDays, markDayRefLabels, programDaysWithExtras } from "./programDays";
+import { customDayKeyer, historicalDays, markDayRefLabels, programDaysWithExtras } from "./programDays";
 import { runStartYMD } from "./programHolds";
 import { startsLater } from "./programStart";
 import { musclesForExercise, RADAR_GROUPS } from "./muscleGroups";
@@ -44,12 +44,6 @@ function key(name: string): string {
 function parsePositive(s: string): number {
   const n = parseFloat(s);
   if (!Number.isFinite(n) || n <= 0) return 0;
-  return n;
-}
-
-function parseNonNeg(s: string): number {
-  const n = parseFloat(s);
-  if (!Number.isFinite(n) || n < 0) return 0;
   return n;
 }
 
@@ -462,29 +456,6 @@ export function bucketMetricByDay(
   return buckets;
 }
 
-/** Back-compat: existing call sites can still use the volume-specific name. */
-export function bucketVolumeByDay(
-  workouts: CompletedWorkout[],
-  startYMD: string,
-  endYMD: string,
-): VolumeBucket[] {
-  return bucketMetricByDay(workouts, startYMD, endYMD, computeWorkoutTonnage);
-}
-
-/**
- * Format a Mon–Sun week as a compact axis label.
- *   Same month        → "May 11-17"
- *   Crosses months    → "Apr 27-May 3"
- */
-function formatWeekRange(monday: Date, sunday: Date): string {
-  const startMonth = MONTH_NAMES[monday.getMonth()];
-  const endMonth = MONTH_NAMES[sunday.getMonth()];
-  if (monday.getMonth() === sunday.getMonth()) {
-    return `${startMonth} ${monday.getDate()}-${sunday.getDate()}`;
-  }
-  return `${startMonth} ${monday.getDate()}-${endMonth} ${sunday.getDate()}`;
-}
-
 /**
  * Always returns exactly 4 weekly buckets (Mon–Sun) ending with the week
  * that contains `endYMD` (today). The current week's total only counts the
@@ -534,14 +505,6 @@ export function bucketMetricByRollingWeeks(
     b.workoutIds.push(w.id);
   }
   return buckets;
-}
-
-export function bucketVolumeByRollingWeeks(
-  workouts: CompletedWorkout[],
-  startYMD: string,
-  endYMD: string,
-): VolumeBucket[] {
-  return bucketMetricByRollingWeeks(workouts, startYMD, endYMD, computeWorkoutTonnage);
 }
 
 /**
@@ -598,14 +561,6 @@ export function bucketMetricByMonth(
     b.workoutIds.push(w.id);
   }
   return buckets;
-}
-
-export function bucketVolumeByMonth(
-  workouts: CompletedWorkout[],
-  startYMD: string,
-  endYMD: string,
-): VolumeBucket[] {
-  return bucketMetricByMonth(workouts, startYMD, endYMD, computeWorkoutTonnage);
 }
 
 // ─── public: per-exercise history ────────────────────────────────────────────
@@ -1084,24 +1039,29 @@ export function scopedProgramDays(
   // (user decision, 2026-10-23: "All programs" is everything). After the
   // marking: they're matched by their own list, so they absorb nothing.
   return scope.kind === "custom" || scope.kind === "all"
-    ? [...marked, ...customWorkoutDays(scopedWorkouts, programs)]
+    ? [...marked, ...customWorkoutDays(scopedWorkouts, programs, customDayKeyer(history))]
     : marked;
 }
 
 /**
  * The days of Custom workouts: the sessions in no program (isCustomSession)
- * gathered by customDayKey, so each name, and each deleted program's day, is
- * one day; each named as its newest session is, the most recently done first.
- * Each lists its own sessions (ProgramDayRef.custom), which is how they're
- * matched (workoutMatchesDay), never by name, so a program's day that shares
- * the name never takes them. Nothing is "swapped out" on one: there's no
- * prescription to compare against.
+ * gathered by `keyOf` (customDayKeyer over the whole history), so each name,
+ * each saved workout however it's been renamed, and each deleted program's day
+ * is one day; each named as its newest session is, the most recently done
+ * first. Each lists its own sessions (ProgramDayRef.custom), which is how
+ * they're matched (workoutMatchesDay), never by name, so a program's day that
+ * shares the name never takes them. Nothing is "swapped out" on one: there's
+ * no prescription to compare against.
  */
-export function customWorkoutDays(workouts: readonly CompletedWorkout[], programs: readonly SavedProgram[]): ProgramDayRef[] {
+export function customWorkoutDays(
+  workouts: readonly CompletedWorkout[],
+  programs: readonly SavedProgram[],
+  keyOf: (w: CompletedWorkout) => string,
+): ProgramDayRef[] {
   const groups = new Map<string, CompletedWorkout[]>();
   for (const w of workouts) {
     if (!isCustomSession(w, programs)) continue;
-    const k = customDayKey(w);
+    const k = keyOf(w);
     const list = groups.get(k);
     if (list) list.push(w);
     else groups.set(k, [w]);

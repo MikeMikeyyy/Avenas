@@ -30,7 +30,7 @@ import { connectDb, fakeSupabase, freshApp, on, stubModule, type Phone } from ".
 import { createDb } from "./harness/db";
 import { getJSON, setJSON } from "../utils/storage";
 import {
-  PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram,
+  PROGRAMS_KEY, SAVED_WORKOUTS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram, type SavedWorkout,
 } from "../constants/programs";
 import { JOURNAL_KEY, type JournalEntry } from "../constants/journal";
 import { toReplaceUserDataPayload } from "../lib/mappers";
@@ -111,6 +111,18 @@ async function writeEntries(p: Device, f: (list: JournalEntry[]) => JournalEntry
     await changed(p);
   });
 }
+/** utils/savedWorkoutStore.ts's writes: the list, a delete's tombstone first. */
+async function writeSaved(p: Device, f: (list: SavedWorkout[]) => SavedWorkout[], deleted: SavedWorkout[] = []) {
+  await at(p)(async () => {
+    if (deleted.length) await p.app.local.noteDeleted("saved", deleted);
+    await setJSON(SAVED_WORKOUTS_KEY, f(await getJSON<SavedWorkout[]>(SAVED_WORKOUTS_KEY, [])));
+    await changed(p);
+  });
+}
+const newSaved = (name: string): SavedWorkout => {
+  const at = new Date().toISOString();
+  return { id: `sw_${name.replace(/\W/g, "")}_${Date.now()}`, name, exercises: [{ id: "sw_1", name: "Squat", sets: [{ type: "working" }] }], createdAt: at, updatedAt: at };
+};
 async function writePrograms(p: Device, f: (list: SavedProgram[]) => SavedProgram[], deleted: SavedProgram[] = []) {
   await at(p)(async () => {
     if (deleted.length) await p.app.local.noteDeleted("programs", deleted);
@@ -130,6 +142,7 @@ const copyOf = (p: Device): Promise<SyncSnapshot> => at(p)(async () => ({
   workouts: await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []),
   journal: await getJSON<JournalEntry[]>(JOURNAL_KEY, []),
   custom: await getJSON(`@avenas/custom_exercises`, []),
+  saved: await getJSON<SavedWorkout[]>(SAVED_WORKOUTS_KEY, []),
 }));
 const workoutIds = async (p: Device) => (await copyOf(p)).workouts.map(w => w.id).sort();
 
@@ -153,7 +166,7 @@ async function backupCopy(p: Phone): Promise<SyncSnapshot> {
   const m = require("../lib/mappers") as typeof import("../lib/mappers");
   const j = data as import("../lib/database.types").MyBackupPayload;
   const { programs, workouts } = m.snapshotFromRows(j.programs, j.workouts);
-  return { programs, workouts, journal: m.journalFromRows(j.journal), custom: j.custom.map(m.customFromRow) };
+  return { programs, workouts, journal: m.journalFromRows(j.journal), custom: j.custom.map(m.customFromRow), saved: (j.saved ?? []).map(m.savedFromRow) };
 }
 const backupVersion = async (p: Phone) => ((await on(p, () => fakeSupabase.rpc("get_my_backup"))).data as { version: number }).version;
 
@@ -264,6 +277,23 @@ async function scenarios() {
   const journal = (await settle(A, B, "journal")).journal.map(e => e.id);
   eq(journal, [entry.id], "journal: an entry written on one phone and one deleted on the other");
 
+  // Saved workouts (0066): one saved on each phone, both on both; one renamed
+  // on one phone and the other deleted on the other, both as done.
+  const pushA = newSaved("Push A");
+  await writeSaved(A, list => [...list, pushA]);
+  await sync(A);
+  tick();
+  const legs = newSaved("Legs");
+  await writeSaved(B, list => [...list, legs]);
+  await sync(B);
+  eq((await settle(A, B, "saved workouts")).saved.map(s => s.name).sort(), ["Legs", "Push A"], "saved workouts: one saved on each phone, both on both");
+  await writeSaved(B, list => list.map(s => (s.id === pushA.id ? { ...s, name: "Push Day", updatedAt: new Date().toISOString() } : s)));
+  await sync(B);
+  await writeSaved(A, list => list.filter(s => s.id !== legs.id), [legs]);
+  await sync(A);
+  eq((await settle(A, B, "saved workouts changed")).saved.map(s => s.name), ["Push Day"],
+    "saved workouts: renamed on one phone, deleted on the other, both as done");
+
   // ── 3. One thing changed on both ──
   await editWorkout(A, w2.id, { sessionNotes: "first phone" });
   await editWorkout(B, w2.id, { sessionNotes: "second phone, later" });
@@ -297,6 +327,7 @@ async function scenarios() {
     "older app: nothing doubled, the session deleted stays deleted, the one it never had is kept");
   eq(afterOld.journal.map(e => e.id), [entry.id], "older app: the entry deleted stays deleted, the new one kept");
   eq(afterOld.programs.map(p => p.name), ["Strength Block"], "older app: the program as renamed");
+  eq(afterOld.saved.map(s => s.name), ["Push Day"], "older app: it sends no saved workouts, and they stay as they were");
 
   // ── 5. Things that go wrong ──
   // The backup went through, but its answer never came back: the phone still

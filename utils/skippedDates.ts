@@ -279,11 +279,6 @@ export function marksAfterHold(program: SavedProgram, pausedAt: string, resumeYM
   return normalizeDriftDates(dayAfter ? reabsorbFrom(settled, dayAfter) : settled);
 }
 
-/** Toggle `ymd` between scheduled and not-training (as a plain skip). */
-export function toggleSkippedDate(program: SavedProgram, ymd: string): SavedProgram {
-  return isDateSkipped(program, ymd) ? unskipDate(program, ymd) : skipDate(program, ymd);
-}
-
 /**
  * `program` with every MOVE from `todayYMD` on dropped, for "Set Workout Date":
  * a move dated today or later (its push and its mark: a reset must not leave a

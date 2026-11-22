@@ -13,7 +13,7 @@ import { parseStoredDate, toYMD, todayYMD } from "./dates";
 import { cycleDrift } from "./cycleDrift";
 import { heldOn, programAsOf } from "./programHolds";
 import { dayIdAt, indexOfDayId, normalizeDayName, programDays, workoutKey } from "./programDays";
-import { exerciseIdentity, exerciseKey, sameExercise, type ExerciseRef } from "./exerciseNames";
+import { exerciseIdentity, sameExercise, type ExerciseRef } from "./exerciseNames";
 import type { SetType } from "./setRows";
 import { programFinishDate, type CompletedSet, type CompletedWorkout, type Exercise, type SavedProgram } from "../constants/programs";
 
@@ -30,6 +30,9 @@ export type ResolvedWorkout = {
    *  session records so it stays attached to this day across a rename, and so
    *  two same-named days never share progress. Undefined alongside programId. */
   dayId?: string;
+  /** The day's pick is a custom workout begun on the Workout tab (DayOverride
+   *  `custom`): its own exercises, none of a program's. */
+  custom?: true;
 };
 
 export type DayOverride = {
@@ -45,6 +48,13 @@ export type DayOverride = {
    *  lookup always returned the first one. Absent on free-workout overrides
    *  and legacy records, which fall back to matching by name. */
   dayId?: string;
+  /** A custom workout begun on the Workout tab (utils/customWorkout.ts
+   *  customPick), named `workoutName`. Never a program's day, even one it
+   *  shares a name with, and what keeps the custom workout on the tab before
+   *  it's started (utils/heldSession.ts): whatever takes the pick (another day
+   *  picked, a program made active) takes the custom workout with it. Absent on
+   *  a custom workout's pick from before 2026-11-21. */
+  custom?: true;
 };
 
 /**
@@ -277,6 +287,10 @@ export function getTodaysWorkout(program: SavedProgram): ResolvedWorkout | null 
  * for a free-workout or pre-dayId override — always lands on the FIRST day with
  * that name, which is wrong whenever a cycle schedules the same name twice.
  *
+ * A custom workout's pick (`custom`) is the custom workout, with none of a
+ * program's exercises even when it shares a day's name: without the flag, a
+ * custom "Push" read as the program's Push day, its exercises and all.
+ *
  * Callers should pass the effective training date (see getEffectiveToday) as
  * `dateYMD`, not the raw calendar date, so late-night sessions resolve to the
  * right day.
@@ -290,6 +304,7 @@ export function resolveWorkoutForDate(
   if (override && override.date === dateYMD) {
     const name = override.workoutName;
     if (name === "Rest") return null;
+    if (override.custom) return { dayIndex: -1, name, exercises: [], custom: true };
     const src =
       override.programId && override.programId !== program?.id
         ? allPrograms?.find(p => p.id === override.programId) ?? null
@@ -370,14 +385,6 @@ export function getEffectiveToday(
   return yStr;
 }
 
-/** Canonical key for matching an exercise across sessions — trimmed + lowercased
- *  so "Bench Press" and "bench press" resolve to the same previous values, and
- *  a name the catalogue has since renamed resolves to the new one, so a session
- *  logged as "Dumbbell Lateral Raise" feeds "Lateral Raise" (utils/exerciseNames.ts). */
-export function normalizeExerciseName(name: string): string {
-  return exerciseKey(name);
-}
-
 /**
  * The workout day a previous-values lookup is scoped to. A narrow view of
  * `ProgramDayRef` so the two screens that build one don't have to synthesize a
@@ -406,10 +413,18 @@ export type PrevDayScope = {
    *  places on the day hold a card's lift (a heavy and a back-off Bench Press),
    *  whose numbers are theirs, never that card's. Filled by prevDayScopeFor. */
   places?: Record<string, string>;
+  /** The saved workout a custom workout was begun from or saved as
+   *  (CompletedWorkout.savedId): its sessions are its own whatever they were
+   *  called, so a renamed one keeps last time's numbers (user request,
+   *  2026-11-22), and another saved workout's never are. */
+  savedId?: string;
 };
 
 /** Was completed session `w` performed on `day`? Mirrors `workoutMatchesDay`. */
 function sessionIsOnDay(w: CompletedWorkout, day: PrevDayScope): boolean {
+  // Both a saved workout's: the same one, whatever either is called. One with
+  // none (done before it was saved, or a program day's) goes by its name below.
+  if (day.savedId && w.savedId) return w.savedId === day.savedId;
   // Program scoping first, so it covers both branches below. "" = free workout:
   // it belongs to no program, so it isn't excluded by the guard.
   if (w.programId && day.programId && w.programId !== day.programId) return false;
@@ -432,7 +447,7 @@ function sessionIsOnDay(w: CompletedWorkout, day: PrevDayScope): boolean {
  * since there is no sibling day to lose them to.
  */
 export function prevDayScopeFor(
-  workout: { name: string; programId?: string; dayId?: string },
+  workout: { name: string; programId?: string; dayId?: string; savedId?: string },
   program?: SavedProgram | null,
 ): PrevDayScope {
   const scope: PrevDayScope = {
@@ -440,6 +455,7 @@ export function prevDayScopeFor(
     dayId: workout.dayId,
     programId: workout.programId,
     absorbsUnidentified: true,
+    ...(workout.savedId ? { savedId: workout.savedId } : {}),
   };
   if (!program || !workout.dayId) return scope;
   // programDays() comes back already marked, in cycle order.
@@ -852,7 +868,7 @@ export function finishedSessionPrevSets(
 ): string[][] {
   const finished = Date.parse(session.completedAt);
   const before = history.filter(w => w.id !== session.id && !(Date.parse(w.completedAt) > finished));
-  const scope = prevDayScopeFor({ name: session.workoutName, programId: session.programId, dayId: session.dayId }, program);
+  const scope = prevDayScopeFor({ name: session.workoutName, programId: session.programId, dayId: session.dayId, savedId: session.savedId }, program);
   const setsOf = buildPrevSetsLookup(before, undefined, scope);
   return session.exercises.map(ex => {
     const rows: SetType[] = [

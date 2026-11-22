@@ -38,7 +38,12 @@ import { makeInitials } from "../../../utils/trainerStore";
 import { loadHiddenMessageIds, loadBlockedIds, blockContact, unaddContact, reportPerson, reportMessage } from "../../../utils/moderation";
 import type { ChatMessage, ReportReason } from "../../../constants/chat";
 import BackButton, { BACK_TOP, BACK_LEFT, BACK_SIZE } from "../../../components/BackButton";
+import MutedBell from "../../../components/MutedBell";
+import { useAuth } from "../../../contexts/AuthContext";
 import { useConnectionPresence } from "../../../hooks/useConnectionPresence";
+import { useNotificationMutes } from "../../../hooks/useNotificationMutes";
+import { setMuted } from "../../../utils/notificationMutes";
+import { alertMessage } from "../../../utils/errors";
 import { isActiveNow, presenceLabel } from "../../../utils/presence";
 
 export default function ChatThreadScreen() {
@@ -53,6 +58,12 @@ export default function ChatThreadScreen() {
   // When they were last on the app, for the header (null when hidden or never
   // active; absent for someone not connected), kept fresh while focused.
   const { presenceById } = useConnectionPresence();
+  // Whether I've muted them (0068, kept by the server): a real account only.
+  const { userId } = useAuth();
+  const owner = userId ?? "";
+  const mutes = useNotificationMutes(owner);
+  const canMute = isCloudContactId(contactId);
+  const contactMuted = canMute && mutes.people.has(contactId);
   // A notification opens this with the id alone (the url the database puts on
   // a message's push carries no name), and the header read "Chat". Then who
   // they are comes from the connection list.
@@ -130,6 +141,18 @@ export default function ChatThreadScreen() {
   );
 
   const onReportUser = () => setSheet({ step: "reasons", target: { kind: "user" } });
+
+  /** Nothing from them (their messages, here or in a group, and the programs
+   *  and reviews they send) reaches me while muted. */
+  const onToggleMute = async () => {
+    closeSheet();
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      await setMuted(owner, { person: contactId }, !contactMuted);
+    } catch (e) {
+      Alert.alert(contactMuted ? `Couldn't unmute ${displayName}` : `Couldn't mute ${displayName}`, alertMessage(e, "Check your connection and try again."));
+    }
+  };
 
   const onBlock = () => {
     closeSheet();
@@ -259,7 +282,10 @@ export default function ChatThreadScreen() {
           textStyle={styles.avatarText}
         />
         <View style={styles.headerText}>
-          <Text style={[styles.headerName, { color: t.tp }]} numberOfLines={1}>{displayName}</Text>
+          <View style={styles.headerNameRow}>
+            <Text style={[styles.headerName, { color: t.tp }]} numberOfLines={1}>{displayName}</Text>
+            {contactMuted ? <MutedBell size={15} /> : null}
+          </View>
           {lastActive ? (
             <View style={styles.presenceRow}>
               <View style={[styles.presenceDot, { backgroundColor: isActiveNow(lastActive) ? ACCT : t.ts }]} />
@@ -301,10 +327,20 @@ export default function ChatThreadScreen() {
             onCancel={closeSheet}
           />
         ) : (
-          // Conversation options — Report / Block / Remove (Apple Guideline 1.2)
+          // Conversation options — Mute, then Report / Block / Remove (Apple
+          // Guideline 1.2)
           <>
             <Text style={[styles.menuName, { color: t.tp }]} numberOfLines={1}>{displayName}</Text>
             <View style={styles.menu}>
+              {canMute && (
+                <SheetPill
+                  label={contactMuted ? "Unmute notifications" : "Mute notifications"}
+                  icon={c => <Ionicons name={contactMuted ? "notifications-outline" : "notifications-off-outline"} size={18} color={c} />}
+                  onPress={() => { void onToggleMute(); }}
+                  accessibilityState={{ selected: contactMuted }}
+                  needsConnection
+                />
+              )}
               <SheetPill label="Report" icon={c => <FlagIcon size={18} color={c} />} onPress={onReportUser} />
               <SheetPill label="Block" variant="danger" icon={c => <Ionicons name="ban-outline" size={18} color={c} />} onPress={onBlock} />
               <SheetPill label="Remove connection" icon={c => <UserRoundMinusIcon size={18} color={c} />} onPress={onUnadd} />
@@ -324,8 +360,10 @@ const styles = StyleSheet.create({
   // Centred between the two round buttons, which are the same width.
   headerTitle: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10 },
   headerText: { flexShrink: 1, minWidth: 0 },
+  // The name, and the muted bell after it when they're muted.
+  headerNameRow: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 },
   avatarText: { fontFamily: FontFamily.bold, fontSize: 13 },
-  headerName: { fontFamily: FontFamily.bold, fontSize: 17, lineHeight: 22 },
+  headerName: { flexShrink: 1, fontFamily: FontFamily.bold, fontSize: 17, lineHeight: 22 },
   presenceRow: { flexDirection: "row", alignItems: "center", gap: 5 },
   presenceDot: { width: 7, height: 7, borderRadius: 4 },
   headerSub:  { fontFamily: FontFamily.regular, fontSize: 12, lineHeight: 16 },

@@ -90,9 +90,12 @@ export default function DropdownPicker<T extends string>({
   const [slideY] = useState(() => new Animated.Value(600));
   const [backdropOpacity] = useState(() => new Animated.Value(0));
 
+  // Up as soon as it opens, set as it renders rather than in the effect
+  // below; the slide-out takes it away.
+  if (open && !mounted) setMounted(true);
+
   useEffect(() => {
     if (open) {
-      setMounted(true);
       slideY.setValue(600);
       backdropOpacity.setValue(0);
       Animated.parallel([

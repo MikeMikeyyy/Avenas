@@ -13,7 +13,7 @@
 // Everything no-ops when the native module is unavailable (Expo Go, Android,
 // iOS < 17) — see modules/avenas-live-activity.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 
 import {
@@ -55,11 +55,15 @@ export function useWorkoutLiveActivity(opts: {
   const restEndsAtRef = useRef(restEndsAt);
   const onRemoteTicksRef = useRef(onRemoteTicks);
   const onRemoteRestRef = useRef(onRemoteRest);
-  enabledRef.current = enabled;
-  activeRef.current = active;
-  restEndsAtRef.current = restEndsAt;
-  onRemoteTicksRef.current = onRemoteTicks;
-  onRemoteRestRef.current = onRemoteRest;
+  // Kept up to date after each render (not during it, which the React
+  // Compiler can't follow), before any effect reads them.
+  useLayoutEffect(() => {
+    enabledRef.current = enabled;
+    activeRef.current = active;
+    restEndsAtRef.current = restEndsAt;
+    onRemoteTicksRef.current = onRemoteTicks;
+    onRemoteRestRef.current = onRemoteRest;
+  });
 
   // What the card is sent, and when, and what has reached it
   // (utils/liveActivity.ts cardPushes).

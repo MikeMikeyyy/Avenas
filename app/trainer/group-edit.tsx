@@ -37,6 +37,9 @@ import Reanimated, { useAnimatedStyle, useSharedValue, withSpring } from "react-
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ABOVE_KEYBOARD_TOOLS, scrollEndPadding } from "../../constants/floatingBars";
 import { useFloatingBarsReach } from "../../hooks/useFloatingBars";
+import { useNotificationMutes } from "../../hooks/useNotificationMutes";
+import { setMuted } from "../../utils/notificationMutes";
+import MutedBell from "../../components/MutedBell";
 import { useRouter, useLocalSearchParams, useFocusEffect, usePreventRemove } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
@@ -87,6 +90,8 @@ export default function GroupEditScreen() {
   const { accountType } = useAccountType();
   // The account the group page's saved copy belongs to (utils/pageSnapshot.ts).
   const { userId } = useAuth();
+  /** The people I've muted (0068), as the group page shows them. */
+  const mutes = useNotificationMutes(userId ?? "");
 
   const groupId = id ?? "";
   const isNew = !groupId;
@@ -317,6 +322,17 @@ export default function GroupEditScreen() {
   const toggleMemberFavourite = useCallback(async (m: GroupMember) => {
     setFavourites(await toggleFavouriteMember(m.id));
   }, []);
+
+  /** Mute or unmute a member, as from the group page's sheet. */
+  const toggleMemberMute = useCallback(async (m: GroupMember) => {
+    const muted = mutes.people.has(m.id);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      await setMuted(userId ?? "", { person: m.id }, !muted);
+    } catch (e) {
+      Alert.alert(muted ? `Couldn't unmute ${m.name || "them"}` : `Couldn't mute ${m.name || "them"}`, alertMessage(e, "Check your connection and try again."));
+    }
+  }, [mutes, userId]);
 
   const openClientPage = useCallback((m: GroupMember) => {
     router.navigate({ pathname: "/trainer/client/[id]", params: { id: m.id } });
@@ -773,7 +789,8 @@ export default function GroupEditScreen() {
                         tags={[tag]}
                         end={isMe ? null : (
                           <>
-                            {/* Display only, once starred: starring is in their sheet. */}
+                            {/* Display only, once muted or starred: both are in their sheet. */}
+                            {mutes.people.has(m.id) ? <MutedBell size={15} /> : null}
                             {favourites.has(m.id) ? <FavouriteStar size={15} /> : null}
                             <Ionicons name="chevron-forward" size={16} color={t.ts} />
                           </>
@@ -797,6 +814,8 @@ export default function GroupEditScreen() {
         onClose={() => setMemberMenu(null)}
         starred={!!menuMember && favourites.has(menuMember.id)}
         onToggleFavourite={m => void toggleMemberFavourite(m)}
+        muted={!!menuMember && mutes.people.has(menuMember.id)}
+        onToggleMute={m => void toggleMemberMute(m)}
         connect={menuAdd ? { action: menuAdd, onPress: m => void connectMember(m) } : undefined}
         onOpenClientPage={
           iCoachGroup && accountType === "pt" && !!menuMember && clientIds.has(menuMember.id)

@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import { View, Text, StyleSheet, ScrollView, Pressable, TouchableOpacity, TouchableWithoutFeedback, Modal, Animated, PanResponder, Easing, Alert, useWindowDimensions, type AccessibilityActionEvent, type LayoutChangeEvent, type ScrollViewInstance } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Pressable, TouchableOpacity, TouchableWithoutFeedback, Modal, Animated, Easing, Alert, useWindowDimensions, type AccessibilityActionEvent, type LayoutChangeEvent, type ScrollViewInstance } from "react-native";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
 import { LinearGradient } from "expo-linear-gradient";
@@ -26,6 +26,7 @@ import DrawnIcon from "../components/DrawnIcon";
 import { programIdsWithSessions } from "../utils/progressStats";
 import { programProgressParams } from "../utils/progressSession";
 import { useHoldProgressReturn } from "../hooks/useProgressReturn";
+import { useSheetDrag } from "../hooks/useSheetDrag";
 import { CARD_SHADOW_ROOM } from "../constants/cards";
 import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
@@ -42,18 +43,20 @@ import { Image } from "expo-image";
 import { PROGRAM_DONE_ICON } from "../constants/icons";
 import { formatStoredDate, todayYMD } from "../utils/dates";
 import { replaceMessage, startsLabel, startsLater, storedStart, withStartDate } from "../utils/programStart";
+import { customWorkoutGoes } from "../utils/customWorkout";
+import { loadHeldCustomWorkout } from "../utils/unfinishedSessionStore";
 import ProgramStartStep from "../components/ProgramStartStep";
 import { getJSON } from "../utils/storage";
 import { dayIdAt } from "../utils/programDays";
 import { getEffectiveToday, normalizeDriftDates } from "../utils/workout";
 import { pauseProgram, resumeWithPrompt } from "../utils/programPause";
-import { completeIfFinished } from "../utils/programFinish";
+import { completeIfFinished, dropRunPick } from "../utils/programFinish";
 import { runStartDate, runStartYMD } from "../utils/programHolds";
 import { activateProgram, completeProgram, deactivateProgram, setWorkoutDay } from "../utils/programLifecycle";
 import { useTheme } from "../contexts/ThemeContext";
 import { useWorkoutTimer } from "../contexts/WorkoutTimerContext";
 import { useAccountType } from "../contexts/AccountTypeContext";
-import { loadAssignedPT, removeSharedProgramByLocalId } from "../utils/trainerStore";
+import { loadAssignedPT, newLocalProgramId, removeSharedProgramByLocalId } from "../utils/trainerStore";
 import { requestReview, reviewSentWords, type ReviewTo } from "../utils/reviewRequest";
 import { reviewTargets, type ReviewTargets } from "../utils/trainerLists";
 import { fetchGymHub, fetchPTHub, hubKindFor, hydrateTrainerHub, peekGymHub, peekPTHub } from "../utils/trainerHub";
@@ -121,34 +124,17 @@ function SetWorkoutPicker({ visible, program, isDark, onConfirm, onClose }: SetW
   const ROW_H = 52;
   const OVERHEAD = SHEET_TOP_ROW_H + 90 + 16 + 54 + 12 + sheetFootGap(insets.bottom); // grabber row + header + footer padding + button + gap
   const sheetHeight = Math.min(OVERHEAD + program.cyclePattern.length * ROW_H, screenHeight * 0.82);
-  const slideY = useRef(new Animated.Value(600)).current;
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
-
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 0 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_, g) => {
-        if (g.dy > 0) {
-          slideY.setValue(g.dy);
-          backdropOpacity.setValue(Math.max(0, 1 - g.dy / 300));
-        }
-      },
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 120 || g.vy > 0.8) {
-          Animated.parallel([
-            Animated.timing(slideY, { toValue: 800, duration: 220, useNativeDriver: true }),
-            Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-          ]).start(() => { slideY.setValue(600); backdropOpacity.setValue(0); onClose(true); });
-        } else {
-          Animated.parallel([
-            Animated.spring(slideY, { toValue: 0, useNativeDriver: true, bounciness: 4 }),
-            Animated.timing(backdropOpacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-          ]).start();
-        }
-      },
-    })
-  ).current;
+  // In state, not a ref's `.current`: read during render, a ref keeps the
+  // React Compiler off the whole sheet (hooks/useSheetDrag.ts).
+  const [slideY] = useState(() => new Animated.Value(600));
+  const [backdropOpacity] = useState(() => new Animated.Value(0));
+  // Each opening starts with nothing picked, set as it opens rather than in
+  // an effect after.
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) setSelected(null);
+  }
 
   const dismiss = (reopenMenu: boolean) => {
     Animated.parallel([
@@ -156,16 +142,17 @@ function SetWorkoutPicker({ visible, program, isDark, onConfirm, onClose }: SetW
       Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
     ]).start(() => { slideY.setValue(600); backdropOpacity.setValue(0); onClose(reopenMenu); });
   };
+  // Held by its handle or header and dragged down, it closes back to the menu.
+  const drag = useSheetDrag({ slideY, backdrop: backdropOpacity, onClose: () => dismiss(true) });
 
   useEffect(() => {
     if (visible) {
-      setSelected(null);
       Animated.parallel([
         Animated.timing(slideY, { toValue: 0, duration: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
         Animated.timing(backdropOpacity, { toValue: 1, duration: 320, easing: Easing.out(Easing.ease), useNativeDriver: true }),
       ]).start();
     }
-  }, [visible]);
+  }, [visible, slideY, backdropOpacity]);
 
   // The parent may have to ask first (a workout already under way on the
   // Workout tab) and answers false when the user backs out, which keeps the
@@ -189,8 +176,8 @@ function SetWorkoutPicker({ visible, program, isDark, onConfirm, onClose }: SetW
         </TouchableWithoutFeedback>
         <Animated.View style={[styles.swSheet, sheetSurface(t.bg), { height: sheetHeight, transform: [{ translateY: slideY }] }]}>
           <SheetGlass />
-          {/* Drag handle + header share the pan responder so both areas dismiss on swipe down */}
-          <View {...panResponder.panHandlers}>
+          {/* Drag handle + header share the drag, so both close it on a swipe down */}
+          <View {...drag}>
             <View style={styles.swHandleArea}>
               <View style={styles.swHandle} />
             </View>
@@ -589,8 +576,10 @@ function ProgramActionsSheet({ visible, program, actions, isDark, onClose, sendT
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
   const offline = useOffline();
-  const slideY = useRef(new Animated.Value(600)).current;
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  // In state, not a ref's `.current`: read during render, a ref keeps the
+  // React Compiler off the whole sheet (hooks/useSheetDrag.ts).
+  const [slideY] = useState(() => new Animated.Value(600));
+  const [backdropOpacity] = useState(() => new Animated.Value(0));
   // The actions, or a second step: Send for Review's who it goes to, or
   // Program Summary's days. Back to the actions as the sheet goes, so it
   // opens on them next time.
@@ -607,32 +596,6 @@ function ProgramActionsSheet({ visible, program, actions, isDark, onClose, sendT
   const footPad = sheetFootGap(insets.bottom) + 16;
   const bodyMax = screenH - (insets.top + SHEET_TOP_GAP) - headH - footPad;
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 0 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_, g) => {
-        if (g.dy > 0) {
-          slideY.setValue(g.dy);
-          backdropOpacity.setValue(Math.max(0, 1 - g.dy / 300));
-        }
-      },
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 120 || g.vy > 0.8) {
-          Animated.parallel([
-            Animated.timing(slideY, { toValue: 800, duration: 220, useNativeDriver: true }),
-            Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-          ]).start(() => { slideY.setValue(600); backdropOpacity.setValue(0); setStep("actions"); setMoved(false); onClose(); });
-        } else {
-          Animated.parallel([
-            Animated.spring(slideY, { toValue: 0, useNativeDriver: true, bounciness: 4 }),
-            Animated.timing(backdropOpacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-          ]).start();
-        }
-      },
-    })
-  ).current;
-
   // Close animates out; `after` (an action) runs once the sheet is gone so any
   // navigation / alert / follow-up sheet appears cleanly.
   const close = (after?: () => void) => {
@@ -641,6 +604,8 @@ function ProgramActionsSheet({ visible, program, actions, isDark, onClose, sendT
       Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
     ]).start(() => { slideY.setValue(600); backdropOpacity.setValue(0); setStep("actions"); setMoved(false); onClose(); after?.(); });
   };
+  // Held by its handle or title and dragged down, it closes.
+  const drag = useSheetDrag({ slideY, backdrop: backdropOpacity, onClose: () => close() });
 
   useEffect(() => {
     if (visible) {
@@ -649,7 +614,7 @@ function ProgramActionsSheet({ visible, program, actions, isDark, onClose, sendT
         Animated.timing(backdropOpacity, { toValue: 1, duration: 320, easing: Easing.out(Easing.ease), useNativeDriver: true }),
       ]).start();
     }
-  }, [visible]);
+  }, [visible, slideY, backdropOpacity]);
 
   if (!program) return null;
 
@@ -680,7 +645,7 @@ function ProgramActionsSheet({ visible, program, actions, isDark, onClose, sendT
         <Animated.View style={[styles.paSheet, sheetSurface(t.bg), { paddingBottom: footPad, transform: [{ translateY: slideY }] }]}>
           <SheetGlass />
           <View
-            {...panResponder.panHandlers}
+            {...drag}
             onLayout={e => { const h = e.nativeEvent.layout.height; if (h !== headH) setHeadH(h); }}
           >
             <View style={styles.swHandleArea}>
@@ -832,7 +797,7 @@ export default function ProgramsScreen() {
   const holdProgressReturn = useHoldProgressReturn();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
-  const { isRunning, isPaused, discardWorkout } = useWorkoutTimer();
+  const { isRunning, isPaused, replaceWorkout } = useWorkoutTimer();
   const { accountType } = useAccountType();
   const { userId } = useAuth();
   // Who a program can go to for review from here (user request, 2026-11-06: a
@@ -866,23 +831,32 @@ export default function ProgramsScreen() {
   // with another program active this asks first, in the builder's words for
   // its own Set as Active (user request, 2026-10-14). The start is picked
   // before it (the sheet's step, utils/programStart.ts), so it can say when.
-  const handleMakeActive = (program: SavedProgram, startYMD: string) => {
+  // It replaces a custom workout on the Workout tab too (utils/customWorkout.ts;
+  // user request, 2026-11-21): one under way is asked about here, whatever way
+  // this page was reached, and one not started goes with today's pick.
+  const handleMakeActive = async (program: SavedProgram, startYMD: string) => {
     const current = programs.find(p => p.status === "active" && p.id !== program.id);
-    if (!current) {
-      void makeActive(program, startYMD);
+    const custom = await loadHeldCustomWorkout();
+    const started = custom?.started ? custom : null;
+    if (!current && !started) {
+      void makeActive(program, startYMD, false);
       return;
     }
     Alert.alert(
-      "Replace your active program?",
-      replaceMessage(current, program.name, startYMD),
+      current ? "Replace your active program?" : "Replace your custom workout?",
+      current
+        ? `${replaceMessage(current, program.name, startYMD)}${started ? `\n\n${customWorkoutGoes(started.name, program.name, true)}` : ""}`
+        : customWorkoutGoes(started!.name, program.name, false),
       [
-        { text: "Replace", style: "destructive", onPress: () => void makeActive(program, startYMD) },
+        { text: "Replace", style: "destructive", onPress: () => void makeActive(program, startYMD, !!started) },
         { text: "Cancel", style: "cancel" },
       ],
     );
   };
 
-  const makeActive = async (program: SavedProgram, startYMD: string) => {
+  // `replaceStarted`: a custom workout under way on the Workout tab, which the
+  // prompt said goes.
+  const makeActive = async (program: SavedProgram, startYMD: string, replaceStarted: boolean) => {
     // A fresh run from the day picked, the outgoing program demoted by the
     // week it reached today (utils/programLifecycle.ts, shared with the
     // builder's "set it as your active program"). The history says whether a
@@ -893,8 +867,12 @@ export default function ProgramsScreen() {
     await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
     // A same-day change-day override belongs to the PREVIOUS active program —
     // without this the workout tab keeps showing that program's day until the
-    // date rolls over.
-    AsyncStorage.removeItem(WORKOUT_DAY_OVERRIDE_KEY).catch(() => {});
+    // date rolls over. A custom workout's pick goes the same way, and the
+    // custom workout with it while it isn't started (utils/heldSession.ts).
+    await AsyncStorage.removeItem(WORKOUT_DAY_OVERRIDE_KEY).catch(() => {});
+    // Under way, the tab keeps it, so it's told to let it go: after the pick,
+    // or reading the day again it would find the custom workout still picked.
+    if (replaceStarted) replaceWorkout();
     scheduleCloudPush();
     // Starting a new program after running the old one to its end finishes the
     // old one just as Mark Complete would, so it earns the same achievement.
@@ -914,7 +892,7 @@ export default function ProgramsScreen() {
   // other's Make Active Program.
   const handleStart = (program: SavedProgram, startYMD: string) => {
     if (program.status === "active") void changeStart(program, startYMD);
-    else handleMakeActive(program, startYMD);
+    else void handleMakeActive(program, startYMD);
   };
 
   // Deactivate the active program without completing it: shelved ("paused";
@@ -932,8 +910,8 @@ export default function ProgramsScreen() {
     // A day picked for today belonged to the run that just stopped. Left
     // behind, Home's Today's Workout card kept offering it (Home resolves a pick
     // with or without an active program) while the Workout tab said No Active
-    // Program.
-    AsyncStorage.removeItem(WORKOUT_DAY_OVERRIDE_KEY).catch(() => {});
+    // Program. A custom workout's stays (dropRunPick).
+    void dropRunPick();
     scheduleCloudPush();
   };
 
@@ -951,8 +929,8 @@ export default function ProgramsScreen() {
     setPrograms(updated);
     await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
     // A change-day override belongs to a running program; it would resurface a
-    // workout on the day the hold starts.
-    AsyncStorage.removeItem(WORKOUT_DAY_OVERRIDE_KEY).catch(() => {});
+    // workout on the day the hold starts. A custom workout's stays (dropRunPick).
+    void dropRunPick();
     scheduleCloudPush();
     Alert.alert(
       "Program Paused",
@@ -983,7 +961,7 @@ export default function ProgramsScreen() {
           setPrograms(updated);
           await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
           // Today's pick goes with the run, as with Make Inactive.
-          AsyncStorage.removeItem(WORKOUT_DAY_OVERRIDE_KEY).catch(() => {});
+          void dropRunPick();
           scheduleCloudPush();
           // Only an achievement if it ran its full length (checked inside).
           void awardProgramAchievement(activeProgram, weekReached);
@@ -996,7 +974,7 @@ export default function ProgramsScreen() {
     const todayStr = todayFormatted();
     const copy: SavedProgram = {
       ...program,
-      id: `program_${Date.now()}`,
+      id: newLocalProgramId(),
       status: "created",
       currentWeek: 0,
       startDate: todayStr,
@@ -1100,10 +1078,11 @@ export default function ProgramsScreen() {
     // Home's week strip reads the re-aligned cycle, and the two disagree.
     // Awaited: the discard below makes the Workout tab re-read storage at once.
     await AsyncStorage.removeItem(WORKOUT_DAY_OVERRIDE_KEY).catch(() => {});
-    // The same discard as the workout bar's: clears the timer and the draft and
-    // tells the (still mounted) Workout tab to reload, which now resolves the
-    // day just set.
-    if (replaceStarted) discardWorkout();
+    // Clears the timer and the draft and tells the (still mounted) Workout tab
+    // to let the session go and reload, which now resolves the day just set: a
+    // replace, not the workout bar's discard, which keeps a custom workout's
+    // exercises.
+    if (replaceStarted) replaceWorkout();
     scheduleCloudPush();
     return true;
   };

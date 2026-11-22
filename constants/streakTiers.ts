@@ -9,8 +9,7 @@ export interface StreakTier {
   color: string;
   min: number;
   next: number | null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  lottie: any;
+    lottie: any;
 }
 
 /**
@@ -40,9 +39,4 @@ export function getTier(days: number): StreakTier {
         : days >= t.min && days < (t.next as number)
     ) ?? STREAK_TIERS[0]
   );
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function getStreakLottie(days: number): any {
-  return getTier(days).lottie;
 }

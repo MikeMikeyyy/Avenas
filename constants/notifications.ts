@@ -27,10 +27,12 @@ export const NOTIF_PREFS_KEY = "@avenas/notification_prefs";
  *  DEFAULT_NOTIFICATION_PREFS.categories + NOTIFICATION_SECTIONS below. */
 export type NotificationCategory =
   | "coachMessages"
+  | "groupMessages"
   | "workoutReminders"
   | "streakReminders"
   | "restTimerAlerts"
   | "programShared"
+  | "groupPrograms"
   | "coachingRequests"
   | "achievements"
   | "weeklySummary";
@@ -38,8 +40,27 @@ export type NotificationCategory =
 /** Categories delivered by the SERVER as Expo push (another account triggers
  *  them). Everything else is scheduled locally on-device. lib/push.ts mirrors
  *  the effective value (master && category) of exactly these keys into the
- *  push_tokens.categories column that migration 0012's triggers check. */
-export const PUSH_CATEGORIES = ["coachMessages", "programShared", "coachingRequests"] as const;
+ *  push_tokens.categories column that migration 0012's triggers check.
+ *  coachMessages and programShared are one to one since 0068: group chats and
+ *  programs sent in groups are groupMessages and groupPrograms. */
+export const PUSH_CATEGORIES = ["coachMessages", "groupMessages", "programShared", "groupPrograms", "coachingRequests"] as const;
+
+/** A category split out of another (2026-11-22, migration 0068: group chats
+ *  out of messages, programs in groups out of programs shared): until it's
+ *  been set, it's whatever the one it came out of was, so someone who'd
+ *  turned messages off doesn't start getting group chats with the update
+ *  (utils/notifications.ts). The server asks the same parent of a phone that
+ *  has never sent the new one (send_expo_push). */
+export const SPLIT_FROM: Partial<Record<NotificationCategory, NotificationCategory>> = {
+  groupMessages: "coachMessages",
+  groupPrograms: "programShared",
+};
+
+/** { owner, people: string[], groups: string[] }: the people and groups the
+ *  account `owner` has muted, as the server last said
+ *  (utils/notificationMutes.ts), so their pages show it offline. The server's
+ *  notification_mutes (0068) is the truth; this is a copy. */
+export const NOTIFICATION_MUTES_KEY = "@avenas/notification_mutes";
 
 /** Wall-clock time of day for the daily workout reminder. */
 export type ReminderTime = { hour: number; minute: number };
@@ -61,10 +82,12 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   master: true,
   categories: {
     coachMessages: true,
+    groupMessages: true,
     workoutReminders: false,
     streakReminders: false,
     restTimerAlerts: false,
     programShared: true,
+    groupPrograms: true,
     coachingRequests: true,
     achievements: true,
     weeklySummary: false,
@@ -84,9 +107,43 @@ export const NOTIFICATION_SECTIONS: {
     items: [
       {
         key: "coachMessages",
-        label: "Coach & client messages",
-        description: "New messages from your trainer or your clients.",
+        label: "Trainers & clients",
+        description: "Messages from people you're connected with.",
         icon: "chatbubble-ellipses-outline",
+      },
+      {
+        key: "groupMessages",
+        label: "Group chats",
+        description: "Messages in your groups.",
+        icon: "chatbubbles-outline",
+      },
+    ],
+  },
+  {
+    title: "Programs",
+    items: [
+      {
+        key: "programShared",
+        label: "Shared with you",
+        description: "Programs and reviews sent straight to you, and reviews sent back.",
+        icon: "clipboard-outline",
+      },
+      {
+        key: "groupPrograms",
+        label: "Shared in groups",
+        description: "Programs and reviews sent in your groups.",
+        icon: "people-outline",
+      },
+    ],
+  },
+  {
+    title: "Coaching",
+    items: [
+      {
+        key: "coachingRequests",
+        label: "New client or coach request",
+        description: "When someone asks to connect with you.",
+        icon: "person-add-outline",
       },
     ],
   },
@@ -110,23 +167,6 @@ export const NOTIFICATION_SECTIONS: {
         label: "Rest timer alerts",
         description: "Tells you when a rest timer finishes in the background.",
         icon: "timer-outline",
-      },
-    ],
-  },
-  {
-    title: "Coaching",
-    items: [
-      {
-        key: "programShared",
-        label: "Program shared with you",
-        description: "When a coach or trainer sends you a new program.",
-        icon: "clipboard-outline",
-      },
-      {
-        key: "coachingRequests",
-        label: "New client or coach request",
-        description: "When someone asks to connect with you.",
-        icon: "person-add-outline",
       },
     ],
   },

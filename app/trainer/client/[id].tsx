@@ -23,7 +23,12 @@ import SimpleSheet from "../../../components/trainer/SimpleSheet";
 import { StatusPill } from "../../../components/trainer/ProgramRow";
 import { shareStatus } from "../../../utils/trainerLists";
 import FavouriteStar, { useFavouriteGold } from "../../../components/FavouriteStar";
+import MutedBell from "../../../components/MutedBell";
 import { loadFavouriteMemberIds, toggleFavouriteMember } from "../../../utils/groupStore";
+import { useAuth } from "../../../contexts/AuthContext";
+import { useNotificationMutes } from "../../../hooks/useNotificationMutes";
+import { setMuted } from "../../../utils/notificationMutes";
+import { isCloudContactId } from "../../../lib/chat";
 import ReportReasonSheet from "../../../components/trainer/ReportReasonSheet";
 import ChatIcon from "../../../components/icons/ChatIcon";
 import SendIcon from "../../../components/icons/SendIcon";
@@ -116,6 +121,13 @@ export default function ClientDetailScreen() {
 
   const { accountType, loaded: accountLoaded } = useAccountType();
   const { isKg: ownIsKg } = useUnit();
+  // Whether I've muted them (0068): kept by the server, so a mute from their
+  // chat or a group shows here too. A real account only.
+  const { userId } = useAuth();
+  const owner = userId ?? "";
+  const mutes = useNotificationMutes(owner);
+  const canMute = !!id && isCloudContactId(id);
+  const clientMuted = canMute && mutes.people.has(id);
 
   const [client, setClient] = useState<Client | null>(null);
   const [data, setData] = useState<ClientData>({ workoutHistory: [], programs: [], journal: [] });
@@ -336,6 +348,18 @@ export default function ClientDetailScreen() {
     setIsFavourite(next.has(id));
   };
 
+  /** Nothing from them (messages, programs, reviews) reaches me while muted. */
+  const onToggleMute = async () => {
+    if (!canMute || !client) return;
+    setMenuOpen(false);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      await setMuted(owner, { person: id }, !clientMuted);
+    } catch (e) {
+      Alert.alert(clientMuted ? `Couldn't unmute ${client.name}` : `Couldn't mute ${client.name}`, alertMessage(e, "Check your connection and try again."));
+    }
+  };
+
   const onReportUser = () => { setMenuOpen(false); setReportOpen(true); };
 
   const onBlock = () => {
@@ -500,6 +524,7 @@ export default function ClientDetailScreen() {
             <View style={styles.nameRow}>
               {isFavourite && <FavouriteStar size={16} />}
               <Text style={[styles.name, { color: t.tp }]} numberOfLines={1}>{client.name}</Text>
+              {clientMuted && <MutedBell size={16} />}
             </View>
             {!!headerMeta && (
               <Text style={[styles.synced, { color: t.ts }]} numberOfLines={1}>{headerMeta}</Text>
@@ -699,6 +724,15 @@ export default function ClientDetailScreen() {
             onPress={onToggleFavourite}
             accessibilityState={{ selected: isFavourite }}
           />
+          {canMute && (
+            <SheetPill
+              label={clientMuted ? "Unmute notifications" : "Mute notifications"}
+              icon={c => <Ionicons name={clientMuted ? "notifications-outline" : "notifications-off-outline"} size={18} color={c} />}
+              onPress={() => { void onToggleMute(); }}
+              accessibilityState={{ selected: clientMuted }}
+              needsConnection
+            />
+          )}
           {/* A fellow trainer I coach can be my trainer too (lib/connectionRoles.ts). */}
           {client.isTrainer && (
             <SheetPill

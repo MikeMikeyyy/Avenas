@@ -34,7 +34,8 @@ import { buildWeekSchedule, weekStartFor } from "./weekSchedule";
 import { resolveWorkoutForDate, type DayOverride } from "./workout";
 import { countTrophies, formatWeight } from "./achievements";
 import { countMedals } from "./repPrs";
-import { exerciseIdentity } from "./exerciseNames";
+import { EXERCISES } from "../constants/exerciseData";
+import { exerciseIdentity, exerciseKey } from "./exerciseNames";
 import { isAssistedIdentity, liftBeats } from "./assisted";
 import { SAME_KG, trimNumber } from "./units";
 
@@ -148,6 +149,14 @@ function monthsBetween(a: string, b: string): number {
   return (by * 12 + bm) - (ay * 12 + am) - (bd < ad ? 1 : 0);
 }
 
+/** The catalogue's bodyweight lifts, by identity (a catalogue lift's is its name
+ *  key, as utils/assisted.ts's LIBRARY). Then and now leaves them out even when
+ *  a set carries added weight: a weighted Pull-Up set among bodyweight ones
+ *  made "10 kg × 6, then 10 kg × 8" out of the odd weighted set, its "now"
+ *  weeks old while the sessions since were bodyweight (found by
+ *  verify-training-months --deep, 2026-11-21). */
+const BODYWEIGHT = new Set(EXERCISES.filter(e => e.equipment === "Body weight").map(e => exerciseKey(e.name)));
+
 /**
  * Then and now: the newest session at least THEN_MONTHS back (up to THEN_TRIES
  * of them, newest first, then the first workout once it's FIRST_AFTER_DAYS
@@ -156,7 +165,8 @@ function monthsBetween(a: string, b: string): number {
  * NOW_WITHIN_DAYS. Come on means a better weight (heavier, or less help on an
  * assisted lift: liftBeats) or the same weight for more reps; most means the
  * biggest change of weight for its size, then the most reps gained, then the
- * first in the session. Holds and bodyweight lifts don't count. Null when
+ * first in the session. Holds and bodyweight lifts (BODYWEIGHT, added weight or
+ * not) don't count. Null when
  * nothing has come on: the line never shows a lift going backwards.
  */
 export function thenAndNow(history: readonly CompletedWorkout[], today: string): ThenAndNow | null {
@@ -179,7 +189,7 @@ export function thenAndNow(history: readonly CompletedWorkout[], today: string):
     const seen = new Set<string>();
     for (const ex of then.exercises) {
       const identity = ex.name ? exerciseIdentity(ex) : "";
-      if (!identity || ex.isIsometric || seen.has(identity)) continue;
+      if (!identity || ex.isIsometric || seen.has(identity) || BODYWEIGHT.has(identity)) continue;
       seen.add(identity);
       const assisted = isAssistedIdentity(identity);
       const thenTop = topSetOf(then, identity, assisted);

@@ -40,8 +40,12 @@ import GroupAvatar from "./GroupAvatar";
 import MemberStack from "./MemberStack";
 import SendForReviewSheet from "./SendForReviewSheet";
 import HubTile from "./HubTile";
+import MutedBell from "../MutedBell";
 import { useUnreadMessages } from "../../hooks/useUnreadMessages";
 import { useConnectionPresence } from "../../hooks/useConnectionPresence";
+import { useNotificationMutes } from "../../hooks/useNotificationMutes";
+import { setMuted } from "../../utils/notificationMutes";
+import { isCloudContactId } from "../../lib/chat";
 import { acceptGroupInvite, declineGroupInvite, fetchGroupMembers, fetchMyGroupInvites, isGroupLimitError } from "../../lib/groups";
 import { loadGroupRows } from "../../utils/groupStore";
 import { groupAlertCounts } from "../../utils/groupAlerts";
@@ -186,6 +190,22 @@ export default function MyPTHome() {
       params: { id: pt.id, name: pt.name, initials: pt.initials, photo: pt.photoUri ?? "" },
     });
   }, [pt, router]);
+
+  // What I've muted (0068): my trainer, by the bell on their card, and my
+  // groups, whose rows show the muted bell. A real account only.
+  const mutes = useNotificationMutes(owner);
+  const canMuteTrainer = !!pt && isCloudContactId(pt.id);
+  const trainerMuted = canMuteTrainer && !!pt && mutes.people.has(pt.id);
+  /** The bell on my trainer's card: nothing from them (messages, programs,
+   *  reviews sent back) reaches me while it's crossed out. */
+  const onToggleTrainerMute = useCallback(async () => {
+    if (!pt || !canMuteTrainer) return;
+    try {
+      await setMuted(owner, { person: pt.id }, !trainerMuted);
+    } catch (e) {
+      Alert.alert(trainerMuted ? `Couldn't unmute ${pt.name}` : `Couldn't mute ${pt.name}`, alertMessage(e, "Check your connection and try again."));
+    }
+  }, [owner, pt, canMuteTrainer, trainerMuted]);
 
   const [sendOpen, setSendOpen] = useState(false);
   const onSent = useCallback((next: SentProgram[]) => setHub(h => h && { ...h, sent: next }), []);
@@ -378,6 +398,26 @@ export default function MyPTHome() {
         ) : (
           <NeuCard dark={isDark} radius={24} style={{ marginTop: 16 }}>
             <View style={styles.hero}>
+              {/* Mute them, in the card's corner: the bell is crossed out
+                  while they're muted (user request, 2026-11-22). */}
+              {canMuteTrainer ? (
+                <BounceButton
+                  style={styles.heroMute}
+                  onPress={() => { void onToggleTrainerMute(); }}
+                  needsConnection
+                  accessibilityRole="button"
+                  accessibilityLabel={trainerMuted ? `Unmute notifications from ${pt.name}` : `Mute notifications from ${pt.name}`}
+                  accessibilityState={{ selected: trainerMuted }}
+                >
+                  <View style={[styles.heroMuteBtn, cardButton(t)]}>
+                    <Ionicons
+                      name={trainerMuted ? "notifications-off" : "notifications-outline"}
+                      size={17}
+                      color={trainerMuted ? t.tp : t.ts}
+                    />
+                  </View>
+                </BounceButton>
+              ) : null}
               <Avatar
                 uri={pt.photoUri}
                 initials={pt.initials}
@@ -504,6 +544,8 @@ export default function MyPTHome() {
                       {/* Unread messages, plus any program sent into this group
                           I haven't accepted, plus reviews I could pick up there. */}
                       <UnreadBadge count={groupAlerts[g.id] ?? 0} />
+                      {/* Display only: muting is in the group's ⋯ menu. */}
+                      {mutes.groups.has(g.id) ? <MutedBell size={15} /> : null}
                       <Ionicons name="chevron-forward" size={16} color={t.ts} />
                     </TouchableOpacity>
                   );
@@ -541,6 +583,9 @@ const styles = StyleSheet.create({
   heroBtn: { ...pill(PILL_H_SM), gap: 8 },
   heroBtnText: { fontFamily: FontFamily.bold, fontSize: 14 },
   heroBadge: { position: "absolute", top: -5, right: -3 },
+  // The mute bell, in the card's top right corner, in points.
+  heroMute: { position: "absolute", top: 12, right: 12, zIndex: 1 },
+  heroMuteBtn: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
   // Placeholder while the trainer resolves, sized to the real card.
   skeletonAvatar: { width: 64, height: 64, borderRadius: 32 },
   skeletonLine: { height: 10, borderRadius: 5 },

@@ -17,11 +17,12 @@
 
 import type { CompletedWorkout, SavedProgram } from "../constants/programs";
 import {
-  completedFromDraft, draftIsOver, forgottenMessage, forgottenReminderAt, lastActivityAt, looksForgotten,
+  completedFromDraft, draftIsOver, forgottenMessage, forgottenReminderAt, hasEnteredSets, lastActivityAt, looksForgotten,
   noticeFor, noticeMessage, pastDayWords, REMINDER_LEAD_MS, sessionSpan, setsDone, setsOfLog,
   type WorkoutDraft,
 } from "../utils/unfinishedSession";
 import { FORGOTTEN_AFTER_MS } from "../utils/heldSession";
+import { customPick, customWorkoutGoes, heldCustomWorkout, withSetsCleared } from "../utils/customWorkout";
 
 /* eslint-disable @typescript-eslint/no-require-imports -- Node built-ins, no @types/node (see ./harness/db.ts) */
 type NodeModule = {
@@ -100,6 +101,20 @@ function typedOnly(over: Partial<WorkoutDraft> = {}): WorkoutDraft {
 
 const NO_CLOCK = { startMs: null, pausedMs: null };
 const CLOCK_6PM = { startMs: oct(14, 18, 0).getTime(), pausedMs: null };
+
+/** "Arms", a custom workout begun on the 14th with a curl added, three empty
+ *  sets, and nothing done: shaped, never started (utils/customWorkout.ts). */
+function customBegun(): WorkoutDraft {
+  return pushDraft({
+    workoutInfo: { name: "Arms", exercises: [{ id: "x1", name: "Curl", sets: [] }] },
+    log: { x1: { warmup: [], working: [empty(), empty(), empty()], notes: "" } },
+    isometricExIds: [],
+    notes: "",
+    isFreeWorkout: true,
+    planned: true,
+    savedAt: oct(14, 17, 0).getTime(),
+  });
+}
 
 // ─── 1. The session as it's filed ────────────────────────────────────────────
 
@@ -207,6 +222,36 @@ const CLOCK_6PM = { startMs: oct(14, 18, 0).getTime(), pausedMs: null };
     "the notice's words");
   eq(forgottenMessage("Push", "7:12 pm", 5, 9, true), "Nothing's been logged in Push since 7:12 pm. 5 of 9 sets done.", "the prompt's words");
   eq(forgottenMessage("Push", "6:00 pm", 0, 9, false), "Push has been open since 6:00 pm with nothing logged.", "...with nothing entered");
+}
+
+// A custom workout (user request, 2026-11-21; utils/customWorkout.ts).
+{
+  // Begun and left: as if it was never begun.
+  eq(completedFromDraft(customBegun(), NO_CLOCK, "w", true), null, "a custom workout begun, an exercise added and nothing done: nothing filed");
+
+  // Its bin: what was logged goes, its exercises and their sets stay.
+  const log = pushDraft().log;
+  const binned = withSetsCleared(log);
+  eq(Object.keys(binned), Object.keys(log), "the bin keeps every exercise");
+  eq(Object.values(binned).map(l => [l.warmup.length, l.working.length]), Object.values(log).map(l => [l.warmup.length, l.working.length]),
+    "...each with its sets, warm-ups and all");
+  eq(hasEnteredSets(binned), false, "...nothing ticked or typed in any: not started");
+  eq(Object.values(binned).map(l => l.notes), ["", "", "", ""], "...its exercise notes cleared");
+  eq(binned.e1.working[0], { weight: "", reps: "", done: false }, "a ticked set emptied, its tick's time gone");
+  const rows = withSetsCleared({ a: { warmup: [], working: [{ id: "s1", weight: "80", reps: "8", done: true, doneAt: 5, untickedAt: 3, fillKey: 0 }], notes: "x" } });
+  eq(rows.a.working[0], { id: "s1", weight: "", reps: "", done: false, fillKey: 0 }, "a set keeps its row's id, so its row stays put");
+
+  // What a program made active finds.
+  eq(heldCustomWorkout(null), null, "no session saved: no custom workout");
+  eq(heldCustomWorkout(pushDraft()), null, "a program's day isn't one");
+  eq(heldCustomWorkout(customBegun()), { name: "Arms", started: false }, "a custom workout begun, not started: nothing to ask");
+  eq(heldCustomWorkout({ ...customBegun(), planned: undefined }), { name: "Arms", started: true }, "...under way: asked about");
+  eq(heldCustomWorkout({ ...customBegun(), workoutInfo: { name: "Custom WorkoutLegs", exercises: [] } })?.name, "Legs",
+    "named as the screens name it (a name glued on before 2026-10-22)");
+  eq(customPick("2026-10-14", "Arms"), { date: "2026-10-14", workoutName: "Arms", custom: true }, "its pick says it's a custom workout");
+  for (const words of [customWorkoutGoes("Arms", "Push Pull", false), customWorkoutGoes("Arms", "Push Pull", true)]) {
+    eq(/[—–]/.test(words), false, `the prompt's words, no dashes: ${words}`);
+  }
 }
 
 // ─── 2. The store, on an in-memory phone ─────────────────────────────────────
@@ -351,6 +396,29 @@ async function storeChecks() {
   off2();
   eq([both.map(b => b.stale), (read<CompletedWorkout[]>(K.history) ?? []).length, told], [[true, false], 2, 1],
     "asked twice at once: one filing, one notice");
+
+  // A custom workout begun and left, never started (user request,
+  // 2026-11-21): the next day it's gone, nothing filed and nothing said.
+  fresh(customBegun());
+  disk.delete(K.start);
+  disk.delete(K.notice);
+  const left = await store.fileStaleDraft(oct(15, 9, 0));
+  eq([left.stale, left.filed, (read<CompletedWorkout[]>(K.history) ?? []).length, read<string[]>(K.dates), disk.has(K.draft), disk.has(K.notice)],
+    [true, null, 1, ["2026-10-10"], false, false], "a custom workout begun and left: gone the next day, nothing filed or said");
+
+  // What a program made active reads of it (app/programs.tsx).
+  fresh(customBegun());
+  disk.delete(K.start);
+  eq(await store.loadHeldCustomWorkout(), { name: "Arms", started: false }, "a program made active over a custom workout begun: nothing to ask");
+  disk.set(K.start, String(oct(14, 18, 0).getTime()));
+  eq(await store.loadHeldCustomWorkout(), { name: "Arms", started: true }, "...with its clock going: under way, asked about");
+  disk.delete(K.start);
+  disk.set(K.paused, String(20 * 60_000));
+  eq((await store.loadHeldCustomWorkout())?.started, true, "...or paused partway");
+  fresh(pushDraft());
+  eq(await store.loadHeldCustomWorkout(), null, "a program's day under way isn't a custom workout");
+  disk.set(K.draft, "{not json");
+  eq(await store.loadHeldCustomWorkout(), null, "a saved session it can't read: none, and it doesn't throw");
 
   // Finish's own save goes the same road.
   fresh(null);

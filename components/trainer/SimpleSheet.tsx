@@ -23,9 +23,9 @@
 // page's own key can't show over the sheet's Modal, so the sheet draws one,
 // and stands clear of it as any field does (ABOVE_KEYBOARD_TOOLS).
 
-import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useState } from "react";
 import {
-  Animated, Easing, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, ScrollView, StyleSheet, TouchableOpacity, View,
+  Animated, Easing, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TouchableOpacity, View,
   useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -34,6 +34,7 @@ import { APP_DARK, APP_LIGHT } from "../../constants/theme";
 import { useTheme } from "../../contexts/ThemeContext";
 import KeyboardDismissButton from "../KeyboardDismissButton";
 import { SHEET_DIM, SHEET_TOP_GAP, SHEET_TOP_ROW, SheetBackButton, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "../SheetChrome";
+import { useSheetDrag } from "../../hooks/useSheetDrag";
 
 interface Props {
   visible: boolean;
@@ -99,20 +100,8 @@ export default function SimpleSheet({ visible, onClose, onBack, children, footer
     if (onBack) slideAway(() => { onClose(); onBack(); });
   }, [slideAway, onClose, onBack]);
 
-  const panResponder = useRef(PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: (_, g) => g.dy > 0 && Math.abs(g.dy) > Math.abs(g.dx),
-    onPanResponderMove: (_, g) => { if (g.dy > 0) { slideY.setValue(g.dy); backdropOpacity.setValue(Math.max(0, 1 - g.dy / 300)); } },
-    onPanResponderRelease: (_, g) => {
-      if (g.dy > 100 || g.vy > 0.8) dismiss();
-      else {
-        Animated.parallel([
-          Animated.spring(slideY, { toValue: 0, useNativeDriver: true, bounciness: 4 }),
-          Animated.timing(backdropOpacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-        ]).start();
-      }
-    },
-  })).current;
+  // Held by its handle and dragged down, it closes (hooks/useSheetDrag.ts).
+  const drag = useSheetDrag({ slideY, backdrop: backdropOpacity, onClose: dismiss });
 
   useEffect(() => {
     if (visible) {
@@ -152,7 +141,7 @@ export default function SimpleSheet({ visible, onClose, onBack, children, footer
                 slides with the sheet; nothing above it ever fades (glass draws
                 wrongly under any opacity), the dim being its own layer. */}
             <SheetGlass />
-            <View {...panResponder.panHandlers}>
+            <View {...drag}>
               <View style={SHEET_TOP_ROW}><View style={styles.handle} /></View>
             </View>
             {/* As tall as its content until the sheet reaches the top, then

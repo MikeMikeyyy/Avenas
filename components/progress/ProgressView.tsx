@@ -249,7 +249,7 @@ function ProgressBody({
   // content as heights animate (a day opening), see docs/ARCHITECTURE.md.
   const scrollRef = useAnimatedRef<any>();
   const dockScroll = useScrollOffset(scrollRef);
-  const scrollY = useRef(new Animated.Value(0)).current;
+  const [scrollY] = useState(() => new Animated.Value(0));
   const exerciseSectionRef = useRef<ViewInstance>(null);
   const exerciseSectionY = useRef(0);
   const exerciseSectionH = useRef(0);

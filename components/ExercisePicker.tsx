@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
   Modal, View, Text, StyleSheet, ScrollView, FlatList,
-  TextInput, TouchableOpacity, Animated, Easing, PanResponder,
+  TextInput, TouchableOpacity, Animated, Easing,
   Alert, Keyboard, Platform,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,6 +29,7 @@ import SquarePenIcon from "./SquarePenIcon";
 import BounceButton from "./BounceButton";
 import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "./SheetChrome";
 import FilterChip from "./FilterChip";
+import { useSheetDrag } from "../hooks/useSheetDrag";
 
 // The exercises on offer: the catalogue less the retired ones, which stay in
 // EXERCISES only so old workouts keep their muscles and steps. Searchable by
@@ -126,8 +127,10 @@ export default function ExercisePicker({
   // to scroll past whatever the keyboard hides — see the contentContainerStyle.
   const [kbHeight, setKbHeight] = useState(0);
   const [bottomBarH, setBottomBarH] = useState(0);
-  const slideY = useRef(new Animated.Value(600)).current;
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  // In state, not a ref's `.current`: read during render, a ref keeps the
+  // React Compiler off the whole sheet (hooks/useSheetDrag.ts).
+  const [slideY] = useState(() => new Animated.Value(600));
+  const [backdropOpacity] = useState(() => new Animated.Value(0));
 
   // iOS fires the `will` pair (ahead of the animation, so the padding lands in
   // step with it); Android only ever fires the `did` pair.
@@ -149,32 +152,6 @@ export default function ExercisePicker({
     });
   }, []);
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 0 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_, g) => {
-        if (g.dy > 0) {
-          slideY.setValue(g.dy);
-          backdropOpacity.setValue(Math.max(0, 1 - g.dy / 300));
-        }
-      },
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 120 || g.vy > 0.8) {
-          Animated.parallel([
-            Animated.timing(slideY, { toValue: 800, duration: 220, useNativeDriver: true }),
-            Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-          ]).start(() => { onClose(); });
-        } else {
-          Animated.parallel([
-            Animated.spring(slideY, { toValue: 0, useNativeDriver: true, bounciness: 4 }),
-            Animated.timing(backdropOpacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-          ]).start();
-        }
-      },
-    })
-  ).current;
-
   const dismiss = () => {
     // Only call onClose here — do NOT reset slideY/backdropOpacity first. Resetting
     // slideY to 600 (above the off-screen 800) flashes the sheet back up for a frame
@@ -185,6 +162,8 @@ export default function ExercisePicker({
       Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
     ]).start(() => { onClose(); });
   };
+  // Held by its handle and dragged down, it closes (hooks/useSheetDrag.ts).
+  const drag = useSheetDrag({ slideY, backdrop: backdropOpacity, onClose: dismiss });
 
   // Load the remembered "sets per exercise" preference once. Only relevant
   // when the stepper is shown, but loading is harmless either way.
@@ -207,10 +186,19 @@ export default function ExercisePicker({
     setJSON(DEFAULT_SET_COUNT_KEY, next);
   };
 
-  useEffect(() => {
+  // Each opening starts with nothing picked and no search, set as it opens
+  // rather than in an effect after (which drew the last ones for a frame).
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (visible) {
       setPickedOrder([]);
       setSearch("");
+    }
+  }
+
+  useEffect(() => {
+    if (visible) {
       // Re-read on every open: another picker instance (workout, log-workout)
       // may have starred something since this one last mounted.
       getJSON<string[]>(FAVOURITE_EXERCISES_KEY, []).then(v => {
@@ -225,7 +213,7 @@ export default function ExercisePicker({
         Animated.timing(backdropOpacity, { toValue: 1, duration: 320, easing: Easing.out(Easing.ease), useNativeDriver: true }),
       ]).start();
     }
-  }, [visible]);
+  }, [visible, slideY, backdropOpacity]);
 
   // ─── Filtering + list assembly ──────────────────────────────────────────────
   // Returns both the rows and a precomputed layout (length + offset per row) so
@@ -583,7 +571,7 @@ export default function ExercisePicker({
         <Animated.View style={[styles.pickerRoot, sheetSurface(t.bg), { transform: [{ translateY: slideY }] }]}>
           <SheetGlass />
           {/* Drag handle */}
-          <View {...panResponder.panHandlers} style={styles.pickerHandleArea}>
+          <View {...drag} style={styles.pickerHandleArea}>
             <View style={styles.pickerHandle} />
           </View>
 

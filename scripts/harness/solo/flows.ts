@@ -16,9 +16,19 @@ import { advanceDays, answerPrompts, setClock, takePrompts, tick, type Chooser }
 import { on, type Phone } from "../app";
 import { getJSON, removeKey, setJSON } from "../../../utils/storage";
 import {
-  PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_HISTORY_KEY,
-  getCurrentWeek, programFinishDate, type CompletedExercise, type CompletedWorkout, type SavedProgram,
+  PROGRAMS_KEY, SAVED_WORKOUTS_KEY, WORKOUT_DATES_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_DRAFT_KEY, WORKOUT_HISTORY_KEY,
+  getCurrentWeek, normaliseSets, programFinishDate, type CompletedExercise, type CompletedWorkout, type SavedProgram, type SavedWorkout,
 } from "../../../constants/programs";
+import {
+  SAVED_WORKOUTS_MAX, freeName, isSavedAsIs, lastDoneOn, newestFirst, sameExercises, sameWorkoutName, savedExercises, withFreshIds,
+} from "../../../utils/savedWorkouts";
+import {
+  changedDays, dayStillHolds, daysHolding, openDayFor, programSources, reusablePrograms, savedSource, withSourceOnDay, type BuilderCycle, type DaySource,
+} from "../../../utils/reuseDays";
+import { confirmDeleteSaved, saveAfterRoom, saveCustomWorkout, type SaveOutcome } from "../../../utils/savedWorkoutPrompts";
+import { loadSavedWorkouts, updateSavedWorkout } from "../../../utils/savedWorkoutStore";
+import { SYNC_DELETED_KEY } from "../../../utils/syncLocal";
+import type { Tombstone } from "../../../utils/syncMerge";
 import { addDaysYMD, formatStoredDate, parseStoredDate, toYMD } from "../../../utils/dates";
 import { getEffectiveToday, getWorkoutForDate, normalizeDriftDates, resolveWorkoutForDate, type DayOverride } from "../../../utils/workout";
 import { applyRestDay, clearRestDay, type RestDayOutcome } from "../../../utils/restDay";
@@ -27,19 +37,23 @@ import {
   activateProgram, carryOnProgram, completeProgram, deactivateProgram, minTotalWeeks, programsAfterDeletedSession,
   programsAfterPastLog, runFinishedOn, setWorkoutDay, withTotalWeeks,
 } from "../../../utils/programLifecycle";
-import { completeIfFinished, reopenIfUnfinished } from "../../../utils/programFinish";
+import { completeIfFinished, dropRunPick, reopenIfUnfinished } from "../../../utils/programFinish";
+import { keepsHeldSession } from "../../../utils/heldSession";
+import { customPick, withSetsCleared } from "../../../utils/customWorkout";
+import { fileStaleDraft, linkSessionToSaved } from "../../../utils/unfinishedSessionStore";
 import { buildProgramHistory } from "../../../utils/programHistory";
 import { archiveProgram, restoreProgram } from "../../../utils/programArchive";
 import { buildWeekSchedule, weekStartFor } from "../../../utils/weekSchedule";
 import { buildSessionTracks, occurrencesOfDay } from "../../../utils/sessionTrack";
 import { isDateSkipped, marksAfterEdit } from "../../../utils/skippedDates";
-import { dayIdAt, programDays } from "../../../utils/programDays";
+import { canonicalizeWorkouts, customDayKeyer, dayExercises, dayIdAt, displayWorkoutName, normalizeDayIds, programDays } from "../../../utils/programDays";
+import { customWorkoutDays, isCustomSession } from "../../../utils/progressStats";
 import { planImport, readWorkoutCsv, type ExerciseChoice } from "../../../utils/workoutImport";
 import { matchExerciseName } from "../../../utils/exerciseMatch";
 import { loadImports, saveImport, undoImport, type ImportRecord } from "../../../utils/importStore";
 import { joinSuperset, supersetRuns } from "../../../utils/supersets";
 import { nextSetOf } from "../../../utils/nextSet";
-import { completedExercises, type DraftSet } from "../../../utils/unfinishedSession";
+import { completedExercises, hasEnteredSets, type DraftSet, type WorkoutDraft } from "../../../utils/unfinishedSession";
 import { logExercisesFor, loggedExercises } from "../../../utils/logWorkout";
 import { earliestStart, startOptions, startsLater, storedStart, withStartDate } from "../../../utils/programStart";
 import { calendarWeeks, homeMonthCells, pastPlanFrom, type CalendarDayState, type HomeCellState } from "../../../utils/journalCalendar";
@@ -61,7 +75,14 @@ function startingPrograms(): SavedProgram[] {
       startDate: formatStoredDate(new Date(2026, 8, 27)),
       trainingDays: 2, cycleDays: 3, cyclePattern: ["Upper", "Lower", "Rest"], dayIds: ["a0", "a1", "a2"],
       workouts: {
-        "0:Upper": [exercise("a_bench", "Bench Press"), exercise("a_ohp", "Shoulder Press")],
+        // Prescribed, as a program's day is: what From Other Programs copies.
+        "0:Upper": [
+          {
+            id: "a_bench", name: "Bench Press", restSeconds: 150, programNotes: "Pause at the bottom",
+            sets: [{ type: "warmup", weightKg: "40", weightUnit: "kg", reps: "10" }, { type: "working", weightKg: "80", weightUnit: "kg", reps: "8" }],
+          },
+          exercise("a_ohp", "Shoulder Press"),
+        ],
         "1:Lower": [exercise("a_squat", "Squat")],
       },
     },
@@ -71,7 +92,7 @@ function startingPrograms(): SavedProgram[] {
       trainingDays: 3, cycleDays: 3, cyclePattern: ["Push", "Pull", "Push"], dayIds: ["b0", "b1", "b2"],
       workouts: {
         "0:Push": [exercise("b_press", "Overhead Press")],
-        "1:Pull": [exercise("b_row", "Row")],
+        "1:Pull": [{ id: "b_row", name: "Row", sets: [{ type: "working", repMode: "range", repsMin: "8", repsMax: "12", weightKg: "27.2155", weightUnit: "lb" }] }],
         "2:Push": [exercise("b_dip", "Dips")],
       },
     },
@@ -116,6 +137,13 @@ export type Snap = {
   dates: string[];
   /** What each import from another app added, newest first (Import & Export's Undo). */
   imports: ImportRecord[];
+  /** The session the Workout tab holds (its draft): here only ever a custom
+   *  workout begun and not started, which nothing schedules but today's pick. */
+  draft: WorkoutDraft | null;
+  /** The saved workouts (utils/savedWorkoutStore.ts), and the ids of those
+   *  deleted, by their tombstones (utils/syncLocal.ts noteDeleted). */
+  saved: SavedWorkout[];
+  savedDeleted: string[];
 };
 
 export async function snap(): Promise<Snap> {
@@ -132,6 +160,9 @@ export async function snap(): Promise<Snap> {
       override: await getJSON<DayOverride | null>(WORKOUT_DAY_OVERRIDE_KEY, null),
       dates: await getJSON<string[]>(WORKOUT_DATES_KEY, []),
       imports: await loadImports(),
+      draft: await getJSON<WorkoutDraft | null>(WORKOUT_DRAFT_KEY, null),
+      saved: await getJSON<SavedWorkout[]>(SAVED_WORKOUTS_KEY, []),
+      savedDeleted: (await getJSON<Tombstone[]>(SYNC_DELETED_KEY, [])).filter(t => t.k === "saved").map(t => t.id),
     };
   });
 }
@@ -148,15 +179,41 @@ const finishOf = (p: SavedProgram | null) => {
   return d ? toYMD(d) : null;
 };
 
-/** The Workout tab for the training day (loadData): a session logged on it, or
- *  what it resolves to. With no active program it shows "No Active Program". */
+/** The custom workout the Workout tab holds, while it keeps it (loadData,
+ *  utils/heldSession.ts): begun and not started, it stays while today's pick
+ *  is a custom workout, and whatever takes the pick takes it. */
+function heldCustom(s: Snap): WorkoutDraft | null {
+  const d = s.draft;
+  if (!d?.isFreeWorkout) return null;
+  const kept = keepsHeldSession({
+    day: d.date, live: false, lastActivityAt: d.savedAt ?? null, started: !d.planned, shaped: true, custom: true,
+    workout: d.workoutInfo,
+  }, s.today, resolveWorkoutForDate(activeOf(s), s.override, s.today, s.programs));
+  return kept ? d : null;
+}
+
+/** The Workout tab for the training day (loadData): a session logged on it,
+ *  the custom workout it holds, or what the day resolves to: with no active
+ *  program a custom workout's pick, else "No Active Program". */
 function workoutTab(s: Snap): { completed: CompletedWorkout | null; shows: Day } {
   const active = activeOf(s);
+  const custom = heldCustom(s);
+  const resolved = resolveWorkoutForDate(active, s.override, s.today, s.programs);
   return {
     completed: s.history.find(w => w.date === s.today) ?? null,
-    shows: active ? dayOf(resolveWorkoutForDate(active, s.override, s.today, s.programs)) : null,
+    shows: custom ? { name: custom.workoutInfo.name, dayId: undefined, programId: custom.workoutInfo.programId }
+      : active || resolved?.custom ? dayOf(resolved) : null,
   };
 }
+
+/** The Workout tab is on a custom workout (held, or its pick): its own + and
+ *  Finish, not the steps for a program's day. */
+const onCustom = (s: Snap) => !workoutTab(s).completed && (!!heldCustom(s) || (s.override?.date === s.today && !!s.override.custom));
+
+/** The custom workout's + is there: one held, and today not logged (once it
+ *  is, the tab shows that session and no + of its own: an import can log one
+ *  with a custom workout still held). */
+const customPlus = (s: Snap) => !workoutTab(s).completed && !!heldCustom(s);
 
 /** Home's "Today's Workout" card: what today resolves to, program or not. */
 const homeCard = (s: Snap): Day => dayOf(resolveWorkoutForDate(activeOf(s), s.override, s.today, s.programs));
@@ -260,7 +317,7 @@ function firstDifference(a: string[], b: string[]): string | null {
 /** The Workout tab's Finish (buildCompletedWorkout + persistCompletedWorkout). */
 async function finishWorkout(
   s: Snap,
-  day: { name: string; programId?: string; dayId?: string },
+  day: { name: string; programId?: string; dayId?: string; savedId?: string },
   exercises: CompletedExercise[] = [],
 ): Promise<CompletedWorkout> {
   const completed: CompletedWorkout = {
@@ -270,6 +327,8 @@ async function finishWorkout(
     workoutName: day.name,
     programId: day.programId ?? "",
     dayId: day.dayId,
+    // A custom workout begun from a saved one or saved as it (CompletedWorkout.savedId).
+    ...(day.savedId ? { savedId: day.savedId } : {}),
     durationSeconds: 1800,
     exercises,
   };
@@ -278,6 +337,98 @@ async function finishWorkout(
   const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
   await setJSON(WORKOUT_HISTORY_KEY, [completed, ...history]);
   return completed;
+}
+
+/** A custom workout begun (confirmCustomWorkout) and `exercises` added before
+ *  it's started: today's pick (customPick), and the draft the autosave writes,
+ *  shaped and not started (`planned`), three empty sets an exercise. */
+async function beginCustom(s: Snap, name: string, exercises: ReturnType<typeof exercise>[]): Promise<void> {
+  await setJSON(WORKOUT_DAY_OVERRIDE_KEY, customPick(s.today, name));
+  const empty = (): DraftSet => ({ weight: "", reps: "", done: false });
+  const draft: WorkoutDraft = {
+    date: s.today,
+    workoutInfo: { name, exercises },
+    log: Object.fromEntries(exercises.map(e => [e.id, { warmup: [], working: [empty(), empty(), empty()], notes: "" }])),
+    unitIsKg: true,
+    isometricExIds: [],
+    notes: "",
+    isFreeWorkout: true,
+    freeWorkoutAddToProgram: false,
+    planned: true,
+    savedAt: Date.now(),
+  };
+  await setJSON(WORKOUT_DRAFT_KEY, draft);
+}
+
+type SaveRequestShape = Parameters<typeof saveCustomWorkout>[0];
+
+/** Save Workout's request for the session held (customSaveRequest): its
+ *  exercises with the set rows they have and its holds, and the saved workout
+ *  it was begun from. */
+function saveRequestOf(d: WorkoutDraft): SaveRequestShape {
+  return {
+    name: d.workoutInfo.name,
+    exercises: savedExercises(
+      d.workoutInfo.exercises,
+      id => ({ warmup: d.log[id]?.warmup.length ?? 0, working: d.log[id]?.working.length ?? 0 }),
+      new Set(d.isometricExIds ?? []),
+    ),
+    savedId: d.workoutInfo.savedId,
+  };
+}
+
+/** Save Workout's questions answered: a name kept already, `clash` (Replace
+ *  or Keep Both); begun from a saved one and changed, `fromSaved` (Update or
+ *  Save as New); Make Room's Delete. */
+const savePrompts = (clash: string, fromSaved: string): Chooser => (_t, buttons) =>
+  buttons.find(b => b === clash || b.startsWith(fromSaved) || b === "Delete") ?? null;
+
+/** Save Workout as the + sheet and the summary do it: its questions, then,
+ *  five saved, Make Room (the oldest deleted, asked) and its Save. */
+async function saveWithRoom(req: SaveRequestShape): Promise<SaveOutcome> {
+  const outcome = await saveCustomWorkout(req);
+  if (outcome.kind !== "room") return outcome;
+  const oldest = [...await loadSavedWorkouts()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  if (!oldest || !(await confirmDeleteSaved(oldest))) return { kind: "cancelled" };
+  const made = await saveAfterRoom(outcome.name, outcome.exercises);
+  return made ? { kind: "saved", saved: made, updated: false, first: false } : { kind: "cancelled" };
+}
+
+/** A save did what was pressed: the session's workout saved (never its
+ *  numbers), updated in place when that was the answer, else a new one under
+ *  its name or the first number free; Make Room deleting one, with its
+ *  tombstone; as saved already, nothing changed. */
+function savedAsAsked(before: Snap, after: Snap, req: SaveRequestShape, outcome: SaveOutcome, clash: string, fromSaved: string): string[] {
+  if (outcome.kind === "cancelled" || outcome.kind === "room") return [`Save Workout came back ${outcome.kind}`];
+  const now = after.saved.find(w => w.id === outcome.saved.id);
+  if (!now) return [`saved, ${outcome.saved.name} isn't among the saved workouts`];
+  const issues: string[] = [];
+  if (!sameExercises(now.exercises, req.exercises)) issues.push(`${now.name} wasn't saved with the session's exercises`);
+  const from = req.savedId ? before.saved.find(w => w.id === req.savedId) : undefined;
+  if (outcome.kind === "unchanged") {
+    if (from?.id !== now.id) issues.push("Already Saved, for a workout not begun from it");
+    if (JSON.stringify(before.saved) !== JSON.stringify(after.saved)) issues.push("Already Saved, yet the saved workouts changed");
+    return issues;
+  }
+  const base = displayWorkoutName(req.name).trim() || "Custom Workout";
+  const clashed = before.saved.find(w => sameWorkoutName(w.name, base));
+  const updating = from ? fromSaved === "Update" : clash === "Replace" && !!clashed;
+  if (updating) {
+    const was = from ?? clashed!;
+    if (now.id !== was.id) issues.push(`${was.name} wasn't updated in place`);
+    if (after.saved.length !== before.saved.length) issues.push("updating a saved workout changed how many are saved");
+    return issues;
+  }
+  if (before.saved.some(w => w.id === now.id)) issues.push(`saved as new, ${now.name} took an old one's place`);
+  if (!sameWorkoutName(now.name, base) && !now.name.startsWith(`${base} `)) issues.push(`saved as ${now.name}, not ${base} or a number after it`);
+  if (before.saved.length >= SAVED_WORKOUTS_MAX) {
+    const gone = before.saved.filter(w => !after.saved.some(x => x.id === w.id));
+    if (gone.length !== 1) issues.push(`Make Room took ${gone.length} saved workouts, not the one deleted`);
+    else if (!after.savedDeleted.includes(gone[0].id)) issues.push(`Make Room deleted ${gone[0].name} with no tombstone`);
+  } else if (after.saved.length !== before.saved.length + 1) {
+    issues.push(`saving one more made ${after.saved.length} from ${before.saved.length}`);
+  }
+  return issues;
 }
 
 /** The Workout tab's Finish as a whole (finalizeComplete): the session, then
@@ -351,9 +502,14 @@ async function answering<T>(choice: Chooser, fn: () => Promise<T>): Promise<T> {
 }
 const pressStartingWith = (prefix: string): Chooser => (_t, buttons) => buttons.find(b => b.startsWith(prefix)) ?? null;
 
-/** What the app does each time it comes to the front (app/_layout.tsx): a run
- *  that's finished completes, then a week with nothing logged holds it. */
-const appOpens = () => settleActiveProgram();
+/** What the app does as it opens (app/_layout.tsx): a session its day has left
+ *  behind goes to the Journal, or goes with nothing saved when nothing was done
+ *  in it (a custom workout begun and left); then a run that's finished
+ *  completes, and a week with nothing logged holds it. */
+const appOpens = async () => {
+  await fileStaleDraft();
+  await settleActiveProgram();
+};
 
 /** Once the app has opened, or a session has been saved, a run that's finished
  *  (its last session done, or its last day gone by) isn't still running:
@@ -375,8 +531,9 @@ export type Step = {
   /** What must be true of the state it left, given the one it found. */
   check?: (before: Snap, after: Snap, result: unknown) => string[];
   /** Which stored things it may change beyond the active program and today's
-   *  pick: the workout history, and programs other than the active one. */
-  changes?: { history?: boolean; otherPrograms?: boolean };
+   *  pick: the workout history, programs other than the active one, and the
+   *  saved workouts. */
+  changes?: { history?: boolean; otherPrograms?: boolean; saved?: boolean };
 };
 
 /** The paused screen is what the Workout tab shows (no Change Workout Day there). */
@@ -461,7 +618,9 @@ function afterDeleting(before: Snap, after: Snap, target: CompletedWorkout): str
   if (JSON.stringify(programsAfterDeletedSession(before.programs, target, after.history)) !== JSON.stringify(after.programs)) {
     issues.push("deleting a workout changed a program");
   }
-  const pickGoes = !activeOf(after) && before.override?.date === after.today && !after.history.some(w => w.date === after.today);
+  // A custom workout's pick was never the run's, so it stays (dropRunPick).
+  const pickGoes = !activeOf(after) && before.override?.date === after.today && !before.override.custom
+    && !after.history.some(w => w.date === after.today);
   if (JSON.stringify(pickGoes ? null : before.override) !== JSON.stringify(after.override)) {
     issues.push(pickGoes ? "a pick for a run that's ended stayed after its day's workout was deleted" : "deleting a workout changed today's pick");
   }
@@ -505,7 +664,7 @@ const todaysExercises = (s: Snap) => resolveWorkoutForDate(activeOf(s), s.overri
 const workoutSteps: Step[] = [
   {
     label: "Workout tab: log today's workout",
-    enabled: s => { const w = workoutTab(s); return !w.completed && !!w.shows; },
+    enabled: s => { const w = workoutTab(s); return !w.completed && !!w.shows && !onCustom(s); },
     changes: { history: true },
     run: async s => logToday(s, workoutTab(s).shows!),
     check: (_b, after, w) => [...sessionLandsOnToday(after, w as CompletedWorkout), ...endedWhenFinished(after)],
@@ -516,7 +675,7 @@ const workoutSteps: Step[] = [
     // sheet, done the way the session walks them, set by set; saved as one,
     // and the program left as it was (it's the session's alone, like a swap).
     label: "Workout tab: superset today's first two exercises, and log it",
-    enabled: s => { const w = workoutTab(s); return !w.completed && !!w.shows && todaysExercises(s).length >= 2; },
+    enabled: s => { const w = workoutTab(s); return !w.completed && !!w.shows && !onCustom(s) && todaysExercises(s).length >= 2; },
     changes: { history: true },
     run: async s => {
       const exercises = joinSuperset(todaysExercises(s), 0, 1);
@@ -554,13 +713,17 @@ const workoutSteps: Step[] = [
   },
   {
     label: "Workout tab: log a custom workout",
-    enabled: s => !workoutTab(s).completed,
+    // Begun from No Active Program, the paused screen or a day's +: on a
+    // custom workout already, its + has no Custom Workout.
+    enabled: s => !workoutTab(s).completed && !onCustom(s),
     changes: { history: true },
     run: async s => {
-      // confirmCustomWorkout writes the name as today's pick; Finish drops it.
-      await setJSON(WORKOUT_DAY_OVERRIDE_KEY, { date: s.today, workoutName: "Custom Workout" });
+      // confirmCustomWorkout writes the name as today's pick; Finish drops it,
+      // and the session saved here.
+      await setJSON(WORKOUT_DAY_OVERRIDE_KEY, customPick(s.today, "Custom Workout"));
       const w = await finishWorkout(s, { name: "Custom Workout" });
       await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+      await removeKey(WORKOUT_DRAFT_KEY);
       await completeIfFinished();
       return w;
     },
@@ -568,21 +731,315 @@ const workoutSteps: Step[] = [
   },
   {
     label: "Workout tab: log a custom workout, added to the program",
-    enabled: s => !!activeOf(s) && !workoutTab(s).completed,
+    enabled: s => !!activeOf(s) && !workoutTab(s).completed && !onCustom(s),
     changes: { history: true },
     run: async s => {
       const active = activeOf(s)!;
-      await setJSON(WORKOUT_DAY_OVERRIDE_KEY, { date: s.today, workoutName: "Custom Workout" });
+      await setJSON(WORKOUT_DAY_OVERRIDE_KEY, customPick(s.today, "Custom Workout"));
       const w = await finishWorkout(s, { name: "Custom Workout", programId: active.id });
       const programs = await readPrograms();
       await writePrograms(programs.map(p => (p.id === active.id && !(p.extraWorkouts ?? []).includes("Custom Workout")
         ? { ...p, extraWorkouts: [...(p.extraWorkouts ?? []), "Custom Workout"] } : p)));
       await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+      await removeKey(WORKOUT_DRAFT_KEY);
       // finalizeComplete: after the custom workout is made the program's own.
       await completeIfFinished();
       return w;
     },
     check: (_b, after, w) => [...sessionLandsOnToday(after, w as CompletedWorkout), ...endedWhenFinished(after)],
+  },
+  // A custom workout begun and not started (user request, 2026-11-21;
+  // utils/customWorkout.ts): kept on the tab while today's pick is it, gone
+  // with nothing saved once its day is over or the pick is taken (a program
+  // made active, Set Workout Date, a rest day), and its + renames, resets and
+  // deletes it.
+  {
+    label: "Workout tab: begin a custom workout and leave it",
+    enabled: s => !workoutTab(s).completed && !onCustom(s),
+    run: async s => beginCustom(s, "Arms", [exercise("c_curl", "Curl"), exercise("c_dip", "Dip")]),
+    check: (_b, after) => {
+      const shown = workoutTab(after).shows;
+      if (shown?.name !== "Arms" || shown.programId) return [`begun, the custom workout isn't on the Workout tab: it shows ${say(shown)}`];
+      // Held, with what was added to it: its pick alone would bring it back
+      // empty.
+      return heldCustom(after)?.workoutInfo.exercises.length === 2 ? [] : ["begun, the custom workout isn't kept with its exercises"];
+    },
+  },
+  {
+    label: "Workout tab: rename the custom workout begun",
+    enabled: s => customPlus(s),
+    run: async s => {
+      // renameCustomWorkout: the name alone, and its pick written again.
+      const d = s.draft!;
+      await setJSON(WORKOUT_DRAFT_KEY, { ...d, workoutInfo: { ...d.workoutInfo, name: `${d.workoutInfo.name} 2` } });
+      await setJSON(WORKOUT_DAY_OVERRIDE_KEY, customPick(d.date, `${d.workoutInfo.name} 2`));
+      return d;
+    },
+    check: (_b, after, was) => {
+      const d = was as WorkoutDraft;
+      const held = heldCustom(after);
+      if (!held) return [`renamed, ${d.workoutInfo.name} left the Workout tab`];
+      const issues: string[] = [];
+      if (held.workoutInfo.name !== `${d.workoutInfo.name} 2`) issues.push(`renamed ${d.workoutInfo.name} 2, it's ${held.workoutInfo.name}`);
+      if (JSON.stringify([held.workoutInfo.exercises, held.log]) !== JSON.stringify([d.workoutInfo.exercises, d.log])) issues.push("the rename changed its exercises or sets");
+      // A change: saved before, Save Workout is offered again, to update it.
+      if (held.workoutInfo.savedId && held.workoutInfo.exercises.length > 0 && isSavedAsIs(saveRequestOf(held), after.saved)) {
+        issues.push("renamed, Save Workout isn't offered for the change");
+      }
+      return issues;
+    },
+  },
+  {
+    label: "Workout tab: reset the custom workout begun",
+    enabled: s => customPlus(s) && s.draft!.workoutInfo.exercises.length > 0,
+    run: async s => {
+      // resetCustomWorkout: every exercise, set and note out, its name kept,
+      // saved as begun, and its pick written again.
+      const d = s.draft!;
+      await setJSON(WORKOUT_DRAFT_KEY, { ...d, workoutInfo: { ...d.workoutInfo, exercises: [] }, log: {}, notes: "", isometricExIds: [], planned: true });
+      await setJSON(WORKOUT_DAY_OVERRIDE_KEY, customPick(d.date, d.workoutInfo.name));
+      return d.workoutInfo.name;
+    },
+    check: (_b, after, name) => {
+      const held = heldCustom(after);
+      return held && held.workoutInfo.name === name && held.workoutInfo.exercises.length === 0 ? [] : [`reset, ${name as string} isn't on the Workout tab, empty, under its name`];
+    },
+  },
+  {
+    // Its bin, once under way: what was logged goes, the clock with it, and
+    // it's not started again, its name, exercises and sets kept.
+    label: "Workout tab: begin a custom workout, log a set, then bin it",
+    enabled: s => !workoutTab(s).completed && !onCustom(s),
+    run: async s => {
+      await beginCustom(s, "Arms", [exercise("c_curl", "Curl")]);
+      const begun = (await getJSON<WorkoutDraft | null>(WORKOUT_DRAFT_KEY, null))!;
+      const [first, ...rest] = begun.log.c_curl.working;
+      const started: WorkoutDraft = {
+        ...begun,
+        log: { c_curl: { ...begun.log.c_curl, working: [{ ...first, weight: "20", reps: "10", done: true, doneAt: Date.now() }, ...rest] } },
+        planned: undefined,
+      };
+      // discardWorkout (the draft and clock go), then clearCustomSets saves
+      // it again, emptied, and writes its pick.
+      await setJSON(WORKOUT_DRAFT_KEY, { ...started, log: withSetsCleared(started.log), notes: "", planned: true });
+      await setJSON(WORKOUT_DAY_OVERRIDE_KEY, customPick(s.today, "Arms"));
+      return started;
+    },
+    check: (_b, after, started) => {
+      const was = started as WorkoutDraft;
+      const held = heldCustom(after);
+      if (!held) return ["binned, the custom workout left the Workout tab"];
+      const issues: string[] = [];
+      if (JSON.stringify(held.workoutInfo) !== JSON.stringify(was.workoutInfo)) issues.push("the bin changed its name or exercises");
+      const rows = (d: WorkoutDraft) => JSON.stringify(Object.values(d.log).map(l => [l.warmup.length, l.working.length]));
+      if (rows(held) !== rows(was)) issues.push("the bin took sets");
+      if (hasEnteredSets(held.log)) issues.push("the bin left what was logged");
+      if (!held.planned) issues.push("binned, it's still under way");
+      return issues;
+    },
+  },
+  {
+    label: "Workout tab: delete the custom workout begun",
+    enabled: s => customPlus(s),
+    run: async s => {
+      // deleteCustomWorkout: its pick first, then the session (dropSession).
+      const pick = await getJSON<DayOverride | null>(WORKOUT_DAY_OVERRIDE_KEY, null);
+      if (pick?.date === s.draft!.date) await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+      await removeKey(WORKOUT_DRAFT_KEY);
+    },
+    check: (_b, after) => {
+      const active = activeOf(after);
+      const want = active ? dayOf(resolveWorkoutForDate(active, null, after.today, after.programs)) : null;
+      const shown = workoutTab(after).shows;
+      return sameDay(shown, want) ? [] : [`deleted, the custom workout should leave the Workout tab on ${say(want)}; it shows ${say(shown)}`];
+    },
+  },
+  {
+    label: "Workout tab: log the custom workout begun",
+    enabled: s => customPlus(s),
+    changes: { history: true },
+    run: async s => {
+      // finalizeComplete: the session, its pick and draft gone, then whether
+      // it ended the program.
+      const d = s.draft!;
+      const w = await finishWorkout(s, { name: d.workoutInfo.name, programId: d.workoutInfo.programId, savedId: d.workoutInfo.savedId },
+        completedExercises(d.workoutInfo.exercises, d.log, true, new Set()));
+      await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+      await removeKey(WORKOUT_DRAFT_KEY);
+      await completeIfFinished();
+      return w;
+    },
+    check: (_b, after, w) => [...sessionLandsOnToday(after, w as CompletedWorkout), ...endedWhenFinished(after)],
+  },
+  // Saved workouts (user request, 2026-11-21; utils/savedWorkouts.ts): a
+  // custom workout saved from its + (each answer to its questions) or from
+  // the summary as it's finished, one begun from a saved workout, and one
+  // deleted. Five saved, a sixth makes room first. Save Workout is offered
+  // only while the workout isn't its saved one as saved (isSavedAsIs): saved
+  // once, or begun from one, only a change brings it back.
+  ...([["Keep Both", "Save as New"], ["Replace", "Update"]] as const).map(([clash, fromSaved]): Step => ({
+    label: `Workout tab: save the custom workout begun (${clash}, ${fromSaved})`,
+    enabled: s => customPlus(s) && s.draft!.workoutInfo.exercises.length > 0 && !isSavedAsIs(saveRequestOf(s.draft!), s.saved),
+    changes: { saved: true },
+    run: async s => {
+      const d = s.draft!;
+      const req = saveRequestOf(d);
+      const outcome = await answering(savePrompts(clash, fromSaved), () => saveWithRoom(req));
+      // noteCustomSaved: the session is that saved workout's now, under its
+      // name ("Arms 2" kept beside Arms), the pick written again (the autosave
+      // writes it).
+      if (outcome.kind === "saved" || outcome.kind === "unchanged") {
+        await setJSON(WORKOUT_DRAFT_KEY, { ...d, workoutInfo: { ...d.workoutInfo, savedId: outcome.saved.id, name: outcome.saved.name } });
+        if (outcome.saved.name !== d.workoutInfo.name) await setJSON(WORKOUT_DAY_OVERRIDE_KEY, customPick(d.date, outcome.saved.name));
+      }
+      return { req, outcome, draft: d };
+    },
+    check: (before, after, result) => {
+      const { req, outcome, draft } = result as { req: SaveRequestShape; outcome: SaveOutcome; draft: WorkoutDraft };
+      const issues = savedAsAsked(before, after, req, outcome, clash, fromSaved);
+      const held = heldCustom(after);
+      if (!held) return [...issues, `saved, ${draft.workoutInfo.name} left the Workout tab`];
+      const kept = (d: WorkoutDraft) => JSON.stringify([d.workoutInfo.exercises, d.log]);
+      if (kept(held) !== kept(draft)) issues.push("saving it changed the custom workout's exercises or sets");
+      if (outcome.kind === "saved" && held.workoutInfo.name !== outcome.saved.name) {
+        issues.push(`saved as ${outcome.saved.name}, the session is still ${held.workoutInfo.name}, so it logs as another's`);
+      }
+      if (!held.planned) issues.push("saved, it's under way");
+      if ((outcome.kind === "saved" || outcome.kind === "unchanged") && held.workoutInfo.savedId !== outcome.saved.id) {
+        issues.push("saved, the session doesn't know which saved workout it is, for its next Save");
+      }
+      // Saved, it isn't offered again till something changes.
+      if (outcome.kind === "saved" && !isSavedAsIs(saveRequestOf(held), after.saved)) issues.push("saved, Save Workout is still offered with nothing changed");
+      return issues;
+    },
+  })),
+  {
+    label: "Workout tab: log the custom workout begun, and save it from the summary",
+    enabled: s => customPlus(s) && s.draft!.workoutInfo.exercises.length > 0,
+    changes: { history: true, saved: true },
+    run: async s => {
+      // finalizeComplete makes Save Workout's request before the session's
+      // torn down; the summary offers it unless the workout is its saved one
+      // as saved (saved before it was finished, or begun from one and not
+      // changed: user report, 2026-11-21, it offered Save again), and asks
+      // the same questions.
+      const d = s.draft!;
+      const req = saveRequestOf(d);
+      const offered = !isSavedAsIs(req, s.saved);
+      const w = await finishWorkout(s, { name: d.workoutInfo.name, programId: d.workoutInfo.programId, savedId: d.workoutInfo.savedId },
+        completedExercises(d.workoutInfo.exercises, d.log, true, new Set()));
+      await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+      await removeKey(WORKOUT_DRAFT_KEY);
+      await completeIfFinished();
+      const outcome = offered ? await answering(savePrompts("Keep Both", "Update"), () => saveWithRoom(req)) : null;
+      // Saved: the session just logged is that saved workout's (the Workout
+      // tab's linkSummarySession, after Finish's own write of it).
+      if (outcome && (outcome.kind === "saved" || outcome.kind === "unchanged")) await linkSessionToSaved(w.id, outcome.saved.id);
+      return { w, req, outcome };
+    },
+    check: (before, after, result) => {
+      const { w, req, outcome } = result as { w: CompletedWorkout; req: SaveRequestShape; outcome: SaveOutcome | null };
+      const issues = [...sessionLandsOnToday(after, w), ...endedWhenFinished(after)];
+      const logged = after.history.find(x => x.id === w.id);
+      const savedAs = outcome && (outcome.kind === "saved" || outcome.kind === "unchanged") ? outcome.saved.id : w.savedId;
+      if (logged && logged.savedId !== savedAs) issues.push(`logged and saved as ${savedAs ?? "nothing"}, the session is tied to ${logged.savedId ?? "nothing"}`);
+      if (!outcome) {
+        if (JSON.stringify(before.saved) !== JSON.stringify(after.saved)) issues.push("not offered Save Workout, the saved workouts changed");
+        return issues;
+      }
+      return [...issues, ...savedAsAsked(before, after, req, outcome, "Keep Both", "Update")];
+    },
+  },
+  {
+    label: "Workout tab: begin a saved workout",
+    enabled: s => !workoutTab(s).completed && !onCustom(s) && s.saved.length > 0,
+    run: async s => {
+      // startCustomWorkout with the newest saved: a copy of its exercises
+      // (withFreshIds), each set row as saved and empty, its holds marked,
+      // and which saved workout it is; begun, not started.
+      const from = newestFirst(s.saved)[0];
+      const exercises = withFreshIds(from.exercises, `session_${Date.now()}`);
+      await setJSON(WORKOUT_DAY_OVERRIDE_KEY, customPick(s.today, from.name));
+      const empty = (): DraftSet => ({ weight: "", reps: "", done: false });
+      const draft: WorkoutDraft = {
+        date: s.today,
+        workoutInfo: { name: from.name, exercises, savedId: from.id },
+        log: Object.fromEntries(exercises.map(e => [e.id, {
+          warmup: e.sets.filter(x => x.type === "warmup").map(empty),
+          working: e.sets.filter(x => x.type === "working").map(empty),
+          notes: "",
+        }])),
+        unitIsKg: true,
+        isometricExIds: exercises.filter(e => e.isIsometric).map(e => e.id),
+        notes: "",
+        isFreeWorkout: true,
+        freeWorkoutAddToProgram: false,
+        planned: true,
+        savedAt: Date.now(),
+      };
+      await setJSON(WORKOUT_DRAFT_KEY, draft);
+      return from;
+    },
+    check: (_b, after, result) => {
+      const from = result as SavedWorkout;
+      const held = heldCustom(after);
+      if (!held) return [`begun, ${from.name} isn't on the Workout tab`];
+      const issues: string[] = [];
+      if (held.workoutInfo.name !== from.name) issues.push(`begun from ${from.name}, the Workout tab shows ${held.workoutInfo.name}`);
+      // What a Save of it keeps is the saved workout itself, so as begun it's
+      // saved as it is, and Save Workout isn't offered.
+      if (!sameExercises(saveRequestOf(held).exercises, from.exercises)) issues.push(`begun from ${from.name}, its exercises, sets or holds aren't the saved ones`);
+      if (!isSavedAsIs(saveRequestOf(held), after.saved)) issues.push(`begun from ${from.name} and not changed, Save Workout is offered`);
+      if (held.workoutInfo.exercises.some(e => from.exercises.some(x => x.id === e.id))) issues.push("the session shares ids with the saved workout");
+      if (hasEnteredSets(held.log)) issues.push("begun from a saved workout, it has numbers in it");
+      if (!held.planned) issues.push("begun from a saved workout, it's under way");
+      return issues;
+    },
+  },
+  {
+    // Its own step's Rename (components/CustomWorkoutSheet.tsx), to a name no
+    // other saved workout has. Its sessions stay its own (CompletedWorkout.
+    // savedId; user request, 2026-11-22: it split from them): Last done still
+    // its newest, and one day of Custom workouts (alwaysTrue).
+    label: "Custom Workout: rename a saved workout",
+    enabled: s => s.saved.length > 0,
+    changes: { saved: true },
+    run: async s => {
+      const target = newestFirst(s.saved)[0];
+      const name = freeName(s.saved, `${target.name} Day`, target.id);
+      await updateSavedWorkout(target.id, { name });
+      return { target, name };
+    },
+    check: (_b, after, result) => {
+      const { target, name } = result as { target: SavedWorkout; name: string };
+      const now = after.saved.find(w => w.id === target.id);
+      if (!now || now.name !== name) return [`renamed ${name}, it's ${now?.name ?? "gone"}`];
+      const linked = after.history.filter(w => w.savedId === target.id).map(w => w.date).sort();
+      const last = lastDoneOn(now, after.history);
+      return linked.length > 0 && (!last || last < linked[linked.length - 1])
+        ? [`renamed ${name}, its Last done is ${last ?? "never"}, not its newest session's ${linked[linked.length - 1]}`]
+        : [];
+    },
+  },
+  {
+    label: "Custom Workout: delete a saved workout",
+    enabled: s => s.saved.length > 0,
+    changes: { saved: true },
+    run: async s => {
+      // Its step's Delete Saved Workout (asked as a step there, as Make Room
+      // and the builder's card ask with a prompt: confirmDeleteSaved).
+      const target = newestFirst(s.saved)[0];
+      await answering(() => "Delete", () => confirmDeleteSaved(target));
+      return target;
+    },
+    check: (before, after, result) => {
+      const gone = result as SavedWorkout;
+      const issues: string[] = [];
+      if (after.saved.some(w => w.id === gone.id)) issues.push(`deleted, ${gone.name} is still saved`);
+      if (after.saved.length !== before.saved.length - 1) issues.push("deleting one saved workout took others with it");
+      if (!after.savedDeleted.includes(gone.id)) issues.push(`${gone.name} was deleted with no tombstone, so the other phone would bring it back`);
+      return issues;
+    },
   },
   {
     label: "Workout tab: Delete & Redo today's workout",
@@ -599,7 +1056,9 @@ const workoutSteps: Step[] = [
   },
   {
     label: "Workout tab: log today's workout, then Delete & Redo",
-    enabled: s => { const w = workoutTab(s); return !w.completed && !!w.shows; },
+    // Not a custom workout: Finish takes its pick, and Delete & Redo starts
+    // the day afresh, so it isn't back as it was, by design.
+    enabled: s => { const w = workoutTab(s); return !w.completed && !!w.shows && !onCustom(s); },
     changes: { history: true },
     run: async s => deleteWorkout(await logToday(s, workoutTab(s).shows!)),
     check: backAsItWas,
@@ -685,7 +1144,11 @@ function afterMarkingOff(before: Snap, after: Snap, { date, outcome }: MarkOff):
     // own workout was already moved on stays empty, and the move lands past it.
     let next = addDaysYMD(date, 1);
     while (now && isDateSkipped(now, next) && next <= addDaysYMD(date, 7)) next = addDaysYMD(next, 1);
-    const moved = planOn(before, date);
+    // What moves is the day's slot, a Change Workout Day pick with it; a
+    // custom workout's pick doesn't go (pickAfterMove), so the slot moves as
+    // the program has it.
+    const pick = before.override?.date === date ? before.override : null;
+    const moved = pick && !pick.dayId ? dayOf(getWorkoutForDate(was, date)) : planOn(before, date);
     const there = planOn(after, next);
     // A pick dated that day (one an earlier move carried there) shows instead,
     // by design: a pick overrides the plan for its day.
@@ -762,8 +1225,12 @@ const stripSteps: Step[] = ROWS.flatMap(([name, offset]): Step[] => [
     },
     check: (b: Snap, a: Snap) => {
       const issues = roundTrip(b, a);
-      // A pick carried with the move comes back with its day.
-      if (JSON.stringify(b.override) !== JSON.stringify(a.override)) issues.push(`today's pick isn't back: was ${JSON.stringify(b.override)}, now ${JSON.stringify(a.override)}`);
+      // A pick carried with the move comes back with its day. A custom
+      // workout's on the day moved went with the move, and with it the
+      // custom workout, begun and not started: a slot put back is the
+      // program's (pickAfterUndoMove).
+      const customMoved = b.override?.custom && b.override.date === addDaysYMD(b.today, offset);
+      if (!customMoved && JSON.stringify(b.override) !== JSON.stringify(a.override)) issues.push(`today's pick isn't back: was ${JSON.stringify(b.override)}, now ${JSON.stringify(a.override)}`);
       return issues;
     },
   }] : []),
@@ -825,11 +1292,18 @@ function carriedOn(before: Snap, after: Snap, id: string): string[] {
     .filter(d => d.ymd > ended && d.ymd < after.today && d.state === "missed");
   if (missed.length > 0) issues.push(`carried on, ${missed.map(d => d.ymd).join(", ")} read as missed: the days after it ended`);
   // Finished while held, it carries on where the hold began, in the week it
-  // was in on that day: the days held aren't its own.
+  // was in on that day: the days held aren't its own. Read at the length it's
+  // carried on at: at the old one a week can only read up to its last, so one
+  // that ran its whole length before the hold (its start moved back by a
+  // session logged before it) read its last week, where it carries on in the
+  // next (found by the solo flows, 2026-11-21).
   const doneOn = done ? toYMD(done) : null;
   const heldThrough = doneOn && ended === doneOn ? was.holds?.find(h => h.from < h.to && h.from <= doneOn && doneOn < h.to) : undefined;
   if (heldThrough) {
-    const ran: SavedProgram = { ...was, status: "active", completedDate: undefined, holds: was.holds?.filter(h => h.to <= heldThrough.from) };
+    const ran: SavedProgram = {
+      ...was, totalWeeks: now.totalWeeks, status: "active", completedDate: undefined,
+      holds: was.holds?.filter(h => h.to <= heldThrough.from),
+    };
     const heldIn = getCurrentWeek(ran, new Date(`${heldThrough.from}T12:00:00`));
     if (getCurrentWeek(now) !== heldIn) issues.push(`finished while held from ${heldThrough.from}, in week ${heldIn}, it carried on in week ${getCurrentWeek(now)}`);
   }
@@ -905,7 +1379,7 @@ const programSteps: Step[] = [
     enabled: s => !!offered(s),
     run: async s => {
       await writePrograms(deactivateProgram(await readPrograms(), activeOf(s)!.id, await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, [])));
-      await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+      await dropRunPick();
     },
   },
   {
@@ -914,7 +1388,7 @@ const programSteps: Step[] = [
     enabled: s => !!offered(s) && !startsLater(activeOf(s), s.calendarDay),
     run: async s => {
       await writePrograms(completeProgram(await readPrograms(), activeOf(s)!.id, todayStored()).programs);
-      await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+      await dropRunPick();
     },
   },
   {
@@ -924,7 +1398,7 @@ const programSteps: Step[] = [
       // handlePauseProgram: held from the day the Workout tab is on.
       const active = activeOf(s)!;
       await writePrograms(pauseProgram(await readPrograms(), active.id, getEffectiveToday(active, s.history), s.history));
-      await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+      await dropRunPick();
     },
     check: (before, after) => {
       const was = activeOf(before)!;
@@ -936,7 +1410,8 @@ const programSteps: Step[] = [
       const from = addDaysYMD(now.pausedAt!, -14);
       const diff = firstDifference(planWindow(was, from, 14), planWindow(now, from, 14));
       if (diff) issues.push(`pausing rewrote a day before the hold: ${diff}`);
-      if (workoutTab(after).shows && !workoutTab(after).completed) issues.push(`paused, the Workout tab still shows ${say(workoutTab(after).shows)} today`);
+      // A custom workout begun stays through it: it was never the program's.
+      if (workoutTab(after).shows && !workoutTab(after).completed && !onCustom(after)) issues.push(`paused, the Workout tab still shows ${say(workoutTab(after).shows)} today`);
       return issues;
     },
   },
@@ -1051,8 +1526,10 @@ const programSteps: Step[] = [
     changes: { otherPrograms: true },
     run: async s => {
       const target = s.programs.find(p => p.status === "completed" && !p.archivedAt)!;
-      const programs = (await readPrograms()).map(p => (p.id === target.id ? marksAfterEdit(p, { ...p, totalWeeks: p.totalWeeks + 2 }) : p));
-      const { programs: carried } = carryOnProgram(programs, target.id, await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []), toYMD(new Date()));
+      const { programs: carried } = carryOnProgram(
+        await readPrograms(), target.id, p => marksAfterEdit(p, { ...p, totalWeeks: p.totalWeeks + 2 }),
+        await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []), toYMD(new Date()),
+      );
       await writePrograms(carried);
       await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
       return target.id;
@@ -1073,6 +1550,157 @@ const programSteps: Step[] = [
       run: async () => writePrograms(restoreProgram(await readPrograms(), pid)),
     },
   ]),
+  {
+    // From Saved Workouts (user request, 2026-11-21; utils/reuseDays.ts):
+    // Setup as it opens (seven days, three of them training), every saved
+    // workout ticked in turn (toggleSource), Next (canonicalizeWorkouts), and
+    // Create Program saving it, not active. A new program: the others as they
+    // were.
+    label: "Program builder: a new program from the saved workouts",
+    enabled: s => s.saved.length > 0,
+    run: async s => {
+      let cycle: BuilderCycle = {
+        cyclePattern: Array(7).fill(""), isTrainingDay: [true, true, true, false, false, false, false],
+        dayIds: normalizeDayIds(undefined, 7), workouts: {},
+      };
+      const ticked = newestFirst(s.saved);
+      for (const w of ticked) {
+        const at = openDayFor(cycle);
+        if (at === null) break;
+        cycle = withSourceOnDay(cycle, at, savedSource(w), `pex_${Date.now()}_${nextId++}`);
+      }
+      // And the first one's + (user request, 2026-11-21: the same workout
+      // twice a week): another copy on the next open day.
+      const again = openDayFor(cycle);
+      if (again !== null) cycle = withSourceOnDay(cycle, again, savedSource(ticked[0]), `pex_${Date.now()}_${nextId++}`);
+      const program: SavedProgram = {
+        id: `prog_saved_${nextId++}`, name: "From Saved", totalWeeks: 4, currentWeek: 0, status: "created",
+        startDate: formatStoredDate(new Date()), trainingDays: cycle.isTrainingDay.filter(Boolean).length,
+        cycleDays: cycle.cyclePattern.length,
+        cyclePattern: cycle.cyclePattern.map((n, i) => (cycle.isTrainingDay[i] ? n.trim() || "Workout" : "Rest")),
+        dayIds: normalizeDayIds(cycle.dayIds, cycle.cyclePattern.length),
+        workouts: canonicalizeWorkouts(cycle.workouts, cycle.cyclePattern, cycle.isTrainingDay),
+      };
+      await writePrograms([...(await readPrograms()), program]);
+      return { id: program.id, ticked };
+    },
+    check: (_b, after, result) => {
+      const { id, ticked } = result as { id: string; ticked: SavedWorkout[] };
+      const p = programOf(after, id);
+      if (!p) return ["the program built from saved workouts wasn't saved"];
+      const issues: string[] = [];
+      const isTraining = p.cyclePattern.map(n => n !== "Rest");
+      const cycle: BuilderCycle = { cyclePattern: p.cyclePattern, isTrainingDay: isTraining, dayIds: p.dayIds ?? [], workouts: p.workouts };
+      for (const w of ticked) {
+        if (!p.cyclePattern.some((_, i) => isTraining[i] && dayStillHolds(cycle, i, savedSource(w)))) issues.push(`${w.name} isn't on a day of the program as it was saved`);
+      }
+      // The first one twice, each day a copy of its own (the ids and
+      // supersets below).
+      const onDays = daysHolding(cycle, savedSource(ticked[0])).length;
+      if (onDays !== 2) issues.push(`${ticked[0].name}, put on another day with its +, is on ${onDays} days, not 2`);
+      // A week stays a week: the first days training, one each and the second
+      // copy (and the three Setup opens with), the rest after them resting.
+      const training = Math.max(3, ticked.length + 1);
+      const want = Array.from({ length: 7 }, (_, i) => i < training);
+      if (JSON.stringify(isTraining) !== JSON.stringify(want)) {
+        issues.push(`${ticked.length} saved workouts made the cycle ${p.cyclePattern.join(" / ")}, not ${training} on and ${7 - training} off`);
+      }
+      // Copies: the program's own ids, and no superset shared by two days.
+      const all = Object.values(p.workouts).flat();
+      if (new Set(all.map(e => e.id)).size !== all.length) issues.push("two of the program's exercises share an id");
+      if (all.some(e => e.id.startsWith("sw_"))) issues.push("the program took a saved workout's own ids");
+      const owner = new Map<string, string>();
+      for (const [day, list] of Object.entries(p.workouts)) {
+        for (const e of list) {
+          if (!e.supersetId) continue;
+          if (owner.has(e.supersetId) && owner.get(e.supersetId) !== day) issues.push(`two days share the superset ${e.supersetId}`);
+          owner.set(e.supersetId, day);
+        }
+      }
+      return issues;
+    },
+  },
+  {
+    // From Other Programs (user request, 2026-11-22; utils/reuseDays.ts):
+    // Setup as it opens, every day of one of your programs with something on
+    // it ticked in turn (toggleSource), the first again with its +, Next and
+    // Create Program, not active. Each copy is that day as it is there,
+    // numbers and all, its ids and supersets its own; the program it came
+    // from, active or not, as it was.
+    label: "Program builder: a new program from another program's days",
+    enabled: s => reusablePrograms(s.programs).length > 0,
+    run: async s => {
+      const offered = reusablePrograms(s.programs);
+      const from = offered[nextId % offered.length];
+      let cycle: BuilderCycle = {
+        cyclePattern: Array(7).fill(""), isTrainingDay: [true, true, true, false, false, false, false],
+        dayIds: normalizeDayIds(undefined, 7), workouts: {},
+      };
+      const ticked: DaySource[] = [];
+      for (const d of programSources(from)) {
+        const at = openDayFor(cycle);
+        if (at === null) break;
+        cycle = withSourceOnDay(cycle, at, d, `pex_${Date.now()}_${nextId++}`);
+        ticked.push(d);
+      }
+      const again = openDayFor(cycle);
+      if (again !== null) cycle = withSourceOnDay(cycle, again, ticked[0], `pex_${Date.now()}_${nextId++}`);
+      const program: SavedProgram = {
+        id: `prog_reuse_${nextId++}`, name: `From ${from.name}`, totalWeeks: 4, currentWeek: 0, status: "created",
+        startDate: formatStoredDate(new Date()), trainingDays: cycle.isTrainingDay.filter(Boolean).length,
+        cycleDays: cycle.cyclePattern.length,
+        cyclePattern: cycle.cyclePattern.map((n, i) => (cycle.isTrainingDay[i] ? n.trim() || "Workout" : "Rest")),
+        dayIds: normalizeDayIds(cycle.dayIds, cycle.cyclePattern.length),
+        workouts: canonicalizeWorkouts(cycle.workouts, cycle.cyclePattern, cycle.isTrainingDay),
+      };
+      await writePrograms([...(await readPrograms()), program]);
+      return { id: program.id, fromId: from.id, ticked, twice: again !== null };
+    },
+    check: (before, after, result) => {
+      const { id, fromId, ticked, twice } = result as { id: string; fromId: string; ticked: DaySource[]; twice: boolean };
+      const p = programOf(after, id);
+      if (!p) return ["the program built from another program's days wasn't saved"];
+      const issues: string[] = [];
+      const source = programOf(before, fromId);
+      if (JSON.stringify(programOf(after, fromId)) !== JSON.stringify(source)) issues.push(`copying its days changed ${source?.name}`);
+      const isTraining = p.cyclePattern.map(n => n !== "Rest");
+      const cycle: BuilderCycle = { cyclePattern: p.cyclePattern, isTrainingDay: isTraining, dayIds: p.dayIds ?? [], workouts: p.workouts };
+      // What's kept of an exercise, read off the stored program itself, not
+      // off programSources (whose own slip would pass on both sides).
+      const asStored = (list: SavedProgram["workouts"][string]) =>
+        JSON.stringify(list.map(e => [e.name, e.customId ?? null, normaliseSets(e), e.isIsometric === true, e.restSeconds ?? null, e.programNotes ?? ""]));
+      for (const d of ticked) {
+        const days = daysHolding(cycle, d);
+        if (days.length === 0) {
+          issues.push(`${d.name} isn't on a day of the new program as it is in ${source?.name}`);
+          continue;
+        }
+        // As it is there: nothing an untick would have to ask about.
+        if (changedDays(cycle, d).length > 0) issues.push(`${d.name} came without its numbers or notes as they are in ${source?.name}`);
+        if (source && d.from.kind === "program") {
+          const theirDay = dayExercises(source.workouts, d.from.index, source.cyclePattern[d.from.index] ?? "");
+          for (const i of days) {
+            if (asStored(dayExercises(p.workouts, i, p.cyclePattern[i])) !== asStored(theirDay)) {
+              issues.push(`day ${i + 1} isn't ${d.name} as ${source.name} has it: its sets, reps, weights, holds, rest or notes differ`);
+            }
+          }
+        }
+      }
+      if (twice) {
+        const onDays = daysHolding(cycle, ticked[0]).length;
+        if (onDays < 2) issues.push(`${ticked[0].name}, put on another day with its +, is on ${onDays} day`);
+      }
+      // Copies: the new program's own ids and supersets, none of the source's.
+      const all = Object.values(p.workouts).flat();
+      const theirs = Object.values(source?.workouts ?? {}).flat();
+      if (new Set(all.map(e => e.id)).size !== all.length) issues.push("two of the new program's exercises share an id");
+      const theirIds = new Set(theirs.map(e => e.id));
+      if (all.some(e => theirIds.has(e.id))) issues.push(`the new program took ${source?.name}'s exercise ids`);
+      const theirSupersets = new Set(theirs.flatMap(e => (e.supersetId ? [e.supersetId] : [])));
+      if (all.some(e => e.supersetId && theirSupersets.has(e.supersetId))) issues.push(`the new program shares a superset with ${source?.name}`);
+      return issues;
+    },
+  },
 ];
 
 // The Journal.
@@ -1288,6 +1916,33 @@ export const STEPS: Step[] = [...clockSteps, ...workoutSteps, ...stripSteps, ...
 /** Sequences always played out, step by step: the everyday ones worth pinning
  *  whatever the explorer happens to reach. */
 export const STORIES: string[][] = [
+  // Saved workouts (user request, 2026-11-21): one saved from its + before
+  // it's done, then finished, the summary offering no Save (user report: it
+  // offered it again); begun again from the saved one the next day (saved as
+  // it is: no Save), renamed (a change: Save is back, to update it), saved
+  // over, then a program built from it.
+  ["Workout tab: begin a custom workout and leave it", "Workout tab: save the custom workout begun (Keep Both, Save as New)",
+    "Workout tab: log the custom workout begun, and save it from the summary", "the next day comes (app opened at 10am)",
+    "Workout tab: begin a saved workout", "Workout tab: rename the custom workout begun",
+    "Workout tab: save the custom workout begun (Replace, Update)", "Program builder: a new program from the saved workouts"],
+  // Renamed between two sessions of it (user request, 2026-11-22: it split
+  // in two on Progress, and read "Not done yet"): saved from its + and logged,
+  // then saved from its summary and logged; each time renamed, begun again
+  // under its new name, and logged. One day of Custom workouts each time, and
+  // its Last done its newest.
+  ["Workout tab: begin a custom workout and leave it", "Workout tab: save the custom workout begun (Keep Both, Save as New)",
+    "Workout tab: log the custom workout begun", "the next day comes (app opened at 10am)", "Custom Workout: rename a saved workout",
+    "Workout tab: begin a saved workout", "Workout tab: log the custom workout begun"],
+  ["Workout tab: begin a custom workout and leave it", "Workout tab: log the custom workout begun, and save it from the summary",
+    "Custom Workout: rename a saved workout", "the next day comes (app opened at 10am)", "Workout tab: begin a saved workout",
+    "Workout tab: log the custom workout begun", "Custom Workout: rename a saved workout"],
+  // Six of one name: Keep Both each time ("Arms 2"...), the sixth making
+  // room; then one finished and saved from the summary, which makes room
+  // again, and a program of the five.
+  [...Array.from({ length: 6 }, () => ["Workout tab: begin a custom workout and leave it",
+    "Workout tab: save the custom workout begun (Keep Both, Save as New)", "Workout tab: delete the custom workout begun"]).flat(),
+    "Workout tab: begin a custom workout and leave it", "Workout tab: log the custom workout begun, and save it from the summary",
+    "Program builder: a new program from the saved workouts", "Custom Workout: delete a saved workout"],
   // When a program starts (utils/programStart.ts; user request, 2026-11-16).
   // Trained today, then made active: it starts tomorrow, today's workout left
   // as the one it was.
@@ -1443,6 +2098,28 @@ export const STORIES: string[][] = [
   // before ends before today (it ran on to Sunday, into the new one).
   ["My Programs: make the active program inactive", "My Programs: make Strength active from the coming Monday",
     "My Programs: make the active program inactive", "My Programs: make Strength active", "Workout tab: log today's workout"],
+
+  // A custom workout begun and not started (user request, 2026-11-21). Left,
+  // nothing's saved once its day is over, and the next day is the program's.
+  ["Workout tab: begin a custom workout and leave it", "the next day comes (app opened at 10am)",
+    "the next day comes (app opened at 10am)", "Workout tab: log today's workout"],
+  // With no program, a program made active takes its place: day 1, today.
+  ["My Programs: make the active program inactive", "Workout tab: begin a custom workout and leave it",
+    "My Programs: make Push Pull active", "Workout tab: log today's workout"],
+  // Renamed, and logged under its new name.
+  ["My Programs: make the active program inactive", "Workout tab: begin a custom workout and leave it",
+    "Workout tab: rename the custom workout begun", "Workout tab: log the custom workout begun"],
+  // Reset, then deleted: as if it was never begun.
+  ["Workout tab: begin a custom workout and leave it", "Workout tab: reset the custom workout begun",
+    "Workout tab: delete the custom workout begun", "the next day comes (app opened at 10am)"],
+  // Binned once under way: its exercises stay, and the day ends with nothing saved.
+  ["Workout tab: begin a custom workout, log a set, then bin it", "the next day comes (app opened at 10am)"],
+  // Kept through the program paused; gone with Set Workout Date, or a rest day.
+  ["Workout tab: begin a custom workout and leave it", "My Programs: pause the active program",
+    "Workout tab: log the custom workout begun"],
+  ["Workout tab: begin a custom workout and leave it", "My Programs: Set Workout Date, today is day 1",
+    "Workout tab: log today's workout"],
+  ["Workout tab: begin a custom workout and leave it", "Workout tab: change today to Rest, Make Rest Day"],
 ];
 
 // ─── Always true ─────────────────────────────────────────────────────────────
@@ -1526,6 +2203,25 @@ export function alwaysTrue(s: Snap): string[] {
       }
     }
   }
+  // Saved workouts (utils/savedWorkouts.ts): on one phone, never more than
+  // five, one of each name, each its own id, a workout without numbers, and
+  // one deleted never back.
+  if (s.saved.length > SAVED_WORKOUTS_MAX) issues.push(`${s.saved.length} workouts are saved, more than ${SAVED_WORKOUTS_MAX}`);
+  s.saved.forEach((w, i) => {
+    if (s.saved.slice(0, i).some(o => sameWorkoutName(o.name, w.name))) issues.push(`two saved workouts are called ${w.name}`);
+    if (s.saved.slice(0, i).some(o => o.id === w.id)) issues.push(`two saved workouts share the id ${w.id}`);
+    if (w.exercises.some(e => e.sets.some(set => Object.keys(set).some(k => k !== "type")))) issues.push(`${w.name} was saved with numbers in its sets`);
+    if (s.savedDeleted.includes(w.id)) issues.push(`${w.name} is saved again after it was deleted`);
+  });
+  // A saved workout's sessions in no program are one day of Custom workouts on
+  // Progress, however it's been renamed (utils/programDays.ts customDayKeyer;
+  // user request, 2026-11-22: a rename split them in two).
+  const customSessions = s.history.filter(w => isCustomSession(w, s.programs));
+  const customDays = customWorkoutDays(customSessions, s.programs, customDayKeyer(s.history));
+  for (const id of new Set(customSessions.map(w => w.savedId).filter((x): x is string => !!x))) {
+    const on = customDays.filter(d => customSessions.some(w => w.savedId === id && d.custom?.sessionIds.has(w.id)));
+    if (on.length !== 1) issues.push(`a saved workout's sessions are on ${on.length} days of Custom workouts (${on.map(d => d.label).join(", ")})`);
+  }
   return issues;
 }
 
@@ -1551,6 +2247,9 @@ export function untouched(step: Step, before: Snap, after: Snap): string[] {
       if (JSON.stringify(now) !== JSON.stringify(p)) issues.push(`it changed ${p.name}, which wasn't the active program`);
     }
   }
+  if (!step.changes?.saved && JSON.stringify(before.saved) !== JSON.stringify(after.saved)) {
+    issues.push("it changed the saved workouts");
+  }
   return issues;
 }
 
@@ -1568,8 +2267,9 @@ export function describe(s: Snap): string {
         `finish ${finishOf(p)}`,
       ].filter(Boolean).join(", ")
     : "no active program";
-  const pick = s.override ? `; pick ${s.override.workoutName} on ${s.override.date}` : "";
-  return `${marks}${pick}`;
+  const pick = s.override ? `; pick ${s.override.workoutName}${s.override.custom ? " (custom)" : ""} on ${s.override.date}` : "";
+  const held = s.draft ? `; the tab holds ${s.draft.workoutInfo.name} from ${s.draft.date}${s.draft.planned ? ", not started" : ""}` : "";
+  return `${marks}${pick}${held}`;
 }
 
 /** Run one step on Sam's phone: the state before, what it returned, the state after. */

@@ -63,7 +63,6 @@ export const OWN_SCREENS: readonly string[] = [
   "accept-terms",
   "account-created",
   "blocked-accounts",
-  "cloud-test",
   "community-guidelines",
   "complete-profile",
   "create-custom-exercise",

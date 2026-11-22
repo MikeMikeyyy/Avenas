@@ -180,5 +180,4 @@ export const MEMBER_FAVOURITES_KEY = "@avenas/pt/member_favourites";
 export const GROUP_ID_PREFIX = "group:";
 
 export const toGroupKey = (groupId: string): string => `${GROUP_ID_PREFIX}${groupId}`;
-export const isGroupKey = (key: string): boolean => key.startsWith(GROUP_ID_PREFIX);
 export const groupIdFromKey = (key: string): string => key.slice(GROUP_ID_PREFIX.length);

@@ -14,7 +14,10 @@ interface WorkoutTimerContextValue {
    *  (pauses already folded in). null when stopped or paused. Consumed by the
    *  Live Activity so the lock screen can count up natively. */
   startEpochMs: number | null;
+  /** One more for every discardWorkout, which the Workout tab answers. */
   discardCount: number;
+  /** One more for every replaceWorkout, which the Workout tab answers. */
+  replaceCount: number;
   startTimer: () => void;
   /** Start the timer as if it began at `epochMs` (a past moment). Used when
    *  replaying a lock-screen tick that happened while the app was suspended,
@@ -25,7 +28,14 @@ interface WorkoutTimerContextValue {
   pauseTimer: () => void;
   resumeTimer: () => void;
   stopTimer: () => void;
+  /** The workout under way discarded (the Workout tab's bin, the workout bar's,
+   *  "Forgot to finish?"): its clock and saved session go, and the Workout tab
+   *  starts a program's day again from the program, or empties a custom
+   *  workout's sets and keeps its name and exercises (utils/customWorkout.ts). */
   discardWorkout: () => void;
+  /** Another day takes the place of the workout on the Workout tab (Set Workout
+   *  Date, a program made active): a discard, but a custom workout goes whole. */
+  replaceWorkout: () => void;
 }
 
 const WorkoutTimerContext = createContext<WorkoutTimerContextValue>({
@@ -34,12 +44,19 @@ const WorkoutTimerContext = createContext<WorkoutTimerContextValue>({
   elapsedSeconds: 0,
   startEpochMs: null,
   discardCount: 0,
+  replaceCount: 0,
   startTimer: () => {},
   startTimerAt: () => {},
   pauseTimer: () => {},
   resumeTimer: () => {},
   stopTimer: () => {},
   discardWorkout: () => {},
+  replaceWorkout: () => {},
+});
+
+const WorkoutActionsContext = createContext<Pick<WorkoutTimerContextValue, "discardWorkout" | "replaceWorkout">>({
+  discardWorkout: () => {},
+  replaceWorkout: () => {},
 });
 
 export function WorkoutTimerProvider({ children }: { children: React.ReactNode }) {
@@ -48,6 +65,7 @@ export function WorkoutTimerProvider({ children }: { children: React.ReactNode }
   const [isPaused, setIsPaused] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [discardCount, setDiscardCount] = useState(0);
+  const [replaceCount, setReplaceCount] = useState(0);
 
   const startEpochRef = useRef<number | null>(null);
   const pausedMsRef = useRef(0);
@@ -154,16 +172,22 @@ export function WorkoutTimerProvider({ children }: { children: React.ReactNode }
     AsyncStorage.removeItem(PAUSE_KEY).catch(() => {});
   }, []);
 
-  const discardWorkout = useCallback(() => {
-    setPausedMs(0);
-    setStartEpochMs(null);
-    setIsPaused(false);
-    setElapsedSeconds(0);
-    setDiscardCount(c => c + 1);
-    AsyncStorage.removeItem(TIMER_KEY).catch(() => {});
-    AsyncStorage.removeItem(PAUSE_KEY).catch(() => {});
+  // A discard and a replace alike: the clock goes, and the saved session (a
+  // custom workout's bin has the Workout tab save it again, its sets emptied).
+  const dropWorkout = useCallback(() => {
+    stopTimer();
     AsyncStorage.removeItem(WORKOUT_DRAFT_KEY).catch(() => {});
-  }, []);
+  }, [stopTimer]);
+
+  const discardWorkout = useCallback(() => {
+    dropWorkout();
+    setDiscardCount(c => c + 1);
+  }, [dropWorkout]);
+
+  const replaceWorkout = useCallback(() => {
+    dropWorkout();
+    setReplaceCount(c => c + 1);
+  }, [dropWorkout]);
 
   const value = useMemo(() => ({
     isRunning: startEpochMs !== null,
@@ -171,21 +195,34 @@ export function WorkoutTimerProvider({ children }: { children: React.ReactNode }
     elapsedSeconds,
     startEpochMs,
     discardCount,
+    replaceCount,
     startTimer,
     startTimerAt,
     pauseTimer,
     resumeTimer,
     stopTimer,
     discardWorkout,
-  }), [startEpochMs, isPaused, elapsedSeconds, discardCount, startTimer, startTimerAt, pauseTimer, resumeTimer, stopTimer, discardWorkout]);
+    replaceWorkout,
+  }), [startEpochMs, isPaused, elapsedSeconds, discardCount, replaceCount, startTimer, startTimerAt, pauseTimer, resumeTimer, stopTimer, discardWorkout, replaceWorkout]);
+  const actions = useMemo(() => ({ discardWorkout, replaceWorkout }), [discardWorkout, replaceWorkout]);
 
   return (
-    <WorkoutTimerContext.Provider value={value}>
-      {children}
-    </WorkoutTimerContext.Provider>
+    <WorkoutActionsContext.Provider value={actions}>
+      <WorkoutTimerContext.Provider value={value}>
+        {children}
+      </WorkoutTimerContext.Provider>
+    </WorkoutActionsContext.Provider>
   );
 }
 
+/** Re-renders every second while the clock runs (elapsedSeconds). */
 export function useWorkoutTimer() {
   return useContext(WorkoutTimerContext);
+}
+
+/** The discard and the replace alone, which never change: for a page that
+ *  only needs to send one (the program builder), so it isn't drawn again
+ *  every second of a workout as useWorkoutTimer's are. */
+export function useWorkoutActions() {
+  return useContext(WorkoutActionsContext);
 }

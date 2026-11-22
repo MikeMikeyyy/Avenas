@@ -9,37 +9,18 @@
 // duplicate the merge/persist logic.
 
 import { getJSON, setJSON } from "./storage";
+import { prefsWithDefaults } from "./notificationPrefs";
 import {
   NOTIF_PREFS_KEY,
-  DEFAULT_NOTIFICATION_PREFS,
   type NotificationPrefs,
   type NotificationCategory,
-  type ReminderTime,
 } from "../constants/notifications";
 
-/** A stored reminder time, validated (records written before the field existed,
- *  or corrupted ones, fall back to the default). */
-function validTime(t: Partial<ReminderTime> | undefined): ReminderTime {
-  const d = DEFAULT_NOTIFICATION_PREFS.workoutReminderTime;
-  if (!t || typeof t.hour !== "number" || typeof t.minute !== "number") return d;
-  if (t.hour < 0 || t.hour > 23 || t.minute < 0 || t.minute > 59) return d;
-  return { hour: Math.floor(t.hour), minute: Math.floor(t.minute) };
-}
-
-/** Merge a stored (possibly older / partial) blob over the current defaults so
- *  newly-added categories appear as their default rather than `undefined`. */
-function withDefaults(stored: Partial<NotificationPrefs> | null): NotificationPrefs {
-  return {
-    master: stored?.master ?? DEFAULT_NOTIFICATION_PREFS.master,
-    categories: { ...DEFAULT_NOTIFICATION_PREFS.categories, ...(stored?.categories ?? {}) },
-    workoutReminderTime: validTime(stored?.workoutReminderTime),
-  };
-}
-
-/** Load prefs, forward-compatibly merged with defaults. Never throws. */
+/** Load prefs, forward-compatibly merged with defaults (utils/notificationPrefs.ts:
+ *  a category split out of another starts as that one was). Never throws. */
 export async function loadNotificationPrefs(): Promise<NotificationPrefs> {
   const stored = await getJSON<Partial<NotificationPrefs> | null>(NOTIF_PREFS_KEY, null);
-  return withDefaults(stored);
+  return prefsWithDefaults(stored);
 }
 
 /** Persist a full prefs object. */

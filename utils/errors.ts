@@ -21,7 +21,18 @@ const NETWORK = /network request failed|failed to fetch|network error|timed? ?ou
 const KNOWN: [RegExp, string][] = [
   [/rate limit/i, "Too many requests. Try again in a minute."],
   [/not (signed in|authenticated)/i, "You've been signed out. Sign in and try again."],
+  // set_notification_mute (0068).
+  [/not someone you know/i, "You can mute people you're connected with or in a group with."],
+  [/not a group you are in/i, "You can mute groups you're in."],
+  [/set_notification_mute: too many/i, "You've muted as many people and groups as you can. Unmute one first."],
 ];
+
+/** Whether `e` is the request never reaching the server (no signal, a timeout,
+ *  a call cut short): the connection's doing, not a fault in the app. */
+export function isNetworkFailure(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
+  return NETWORK.test(msg) || (e instanceof Error && e.name === "AbortError");
+}
 
 export function alertMessage(e: unknown, fallback: string): string {
   const msg = e instanceof Error ? e.message.trim() : "";

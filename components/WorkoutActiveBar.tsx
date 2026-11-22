@@ -172,8 +172,8 @@ export default function WorkoutActiveBar() {
             <Pressable
               style={styles.timerPill}
               hitSlop={OPEN_HIT_SLOP}
-              onPressIn={() => { pressScale.value = withSpring(0.97, PRESS_IN); }}
-              onPressOut={() => { pressScale.value = withSpring(1, PRESS_OUT); }}
+              onPressIn={() => { pressScale.set(withSpring(0.97, PRESS_IN)); }}
+              onPressOut={() => { pressScale.set(withSpring(1, PRESS_OUT)); }}
               onPress={openWorkout}
               accessibilityRole="button"
               accessibilityLabel="Open workout"

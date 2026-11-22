@@ -67,7 +67,6 @@ import {
   acceptSharedProgramBatch,
   appendSharedPrograms,
   removeReceivedShare,
-  removeSentProgram,
   removeSharedProgramBatch,
   ReviewChangedError,
   setSendBatchArchived,
@@ -92,7 +91,7 @@ import {
   type RecipientChoice,
   type SendBatch,
 } from "../../utils/trainerLists";
-import { askRemoveReturned, removeReviewForTrainer } from "../../utils/reviewRemoval";
+import { askRemoveReturned, confirmTakeBack, removeReviewForTrainer } from "../../utils/reviewRemoval";
 import { getJSON } from "../../utils/storage";
 import { archiveShareChoice, removeReceivedWords } from "../../utils/removeShare";
 import { askArchiveOrDelete } from "../../utils/archiveChoice";
@@ -794,31 +793,12 @@ export default function TrainerProgramsScreen() {
   }, []);
 
   /** Take one still waiting back from the trainers it went to, or clear one
-   *  they removed without a review. Either deletes it; my program stays. */
+   *  they removed without a review. Either deletes it; my program stays
+   *  (utils/reviewRemoval.ts confirmTakeBack, every page's). */
   const handleWithdraw = useCallback((entry: SentProgram) => {
-    const notReviewed = reviewStage(entry) === "removed";
-    Alert.alert(
-      "Remove Program",
-      notReviewed
-        ? `Remove "${entry.programName}" from this list? Your own copy stays in your programs.`
-        : `Take "${entry.programName}" back? ${entry.groupId ? "The group's trainers" : "Your trainer"} won't see it any more. Your own copy stays in your programs.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Remove",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              await removeSentProgram(entry.id);
-            } catch (e) {
-              Alert.alert("Couldn't remove it", alertMessage(e, "Check your connection and try again."));
-              return;
-            }
-            setHub(h => h && { ...h, myRequests: (h.myRequests ?? []).filter(r => r.id !== entry.id) });
-          },
-        },
-      ],
-    );
+    void confirmTakeBack(entry).then(gone => {
+      if (gone) setHub(h => h && { ...h, myRequests: (h.myRequests ?? []).filter(r => r.id !== entry.id) });
+    });
   }, []);
 
   /** View one of my requests: once its changes are in, my own program with

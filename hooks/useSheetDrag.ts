@@ -9,11 +9,10 @@
 // The sheet's own `slideY` follows the finger down (never up past where it
 // opened) and its backdrop fades as it goes. Let go past CLOSE_DRAG, or with a
 // flick, and the sheet's own close takes it the rest of the way down; short of
-// that it springs back. The numbers are the ones the PanResponder sheets use
-// (SimpleSheet, TimeEditSheet, the pages' own), so every sheet feels the same;
-// this reads the view's own responder props instead, since a PanResponder is
-// made during render, which the React hooks lint flags for the refs its
-// handlers read.
+// that it springs back. Every sheet in the app drags through this, so every
+// sheet feels the same. It reads the view's own responder props rather than a
+// PanResponder, which is made during render and which the React hooks lint
+// flags for the refs its handlers read.
 
 import { useRef } from "react";
 import { Animated, type GestureResponderEvent } from "react-native";

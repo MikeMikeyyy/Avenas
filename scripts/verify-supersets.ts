@@ -10,7 +10,7 @@
 // Exits non-zero if any assertion fails.
 
 import {
-  blocksOf, cleanSupersets, cleanSupersetsIn, joinSuperset, leaveSuperset, moveKeepingSupersets, namesList,
+  blocksOf, cleanSupersets, joinSuperset, leaveSuperset, moveKeepingSupersets, namesList,
   restAfterSet, runOf, setsInSessionOrder, supersetChoicesFor, supersetIdsOf, supersetLines, supersetPlaces, supersetRuns,
 } from "../utils/supersets";
 import { nextSetOf, pendingSetsInOrder } from "../utils/nextSet";
@@ -52,11 +52,6 @@ const fresh = () => "x";
   eq(supersetRuns([ex("A", " "), ex("B", " ")]), [], "runs: a blank id is none");
   eq(runOf(list, 2), [1, 2], "runOf: its superset");
   eq(runOf(list, 3), null, "runOf: none");
-  const map = { "0:Push": [ex("A", "s")], "1:Pull": tidy };
-  const cleaned = cleanSupersetsIn(map);
-  eq([show(cleaned["0:Push"]), cleaned["1:Pull"] === tidy], ["A", true], "clean in: day by day, an untouched day kept");
-  const same = { "1:Pull": tidy };
-  eq(cleanSupersetsIn(same) === same, true, "clean in: nothing to drop, the same map back");
 }
 
 // ─── Joining ────────────────────────────────────────────────────────────────

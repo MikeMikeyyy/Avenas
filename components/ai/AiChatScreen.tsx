@@ -26,6 +26,14 @@
 // the AI makes is saved unseen. A draft of the person's own already in the
 // builder is never written over without asking.
 //
+// Since prompt version 2 (user ask, 2026-11-22): a builder reply's answers to
+// tap (CHOICES_MARK) show in place of the suggestions; each build brings back
+// what lasts about them (utils/aiProfile.ts), kept so the next interview
+// doesn't ask again, and a new chat then opens with what it remembers, to
+// forget; and Insights, asked for a program, offers Continue in Program
+// Builder (HANDOFF_MARK), which opens the builder on a chat holding what they
+// asked for and has it answered there, so nothing is typed twice.
+//
 // Each question goes with the conversation's last messages and a summary of
 // the person's training, built fresh from this phone (utils/aiContext.ts).
 // Chats are kept as a list on this phone per account (utils/aiChatStore.ts,
@@ -53,6 +61,7 @@ import SheetPill from "../SheetPill";
 import ChatBubble from "../trainer/ChatBubble";
 import SimpleSheet from "../trainer/SimpleSheet";
 import MicButton from "../MicButton";
+import BuilderMark from "../icons/BuilderMark";
 import ChatHistoryIcon from "../icons/ChatHistoryIcon";
 import NewChatIcon from "../icons/NewChatIcon";
 import SendIcon from "../icons/SendIcon";
@@ -72,11 +81,14 @@ import {
   AI_LIMITS, AiError, aiErrorMessage, aiRetryable, streamAi,
   type AiErrorCode, type StreamHandlers, type Turn,
 } from "../../lib/ai";
-import { splitReady } from "../../supabase/functions/ai/request";
 import { acceptAiTerms, hasAcceptedAiTerms, syncAgreements } from "../../utils/agreements";
 import { buildTrainingSummary } from "../../utils/aiContext";
-import { blankChat, cleanReply, dropChat, newChatId, putChat, turnsFor, withMessages, type AiChat } from "../../utils/aiChat";
-import { loadChats, saveChats } from "../../utils/aiChatStore";
+import {
+  blankChat, builderReply, cleanReply, dropChat, insightsReply, newChatId, newMessage, putChat, turnsFor, withMessages,
+  type AiChat,
+} from "../../utils/aiChat";
+import { builderChatFor, forgetBuilderProfile, loadBuilderProfile, loadChats, rememberProfile, saveChats } from "../../utils/aiChatStore";
+import { rememberedLines, type BuilderProfile } from "../../utils/aiProfile";
 import { builtMessage, draftFromGenerated, listOf, newExercisesIn, parseGeneratedProgram } from "../../utils/aiProgram";
 import { addCustomExercises } from "../../utils/customExerciseStore";
 import { relativeDayLabel } from "../../utils/dates";
@@ -100,6 +112,11 @@ export type AiChatConfig = {
   waitingLines: readonly string[];
   /** Where this assistant's chats are kept (constants/ai.ts). */
   chatsKey: string;
+  /** Program Builder: what a new chat opens with, and suggests, for someone
+   *  it remembers (utils/aiProfile.ts). */
+  returning?: { intro: string; suggestions: readonly string[] };
+  /** Program Builder: what a chat handed over from Insights opens with. */
+  handoverIntro?: string;
 };
 
 const WAITING_STEP_MS = 2200;
@@ -110,17 +127,16 @@ const BUILDING_LINES = ["Choosing your exercises…", "Laying out your week…",
 /** What the program builder is told when Build my program is tapped (not shown). */
 const BUILD_REQUEST = "Build my program now.";
 
-function makeMessage(mine: boolean, text: string): ChatMessage {
-  return { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, mine, text, sentAtISO: new Date().toISOString() };
-}
-
-/** The person's training as the AI is sent it, read fresh for each question. */
-async function trainingSummary(isKg: boolean): Promise<string> {
-  const [history, programs, customs, override] = await Promise.all([
+/** The person's training as the AI is sent it, read fresh for each question.
+ *  The Program Builder's (`builderOwner`, whose it is) also has what it
+ *  remembers about them and their past programs (utils/aiContext.ts). */
+async function trainingSummary(isKg: boolean, builderOwner: string | null): Promise<string> {
+  const [history, programs, customs, override, profile] = await Promise.all([
     getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []),
     getJSON<SavedProgram[]>(PROGRAMS_KEY, []),
     getJSON<CustomExercise[]>(CUSTOM_KEY, []),
     getJSON<DayOverride | null>(WORKOUT_DAY_OVERRIDE_KEY, null),
+    builderOwner ? loadBuilderProfile(builderOwner) : Promise.resolve(null),
   ]);
   return buildTrainingSummary({
     history: Array.isArray(history) ? history : [],
@@ -128,6 +144,7 @@ async function trainingSummary(isKg: boolean): Promise<string> {
     customs: Array.isArray(customs) ? customs : [],
     override: override && typeof override === "object" ? override : null,
     isKg,
+    ...(builderOwner ? { builder: { profile } } : {}),
   });
 }
 
@@ -151,7 +168,12 @@ function confirm(title: string, message: string, yes: string, no = "Cancel", des
 /** What went wrong, and what Try again does (ask again, or build again). */
 type Failure = { code: AiErrorCode; retryable: boolean; action: "ask" | "build"; message?: string };
 
-export default function AiChatScreen({ config }: { config: AiChatConfig }) {
+export default function AiChatScreen({ config, openChatId }: {
+  config: AiChatConfig;
+  /** Program Builder: the chat to open (one handed over from Insights), and
+   *  answer if its last message is the person's. Else the latest opens. */
+  openChatId?: string;
+}) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
@@ -171,8 +193,15 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
   const [currentId, setCurrentId] = useState<string>(() => newChatId());
   const [historyOpen, setHistoryOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  /** Program Builder: what it remembers about them (utils/aiProfile.ts). */
+  const [profile, setProfile] = useState<BuilderProfile | null>(null);
   const current = chats.find(c => c.id === currentId);
   const messages = current?.messages ?? [];
+  // Program Builder: the opening the chat began with, or, for a new one,
+  // the returning one when it remembers them (kept with the first message).
+  const opening: AiChat["intro"] = !builder
+    ? undefined
+    : current?.intro ?? (messages.length === 0 && profile && config.returning ? "returning" : undefined);
   const [input, setInput] = useState("");
   /** A reply, or a program, is on its way. */
   const [pending, setPending] = useState<"reply" | "build" | null>(null);
@@ -191,29 +220,49 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
   // The waiting line moves on every couple of seconds until the first words.
   const writing = !!draft;
   const lines = pending === "build" ? BUILDING_LINES : config.waitingLines;
+  // Each wait starts on the first line, set as it starts rather than in the
+  // effect after.
+  const waiting = !!pending && !writing;
+  const [wasWaiting, setWasWaiting] = useState(waiting);
+  if (waiting !== wasWaiting) {
+    setWasWaiting(waiting);
+    if (waiting) setWaitingLine(0);
+  }
   useEffect(() => {
-    if (!pending || writing) return;
-    setWaitingLine(0);
+    if (!waiting) return;
     const timer = setInterval(() => setWaitingLine(i => i + 1), WAITING_STEP_MS);
     return () => clearInterval(timer);
-  }, [pending, writing]);
+  }, [waiting]);
 
-  useEffect(() => {
-    let cancelled = false;
+  // Another account or chat list starts unread, set as it changes rather than
+  // in the effect after (which drew the last one's chats for a frame).
+  const chatsFor = `${owner ?? ""}|${config.chatsKey}`;
+  const [loadedFor, setLoadedFor] = useState(chatsFor);
+  if (chatsFor !== loadedFor) {
+    setLoadedFor(chatsFor);
     setAgreed(null);
     setLoaded(false);
+    setProfile(null);
+  }
+  useEffect(() => {
+    let cancelled = false;
     if (!owner) return;
-    void Promise.all([hasAcceptedAiTerms(owner), loadChats(owner, config.chatsKey)]).then(([ok, list]) => {
+    void Promise.all([
+      hasAcceptedAiTerms(owner),
+      loadChats(owner, config.chatsKey),
+      builder ? loadBuilderProfile(owner) : Promise.resolve(null),
+    ]).then(([ok, list, remembered]) => {
       if (cancelled) return;
       setAgreed(ok);
       chatsRef.current = list;
       setChats(list);
-      // Opens on the latest chat.
-      setCurrentId(list[0]?.id ?? newChatId());
+      setProfile(remembered);
+      // Opens on the chat it was sent to (a hand-over), else the latest.
+      setCurrentId(list.find(c => c.id === openChatId)?.id ?? list[0]?.id ?? newChatId());
       setLoaded(true);
     });
     return () => { cancelled = true; };
-  }, [owner, config.chatsKey]);
+  }, [builder, owner, config.chatsKey, openChatId]);
 
   /** Keeps the list as `next` and puts it on screen. */
   const keep = useCallback((next: AiChat[]) => {
@@ -231,7 +280,7 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
   /** Streams `turns` to the AI, sending this account's agreement first if the
    *  server hasn't got it (given with no signal) and asking once more. */
   const stream = useCallback(async (turns: Turn[], on: StreamHandlers, signal: AbortSignal, feature: "chat" | "interview" | "program") => {
-    const context = await trainingSummary(isKg);
+    const context = await trainingSummary(isKg, builder ? owner : null);
     try {
       await streamAi(turns, context, on, signal, feature);
     } catch (e) {
@@ -239,7 +288,7 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
       await syncAgreements(owner);
       await streamAi(turns, context, on, signal, feature);
     }
-  }, [isKg, owner]);
+  }, [builder, isKg, owner]);
 
   /** What failed, shown under the conversation (nothing when the screen was closed). */
   const failed = useCallback((e: unknown, request: AbortController, action: Failure["action"], message?: string) => {
@@ -264,9 +313,11 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
     };
     try {
       await stream(turnsFor(thread), on, request.signal, builder ? "interview" : "chat");
-      const { text: reply, ready } = builder ? splitReady(cleanReply(text)) : { text: cleanReply(text), ready: false };
+      // The marks taken off: what the reply leaves the chat offering (Build my
+      // program, answers to tap, or the hand-over to the Program Builder).
+      const { text: reply, patch } = builder ? builderReply(cleanReply(text)) : insightsReply(cleanReply(text), thread);
       if (!reply) throw new AiError("ai_unavailable");
-      commit(chatId, [...thread, makeMessage(false, reply)], builder ? { ready } : {});
+      commit(chatId, [...thread, newMessage(false, reply)], patch);
     } catch (e) {
       failed(e, request, "ask");
     } finally {
@@ -328,7 +379,10 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
       const made = draftFromGenerated(generated, [...customs, ...added], { notCreated: [...notMade, ...noRoom] });
       if (!made) throw new AiError("ai_unavailable");
       await setJSON(NEW_PROGRAM_DRAFT_KEY, made.draft);
-      commit(chatId, [...thread, makeMessage(false, builtMessage(made.draft.name, {
+      // What lasts about them, kept so the next build doesn't ask it again
+      // (none from a function older than prompt version 2).
+      if (generated.profile) void rememberProfile(owner, generated.profile).then(setProfile);
+      commit(chatId, [...thread, newMessage(false, builtMessage(made.draft.name, {
         added: added.map(c => c.name),
         noRoom,
         dropped: made.dropped,
@@ -346,7 +400,7 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
       if (requestRef.current === request) requestRef.current = null;
       setPending(null);
     }
-  }, [commit, currentId, failed, messages, pending, router, stream]);
+  }, [commit, currentId, failed, messages, owner, pending, router, stream]);
 
   const send = useCallback((text: string) => {
     const trimmed = text.trim();
@@ -356,10 +410,53 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
     // Nothing still being heard is typed into the cleared box.
     dictation.cancel();
     setInput("");
-    const next = [...messages, makeMessage(true, trimmed)];
-    commit(currentId, next, builder ? { ready: false } : {});
+    const next = [...messages, newMessage(true, trimmed)];
+    // A new message ends what the last reply offered; the first keeps the
+    // opening it answers.
+    const patch: Partial<AiChat> = builder
+      ? { ready: false, choices: undefined, ...(messages.length === 0 && opening ? { intro: opening } : {}) }
+      : { handoff: undefined };
+    commit(currentId, next, patch);
     void ask(currentId, next);
-  }, [ask, builder, commit, currentId, dictation, messages, pending]);
+  }, [ask, builder, commit, currentId, dictation, messages, opening, pending]);
+
+  // A chat handed over from Insights is answered as it opens, once: its
+  // question is theirs, carried over, and waits for the builder's reply.
+  const answeredRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!loaded || !agreed || !openChatId || answeredRef.current === openChatId) return;
+    answeredRef.current = openChatId;
+    const chat = chatsRef.current.find(c => c.id === openChatId);
+    if (chat && chat.messages[chat.messages.length - 1]?.mine) void ask(chat.id, chat.messages);
+  }, [agreed, ask, loaded, openChatId]);
+
+  /** Insights: carries on in the Program Builder, on a chat holding what they
+   *  asked for (made once: tapped again, the same one opens), where it's
+   *  answered (user ask, 2026-11-22). Insights gives way to it. */
+  const handingOverRef = useRef(false);
+  const continueInBuilder = useCallback(async () => {
+    const chat = current;
+    const handoff = chat?.handoff;
+    if (!chat || !handoff || pending || !owner || handingOverRef.current) return;
+    handingOverRef.current = true;
+    const builderChat = await builderChatFor(owner, handoff.brief, handoff.chatId);
+    if (builderChat !== handoff.chatId) {
+      keep(chatsRef.current.map(c => (c.id === chat.id ? { ...c, handoff: { ...handoff, chatId: builderChat } } : c)));
+    }
+    router.replace({ pathname: "/program-builder", params: { chat: builderChat } });
+  }, [current, keep, owner, pending, router]);
+
+  /** Program Builder: forgets what it remembers about them, once they say so. */
+  const forget = useCallback(() => {
+    Alert.alert(
+      "Forget these details?",
+      "The Program Builder will ask about your experience, where you train, injuries and preferences again next time.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Forget", style: "destructive", onPress: () => { setProfile(null); void forgetBuilderProfile(owner); } },
+      ],
+    );
+  }, [owner]);
 
   const retry = useCallback(() => {
     if (pending) return;
@@ -537,7 +634,7 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
           </View>
           <Text style={[styles.title, { color: t.tp }]}>Before you ask</Text>
           <Text style={[styles.body, { color: t.ts }]}>
-            {config.name} is powered by Claude, an AI made by Anthropic. To answer you, Avenas sends Anthropic your questions and a summary of your training: your program, the workouts you've logged and the exercises in them.
+            {config.name} is powered by Claude, an AI made by Anthropic. To answer you, Avenas sends Anthropic your questions and a summary of your training: your programs, the workouts you've logged and the exercises in them.
           </Text>
           <Text style={[styles.body, { color: t.ts }]}>
             It never sends your name, email, photos, journal or messages.
@@ -572,8 +669,21 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
   const lastIsMine = messages.length > 0 && messages[messages.length - 1].mine;
   // The interview knows enough: offer to build (again, after a change).
   const canBuild = builder && !!current?.ready && !pending && !lastIsMine;
+  // Insights was asked for a program: offer to carry on in the builder.
+  const canHandOver = !builder && !!current?.handoff && !pending && !lastIsMine;
+  const intro = opening === "handover" ? config.handoverIntro ?? config.intro
+    : opening === "returning" ? config.returning?.intro ?? config.intro
+    : config.intro;
+  // What the builder remembers, shown (to forget) as a new chat opens with it.
+  const remembered = opening === "returning" && messages.length === 0 && profile ? rememberedLines(profile) : [];
   const showSuggestions = !config.suggestOnlyAtStart || messages.length === 0;
-  const shown = (text: string) => cleanReply(builder ? splitReady(text).text : text);
+  const suggestions = opening === "returning" ? config.returning?.suggestions ?? config.suggestions : config.suggestions;
+  // The last reply's answers to tap stand in for the suggestions.
+  const offered = builder && !pending && !lastIsMine ? current?.choices ?? [] : [];
+  const chips = offered.length ? offered : showSuggestions ? suggestions : [];
+  // A reply as it's written: from a mark on, it's the app's (the ready mark,
+  // answers to tap, a hand-over), never shown.
+  const shown = (text: string) => cleanReply(text.split("[[")[0]);
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
@@ -591,8 +701,19 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
           onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
         >
           <View style={styles.aiBlock}>
-            <Text style={[styles.aiText, { color: t.tp }]}>{config.intro}</Text>
+            <Text style={[styles.aiText, { color: t.tp }]}>{intro}</Text>
           </View>
+          {remembered.length ? (
+            <View style={styles.remember}>
+              <Text style={[styles.rememberTitle, { color: t.ts }]}>What I remember from last time</Text>
+              {remembered.map(line => (
+                <Text key={line} style={[styles.rememberLine, { color: t.ts }]}>{`• ${line}`}</Text>
+              ))}
+              <Text style={[styles.retry, { color: accentTextColor(isDark) }]} onPress={forget} accessibilityRole="button">
+                Forget this
+              </Text>
+            </View>
+          ) : null}
           {messages.map((m) =>
             m.mine ? (
               <ChatBubble key={m.id} msg={m} />
@@ -620,6 +741,19 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
               </View>
             </BounceButton>
           ) : null}
+          {canHandOver ? (
+            <BounceButton
+              style={styles.buildWrap}
+              needsConnection
+              onPress={() => { void continueInBuilder(); }}
+              accessibilityLabel="Continue in Program Builder"
+            >
+              <View style={[styles.primaryBtn, styles.buildBtn, { shadowColor: ACCT }, darkGlow(styles.primaryBtn, isDark)]}>
+                <BuilderMark size={18} color={ON_FILL} />
+                <Text style={[styles.primaryText, { color: ON_FILL }]}>Continue in Program Builder</Text>
+              </View>
+            </BounceButton>
+          ) : null}
           {!pending && (failure || lastIsMine) ? (
             <View style={styles.failure} accessibilityLiveRegion="polite">
               <Ionicons name="alert-circle-outline" size={18} color={t.ts} style={{ marginTop: 1 }} />
@@ -637,10 +771,11 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
           ) : null}
         </ScrollView>
 
-        {/* Suggested questions: one horizontal line. alignItems:center on the
-            content + flexGrow:0 on the ScrollView keep the chips at their
-            natural size (a horizontal ScrollView otherwise stretches them). */}
-        {showSuggestions ? (
+        {/* Suggested questions, or the answers the last reply offers to tap:
+            one horizontal line. alignItems:center on the content + flexGrow:0
+            on the ScrollView keep the chips at their natural size (a
+            horizontal ScrollView otherwise stretches them). */}
+        {chips.length ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -648,7 +783,7 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
             style={styles.suggestScroll}
             contentContainerStyle={styles.suggestRow}
           >
-            {config.suggestions.map((s) => (
+            {chips.map((s) => (
               <BounceButton
                 key={s}
                 needsConnection
@@ -676,7 +811,7 @@ export default function AiChatScreen({ config }: { config: AiChatConfig }) {
               multiline
             />
           </View>
-          <MicButton dictation={dictation} size={44} />
+          <MicButton dictation={dictation} size={44} gap={styles.inputBar.gap} />
           <BounceButton
             needsConnection
             onPress={canSend ? () => send(input) : undefined}
@@ -737,6 +872,9 @@ const styles = StyleSheet.create({
   failure:       { flexDirection: "row", gap: 8, marginVertical: 10 },
   failureText:   { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 20 },
   retry:         { fontFamily: FontFamily.semibold, fontSize: 14, marginTop: 6, alignSelf: "flex-start" },
+  remember:      { marginTop: 2, marginBottom: 8, gap: 3 },
+  rememberTitle: { fontFamily: FontFamily.semibold, fontSize: 13, marginBottom: 2 },
+  rememberLine:  { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 20 },
 
   suggestScroll: { flexGrow: 0 },
   suggestRow:    { alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8 },

@@ -26,8 +26,6 @@ import {
   previousComparableWindow,
   filterByDateWindow,
   bucketMetricByDay,
-  bucketVolumeByDay,
-  bucketVolumeByMonth,
   yearBarCount,
   bucketMetricByRollingWeeks,
   bucketMetricByMonth,
@@ -54,8 +52,9 @@ import {
   BAR_WIDTH, BLOCK_GAP, CHART_HEIGHT, LABEL_H, LABEL_INK_DOWN, LABEL_INK_UP, LINE_STROKE, PLOT_TOP, SESSION_SPACING,
   axisLoadStep, barAxis, barGlintD, barsPathD, blockGlintD, blocksPathD, changeFromPrevious, chartChange, dateAxisLabels, dotY, drawsOn,
   exerciseChartAxis, exerciseChartGeometry, fmtChange, isExerciseMetric, linePathD, loadStep, percentChange, setStacks,
-  setsTotal, slotX, sparkleD, strengthDots, strengthLabel, strengthLabelInkWidth, visibleSlots, volumeBars, windowAxis,
-  type StrengthDot,
+  setsTotal, slotX, sparkleD, strengthDots, strengthLabel, strengthLabelInkWidth, visibleSlots, volumeBars,
+  chartValue, flippedAxis,
+  type ExerciseChartAxis, type StrengthDot,
 } from "../utils/exerciseChartLayout";
 import {
   exerciseHistoryOptions,
@@ -67,9 +66,24 @@ import {
   type HistoryFilterItem,
   type HistoryPick,
 } from "../utils/exerciseHistory";
-import type { ExerciseDataPoint } from "../constants/progress";
+import type { ExerciseDataPoint, ExerciseMetricKey } from "../constants/progress";
 import type { CompletedWorkout, CompletedSet, ProgramDayRef, SavedProgram } from "../constants/programs";
 import type { CustomExercise } from "../constants/exercises";
+
+/** One series' axis over slots `first`..`last`, for drawing a run of sessions
+ *  in these checks. The app's charts both use compareWindowAxis, which also
+ *  holds the misses; this was the chart's own before that, and stays here as
+ *  the plain axis the drawing functions are checked against. */
+function windowAxis(points: ExerciseDataPoint[], metric: ExerciseMetricKey, first: number, last: number): ExerciseChartAxis | null {
+  const values: number[] = [];
+  for (let i = Math.max(0, first); i <= Math.min(last, points.length - 1); i++) {
+    if (drawsOn(points[i], metric)) values.push(chartValue(points[i], metric));
+  }
+  if (values.length === 0) return null;
+  if (metric !== "strength") return barAxis(values);
+  const axis = exerciseChartAxis(values, true);
+  return points.some(p => p.isAssisted) ? flippedAxis(axis) : axis;
+}
 
 let passed = 0;
 const failures: string[] = [];
@@ -238,15 +252,15 @@ for (const r of ["lastWeek", "thisMonth", "last3Months", "year"] as const) {
   // The window follows the bar count, and the buckets follow the window.
   const w3 = rangeWindow("year", today, "2026-04-02");
   eq(w3.startYMD, "2026-03-01", "year window: floor starts 2 months back");
-  eq(bucketVolumeByMonth([], w3.startYMD, w3.endYMD).map(b => b.label).join(","),
+  eq(bucketMetricByMonth([], w3.startYMD, w3.endYMD, computeWorkoutTonnage).map(b => b.label).join(","),
      "Mar,Apr,May", "year chart: 3 labelled month bars on a young account");
 
   const w5 = rangeWindow("year", today, "2026-01-09");
   eq(w5.startYMD, "2026-01-01", "year window: 5 months of history starts that month");
-  eq(bucketVolumeByMonth([], w5.startYMD, w5.endYMD).length, 5, "year chart: 5 bars at 5 months");
+  eq(bucketMetricByMonth([], w5.startYMD, w5.endYMD, computeWorkoutTonnage).length, 5, "year chart: 5 bars at 5 months");
 
   const wFull = rangeWindow("year", today, "2020-01-01");
-  eq(bucketVolumeByMonth([], wFull.startYMD, wFull.endYMD).length, 12, "year chart: 12 bars once capped");
+  eq(bucketMetricByMonth([], wFull.startYMD, wFull.endYMD, computeWorkoutTonnage).length, 12, "year chart: 12 bars once capped");
 
   // Every history length between the floor and the cap produces exactly the
   // bars its window spans — no off-by-one at either end.
@@ -255,14 +269,14 @@ for (const r of ["lastWeek", "thisMonth", "last3Months", "year"] as const) {
     const ymd = `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, "0")}-15`;
     const w = rangeWindow("year", today, ymd);
     const expected = Math.min(12, Math.max(3, back + 1));
-    eq(bucketVolumeByMonth([], w.startYMD, w.endYMD).length, expected,
+    eq(bucketMetricByMonth([], w.startYMD, w.endYMD, computeWorkoutTonnage).length, expected,
        `year chart: ${back} months back -> ${expected} bars`);
   }
 }
 // Seven labelled day buckets mid-week, with the days still to come at zero.
 {
   const w = rangeWindow("thisWeek", today);
-  const bars = bucketVolumeByDay([], w.startYMD, w.chartEndYMD);
+  const bars = bucketMetricByDay([], w.startYMD, w.chartEndYMD, computeWorkoutTonnage);
   eq(bars.length, 7, "thisWeek chart: seven day buckets mid-week");
   eq(bars.map(b => b.label).join(","), "Mon,Tue,Wed,Thu,Fri,Sat,Sun", "thisWeek chart: Mon..Sun labels");
   check(bars.every(b => b.label !== ""), "thisWeek chart: no unlabelled padding slots");
@@ -1123,23 +1137,8 @@ eq([isExerciseMetric("strength"), isExerciseMetric("topWeight")], [true, false],
     check(a.max >= 33 && a.labels.every(l => !l.includes(".")), "bar axis: a tenth over the tallest, whole steps for reps");
   }
   {
-    // The axis fits the sessions on screen: scrolled to the newest of ten
-    // weeks climbing 40 → 85 kg, it fits the newest few, not the light first
-    // weeks too.
-    const pts = sessionsOf([40, 45, 50, 55, 60, 65, 70, 75, 80, 85].map((w, i): [string, [number, number][]] => [dayOf(i), [[w, 8]]]));
-    const g = exerciseChartGeometry(pts.length, 390);
-    const { first, last } = visibleSlots(g, pts.length, g.maxScrollX);
-    const a = windowAxis(pts, "strength", first, last)!;
-    check(a.min > 40 && a.max >= 85, "window axis: fits the sessions on screen, not the first light weeks");
-    check(pts.slice(first, last + 1).every(p => dotY(p.topWeight, a) >= PLOT_TOP && dotY(p.topWeight, a) <= PLOT_TOP + CHART_HEIGHT),
-      "window axis: every dot on screen inside the plot");
-    check(a.labels.every(l => Number(l) % 5 === 0), "window axis: Strength still steps by the load jump");
-  }
-  {
-    // A screen of bodyweight sessions has nothing for Strength: no axis, and
-    // the plot keeps the whole row's.
+    // A bodyweight session draws on Sets, and leaves Strength and Volume empty.
     const pts = sessionsOf([["2026-07-01", [[0, 10]]], ["2026-07-08", [[0, 12]]]]);
-    eq(windowAxis(pts, "strength", 0, 1), null, "window axis: nothing drawn, no axis");
     eq(drawsOn(pts[0], "sets"), true, "draws: Sets draws a bodyweight session");
     eq(drawsOn(pts[0], "strength") || drawsOn(pts[0], "volume"), false, "draws: Strength and Volume leave its slot empty");
   }

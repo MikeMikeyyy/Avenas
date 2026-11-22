@@ -253,12 +253,41 @@ export async function uploadGroupAvatar(groupId: string, localUri: string, mimeT
   return `${data.publicUrl}?t=${Date.now()}`;
 }
 
-/** Point the group row at a photo, or clear it. The stored object is left in
- *  place on a clear: the row is what every screen reads, and a delete that
- *  failed would leave the group pointing at nothing. */
+/** Point the group row at a photo, or clear it. On a clear the file goes
+ *  after the row: the row is what every screen reads, so a delete that failed
+ *  leaves a file nothing points at, never a group pointing at nothing. */
 export async function setGroupAvatar(groupId: string, url: string | null): Promise<void> {
   const { error } = await supabase.from("groups").update({ avatar_url: url }).eq("id", groupId);
   if (error) throw new Error(`save group photo: ${error.message}`);
+  if (url === null) await removeGroupPhotos([groupId]);
+}
+
+/**
+ * Delete these groups' photo files. Storage is outside the database, so
+ * deleting a group never reached its photo, which stayed reachable by its link
+ * (the 2026-11-20 audit). Run while the groups still exist: the bucket lets
+ * only a group's owner delete its file, and checks that against the group row.
+ * Best effort: a photo left behind must never stop the delete it goes with.
+ */
+async function removeGroupPhotos(groupIds: string[]): Promise<void> {
+  if (groupIds.length === 0) return;
+  try {
+    const { error } = await supabase.storage.from("group-avatars").remove(groupIds.map(id => `${id}/avatar`));
+    if (error && __DEV__) console.warn("[avenas] delete group photo", error.message);
+  } catch (e) {
+    if (__DEV__) console.warn("[avenas] delete group photo", e);
+  }
+}
+
+/** Delete the photos of every group `uid` owns: Delete Account, before the
+ *  account (and so its groups) goes (lib/cloud.ts:deleteAccount). */
+export async function removeOwnedGroupPhotos(uid: string): Promise<void> {
+  const { data, error } = await supabase.from("groups").select("id").eq("owner_id", uid);
+  if (error) {
+    if (__DEV__) console.warn("[avenas] list own groups", error.message);
+    return;
+  }
+  await removeGroupPhotos((data ?? []).map(g => g.id as string));
 }
 
 /** Replace the roster wholesale (owner only). The owner's own membership is
@@ -271,8 +300,10 @@ export async function setGroupMembers(groupId: string, memberIds: string[]): Pro
   if (error) throw new Error(error.message);
 }
 
-/** Delete the group for everyone (owner only). Messages cascade. */
+/** Delete the group for everyone (owner only). Messages cascade; its photo,
+ *  in Storage, doesn't, so it goes first. */
 export async function deleteGroup(groupId: string): Promise<void> {
+  await removeGroupPhotos([groupId]);
   const { error } = await supabase.from("groups").delete().eq("id", groupId);
   if (error) throw new Error(`delete group: ${error.message}`);
 }

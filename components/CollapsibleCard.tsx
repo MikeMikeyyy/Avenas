@@ -1,7 +1,6 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { View, type LayoutChangeEvent } from "react-native";
-import { useSharedValue, useAnimatedStyle, useAnimatedReaction, withTiming, runOnJS } from "react-native-reanimated";
-import Reanimated from "react-native-reanimated";
+import Reanimated, { useSharedValue, useAnimatedStyle, useAnimatedReaction, withTiming, runOnJS } from "react-native-reanimated";
 
 interface CollapsibleCardProps {
   isCollapsing: boolean;
@@ -22,7 +21,9 @@ export default function CollapsibleCard({ isCollapsing, onCollapsed, expanding =
   const started = useRef(false);
   const expandDone = useRef(false);
   const onCollapsedRef = useRef(onCollapsed);
-  onCollapsedRef.current = onCollapsed;
+  // Kept up after each commit, never written during render (which kept the
+  // React Compiler off the card).
+  useLayoutEffect(() => { onCollapsedRef.current = onCollapsed; });
 
   // On New Architecture, Reanimated claims ownership of height/opacity/overflow so a
   // plain-style fallback on Reanimated.View is stripped before the worklet binds.
@@ -48,10 +49,12 @@ export default function CollapsibleCard({ isCollapsing, onCollapsed, expanding =
     if (expanding && naturalHeight != null && naturalHeight > 0 && !expandDone.current) {
       expandDone.current = true;
       savedHeight.current = naturalHeight;
-      opacity.value = withTiming(1, { duration: 200 });
-      height.value = withTiming(naturalHeight, { duration: 280 }, finished => {
+      // get() / set() in effects: the React Compiler reads a `.value =` here as
+      // changing something React holds.
+      opacity.set(withTiming(1, { duration: 200 }));
+      height.set(withTiming(naturalHeight, { duration: 280 }, finished => {
         if (finished) height.value = -1;
-      });
+      }));
     }
   }, [naturalHeight]);
 
@@ -60,11 +63,11 @@ export default function CollapsibleCard({ isCollapsing, onCollapsed, expanding =
       started.current = true;
       const h = savedHeight.current;
       if (h > 0) {
-        height.value = h;
-        opacity.value = withTiming(0, { duration: 200 });
-        height.value = withTiming(0, { duration: 280 }, finished => {
+        height.set(h);
+        opacity.set(withTiming(0, { duration: 200 }));
+        height.set(withTiming(0, { duration: 280 }, finished => {
           if (finished) runOnJS(onCollapsedRef.current)();
-        });
+        }));
       } else {
         runOnJS(onCollapsedRef.current)();
       }

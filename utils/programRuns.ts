@@ -166,6 +166,27 @@ export function sessionsBetween(
 }
 
 /**
+ * Whether a session dated `ymd` can be part of `program`: on or after the day
+ * its latest run began, or inside one of its kept runs. One dated before them
+ * all reads as a run of its own (earlierRun), finished, that never happened: a
+ * program set to start later with a custom workout added to it the week before
+ * came up on Compare as a finished run to compare with, and as the green one
+ * (found by verify-training-months --deep, 2026-11-21). Where a session is
+ * added to a program (the Workout tab's custom workout, the Journal's picker)
+ * it's offered only on a day the program takes. A program never made active
+ * takes any day: it's read from what's logged onto it.
+ */
+export function takesSessionOn(program: SavedProgram, ymd: string): boolean {
+  if (program.status === "created") return true;
+  const latest = runStartYMD(program);
+  if (latest === null || ymd >= latest) return true;
+  return (program.runs ?? []).some(run => {
+    const start = runStartYMD(programAsRun(program, run));
+    return start !== null && ymd >= start && ymd <= run.endDate;
+  });
+}
+
+/**
  * The sessions of a program run again before runs were kept: its own sessions
  * dated before its first recorded run (or before its current run, with none
  * recorded), read as one run dated by them. Null when there are none.

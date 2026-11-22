@@ -3,7 +3,10 @@
 // costs against the daily budget, and which limit a refusal names. The limits
 // themselves (0060) are run in scripts/verify-db.ts.
 
-import { costMicros, ERRORS, isOutOfCredit, LIMITS, limitCode, MODELS, parseRequest, parseSse, AI_MUSCLES, PROGRAM_SCHEMA, READY_MARK, sseLine, splitReady, type GeneratedProgram } from "../supabase/functions/ai/request";
+import {
+  costMicros, ERRORS, isOutOfCredit, LIMITS, limitCode, MODELS, parseRequest, parseSse, AI_MUSCLES, CHOICES_MARK, HANDOFF_MARK, PROFILE_FIELDS,
+  PROGRAM_SCHEMA, PROGRAM_SCHEMA_V1, PROMPT_VERSION, READY_MARK, sseLine, splitChoices, splitHandoff, splitReady, type GeneratedProgram,
+} from "../supabase/functions/ai/request";
 import { AI_EXERCISES } from "../supabase/functions/ai/exercises";
 
 import { EXERCISES } from "../constants/exerciseData";
@@ -16,7 +19,11 @@ import { aiExerciseLines } from "./harness/aiExercises";
 import { AI_CHAT_KEEP, AI_CHATS_KEEP } from "../constants/ai";
 import type { CompletedExercise, CompletedWorkout, SavedProgram } from "../constants/programs";
 import { AI_CONTEXT_BUDGET, buildTrainingSummary } from "../utils/aiContext";
-import { blankChat, chatFromOldThread, chatsFrom, chatTitle, cleanReply, dropChat, keptThread, putChat, turnsFor, withMessages, type AiChat } from "../utils/aiChat";
+import {
+  blankChat, builderReply, chatFromOldThread, chatsFrom, chatTitle, cleanReply, dropChat, handedOverChat, handoverText, insightsReply, keptThread,
+  putChat, turnsFor, withMessages, type AiChat,
+} from "../utils/aiChat";
+import { mergeProfile, profileFrom, rememberedLines } from "../utils/aiProfile";
 import { formatStoredDate, toYMD } from "../utils/dates";
 import { startingPrograms } from "./harness/training/programs";
 
@@ -38,7 +45,7 @@ const err = (body: unknown) => {
 
 // ── What's taken ────────────────────────────────────────────────────────────
 const ok = parseRequest({ feature: "chat", messages: [q("  How's my week?  ")], context: "3 sessions" });
-eq(ok.ok && ok.req, { feature: "chat", messages: [{ role: "user", text: "How's my week?" }], context: "3 sessions", stream: false },
+eq(ok.ok && ok.req, { feature: "chat", messages: [{ role: "user", text: "How's my week?" }], context: "3 sessions", stream: false, version: 1 },
   "a question with training data is taken, trimmed");
 const noContext = parseRequest({ feature: "chat", messages: [q("Hi")] });
 eq(noContext.ok && noContext.req.context, "", "no training data is fine (nothing logged yet)");
@@ -282,7 +289,8 @@ const walk = (node: unknown, at: string) => {
   if (n.items) walk(n.items, `${at}[]`);
 };
 walk(PROGRAM_SCHEMA, "program");
-eq(loose, [], "builder: the program's JSON shape is closed and complete everywhere");
+walk(PROGRAM_SCHEMA_V1, "program v1");
+eq(loose, [], "builder: the program's JSON shape is closed and complete everywhere, in every version");
 
 // A built program made into the builder's draft.
 const gx = (name: string, extra: Partial<GeneratedProgram["days"][number]["exercises"][number]> = {}) =>
@@ -381,7 +389,8 @@ eq(builtMessage("P", { added: [], noRoom: ["A"], dropped: ["A", "B", "C"], swapp
 // Loaded by path, not imported: its Deno-style ".ts" imports are the function's,
 // which the app's tsconfig doesn't take (tsx runs them fine).
 const PROMPTS_FILE = "../supabase/functions/ai/prompts";
-const { CHAT_SYSTEM, INTERVIEW_SYSTEM, PROGRAM_SYSTEM } = require(PROMPTS_FILE) as Record<"CHAT_SYSTEM" | "INTERVIEW_SYSTEM" | "PROGRAM_SYSTEM", string>;
+const { CHAT_SYSTEM, INTERVIEW_SYSTEM, PROGRAM_SYSTEM, SYSTEMS } = require(PROMPTS_FILE) as Record<"CHAT_SYSTEM" | "INTERVIEW_SYSTEM" | "PROGRAM_SYSTEM", string>
+  & { SYSTEMS: Record<1 | 2, Record<"chat" | "interview" | "program", string>> };
 // Loading them here is what catches a prompt file that no longer parses.
 const listBlock = AI_EXERCISES.join("\n");
 eq([INTERVIEW_SYSTEM.includes(listBlock), PROGRAM_SYSTEM.includes(listBlock)], [true, true], "prompts: both builder prompts carry the whole exercise list, a line each");
@@ -472,6 +481,153 @@ eq(builtMessage("Upper test", {
   "coach: the reply gives the session time, what was trimmed, and how to run it");
 eq(builtMessage("P", { added: [], noRoom: [], dropped: [], swapped: [], minutes: [{ day: "A", minutes: 52 }, { day: "B", minutes: 61 }] }).includes("Sessions take about 50 to 60 minutes."), true,
   "coach: ...as a range when the days differ");
+
+// ── The prompts an app is made for (request.ts PromptVersion; 2026-11-22) ───
+// A deploy reaches every app at once: an older app is never sent a mark it
+// can't take off, which it would show as it is.
+const versionOf = (body: Record<string, unknown>) => {
+  const r = parseRequest({ feature: "chat", messages: [q("hi")], ...body });
+  return r.ok ? r.req.version : null;
+};
+eq([versionOf({}), versionOf({ version: 2 }), versionOf({ version: 7 }), versionOf({ version: "2" })], [1, 2, 2, 1],
+  "versions: none sent (build 60 and before) is 1, 2 is 2, an app newer than the function gets its newest, only a number counts");
+eq(PROMPT_VERSION, 2, "versions: this app reads version 2's replies");
+const everyPrompt = ([1, 2] as const).flatMap(v => [SYSTEMS[v].chat, SYSTEMS[v].interview, SYSTEMS[v].program]);
+eq([SYSTEMS[PROMPT_VERSION].chat, SYSTEMS[PROMPT_VERSION].interview, SYSTEMS[PROMPT_VERSION].program], [CHAT_SYSTEM, INTERVIEW_SYSTEM, PROGRAM_SYSTEM],
+  "versions: the app's own prompts are its version's");
+eq([SYSTEMS[1].chat.includes(HANDOFF_MARK), SYSTEMS[1].interview.includes(CHOICES_MARK), SYSTEMS[1].interview.includes("What they told the Program Builder before"), SYSTEMS[1].program.includes("profile:")],
+  [false, false, false, false], "versions: version 1 never asks for a mark build 60 can't take off, or for a profile");
+eq([SYSTEMS[1].interview.includes(READY_MARK), SYSTEMS[1].interview.includes(listBlock), SYSTEMS[1].program.includes(listBlock)], [true, true, true],
+  "versions: ...and keeps the ready mark and the exercise list");
+eq([SYSTEMS[2].chat.includes(HANDOFF_MARK), SYSTEMS[2].interview.includes(CHOICES_MARK), SYSTEMS[2].interview.includes(READY_MARK)], [true, true, true],
+  "versions: version 2 hands a program over from Insights, and offers answers to tap");
+eq(everyPrompt.some(p => p.includes("—")), false, "versions: no prompt of any version has an em dash in it to copy");
+eq(everyPrompt.every(p => p.includes("Never suggest, recommend or plan supersets")), true, "versions: none lets the AI suggest a superset");
+eq(/nippard|israetel|schoenfeld/i.test(everyPrompt.join(" ")), false, "versions: none names a coach");
+eq([Object.keys(PROGRAM_SCHEMA_V1.properties).includes("profile"), (PROGRAM_SCHEMA.required as readonly string[]).includes("profile")], [false, true],
+  "versions: version 1's program has no profile, version 2's must");
+eq(Object.keys(PROGRAM_SCHEMA.properties.profile.properties), [...PROFILE_FIELDS], "remember: the profile's answers, in order");
+
+// ── Answers to tap (request.ts splitChoices; user ask, 2026-11-22) ──────────
+eq(splitChoices(`How many days a week can you train?\n${CHOICES_MARK}\n3 days\n• 4 days\n- 5 days\n4 DAYS\n\n${"x".repeat(60)}`),
+  { text: "How many days a week can you train?", choices: ["3 days", "4 days", "5 days"] },
+  "choices: an answer a line after the mark, list marks off, one said twice or too long left out");
+eq(splitChoices("How many days?"), { text: "How many days?", choices: [] }, "choices: a question with none");
+eq(splitChoices(`Pick one\n${CHOICES_MARK}\n1. A\n2) B\nC\nD\nE\nF`).choices, ["A", "B", "C", "D", "E"], "choices: numbered ones too, five at most");
+eq(builderReply(`Which suits you?\n• Strength block: heavy, 4 days\n• Push, pull, legs: 6 days\n${CHOICES_MARK}\nStrength block\nPush, pull, legs`),
+  { text: "Which suits you?\n• Strength block: heavy, 4 days\n• Push, pull, legs: 6 days", patch: { ready: false, choices: ["Strength block", "Push, pull, legs"] } },
+  "choices: kinds of program said in the reply, and offered to tap");
+eq(builderReply(`• 4 days, upper and lower\n${READY_MARK}`), { text: "• 4 days, upper and lower", patch: { ready: true } },
+  "choices: a summary offers Build my program, nothing to tap");
+eq(builderReply(`• 4 days\n${CHOICES_MARK}\nA\n${READY_MARK}`).patch, { ready: true }, "choices: ...even with answers in it by mistake");
+eq(builderReply(`${CHOICES_MARK}\nYes\nNo`).text.length > 0, true, "choices: a reply that was only its answers still says something");
+eq(builderReply("How long have you been lifting?"), { text: "How long have you been lifting?", patch: { ready: false } }, "choices: a plain question is kept as it is");
+
+// ── From Insights to the Program Builder (user ask, 2026-11-22) ─────────────
+eq(splitHandoff(`The Program Builder will build that.\n${HANDOFF_MARK}\nI'd like a 4 day program\nto build muscle.`),
+  { text: "The Program Builder will build that.", brief: "I'd like a 4 day program to build muscle." },
+  "hand-over: the words shown, and what they asked for on one line");
+eq(splitHandoff("Squeeze at the top."), { text: "Squeeze at the top.", brief: null }, "hand-over: an answer that isn't one");
+eq(splitHandoff(`Sure.\n${HANDOFF_MARK}\n${"a".repeat(3_000)}`).brief?.length, LIMITS.userChars, "hand-over: never longer than a message they may write");
+const askedFor = [msg(true, "How's my bench going?"), msg(false, "Up 5 kg."), msg(true, "Make me a 5 day push pull legs")];
+eq(insightsReply(`On it.\n${HANDOFF_MARK}\nI'd like a 5 day push, pull, legs program.`, askedFor),
+  { text: "On it.", patch: { handoff: { brief: "I'd like a 5 day push, pull, legs program." } } }, "hand-over: offered, with what they asked for");
+eq(insightsReply(`On it.\n${HANDOFF_MARK}`, askedFor).patch.handoff?.brief, "Make me a 5 day push pull legs", "hand-over: with no brief, their own last question goes");
+eq(insightsReply("Rest 2 minutes.", askedFor).patch, {}, "hand-over: none on another answer (and one offered before goes)");
+eq(/Continue in Program Builder/.test(insightsReply(HANDOFF_MARK, askedFor).text), true, "hand-over: a reply that was only the mark says what to tap");
+const handed = handedOverChat("I'd like a 5 day push, pull, legs program.", at(NOW_ISO));
+eq([handed.intro, handed.title, handed.messages.map(m => [m.mine, m.text])],
+  ["handover", "I'd like a 5 day push, pull, legs program.", [[true, "I'd like a 5 day push, pull, legs program."]]],
+  "hand-over: the builder's chat opens with what they asked for, as theirs, waiting for its answer");
+eq(turnsFor(handed.messages), [q("I'd like a 5 day push, pull, legs program.")], "hand-over: ...sent to the builder as their first message");
+eq(handoverText("", [msg(true, "x".repeat(3_000))]).length, LIMITS.userChars, "hand-over: ...never longer than one they may write");
+const readBack = chatsFrom([
+  { ...first, intro: "returning", choices: ["3 days", 5, " "], handoff: { brief: "B", chatId: "c9" } },
+  { ...older, intro: "odd", choices: "no", handoff: { brief: 3 } },
+]);
+eq(readBack.map(c => [c.intro ?? null, c.choices ?? null, c.handoff ?? null]), [["returning", ["3 days"], { brief: "B", chatId: "c9" }], [null, null, null]],
+  "chats: how a chat opened and what it offers read back, anything else left out");
+
+// ── What the Program Builder remembers (utils/aiProfile.ts) ─────────────────
+const told = { experience: "about 2 years", equipment: "a full gym", injuries: "left knee — sore on deep squats", likes: "", avoids: "", preferences: "3 working sets an exercise", schedule: "4 days, 60 minutes" };
+const firstBuild = mergeProfile(null, told, at("2026-11-20T10:00:00.000Z"));
+eq(firstBuild, { ...told, injuries: "left knee, sore on deep squats", updatedAtISO: "2026-11-20T10:00:00.000Z" }, "remember: a build's answers kept, tidied (no em dash)");
+const secondBuild = mergeProfile(firstBuild,
+  { experience: "about 3 years", equipment: "", injuries: "none", likes: "", avoids: "barbell back squats", preferences: "", schedule: "" },
+  at("2026-11-21T10:00:00.000Z"));
+eq(secondBuild && [secondBuild.experience, secondBuild.equipment, secondBuild.injuries, secondBuild.avoids, secondBuild.preferences, secondBuild.schedule, secondBuild.updatedAtISO],
+  ["about 3 years", "a full gym", "none", "barbell back squats", "3 working sets an exercise", "4 days, 60 minutes", "2026-11-21T10:00:00.000Z"],
+  "remember: a changed answer replaces the old one; one the build left empty keeps it");
+eq([mergeProfile(firstBuild, undefined), mergeProfile(firstBuild, { experience: "  " })], [firstBuild, firstBuild],
+  "remember: a build that brought nothing back (an older function) changes nothing");
+eq(mergeProfile(null, undefined), null, "remember: nothing to keep, nothing kept");
+eq(mergeProfile(null, { experience: "x".repeat(500) })?.experience.length, 200, "remember: each answer kept short");
+eq(profileFrom(JSON.parse(JSON.stringify(secondBuild))), secondBuild, "remember: read back as kept");
+eq([profileFrom("junk"), profileFrom([]), profileFrom({ experience: 5 })], [null, null, null], "remember: anything stored that isn't one is none");
+eq(profileFrom({ ...told, updatedAtISO: "not a date" })?.updatedAtISO, "", "remember: a broken date isn't passed on");
+eq(rememberedLines(secondBuild!), [
+  "Experience: about 3 years", "Where you train: a full gym", "Injuries: none", "To avoid: barbell back squats",
+  "Preferences: 3 working sets an exercise", "Last program: 4 days, 60 minutes",
+], "remember: what a new builder chat shows them, to forget");
+
+const forBuilder = buildTrainingSummary({ history: logs, programs: [running], customs: [], isKg: true, now: NOW, builder: { profile: secondBuild } });
+eq(forBuilder.includes(`What they told the Program Builder before (as of ${toYMD(new Date("2026-11-21T10:00:00.000Z"))}):\n- Experience: about 3 years\n- Where they train: a full gym\n- Injuries or limits: none\n- Wants to avoid: barbell back squats\n- Preferences: 3 working sets an exercise\n- Last program's schedule: 4 days, 60 minutes`), true,
+  "remember: the builder is sent what it was told, and as of when");
+eq(buildTrainingSummary({ history: [], programs: [], customs: [], isKg: true, now: NOW, builder: { profile: secondBuild } }).includes("- Experience: about 3 years"), true,
+  "remember: ...with nothing logged yet too");
+eq(summary.includes("What they told the Program Builder before"), false, "remember: Insights isn't sent it");
+eq(INTERVIEW_SYSTEM.includes("\"What they told the Program Builder before\"") && INTERVIEW_SYSTEM.includes("\"Past programs\""), true,
+  "remember: the interview names the summary's sections as the summary writes them");
+eq([INTERVIEW_SYSTEM.includes("Never ask again about anything in it"), INTERVIEW_SYSTEM.includes("Ask at most one question about them"), INTERVIEW_SYSTEM.includes("suggest 2 to 4 kinds of program")],
+  [true, true, true], "remember: what it was told isn't asked again, past programs get one question at most, and someone undecided is offered kinds of program");
+eq(PROGRAM_SYSTEM.includes("profile: what lasts about them"), true, "remember: the build says what to keep for next time");
+
+// ── Past programs (user ask, 2026-11-22) ────────────────────────────────────
+const [, pplBase, fbBase] = startingPrograms();
+const ppl: SavedProgram = { ...pplBase, status: "completed", startDate: formatStoredDate(new Date(2026, 7, 3)), completedDate: formatStoredDate(new Date(2026, 8, 27)) };
+const fb: SavedProgram = { ...fbBase, status: "paused", startDate: formatStoredDate(new Date(2026, 9, 1)) };
+const inProgram = (p: SavedProgram, ymd: string, name: string, exercises: CompletedExercise[]): CompletedWorkout => ({
+  id: `${p.id}-${ymd}`, date: ymd, completedAt: `${ymd}T18:00:00.000Z`, workoutName: name, durationSeconds: 3600, exercises, programId: p.id,
+});
+const pastLogs = [
+  inProgram(ppl, "2026-08-03", "Push", [logged("Barbell Bench Press", [["80", "8"]])]),
+  inProgram(ppl, "2026-08-04", "Pull", [logged("Deadlift", [["140", "5"]])]),
+  inProgram(ppl, "2026-09-25", "Push", [logged("Barbell Bench Press", [["87.5", "8"]])]),
+  inProgram(fb, "2026-10-02", "Full Body A", [logged("Barbell Back Squat", [["100", "5"]])]),
+  inProgram(fb, "2026-10-09", "Full Body A", [logged("Barbell Back Squat", [["105", "5"]])]),
+];
+const pastOf = (s: string) => {
+  const from = s.indexOf("Past programs, newest first:");
+  if (from < 0) return "";
+  const end = s.indexOf("\n\n", from);
+  return s.slice(from, end < 0 ? undefined : end);
+};
+const past = pastOf(buildTrainingSummary({ history: [...logs, ...pastLogs], programs: [running, ppl, fb], customs: [], isKg: true, now: NOW, builder: { profile: null } }));
+eq(past.split("\n").filter(l => l.startsWith("- ")), [
+  "- \"Full Body\": 4 weeks, 2 training days in a 4 day cycle; 2026-10-01 to 2026-10-09, stopped in week 2 of 4, 2 sessions.",
+  "- \"Push Pull Legs\": 8 weeks, 6 training days in a 7 day cycle; 2026-08-03 to 2026-09-27, finished, 3 sessions.",
+], "past programs: each run that ended, newest first, its dates, how it ended and its sessions; the running one's isn't");
+eq(past.includes("  Days: Push: Barbell Bench Press 3 x 5, Barbell Bench Press 2 x 10, Overhead Press 3 x 8, Dumbbell Lateral Raise 3 x 15,"), true,
+  "past programs: their days, sets and reps (no weights or warm-ups)");
+eq(past.includes("  - Barbell Bench Press: 80 kg x 8 (2026-08-03) to 87.5 kg x 8 (2026-09-25), up 7.5 kg"), true,
+  "past programs: each lift from the run's first session to its last");
+eq(past.includes("  - Barbell Back Squat: 100 kg x 5 (2026-10-02) to 105 kg x 5 (2026-10-09), up 5 kg"), true, "past programs: ...a stopped one's too");
+eq(buildTrainingSummary({ history: [...logs, ...pastLogs], programs: [running, ppl, fb], customs: [], isKg: true, now: NOW }).includes("Past programs"), false,
+  "past programs: Insights isn't sent them");
+eq(pastOf(buildTrainingSummary({ history: [...logs, ...pastLogs], programs: [running, { ...ppl, status: "created" }], customs: [], isKg: true, now: NOW, builder: { profile: null } })), "",
+  "past programs: one never made active isn't one");
+
+// Years of training and many programs still fit, every program's line kept.
+const oldRuns = Array.from({ length: 10 }, (_, i): SavedProgram => ({
+  ...pplBase, id: `old${i}`, name: `Old Program ${i}`, status: "completed",
+  startDate: formatStoredDate(new Date(2025, i, 1)), completedDate: formatStoredDate(new Date(2025, i, 28)),
+}));
+const oldLogs = oldRuns.flatMap((p, i) => [5, 12, 19].map(day => inProgram(p, toYMD(new Date(2025, i, day)), "Push",
+  Array.from({ length: 8 }, (_, j) => logged(`${longName} ${j}`, [["60", "10"], ["65", "8"]])))));
+const bigBuilder = buildTrainingSummary({ history: [...years, ...oldLogs], programs: [running, ...oldRuns], customs: [], isKg: true, now: NOW, builder: { profile: secondBuild } });
+eq(bigBuilder.length <= AI_CONTEXT_BUDGET, true, "past programs: with years of training and many programs, the builder's summary fits");
+eq([bigBuilder.includes("What they told the Program Builder before"), pastOf(bigBuilder).length <= 4_000, pastOf(bigBuilder).split("\n").filter(l => l.startsWith("- \"")).length],
+  [true, true, 6], "past programs: ...with what it remembers, and the six newest programs in their own share of the room");
 
 if (failures.length) {
   console.log(failures.join("\n"));

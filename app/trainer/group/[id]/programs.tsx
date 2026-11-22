@@ -64,7 +64,6 @@ import {
   loadGroupSharedPrograms,
   removeGroupSharedProgramBatch,
   removeReceivedShare,
-  removeSentProgram,
   returnedKeyOf,
   ReviewChangedError,
   setSendBatchArchived,
@@ -72,7 +71,7 @@ import {
 } from "../../../../utils/trainerStore";
 import { takeFailedTitle, takeReturnedReview, type TakenReview } from "../../../../utils/reviewAccept";
 import { firstName } from "../../../../utils/trainerLists";
-import { removeReviewForTrainer } from "../../../../utils/reviewRemoval";
+import { confirmTakeBack, removeReviewForTrainer } from "../../../../utils/reviewRemoval";
 import { scheduleCloudPush } from "../../../../lib/syncManager";
 import { getJSON } from "../../../../utils/storage";
 import { fmtAgo } from "../../../../utils/dates";
@@ -224,9 +223,10 @@ function BatchRow({ batch, kind, myUid, iCoachGroup, from, nameFor, first, open,
 
 /** My own request: back with changes (the green Accept), still waiting, taken
  *  up, or removed by a coach without being sent back (Not reviewed, in red,
- *  with when; user request, 2026-10-29: it used to vanish from here). Nothing
- *  to do on one still waiting but see its cycle; Remove on one not reviewed
- *  clears it. */
+ *  with when; user request, 2026-10-29: it used to vanish from here). One
+ *  still waiting has View and Remove, which takes it back (user request,
+ *  2026-11-22: there was no undoing one sent; utils/reviewRemoval.ts
+ *  confirmTakeBack); Remove on one not reviewed clears it. */
 function MyRequestRow({ review, first, open, onToggle, onAccept, onView, onRemove }: {
   review: SentProgram;
   first: boolean;
@@ -270,18 +270,16 @@ function MyRequestRow({ review, first, open, onToggle, onAccept, onView, onRemov
           it wasn't reviewed. */}
       <ReviewNote review={review} />
       <CycleStrip cycle={review.programSnapshot?.cyclePattern ?? []} />
-      {stage !== "awaiting" ? (
-        <RowActions
-          label={back && !asIs ? "See Changes" : "View"}
-          onOpen={onView}
-          onRemove={onRemove}
-          // Clearing one not reviewed deletes it (the server's); the others
-          // are a hide on this phone.
-          removeNeedsConnection={removed}
-          accessibilityLabel={back && !asIs ? `See the changes to ${review.programName}` : `View ${review.programName}`}
-          removeLabel={`Remove ${review.programName} from your list`}
-        />
-      ) : null}
+      <RowActions
+        label={back && !asIs ? "See Changes" : "View"}
+        onOpen={onView}
+        onRemove={onRemove}
+        // Taking one back, or clearing one not reviewed, deletes it (the
+        // server's); the others are a hide on this phone.
+        removeNeedsConnection={removed || stage === "awaiting"}
+        accessibilityLabel={back && !asIs ? `See the changes to ${review.programName}` : `View ${review.programName}`}
+        removeLabel={stage === "awaiting" ? `Take ${review.programName} back` : `Remove ${review.programName} from your list`}
+      />
     </ProgramRow>
   );
 }
@@ -565,30 +563,14 @@ export default function GroupProgramsScreen() {
     );
   }, []);
 
-  /** Clear my request a coach removed without a review. It's already off their
-   *  list, so this deletes it (removeSentProgram, as withdrawing one still
-   *  waiting does); my own program stays. */
-  const handleClearNotReviewed = useCallback((entry: SentProgram) => {
-    Alert.alert(
-      "Remove Program",
-      `Remove "${entry.programName}" from this list? Your own copy stays in your programs.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Remove",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              await removeSentProgram(entry.id);
-            } catch (e) {
-              Alert.alert("Couldn't remove it", alertMessage(e, "Check your connection and try again."));
-              return;
-            }
-            setPage(p => p && { ...p, groupReviews: p.groupReviews.filter(r => r.id !== entry.id) });
-          },
-        },
-      ],
-    );
+  /** Take back my request while it waits (the group's trainers stop seeing
+   *  it), or clear one a coach removed without a review: both delete it, my
+   *  own program staying (utils/reviewRemoval.ts confirmTakeBack, the same
+   *  words as every page that lists my requests). */
+  const handleTakeBack = useCallback((entry: SentProgram) => {
+    void confirmTakeBack(entry).then(gone => {
+      if (gone) setPage(p => p && { ...p, groupReviews: p.groupReviews.filter(r => r.id !== entry.id) });
+    });
   }, []);
 
   const batchRow = (b: GroupBatch, kind: "accept" | "sent" | "added", i: number) => (
@@ -618,7 +600,7 @@ export default function GroupProgramsScreen() {
       onToggle={() => toggleRow(`m:${r.id}`)}
       onAccept={() => handleAcceptReturned(r)}
       onView={() => viewReturned(r)}
-      onRemove={() => (reviewStage(r) === "removed" ? handleClearNotReviewed(r) : handleRemoveReturned(r))}
+      onRemove={() => (reviewStage(r) === "removed" || reviewStage(r) === "awaiting" ? handleTakeBack(r) : handleRemoveReturned(r))}
     />
   );
   const reviewRow = (r: SentProgram, i: number) => (

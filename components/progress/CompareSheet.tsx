@@ -16,7 +16,7 @@
 // request, 2026-10-16).
 
 import { useEffect, useRef, useState } from "react";
-import { View, Text, StyleSheet, Modal, TouchableWithoutFeedback, ScrollView, Animated, Easing, PanResponder } from "react-native";
+import { View, Text, StyleSheet, Modal, TouchableWithoutFeedback, ScrollView, Animated, Easing } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import SheetPill from "../SheetPill";
 import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "../SheetChrome";
@@ -24,6 +24,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { ACCT, APP_DARK, APP_LIGHT, CUE_INK, CUE_INK_DARK, FontFamily, accentTextColor, compareBlue } from "../../constants/theme";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
 import { useTheme } from "../../contexts/ThemeContext";
+import { useSheetDrag } from "../../hooks/useSheetDrag";
 import { runDates, runName, runStatus, runSummary } from "../../utils/programCompare";
 import { sameRun, type ProgramRunView, type RunRef } from "../../utils/programRuns";
 
@@ -188,53 +189,36 @@ export default function CompareSheet({ side, options, selected, other, todayYMD,
   const [madeFirst, setMadeFirst] = useState(false);
   // Up or on its way up: a new step while it is moves on in place.
   const open = useRef(false);
-  const slideY = useRef(new Animated.Value(600)).current;
-  const backdrop = useRef(new Animated.Value(0)).current;
-  // Read as it opens, never a reason to open it again.
-  const lockedRef = useRef(locked);
-  lockedRef.current = locked;
-  // Read as a drag lets go, never a reason to rebuild the drag.
-  const onCloseRef = useRef(onClose);
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
+  // In state, not a ref's `.current`: read during render, a ref keeps the
+  // React Compiler off the whole sheet (hooks/useSheetDrag.ts).
+  const [slideY] = useState(() => new Animated.Value(600));
+  const [backdrop] = useState(() => new Animated.Value(0));
+  // A new side is taken as it renders, rather than in an effect after: the
+  // step it shows, and, opening from shut, whether it opened locked and
+  // whether the first pick was made in it.
+  const [wasSide, setWasSide] = useState<CompareSheetSide | null>(null);
+  if (side !== wasSide) {
+    setWasSide(side);
+    if (side) {
+      setShown(side);
+      if (!wasSide) {
+        setMadeFirst(side === "first");
+        setShownLocked(locked);
+        setMounted(true);
+      } else if (side === "first") setMadeFirst(true);
+    }
+  }
 
   // The top of the card follows a finger down, as every sheet's handle does
-  // (components/trainer/SimpleSheet.tsx): let go past 100pt, or flicked, it
-  // closes, the slide-out below carrying on from where the finger left it;
-  // short of that it springs back.
-  const [drag] = useState(() => {
-    const settle = () =>
-      Animated.parallel([
-        Animated.spring(slideY, { toValue: 0, useNativeDriver: true, bounciness: 4 }),
-        Animated.timing(backdrop, { toValue: 1, duration: 180, useNativeDriver: true }),
-      ]).start();
-    return PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 0 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_, g) => {
-        if (g.dy > 0) {
-          slideY.setValue(g.dy);
-          backdrop.setValue(Math.max(0, 1 - g.dy / 300));
-        }
-      },
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 100 || g.vy > 0.8) onCloseRef.current();
-        else settle();
-      },
-      onPanResponderTerminate: settle,
-    });
-  });
+  // (hooks/useSheetDrag.ts): let go far enough down, or flicked, it closes,
+  // the slide-out below carrying on from where the finger left it; short of
+  // that it springs back.
+  const drag = useSheetDrag({ slideY, backdrop, onClose });
 
   useEffect(() => {
     if (side) {
-      setShown(side);
-      if (side === "first") setMadeFirst(true);
       if (open.current) return;
       open.current = true;
-      if (side !== "first") setMadeFirst(false);
-      setShownLocked(lockedRef.current);
-      setMounted(true);
       slideY.setValue(600);
       backdrop.setValue(0);
       Animated.parallel([
@@ -297,7 +281,7 @@ export default function CompareSheet({ side, options, selected, other, todayYMD,
             <SheetGlass />
             {/* What takes the drag: the handle, the title and what's under it,
                 never the list, which scrolls, or a button. */}
-            <View {...drag.panHandlers}>
+            <View {...drag}>
               <View style={styles.handleWrap}>
                 <View style={styles.handle} />
               </View>

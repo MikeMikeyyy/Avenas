@@ -160,7 +160,9 @@ export default function ProfileScreen() {
           await clearCoachingData();
           roleNote = " Your coaching data has been removed.";
         } else {
-          roleNote = " The trainer hub is now available, and any trainers you're connected with are under My Trainers.";
+          // A gym user they're connected with now gets their request, to
+          // accept like any trainer's (migration 0064).
+          roleNote = " The trainer hub is now available, and any trainers you're connected with are under My Trainers. Any gym users you're connected with have been asked to accept you as their trainer.";
         }
         setAccountType(accountTypeDraft);
       }

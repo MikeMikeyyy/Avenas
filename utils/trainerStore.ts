@@ -91,9 +91,18 @@ export class ShareUnavailableError extends Error {
  *  carrying on as if it had worked. */
 const UNREACHABLE = "Couldn't reach the server. Check your connection and try again.";
 
-/** A review the person who asked has withdrawn while the trainer had it open. */
-const reviewWithdrawn = () =>
-  new ShareUnavailableError("This program is no longer available. The person who asked may have withdrawn it.");
+/** A review the person who asked has taken back (its row deleted) while the
+ *  trainer had it open: the review screen says who took it back and leaves
+ *  (app/trainer/review/[id].tsx), and the builder leaves without asking to
+ *  save what has nowhere to go. A ShareUnavailableError too, for anything
+ *  that only asks that. */
+export class ReviewWithdrawnError extends ShareUnavailableError {
+  constructor() {
+    super("This program is no longer available. The person who asked took it back.");
+    this.name = "ReviewWithdrawnError";
+  }
+}
+const reviewWithdrawn = () => new ReviewWithdrawnError();
 
 /** Got it on a review that came back with no changes, when the trainer has
  *  since sent changes: those are for Accept, after a look at them, so the
@@ -108,7 +117,7 @@ export class ReviewChangedError extends Error {
 /** A new program's local id. Not `program_${Date.now()}` alone: two imports in
  *  the same millisecond (one accept straight after another) got the same id,
  *  and from then on every edit or delete of one hit both. */
-const newLocalProgramId = () => `program_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+export const newLocalProgramId = () => `program_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 /** Cloud rows are keyed by uuid; local mock entries by `share_…` / `sent_…`. */
 const isCloudShareId = isCloudContactId;
@@ -760,9 +769,6 @@ export async function loadClientActivePrograms(clientIds: string[]): Promise<Rec
     return { ...local, ...(await fromCache(cloudIds)) };
   }
 }
-export async function saveClientData(clientId: string, data: ClientData): Promise<void> {
-  await setJSON(clientDataKey(clientId), data);
-}
 
 /** Local (mock-roster) share entries only. */
 async function loadLocalSharedPrograms(): Promise<SharedProgram[]> {
@@ -1338,9 +1344,6 @@ export async function saveAssignedPT(pt: AssignedPT | null): Promise<void> {
 export async function loadOtherTrainers(): Promise<AssignedPT[]> {
   return getJSON<AssignedPT[]>(OTHER_TRAINERS_KEY, []);
 }
-export async function saveOtherTrainers(list: AssignedPT[]): Promise<void> {
-  await setJSON(OTHER_TRAINERS_KEY, list);
-}
 export async function addOtherTrainer(pt: AssignedPT): Promise<void> {
   const existing = await loadOtherTrainers();
   if (existing.some(p => p.id === pt.id)) return;
@@ -1349,12 +1352,6 @@ export async function addOtherTrainer(pt: AssignedPT): Promise<void> {
 export async function removeOtherTrainer(id: string): Promise<void> {
   const existing = await loadOtherTrainers();
   await setJSON(OTHER_TRAINERS_KEY, existing.filter(p => p.id !== id));
-}
-
-/** LEGACY: ids this phone recorded as "also my client" before 0041. Read only
- *  by lib/connectionRoles.ts, which imports them and then clears the key. */
-export async function loadTrainerClientIds(): Promise<Set<string>> {
-  return new Set(await getJSON<string[]>(TRAINER_CLIENTS_KEY, []));
 }
 
 /** Legacy/mock entries only — read + delete. Nothing writes new ones: the
@@ -2152,9 +2149,28 @@ export async function dismissReceivedReview(id: string): Promise<void> {
   await setJSON(SENT_PROGRAMS_KEY, existing.filter(s => s.id !== id));
 }
 
+/**
+ * Whether a review the trainer has open has been taken back by the person who
+ * asked (user request, 2026-11-22): its row is gone. True only when the
+ * server says so; false while it's there, for a local (mock-roster) one, and
+ * when it can't be asked (offline), so nothing a trainer has edited is ever
+ * let go on a guess. A trainer reads only the reviews they can see, so it's
+ * asked only of one they had open.
+ */
+export async function reviewTakenBack(id: string): Promise<boolean> {
+  if (!isCloudShareId(id)) return false;
+  try {
+    return (await fetchShareRow(id)) === null;
+  } catch (e) {
+    warnShares("reviewTakenBack", e);
+    return false;
+  }
+}
+
 /** Gym user unsends a program they sent to the trainer. THROWS when it didn't
  *  reach the server: with no signal it used to leave their list while the
- *  trainer still had it. */
+ *  trainer still had it. Any review I asked for, a group's too (the sender's
+ *  to delete): confirmTakeBack (utils/reviewRemoval.ts) asks first. */
 export async function removeSentProgram(id: string): Promise<void> {
   if (isCloudShareId(id)) {
     try {
@@ -2198,14 +2214,6 @@ export function removeSharedProgram(id: string): Promise<void> {
     const existing = await loadLocalSharedPrograms();
     await setJSON(SHARED_PROGRAMS_KEY, existing.filter(s => s.id !== id));
   });
-}
-
-/** Generic patch update for a LOCAL SharedProgram entry (cloud entries go
- *  through the batch/accept paths above). */
-export async function updateSharedProgram(id: string, patch: Partial<SharedProgram>): Promise<void> {
-  const existing = await loadLocalSharedPrograms();
-  const next = existing.map(s => s.id === id ? { ...s, ...patch } : s);
-  await setJSON(SHARED_PROGRAMS_KEY, next);
 }
 
 /**

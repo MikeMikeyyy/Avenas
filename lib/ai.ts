@@ -11,7 +11,7 @@ import { FunctionsFetchError, FunctionsHttpError } from "@supabase/supabase-js";
 // Expo's fetch reads a response as it arrives (React Native's waits for all of it).
 import { fetch as streamingFetch } from "expo/fetch";
 import { supabase, SUPABASE_ANON_KEY, SUPABASE_URL } from "./supabase";
-import { LIMITS, parseSse, type AskFeature, type Feature, type Turn } from "../supabase/functions/ai/request";
+import { LIMITS, parseSse, PROMPT_VERSION, type AskFeature, type Feature, type Turn } from "../supabase/functions/ai/request";
 
 export type { AskFeature, Feature, Turn };
 export { LIMITS as AI_LIMITS };
@@ -94,7 +94,7 @@ export type AiReply = {
 export async function askAi(messages: Turn[], context: string): Promise<AiReply> {
   const recent = messages.slice(-LIMITS.turns);
   const { data, error } = await supabase.functions.invoke<{ text?: unknown; truncated?: unknown }>("ai", {
-    body: { feature: "chat", messages: recent, context: context.slice(0, LIMITS.contextChars) },
+    body: { feature: "chat", messages: recent, context: context.slice(0, LIMITS.contextChars), version: PROMPT_VERSION },
   });
   if (error) throw new AiError(await codeOf(error));
   if (typeof data?.text !== "string" || !data.text) throw new AiError("ai_unavailable");
@@ -144,6 +144,9 @@ export async function streamAi(
         stream: true,
         messages: messages.slice(-LIMITS.turns),
         context: context.slice(0, LIMITS.contextChars),
+        // The prompts this app reads (request.ts PromptVersion): their marks
+        // are taken off here (components/ai/AiChatScreen.tsx).
+        version: PROMPT_VERSION,
       }),
       signal,
     });

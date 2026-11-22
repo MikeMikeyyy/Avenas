@@ -1,8 +1,12 @@
 // The Program Builder: the AI asks about your goal, schedule and gym, then
 // builds a program and opens it in the builder to check and save (user ask,
-// 2026-11-13). From the Build with AI card on My Programs. The chat is
+// 2026-11-13). From the Build with AI card on My Programs, or from Insights
+// when a program was asked for there (Continue in Program Builder, its chat's
+// id in `chat`: opened and answered). The chat is
 // components/ai/AiChatScreen.tsx (docs/ARCHITECTURE.md "AI"), shared with
 // Insights; its chats are its own (AI_BUILDER_CHATS_BY_ACCOUNT_KEY).
+
+import { useLocalSearchParams } from "expo-router";
 
 import AiChatScreen, { type AiChatConfig } from "../components/ai/AiChatScreen";
 import BuilderMark from "../components/icons/BuilderMark";
@@ -18,8 +22,16 @@ const BUILDER: AiChatConfig = {
   placeholder: "Type your answer…",
   waitingLines: ["Thinking…", "Looking at your training…", "Planning the next question…"],
   chatsKey: AI_BUILDER_CHATS_BY_ACCOUNT_KEY,
+  // Someone it's built for before isn't asked it all again (user ask,
+  // 2026-11-22), and can ask for a few kinds of program to pick from.
+  returning: {
+    intro: "Welcome back. I've kept what you told me last time, so this will be quick. What would you like from this program? If you're not sure, I can suggest a few options.",
+    suggestions: ["Suggest some options", "Build muscle", "Get stronger", "Lose fat", "General fitness"],
+  },
+  handoverIntro: "Let's build you a program. I've brought over what you asked for in Insights, so I'll pick up from there.",
 };
 
 export default function ProgramBuilderScreen() {
-  return <AiChatScreen config={BUILDER} />;
+  const { chat } = useLocalSearchParams<{ chat?: string }>();
+  return <AiChatScreen config={BUILDER} openChatId={typeof chat === "string" ? chat : undefined} />;
 }

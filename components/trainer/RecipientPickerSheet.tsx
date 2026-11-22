@@ -104,13 +104,17 @@ export default function RecipientPickerSheet({ visible, programName, clients, gr
   const [pickedGroups, setPickedGroups] = useState<Set<string>>(new Set());
   const [sendToAll, setSendToAll] = useState(false);
 
-  useEffect(() => {
+  // Each opening starts with no one picked, set as it opens rather than in
+  // an effect after.
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (visible) {
       setSelected(new Set());
       setPickedGroups(new Set());
       setSendToAll(false);
     }
-  }, [visible]);
+  }
 
   // Who logs in the other unit. A program's weights read in the unit they were
   // entered in, so those people will see yours as you typed them: say so

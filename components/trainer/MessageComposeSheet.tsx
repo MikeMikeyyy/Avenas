@@ -43,15 +43,19 @@ export default function MessageComposeSheet({ visible, contacts, onSend, onClose
   const dictation = useDictation(text, setText);
   const { cancel: cancelDictation } = dictation;
 
-  useEffect(() => {
+  // Each opening starts empty, set as it opens rather than in an effect after.
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (visible) {
       setSelected(new Set());
       setSendToAll(false);
       setText("");
-    } else {
-      // The sheet stays mounted when it closes: stop listening with it.
-      cancelDictation();
     }
+  }
+  // The sheet stays mounted when it closes: stop listening with it.
+  useEffect(() => {
+    if (!visible) cancelDictation();
   }, [visible, cancelDictation]);
 
   const toggleContact = (id: string) => {
@@ -110,7 +114,7 @@ export default function MessageComposeSheet({ visible, contacts, onSend, onClose
               multiline
             />
           </View>
-          <MicButton dictation={dictation} size={44} />
+          <MicButton dictation={dictation} size={44} gap={styles.inputBar.gap} />
           <TouchableOpacity onPress={handleSend} disabled={!canSend} activeOpacity={0.8} accessibilityLabel={ctaLabel} accessibilityRole="button">
             <View style={[styles.sendBtn, { backgroundColor: ACCT, opacity: canSend ? 1 : 0.4 }, darkGlow(styles.sendBtn, isDark)]}>
               <SendIcon size={18} color="#fff" />

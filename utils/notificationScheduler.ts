@@ -22,7 +22,7 @@
 
 import { Platform } from "react-native";
 import * as Notifications from "expo-notifications";
-import { SchedulableTriggerInputTypes } from "expo-notifications";
+import { AndroidImportance, SchedulableTriggerInputTypes } from "expo-notifications";
 
 import { getJSON } from "./storage";
 import { fromYMD, toYMD, todayYMD, fmtDuration } from "./dates";
@@ -70,6 +70,9 @@ const SILENT_IN_FOREGROUND: ReadonlySet<string> = new Set<NotificationCategory>(
   "streakReminders",
   "restTimerAlerts",
   "coachMessages",
+  // A group message arrives labelled coachMessages (0068 tells every phone
+  // the category it was split out of); listed in case it's ever sent as its own.
+  "groupMessages",
 ]);
 
 let initialized = false;
@@ -96,7 +99,7 @@ export function initNotifications(): void {
   if (Platform.OS === "android") {
     Notifications.setNotificationChannelAsync("default", {
       name: "Default",
-      importance: Notifications.AndroidImportance.DEFAULT,
+      importance: AndroidImportance.DEFAULT,
     }).catch((e) => warn("channel", e));
   }
 }

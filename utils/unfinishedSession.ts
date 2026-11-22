@@ -46,7 +46,9 @@ export type DraftExercise = Exercise & {
 export type WorkoutDraft = {
   /** The training day it's for (YYYY-MM-DD). */
   date: string;
-  workoutInfo: { name: string; exercises: DraftExercise[]; programId?: string; dayId?: string; plan?: PlannedExercise[] };
+  /** `savedId`: the saved workout a custom workout was started from
+   *  (utils/savedWorkouts.ts), which its Save Workout offers to update. */
+  workoutInfo: { name: string; exercises: DraftExercise[]; programId?: string; dayId?: string; plan?: PlannedExercise[]; savedId?: string };
   log: Record<string, DraftExerciseLog>;
   /** The unit `log`'s weights are in. Absent on drafts from before it. */
   unitIsKg?: boolean;
@@ -250,6 +252,8 @@ export function completedFromDraft(
     programId: info.programId ?? "",
     dayId: info.dayId,
     ...(info.plan ? { plan: info.plan } : {}),
+    // The saved workout it was begun from or saved as (CompletedWorkout.savedId).
+    ...(info.savedId ? { savedId: info.savedId } : {}),
     durationSeconds: stamp.durationSeconds,
     sessionNotes: notes.trim() ? notes : undefined,
     exercises: completedExercises(info.exercises, draft.log, draft.unitIsKg ?? fallbackIsKg, new Set(draft.isometricExIds ?? [])),

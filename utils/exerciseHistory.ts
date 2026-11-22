@@ -15,7 +15,7 @@ import { CUSTOM_WORKOUTS_NAME, workoutBelongsToProgram } from "./progressStats";
 import { exerciseIdentity } from "./exerciseNames";
 import { bestBeforeEach, prTrophySets } from "./achievements";
 import { NO_REP_BESTS, repBestsBeforeEach, repPrSets } from "./repPrs";
-import { customDayKey, displayWorkoutName, indexOfDayId } from "./programDays";
+import { customDayKeyer, displayWorkoutName, indexOfDayId } from "./programDays";
 import { SAME_KG } from "./units";
 
 /** One thing the page can be filtered to. None picked is everything. */
@@ -31,7 +31,7 @@ export type HistoryPick =
   | { kind: "day"; programId?: string; dayId?: string; dayName?: string }
   /** Sessions of no program (Custom workouts): free workouts, imported ones,
    *  and any whose program is gone. With `day`, one day of them as the
-   *  Progress chart has it (its customDayKey), named `dayName`. */
+   *  Progress chart has it (customDayKeyer), named `dayName`. */
   | { kind: "free"; day?: string; dayName?: string };
 
 /** A program in the filter, with its days when it did the exercise on more
@@ -166,12 +166,14 @@ function onDay(w: CompletedWorkout, pick: Extract<HistoryPick, { kind: "day" }>)
   return wantDay === null || key(w.workoutName) === wantDay;
 }
 
-function picked(w: CompletedWorkout, picks: readonly HistoryPick[], programs: SavedProgram[]): boolean {
+/** `customKeyOf`: which day of Custom workouts a session in no program is on,
+ *  as Progress's chart has it (customDayKeyer over the whole history). */
+function picked(w: CompletedWorkout, picks: readonly HistoryPick[], programs: SavedProgram[], customKeyOf: (w: CompletedWorkout) => string): boolean {
   if (picks.length === 0) return true;
   return picks.some(p => {
     if (p.kind === "day") return onDay(w, p);
     const owner = ownerOf(w, programs);
-    if (p.kind === "free") return owner === undefined && (!p.day || customDayKey(w) === p.day);
+    if (p.kind === "free") return owner === undefined && (!p.day || customKeyOf(w) === p.day);
     return owner?.id === p.programId;
   });
 }
@@ -206,8 +208,9 @@ export function exerciseHistoryRows(
   // Every session picked, whatever its date: the oldest one in the range
   // still compares with the session before it.
   const all: { row: ExerciseHistoryRow; dayMs: number }[] = [];
+  const customKeyOf = customDayKeyer(history);
   for (const w of history) {
-    if (!picked(w, picks, programs)) continue;
+    if (!picked(w, picks, programs, customKeyOf)) continue;
     const [yy, mm, dd] = w.date.split("-").map(Number);
     if (!Number.isFinite(yy) || !Number.isFinite(mm) || !Number.isFinite(dd)) continue;
     // Every time it was done in the session (a day can have it twice), as the

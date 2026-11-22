@@ -864,18 +864,3 @@ export function flippedAxis(axis: ExerciseChartAxis): ExerciseChartAxis {
 export function barAxis(values: number[]): ExerciseChartAxis {
   return exerciseChartAxis([0, ...values]);
 }
-
-/** The y-axis for a tab with slots `first`..`last` on screen: fitted to the
- *  sessions there (Strength by its load jumps, Sets and Volume from zero).
- *  Null when none of them draws on the tab (a run of bodyweight sessions on
- *  Strength): the plot keeps the axis it had. */
-export function windowAxis(points: ExerciseDataPoint[], metric: ExerciseMetricKey, first: number, last: number): ExerciseChartAxis | null {
-  const values: number[] = [];
-  for (let i = Math.max(0, first); i <= Math.min(last, points.length - 1); i++) {
-    if (drawsOn(points[i], metric)) values.push(chartValue(points[i], metric));
-  }
-  if (values.length === 0) return null;
-  if (metric !== "strength") return barAxis(values);
-  const axis = exerciseChartAxis(values, true);
-  return points.some(p => p.isAssisted) ? flippedAxis(axis) : axis;
-}

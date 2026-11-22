@@ -25,7 +25,7 @@ function eq(actual: unknown, expected: unknown, label: string) {
 // ─── fixture ─────────────────────────────────────────────────────────────────
 // Starts Mon 14 Sep 2026. Cycle: Upper, Lower, Rest, Upper, Rest, Legs, Rest,
 // so Friday 18 Sep is a REST day in the cycle and Saturday is Legs.
-const MON = "2026-09-14", TUE = "2026-09-15", WED = "2026-09-16";
+const MON = "2026-09-14", TUE = "2026-09-15";
 const THU = "2026-09-17", FRI = "2026-09-18";
 
 const program: SavedProgram = {

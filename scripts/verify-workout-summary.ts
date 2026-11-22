@@ -108,7 +108,7 @@ function workout(id: string, date: string, exercises: CompletedExercise[]): Comp
   );
 }
 
-// Name matching is trim + case-insensitive (normalizeExerciseName semantics).
+// Name matching is trim + case-insensitive (exerciseKey semantics).
 {
   const prior = [workout("w1", "2026-07-01", [ex("bench press ", [set("100", "5")])])];
   const session = workout("w2", "2026-07-09", [ex("Bench Press", [set("90", "5")])]);

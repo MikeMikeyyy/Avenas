@@ -35,6 +35,9 @@ interface Props {
   icon?: (color: string) => ReactNode;
   /** A second line under the label (a program's days). Makes the pill taller. */
   sub?: string;
+  /** The second line's colour, a warning's in dangerTextColor (the Workout
+   *  tab's Choose a Program over a custom workout under way). */
+  subTint?: string;
   /** Label + icon colour on a default pill (Mark Complete in accent, etc.). */
   tint?: string;
   /** The current choice: accent label, accent ring and a tick right after the
@@ -59,7 +62,7 @@ interface Props {
 }
 
 export default function SheetPill({
-  label, onPress, variant = "default", icon, sub, tint, selected, disabled, needsConnection, compact, badge, style,
+  label, onPress, variant = "default", icon, sub, subTint, tint, selected, disabled, needsConnection, compact, badge, style,
   accessibilityLabel, accessibilityRole = "button", accessibilityState,
 }: Props) {
   const { isDark } = useTheme();
@@ -92,18 +95,22 @@ export default function SheetPill({
         selected ? s.selected : null,
         disabled ? s.disabled : null,
       ]}>
-        {icon?.(color)}
         <View style={s.label}>
-          {/* The badge and tick ride on the label's own line. Beside the whole
-              column, a pill with a `sub` had its tick centred between the two
-              lines, past the end of the longer one (user request, 2026-10-23:
-              the Progress page's program picker). */}
+          {/* The icon, badge and tick ride on the label's own line, the line
+              under it centred beneath. Beside the whole column, a pill with a
+              `sub` had its tick centred between the two lines, past the end of
+              the longer one (user request, 2026-10-23: the Progress page's
+              program picker), and its icon floating between them, pushed out
+              by a longer line under it (user request, 2026-11-21: Save
+              Workout's bookmark, Choose a Program's). Without a `sub` it's the
+              same pill as before: icon, gap, label. */}
           <View style={s.line}>
+            {icon?.(color)}
             <Text style={[s.text, s.lineText, compact ? s.compactText : null, { color }]} numberOfLines={1}>{label}</Text>
             {badge}
             {selected ? <Ionicons name="checkmark-circle" size={compact ? 16 : 18} color={ACCT} /> : null}
           </View>
-          {sub ? <Text style={[s.sub, { color: t.ts }]} numberOfLines={1}>{sub}</Text> : null}
+          {sub ? <Text style={[s.sub, { color: subTint ?? t.ts }]} numberOfLines={1}>{sub}</Text> : null}
         </View>
       </View>
     </BounceButton>

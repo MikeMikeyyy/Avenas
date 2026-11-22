@@ -7,6 +7,9 @@ export const WORKOUT_DATES_KEY = "@avenas/workout_dates";
 export const WORKOUT_HISTORY_KEY = "@avenas/workout_history";
 export const WORKOUT_DAY_OVERRIDE_KEY = "@avenas/today_workout_override";
 export const WORKOUT_DRAFT_KEY = "@avenas/workout_draft";
+// Custom workouts kept to do again or to build a program from (SavedWorkout,
+// utils/savedWorkouts.ts). Synced: saved_workouts (0066).
+export const SAVED_WORKOUTS_KEY = "@avenas/saved_workouts";
 // The workout clock (contexts/WorkoutTimerContext.tsx): its effective start
 // while running, the time it had run while paused.
 export const WORKOUT_TIMER_START_KEY = "@avenas/workout_timer_start";
@@ -162,6 +165,18 @@ export type CompletedWorkout = {
    * left of where it was logged.
    */
   programName?: string;
+  /**
+   * The saved workout a custom workout was begun from or saved as
+   * (SavedWorkout.id; user request, 2026-11-22: renaming a saved workout split
+   * its sessions on Progress and set its "Last done" back to nothing). What
+   * ties its sessions to it whatever they're called: its "Last done"
+   * (utils/savedWorkouts.ts lastDoneOn), its day of Custom workouts on
+   * Progress, the cards' counts and Exercise History's (utils/programDays.ts
+   * customDayKeyer), and last time's numbers (utils/workout.ts
+   * sessionIsOnDay). Set as it's finished, or by a save from its summary.
+   * Synced as workouts.saved_id (migration 0067). Absent on any other session.
+   */
+  savedId?: string;
 };
 
 /** One exercise of a session's plan (CompletedWorkout.plan). `customId` as on
@@ -230,6 +245,24 @@ export function normaliseSets(ex: Exercise): ProgramSet[] {
 }
 
 export type WorkoutMap = Record<string, Exercise[]>;
+
+/**
+ * A custom workout kept to do again, or to build a program from (user request,
+ * 2026-11-21; utils/savedWorkouts.ts). Its exercises are a program day's: the
+ * set rows by kind, holds, supersets and rest, never the numbers (last time's
+ * show beside each set). Up to SAVED_WORKOUTS_MAX are kept; a merge with the
+ * account's other phone can bring more, never fewer. Synced as
+ * `saved_workouts` (0066).
+ */
+export type SavedWorkout = {
+  id: string;
+  name: string;
+  exercises: Exercise[];
+  /** ISO: when it was first saved, and when it last changed (an Update, a
+   *  Rename). */
+  createdAt: string;
+  updatedAt: string;
+};
 
 // Date helpers live in utils/dates.ts. Re-exported here to preserve the
 // existing import paths used by older callers; new code should import from

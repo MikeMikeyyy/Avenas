@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useMemo } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { View, Text, StyleSheet, Image, Animated, TouchableOpacity } from "react-native";
 import { Image as ExpoImage } from "expo-image";
 import * as Haptics from "expo-haptics";
@@ -98,7 +98,6 @@ const SHORT_DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 // Dev-only warning helper. Compiled out of release builds via `__DEV__`.
 function warnStorage(op: string, key: string, err: unknown) {
   if (__DEV__) {
-    // eslint-disable-next-line no-console
     console.warn("[avenas]", op, key, err);
   }
 }
@@ -286,7 +285,8 @@ function HomeScreen() {
   const [programs, setPrograms] = useState<SavedProgram[]>([]);
   const [todayOverride, setTodayOverride] = useState<DayOverride | null>(null);
   const [achievementState, setAchievementState] = useState<AchievementsState>(EMPTY_ACHIEVEMENTS);
-  const scrollY = useRef(new Animated.Value(0)).current;
+  // When the history was read: the past week runs back from then.
+  const [historyReadAt, setHistoryReadAt] = useState(0);
 
   // Re-read the preference and active program. Stale-override filtering is left
   // to resolveWorkoutForDate (which compares against the effective day), so the
@@ -309,7 +309,10 @@ function HomeScreen() {
       .then((raw) => { if (raw) setWorkoutDates(JSON.parse(raw)); })
       .catch((e) => warnStorage("getItem", WORKOUT_DATES_KEY, e));
     AsyncStorage.getItem(WORKOUT_HISTORY_KEY)
-      .then((raw) => { if (raw) setWorkoutHistory(JSON.parse(raw)); })
+      .then((raw) => {
+        if (raw) setWorkoutHistory(JSON.parse(raw));
+        setHistoryReadAt(Date.now());
+      })
       .catch((e) => warnStorage("getItem", WORKOUT_HISTORY_KEY, e));
     AsyncStorage.getItem(WORKOUT_DAY_OVERRIDE_KEY)
       .then((raw) => { setTodayOverride(raw ? JSON.parse(raw) : null); })
@@ -352,11 +355,11 @@ function HomeScreen() {
   }, [router]);
 
   const recentWorkouts = useMemo(() => {
-    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const cutoff = historyReadAt - 7 * 24 * 60 * 60 * 1000;
     return [...workoutHistory]
       .filter(w => new Date(w.completedAt).getTime() >= cutoff)
       .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
-  }, [workoutHistory]);
+  }, [workoutHistory, historyReadAt]);
 
   const effectiveToday = getEffectiveToday(activeProgram, workoutHistory);
 
@@ -460,8 +463,6 @@ function HomeScreen() {
         automaticallyAdjustContentInsets={false}
         contentInsetAdjustmentBehavior="never"
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 50, paddingBottom: scrollEndPadding(insets.bottom + 120, barsReach) }]}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
-        scrollEventThrottle={16}
       >
         <View style={styles.header}>
           <Text style={[styles.name, { color: t.tp }]}>{greeting}</Text>

@@ -44,7 +44,8 @@ async function readHistory(): Promise<CompletedWorkout[]> {
  * Complete's does: Home would offer it with no program to do it in, while the
  * Workout tab said No Active Program. One already done stays, so a Delete &
  * Redo of the last session (which picks the program back up) redoes the day
- * that was picked; one from another day is never read, so it's left alone.
+ * that was picked; one from another day is never read, so it's left alone. A
+ * custom workout's pick stays, as with Mark Complete (dropRunPick).
  */
 export async function completeIfFinished(): Promise<SavedProgram | null> {
   try {
@@ -59,7 +60,7 @@ export async function completeIfFinished(): Promise<SavedProgram | null> {
     if (!finished) return null;
     await setJSON(PROGRAMS_KEY, updated);
     const pick = await getJSON<DayOverride | null>(WORKOUT_DAY_OVERRIDE_KEY, null);
-    if (pick?.date === today && !history.some(w => w.date === today)) await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+    if (pick?.date === today && !pick.custom && !history.some(w => w.date === today)) await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
     scheduleCloudPush();
     void awardProgramAchievement(finished.program, finished.week);
     return updated.find(p => p.id === finished.program.id) ?? null;
@@ -93,11 +94,24 @@ export async function reopenIfUnfinished(deleted: CompletedWorkout): Promise<boo
     if (!updated.some(p => p.status === "active")) {
       const today = getEffectiveToday(null, history);
       const pick = await getJSON<DayOverride | null>(WORKOUT_DAY_OVERRIDE_KEY, null);
-      if (pick?.date === today && !history.some(w => w.date === today)) await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+      if (pick?.date === today && !pick.custom && !history.some(w => w.date === today)) await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
     }
     return reopened;
   } catch (e) {
     if (__DEV__) console.warn("[avenas]", "reopenIfUnfinished", PROGRAMS_KEY, e);
     return false;
   }
+}
+
+/**
+ * Today's pick, gone with a run that stops (Make Inactive, Pause, Mark
+ * Complete): it was one of the run's days, and left behind Home kept offering
+ * it. A custom workout's stays, and the custom workout with it
+ * (utils/customWorkout.ts): it was never the run's, and it was kept through
+ * these while a custom workout counted as started from the moment it was
+ * begun. Never throws.
+ */
+export async function dropRunPick(): Promise<void> {
+  const pick = await getJSON<DayOverride | null>(WORKOUT_DAY_OVERRIDE_KEY, null);
+  if (pick && !pick.custom) await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
 }

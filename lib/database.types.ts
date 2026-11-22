@@ -244,6 +244,9 @@ export type WorkoutRow = {
   /** The name of the deleted program this session was logged under
    *  (migration 0052), or null. See CompletedWorkout.programName. */
   program_name: string | null;
+  /** The saved workout a custom workout was begun from or saved as
+   *  (migration 0067), or null. See CompletedWorkout.savedId. */
+  saved_id: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -278,6 +281,19 @@ export type CustomExerciseRow = {
   /** "YYYY-MM-DD" it was deleted (migration 0048): kept, hidden, for the
    *  sessions logged with it. Null while it's live. See CustomExercise.deletedAt. */
   deleted_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** A saved workout (migration 0066; SavedWorkout in constants/programs.ts). */
+export type SavedWorkoutRow = {
+  id: string;
+  user_id: string;
+  /** Its own id (SavedWorkout.id), which the merge knows it by. */
+  local_id: string;
+  name: string;
+  /** Exercise[]: a program day's exercises, set rows with no numbers. */
+  exercises: unknown[];
   created_at: string;
   updated_at: string;
 };
@@ -346,6 +362,20 @@ export type PushTokenRow = {
   updated_at: string;
 };
 
+// ── notification mutes (migration 0068) ──────────────────────────────────────
+// A person or a group someone has muted: the push triggers skip them. Read
+// (one's own rows only) for the muted bells; written only through the
+// set_notification_mute RPC (lib/notificationMutes.ts).
+export type NotificationMuteRow = {
+  id: string;
+  /** Who muted. */
+  user_id: string;
+  /** One of these two is set. */
+  muted_user: string | null;
+  muted_group: string | null;
+  created_at: string;
+};
+
 // ── backup state (one row per account; migration 0057) ───────────────────────
 // Written only by replace_user_data; read through get_my_backup, or on its own
 // for the quick "has another phone backed up?" check (lib/cloud.ts).
@@ -376,6 +406,8 @@ export type MyBackupPayload = {
   workouts: WorkoutRow[];
   journal: JournalRow[];
   custom: CustomExerciseRow[];
+  /** Absent from a server before 0066: none. */
+  saved?: SavedWorkoutRow[];
 };
 
 type Insert<T> = Omit<T, "id" | "created_at" | "updated_at">;
@@ -386,3 +418,6 @@ export type WorkoutInsert = Insert<WorkoutRow>;
 // a DB-managed timestamp.
 export type JournalInsert = Omit<JournalRow, "id" | "updated_at">;
 export type CustomExerciseInsert = Insert<CustomExerciseRow>;
+// Keeps its times: they're the saved workout's own (when it was saved, when it
+// last changed), which the merge and the Custom Workout sheet read.
+export type SavedWorkoutInsert = Omit<SavedWorkoutRow, "id">;

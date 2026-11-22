@@ -41,8 +41,8 @@ export function useReveal(): {
       progress,
       fade,
       setOpen: (open: boolean) => {
-        progress.value = withTiming(open ? 1 : 0, { duration: REVEAL_HEIGHT_MS });
-        fade.value = withTiming(open ? 1 : 0, { duration: REVEAL_FADE_MS });
+        progress.set(withTiming(open ? 1 : 0, { duration: REVEAL_HEIGHT_MS }));
+        fade.set(withTiming(open ? 1 : 0, { duration: REVEAL_FADE_MS }));
       },
     }),
     [progress, fade],

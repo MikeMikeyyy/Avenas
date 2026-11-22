@@ -16,7 +16,7 @@ import type { CompletedWorkout, ProgramDayRef, SavedProgram } from "../constants
 import { currentExerciseName, exerciseKey, isFormerExerciseName } from "../utils/exerciseNames";
 import { exerciseByName, exerciseIdByName } from "../utils/exerciseLookup";
 import { musclesForExercise } from "../utils/muscleGroups";
-import { buildPrevByName, normalizeExerciseName } from "../utils/workout";
+import { buildPrevByName } from "../utils/workout";
 import { collectExerciseHistory, collectLoggedExercisesForDay, computePRs } from "../utils/progressStats";
 import { exerciseHistoryRows } from "../utils/exerciseHistory";
 import { computeSessionRecords } from "../utils/workoutSummary";
@@ -53,7 +53,6 @@ eq(currentExerciseName("  dumbbell lateral raise "), "Lateral Raise", "...whatev
 eq(currentExerciseName("Lateral Raise"), "Lateral Raise", "a current name is itself");
 eq(currentExerciseName("My Odd Lift"), "My Odd Lift", "a name the catalogue never had is left alone");
 eq(exerciseKey("Dumbbell Curl"), "biceps curl", "the key of a former name is the current one's");
-eq(normalizeExerciseName("Dumbbell Curl"), exerciseKey("Biceps Curl"), "normalizeExerciseName goes through the renames");
 ok(isFormerExerciseName("Barbell Row") && !isFormerExerciseName("Bent-Over Row"), "former names are recognised as such");
 eq(exerciseByName("Dumbbell Curl")?.name, "Biceps Curl", "the catalogue entry is found by a former name");
 eq(exerciseIdByName("Dumbbell Lateral Raise"), exerciseIdByName("Lateral Raise"), "...and so is its picture");

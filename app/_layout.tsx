@@ -1,4 +1,4 @@
-import { Stack, useRouter, DarkTheme, DefaultTheme, ThemeProvider as NavThemeProvider, type Theme } from "expo-router";
+import { Stack, useRouter, DarkTheme, DefaultTheme, ThemeProvider as NavThemeProvider, type ErrorBoundaryProps, type Theme } from "expo-router";
 import * as Notifications from "expo-notifications";
 import { useFonts, Nunito_400Regular, Nunito_600SemiBold, Nunito_700Bold } from "@expo-google-fonts/nunito";
 import * as SplashScreen from "expo-splash-screen";
@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { View, AppState, Alert } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { KeyboardProvider } from "react-native-keyboard-controller";
-import { ThemeProvider } from "../contexts/ThemeContext";
+import { ThemeProvider, useTheme } from "../contexts/ThemeContext";
 import { StreakProvider } from "../contexts/StreakContext";
 import { WorkoutTimerProvider } from "../contexts/WorkoutTimerContext";
 import { RestTimerProvider } from "../contexts/RestTimerContext";
@@ -16,17 +16,18 @@ import { UserProfileProvider, useUserProfile } from "../contexts/UserProfileCont
 import { NotificationPrefsProvider } from "../contexts/NotificationPrefsContext";
 import { AuthProvider, useAuth } from "../contexts/AuthContext";
 import { ConnectivityProvider, useOffline } from "../contexts/ConnectivityContext";
-import { useTheme } from "../contexts/ThemeContext";
 import { APP_DARK, APP_LIGHT, NEU_BG, NEU_BG_DARK } from "../constants/theme";
 import WorkoutActiveBar from "../components/WorkoutActiveBar";
 import UnfinishedWorkoutWatcher from "../components/UnfinishedWorkoutWatcher";
 import RestTimerBanner from "../components/RestTimerBanner";
 import ForceUpdateGate from "../components/ForceUpdateGate";
 import CommunityGate from "../components/CommunityGate";
+import { AppErrorBoundary, AppErrorScreen, ReportContext } from "../components/ErrorBoundary";
+import { flushPendingCrash, installCrashReporting } from "../lib/appReports";
 import { isReturnTrip } from "../utils/progressReturn";
 import { PhotoFramerHost } from "../components/PhotoFramer";
 import { catchUpWithBackup, flushCloudPush, pushOwedBackup } from "../lib/syncManager";
-import { reconcileAccountType, reconcileUnit } from "../lib/cloud";
+import { accountTypeToAdopt, reconcileUnit } from "../lib/cloud";
 import { touchLastActive } from "../lib/connections";
 import { runWeightUnitMigrationIfNeeded } from "../utils/weightMigration";
 import { runDayIdMigrationIfNeeded } from "../utils/dayIdMigration";
@@ -41,6 +42,10 @@ import { notificationSteps } from "../utils/notificationRoute";
 import { syncAgreements } from "../utils/agreements";
 
 SplashScreen.preventAutoHideAsync();
+
+// Errors from outside drawing are reported, from the first moment
+// (lib/appReports.ts); a page that fails to draw is caught below.
+installCrashReporting();
 
 // How often to refresh "last active" while the app is foregrounded, so connected
 // accounts can show "active now". Cleared on background.
@@ -60,10 +65,20 @@ const INSIGHTS_MODAL_OPTIONS = { presentation: "modal" as const, detachPreviousS
 // Every screen is laid out through the community gate, so one with other people
 // in it waits for the guidelines however it was opened: a link in the app, a QR
 // code's link, a notification (components/CommunityGate.tsx). Here, not on each
-// screen, so a new screen can't be left out.
+// screen, so a new screen can't be left out. And inside an error boundary, so a
+// screen that fails to draw shows "Something went wrong" with a way back, not
+// a closed app (components/ErrorBoundary.tsx).
 const communityScreenLayout = ({ route, children }: { route: { name: string; params?: object }; children: React.ReactElement }) => (
-  <CommunityGate route={route}>{children}</CommunityGate>
+  <AppErrorBoundary where={route.name}>
+    <CommunityGate route={route}>{children}</CommunityGate>
+  </AppErrorBoundary>
 );
+
+/** The root layout's own error boundary (expo-router's): the app's providers
+ *  are what failed, so it's drawn without them (components/ErrorBoundary.tsx). */
+export function ErrorBoundary(props: ErrorBoundaryProps) {
+  return <AppErrorScreen {...props} />;
+}
 
 // The navigators' own theme, in the app's colours. The native stack paints its
 // NATIVE container (the view behind every pushed screen) with `colors.background`,
@@ -103,12 +118,14 @@ function AppShell() {
   // which decides where a message goes, and handles each response once, since
   // the effect runs again when that arrives.
   const notifResponse = Notifications.useLastNotificationResponse();
-  const { accountType, loaded: accountTypeLoaded } = useAccountType();
+  const { accountType, setAccountType, loaded: accountTypeLoaded } = useAccountType();
   const handledNotif = useRef<string | null>(null);
   useEffect(() => {
     const data = notifResponse?.notification.request.content.data;
     const url = data?.url;
-    if (typeof url !== "string" || !url.startsWith("/") || !accountTypeLoaded || !authLoaded) return;
+    // An in-app path only: "//host/…" starts with "/" too, and the router opens
+    // that as a link out of the app.
+    if (typeof url !== "string" || !url.startsWith("/") || url.startsWith("//") || !accountTypeLoaded || !authLoaded) return;
     const id = notifResponse?.notification.request.identifier ?? url;
     if (handledNotif.current === id) return;
     handledNotif.current = id;
@@ -154,15 +171,20 @@ function AppShell() {
       // An agreement made with no signal (the Terms at sign-up, the community
       // guidelines) reaches the server's record (utils/agreements.ts).
       void syncAgreements(userId);
+      // An error that closed the app last time is reported (lib/appReports.ts).
+      void flushPendingCrash(userId);
     }, OWED_BACKUP_DELAY_MS);
     return () => clearTimeout(id);
   }, [authLoaded, userId]);
 
-  // Repair accounts whose server-side account_type drifted from the one this
-  // device uses (the Profile toggle was local-only before migration 0015). Until
-  // it matches, connected accounts see this user under the wrong role. No-ops
-  // when signed out or already in sync.
-  useEffect(() => { void reconcileAccountType(); }, []);
+  // This phone takes the account type the server holds when the two differ:
+  // an old build's switch, or one made on the account's other phone
+  // (lib/cloud.ts:accountTypeToAdopt). After the saved type is read, so that
+  // read can't land on top of it.
+  useEffect(() => {
+    if (!accountTypeLoaded || !userId) return;
+    void accountTypeToAdopt().then(t => { if (t) setAccountType(t); });
+  }, [accountTypeLoaded, userId, setAccountType]);
 
   // Same repair for kg/lb, which a trainer now reads to show this person's
   // numbers in their unit (0036). The Settings toggle never reached the cloud
@@ -241,6 +263,8 @@ function AppShell() {
   return (
     <>
       <StatusBar style={isDark ? "light" : "dark"} />
+      {/* The screen and account an error is reported with (lib/appReports.ts). */}
+      <ReportContext />
       <StreakProvider>
         <WorkoutTimerProvider>
           <RestTimerProvider>
@@ -257,15 +281,17 @@ function AppShell() {
                       rest off the Workout page, and the rest pill, which shows
                       it on that page and above the keyboard
                       (constants/floatingBars.ts). */}
-                  <WorkoutActiveBar />
-                  <RestTimerBanner />
+                  {/* Each in a quiet error boundary: one failing is hidden
+                      and reported, and the page under it carries on. */}
+                  <AppErrorBoundary fallback="nothing" where="workout bar"><WorkoutActiveBar /></AppErrorBoundary>
+                  <AppErrorBoundary fallback="nothing" where="rest pill"><RestTimerBanner /></AppErrorBoundary>
                   {/* A workout forgotten: asks to finish it, says when one
                       was saved to the Journal unfinished, and reminds on the
                       way out. Draws nothing. */}
-                  <UnfinishedWorkoutWatcher />
+                  <AppErrorBoundary fallback="nothing" where="unfinished workout"><UnfinishedWorkoutWatcher /></AppErrorBoundary>
                   {/* Move and Scale for a picked photo, over everything,
                       the bars included (lib/photoPicker.ts:pickSquarePhoto). */}
-                  <PhotoFramerHost />
+                  <AppErrorBoundary fallback="nothing" where="photo framer"><PhotoFramerHost /></AppErrorBoundary>
                 </View>
               </NavThemeProvider>
             </ForceUpdateGate>

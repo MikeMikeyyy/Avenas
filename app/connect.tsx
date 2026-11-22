@@ -10,12 +10,12 @@
 // trainer hub, and a connected TRAINER can read the other side's training
 // (migration 0032, the client page's Progress / Journal / Programs tabs).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, RefreshControl, Share, View, Text, StyleSheet, TextInput, TouchableOpacity } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFloatingBarsReach } from "../hooks/useFloatingBars";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import * as Clipboard from "expo-clipboard";
@@ -68,7 +68,6 @@ export default function ConnectScreen() {
   const insets = useSafeAreaInsets();
   // How far up the workout bar reaches, so the page scrolls clear of it.
   const barsReach = useFloatingBarsReach();
-  const router = useRouter();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const { accountType } = useAccountType();
@@ -165,6 +164,8 @@ export default function ConnectScreen() {
     void promptUndecidedConnectionRoles(accountType);
   }, [accountType]));
 
+  // Itself, for Unblock to try again with: a callback can't name itself.
+  const submitAgain = useRef<(rawCode: string) => Promise<void>>(async () => {});
   const submitCode = useCallback(async (rawCode: string) => {
     const code = extractCode(rawCode);
     if (!code || busy) return;
@@ -201,7 +202,7 @@ export default function ConnectScreen() {
                   Alert.alert("Couldn't unblock", alertMessage(e, "Check your connection and try again."));
                   return;
                 }
-                await submitCode(code);
+                await submitAgain.current(code);
               } },
             ],
           );
@@ -230,6 +231,7 @@ export default function ConnectScreen() {
       setBusy(false);
     }
   }, [busy, refresh, offerToCoach]);
+  useLayoutEffect(() => { submitAgain.current = submitCode; });
 
   // Opened via a QR deep link → confirm, then send the request (once).
   const deepLinkHandled = useRef(false);

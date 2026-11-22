@@ -5,11 +5,19 @@
 // a ring pulses out from it and a halo swells with your voice. Reanimated on
 // the UI thread; with Reduce Motion on, the ring holds still. Not drawn where
 // voice typing can't work (`available`).
+//
+// Only there while the box is empty (user ask, 2026-11-20): typing folds it
+// away, its slot and the row's gap before it narrowing to nothing so the box
+// widens to send, the mic shrinking and fading as the box's edge sweeps over;
+// emptying the box brings it back the same way, the mic popping up as it
+// comes. While it listens it stays (it's the stop), and when listening ends
+// with words in the box it settles back to idle before it folds.
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { StyleSheet, View } from "react-native";
 import Animated, {
-  Easing, cancelAnimation, interpolateColor, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming,
+  Easing, Extrapolation, cancelAnimation, interpolate, interpolateColor, useAnimatedStyle, useReducedMotion, useSharedValue,
+  withDelay, withRepeat, withSpring, withTiming,
 } from "react-native-reanimated";
 
 import BounceButton from "./BounceButton";
@@ -19,17 +27,39 @@ import { glowOpacity } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import type { Dictation } from "../hooks/useDictation";
 
-export default function MicButton({ dictation, size }: {
+/** Folding away and back: the slot's width, and the box's edge with it. */
+const FOLD = { duration: 280, easing: Easing.out(Easing.cubic) };
+/** Listening ended with words in the box: its fill back to idle (180ms) first. */
+const FOLD_AFTER_LISTENING_MS = 220;
+/** Coming back, the mic pops a touch past its size and settles. */
+const POP = { damping: 13, stiffness: 240, mass: 0.8 };
+
+export default function MicButton({ dictation, size, gap }: {
   dictation: Dictation;
   /** Its diameter: the send button's beside it. */
   size: number;
+  /** The row's gap, folded away with the mic so the box ends one gap from send. */
+  gap: number;
 }) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const reduceMotion = useReducedMotion();
-  const { listening, level } = dictation;
+  const { listening, level, hasText } = dictation;
   const on = useSharedValue(0);
   const pulse = useSharedValue(0);
+
+  // There while the box is empty, and while it listens whatever's in the box.
+  const shown = listening || !hasText;
+  const open = useSharedValue(shown ? 1 : 0);
+  const pop = useSharedValue(shown ? 1 : 0);
+  // Listening at the last change: then it waits before folding (above).
+  const wasListening = useRef(listening);
+  useEffect(() => {
+    const wait = wasListening.current && !shown ? FOLD_AFTER_LISTENING_MS : 0;
+    open.value = withDelay(wait, withTiming(shown ? 1 : 0, FOLD));
+    pop.value = withDelay(wait, shown ? withSpring(1, POP) : withTiming(0, FOLD));
+  }, [shown, open, pop]);
+  useEffect(() => { wasListening.current = listening; }, [listening]);
 
   useEffect(() => {
     on.value = withTiming(listening ? 1 : 0, { duration: 180 });
@@ -77,31 +107,58 @@ export default function MicButton({ dictation, size }: {
   const idleIcon = useAnimatedStyle(() => ({ opacity: 1 - on.value }));
   const liveIcon = useAnimatedStyle(() => ({ opacity: on.value }));
 
+  // Its slot in the row narrows to nothing, the negative margin taking back
+  // the row's gap before it, so the box ends one gap from send.
+  const slotStyle = useAnimatedStyle(() => {
+    const o = open.value;
+    return { width: size * o, marginLeft: -gap * (1 - o) };
+  });
+  // The mic stays centred in the narrowing slot, so the box's edge never runs
+  // over it, and shrinks and fades on its way.
+  const foldStyle = useAnimatedStyle(() => {
+    const o = open.value;
+    const p = pop.value;
+    return {
+      opacity: interpolate(o, [0.4, 1], [0, 1], Extrapolation.CLAMP),
+      transform: [{ translateX: (size * o - size) / 2 }, { scale: 0.5 + 0.5 * p }],
+    };
+  });
+
   if (!dictation.available) return null;
 
   const round = { width: size, height: size, borderRadius: size / 2 };
   const glyph = Math.round(size * 0.48);
   const inset = (size - glyph) / 2;
   return (
-    <BounceButton
-      onPress={dictation.toggle}
-      accessibilityRole="button"
-      accessibilityLabel={listening ? "Stop voice typing" : "Voice typing"}
-      accessibilityState={{ selected: listening }}
+    // Folded, it can't be tapped or found by VoiceOver.
+    <Animated.View
+      style={[{ height: size }, slotStyle]}
+      pointerEvents={shown ? "auto" : "none"}
+      accessibilityElementsHidden={!shown}
+      importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
     >
-      <View style={{ width: size, height: size }}>
-        <Animated.View pointerEvents="none" style={[styles.layer, round, { backgroundColor: ACCT }, haloStyle]} />
-        <Animated.View pointerEvents="none" style={[styles.layer, round, styles.ring, { borderColor: ACCT }, ringStyle]} />
-        <Animated.View style={[styles.layer, round, styles.fill, fillStyle]}>
-          <Animated.View style={[styles.layer, { left: inset, top: inset }, idleIcon]}>
-            <MicIcon size={glyph} color={t.ts} />
-          </Animated.View>
-          <Animated.View style={[styles.layer, { left: inset, top: inset }, liveIcon]}>
-            <MicIcon size={glyph} color={ON_FILL} />
-          </Animated.View>
-        </Animated.View>
-      </View>
-    </BounceButton>
+      <Animated.View style={[styles.layer, { width: size, height: size }, foldStyle]}>
+        <BounceButton
+          onPress={dictation.toggle}
+          accessibilityRole="button"
+          accessibilityLabel={listening ? "Stop voice typing" : "Voice typing"}
+          accessibilityState={{ selected: listening }}
+        >
+          <View style={{ width: size, height: size }}>
+            <Animated.View pointerEvents="none" style={[styles.layer, round, { backgroundColor: ACCT }, haloStyle]} />
+            <Animated.View pointerEvents="none" style={[styles.layer, round, styles.ring, { borderColor: ACCT }, ringStyle]} />
+            <Animated.View style={[styles.layer, round, styles.fill, fillStyle]}>
+              <Animated.View style={[styles.layer, { left: inset, top: inset }, idleIcon]}>
+                <MicIcon size={glyph} color={t.ts} />
+              </Animated.View>
+              <Animated.View style={[styles.layer, { left: inset, top: inset }, liveIcon]}>
+                <MicIcon size={glyph} color={ON_FILL} />
+              </Animated.View>
+            </Animated.View>
+          </View>
+        </BounceButton>
+      </Animated.View>
+    </Animated.View>
   );
 }
 

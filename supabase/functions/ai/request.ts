@@ -11,6 +11,20 @@ const ASK_FEATURES: readonly AskFeature[] = ["chat", "interview", "program"];
 /** One message of a conversation, as the app sends it. */
 export type Turn = { role: "user" | "assistant"; text: string };
 
+/**
+ * Which prompts an app is made for, sent with every request. A deploy of the
+ * function reaches every app version at once, so a prompt that changes what a
+ * reply holds goes only to an app that reads it (user ask, 2026-11-22):
+ *   1  build 60 and before, which send none: the ready mark only.
+ *   2  also CHOICES_MARK (the Program Builder's answers to tap), HANDOFF_MARK
+ *      (Insights handing a program over to the Program Builder) and a built
+ *      program's `profile` (what the builder remembers).
+ * A newer app than the function gets the newest the function has: every app
+ * reads the replies of every version before its own.
+ */
+export type PromptVersion = 1 | 2;
+export const PROMPT_VERSION: PromptVersion = 2;
+
 export type AiRequest = {
   /** chat: Insights. interview: the program builder asking its questions.
    *  program: the program builder building one (PROGRAM_SCHEMA JSON). */
@@ -21,6 +35,8 @@ export type AiRequest = {
   context: string;
   /** Send the reply as it's written (StreamEvent lines), not all at the end. */
   stream: boolean;
+  /** The prompts the app reads (PromptVersion). */
+  version: PromptVersion;
 };
 
 /**
@@ -128,7 +144,9 @@ export function parseRequest(body: unknown): Parsed {
   if (!messages.length || messages[messages.length - 1].role !== "user") {
     return { ok: false, error: "must end with the person's message" };
   }
-  return { ok: true, req: { feature, messages, context, stream: body.stream === true } };
+  // None (build 60 and before) is 1; one newer than this function, its newest.
+  const version: PromptVersion = typeof body.version === "number" && body.version >= 2 ? 2 : 1;
+  return { ok: true, req: { feature, messages, context, stream: body.stream === true, version } };
 }
 
 /** US dollars per million tokens, input and output. A model not listed (a
@@ -207,6 +225,47 @@ export function splitReady(text: string): { text: string; ready: boolean } {
   return { text: ready ? text.split(READY_MARK).join("").trim() : text, ready };
 }
 
+/** Program Builder (prompt version 2): a question with a few short answers
+ *  ends with this mark, then the answers one a line, which the app shows to
+ *  tap (user ask, 2026-11-22: kinds of program to pick from). */
+export const CHOICES_MARK = "[[CHOICES]]";
+/** Most answers kept, and the longest one (a few words). */
+export const CHOICES_MAX = 5;
+const CHOICE_CHARS = 48;
+
+/** A reply with its answers to tap taken off: each on its own line after the
+ *  mark, a list mark in front of one taken off, one too long or said twice
+ *  left out. */
+export function splitChoices(text: string): { text: string; choices: string[] } {
+  const at = text.indexOf(CHOICES_MARK);
+  if (at < 0) return { text, choices: [] };
+  const choices: string[] = [];
+  for (const line of text.slice(at + CHOICES_MARK.length).split("\n")) {
+    const choice = line.replace(/^\s*(?:[•*-]|\d+[.)])\s*/, "").trim();
+    if (!choice || choice.length > CHOICE_CHARS) continue;
+    if (choices.some(c => c.toLowerCase() === choice.toLowerCase())) continue;
+    if (choices.length < CHOICES_MAX) choices.push(choice);
+  }
+  return { text: text.slice(0, at).trim(), choices };
+}
+
+/** Insights (prompt version 2): asked for a whole program, the reply ends with
+ *  this mark, then what the person wants from it in their own voice, for the
+ *  Program Builder's chat to open with (user ask, 2026-11-22: people asked
+ *  Insights by mistake, were told to go to the builder, and typed it all
+ *  again there). */
+export const HANDOFF_MARK = "[[PROGRAM_BUILDER]]";
+
+/** A reply with the hand-over taken off: `brief` is what the builder opens
+ *  with (null when the reply has no hand-over, "" when nothing follows the
+ *  mark), on one line, no longer than a message the person may write. */
+export function splitHandoff(text: string): { text: string; brief: string | null } {
+  const at = text.indexOf(HANDOFF_MARK);
+  if (at < 0) return { text, brief: null };
+  const brief = text.slice(at + HANDOFF_MARK.length).replace(/\s+/g, " ").trim().slice(0, LIMITS.userChars);
+  return { text: text.slice(0, at).trim(), brief };
+}
+
 /** One exercise of a built program, as the model writes it. */
 export type GeneratedExercise = {
   /** A name from AI_EXERCISES, exactly. */
@@ -241,6 +300,29 @@ export type GeneratedNewExercise = {
 /** A day of the cycle: a workout, or a rest day (no exercises). */
 export type GeneratedDay = { name: string; rest: boolean; exercises: GeneratedExercise[] };
 
+/** What lasts about the person, as a build brings it back (prompt version 2):
+ *  kept on the phone so the next program's interview doesn't ask it again
+ *  (user ask, 2026-11-22: "they should be one offs"; utils/aiProfile.ts). A
+ *  few plain words each, "" for anything never said. */
+export type GeneratedProfile = {
+  /** How long they've lifted, as of the build. */
+  experience: string;
+  /** Where they train, and with what. */
+  equipment: string;
+  /** Injuries, pain or limits to work around ("none" when they said so). */
+  injuries: string;
+  likes: string;
+  avoids: string;
+  /** Anything else that lasts: sets per exercise, lifts they put first, a
+   *  muscle to bring up. */
+  preferences: string;
+  /** The days a week and session length of the program built. */
+  schedule: string;
+};
+
+/** PROFILE_SCHEMA's fields, in its order. */
+export const PROFILE_FIELDS = ["experience", "equipment", "injuries", "likes", "avoids", "preferences", "schedule"] as const;
+
 /** A built program, as the model writes it (PROGRAM_SCHEMA). */
 export type GeneratedProgram = {
   name: string;
@@ -255,11 +337,31 @@ export type GeneratedProgram = {
   /** 2 to 4 plain lines on running it (effort, progressing, lighter weeks),
    *  given with the program in the chat. */
   how_to_run?: string[];
+  /** What lasts about them (prompt version 2; none from an older function). */
+  profile?: GeneratedProfile;
 };
 
-/** The JSON a built program must be (structured outputs: every object closed,
- *  every field required, no number ranges; the app checks those). */
-export const PROGRAM_SCHEMA = {
+/** The profile a version 2 build writes beside the program. */
+const PROFILE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: [...PROFILE_FIELDS],
+  description: "What lasts about them, kept for their next program so they aren't asked again: from this interview, and whatever still holds of \"What they told the Program Builder before\" in <training_data>. A few plain words each; \"\" for anything never said.",
+  properties: {
+    experience: { type: "string", description: "How long they've lifted consistently, as of now, e.g. \"about 2 years\"." },
+    equipment: { type: "string", description: "Where they train and with what, e.g. \"a full gym\" or \"home, dumbbells and a bench\"." },
+    injuries: { type: "string", description: "Injuries, pain or limits to work around; \"none\" if they said they have none." },
+    likes: { type: "string", description: "Exercises or kinds of training they enjoy." },
+    avoids: { type: "string", description: "Exercises they want to avoid, and why if they said." },
+    preferences: { type: "string", description: "Anything else that lasts: working sets per exercise, lifts they put first, a muscle to bring up." },
+    schedule: { type: "string", description: "This program's days a week and session length, e.g. \"4 days, 60 minutes\"." },
+  },
+} as const;
+
+/** The JSON a built program must be for prompt version 1 (structured outputs:
+ *  every object closed, every field required, no number ranges; the app
+ *  checks those). Frozen as build 60 was made for. */
+export const PROGRAM_SCHEMA_V1 = {
   type: "object",
   additionalProperties: false,
   required: ["name", "weeks", "session_minutes", "how_to_run", "days", "new_exercises"],
@@ -314,4 +416,12 @@ export const PROGRAM_SCHEMA = {
       },
     },
   },
+} as const;
+
+/** The JSON a built program must be for prompt version 2: version 1's, with
+ *  what lasts about them beside it (`profile`). */
+export const PROGRAM_SCHEMA = {
+  ...PROGRAM_SCHEMA_V1,
+  required: [...PROGRAM_SCHEMA_V1.required, "profile"],
+  properties: { ...PROGRAM_SCHEMA_V1.properties, profile: PROFILE_SCHEMA },
 } as const;

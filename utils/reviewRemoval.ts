@@ -15,12 +15,55 @@ import { Alert } from "react-native";
 import {
   dismissReceivedReview,
   dismissSharedBatch,
+  removeSentProgram,
   returnedKeyOf,
   saveReviewRemovalNote,
   setGroupReviewDone,
   type SentProgram,
 } from "./trainerStore";
+import { reviewStage } from "./trainerLists";
 import { alertMessage } from "./errors";
+
+/**
+ * Taking back a review I asked for, while it waits (user request, 2026-11-22:
+ * "I can't undo something I sent for review"), or clearing one a trainer
+ * removed without a review: the Remove on every page that lists my requests
+ * (a group's Programs page, a trainer's own Programs page, a gym user's Sent
+ * for Review), asked first, in the same words. It's deleted (removeSentProgram:
+ * the sender's to delete, a group's too), so nobody it went to sees it any
+ * more; a trainer with it open is told who took it back as they leave it
+ * (app/trainer/review/[id].tsx). My own program stays. Resolves true once it's
+ * gone; a failure is said, and false.
+ */
+export function confirmTakeBack(entry: SentProgram): Promise<boolean> {
+  const notReviewed = reviewStage(entry) === "removed";
+  return new Promise(resolve => {
+    Alert.alert(
+      "Remove Program",
+      notReviewed
+        ? `Remove "${entry.programName}" from this list? Your own copy stays in your programs.`
+        : `Take "${entry.programName}" back? ${entry.groupId ? "The group's trainers" : "Your trainer"} won't see it any more. Your own copy stays in your programs.`,
+      [
+        { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await removeSentProgram(entry.id);
+            } catch (e) {
+              Alert.alert("Couldn't remove it", alertMessage(e, "Check your connection and try again."));
+              resolve(false);
+              return;
+            }
+            resolve(true);
+          },
+        },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    );
+  });
+}
 
 /**
  * A review's trainer taking it off their list for good: RemoveReviewSheet's

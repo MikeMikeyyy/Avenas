@@ -479,7 +479,9 @@ export function completeFinishedRun(
  * completed), nothing else has, its last day hasn't gone by (on the day the
  * app is on, which before 3am can still be yesterday: getEffectiveToday), and
  * no other program has been made active since. One ended early with Mark
- * Complete stays ended.
+ * Complete stays ended, and one archived since stays in the archive: an
+ * archived program is never the active one (it's restored first), and picked
+ * back up it was both (found by the solo flows, 2026-11-21).
  */
 export function programsAfterDeletedSession(
   programs: SavedProgram[],
@@ -488,7 +490,7 @@ export function programsAfterDeletedSession(
   now: Date = new Date(),
 ): SavedProgram[] {
   if (programs.some(p => p.status === "active")) return programs;
-  const target = programs.find(p => p.status === "completed" && workoutBelongsToProgram(deleted, p));
+  const target = programs.find(p => p.status === "completed" && !p.archivedAt && workoutBelongsToProgram(deleted, p));
   const done = target ? parseStoredDate(target.completedDate) : null;
   if (!target || !done || toYMD(done) !== deleted.date) return programs;
   const reopened: SavedProgram = { ...target, status: "active", completedDate: undefined };
@@ -568,12 +570,27 @@ function holdsEndedOn(holds: ProgramHold[] | undefined, onYMD: string): ProgramH
  * hold, as resuming it would have been: carried on from the day after it
  * finished, the days held counted as its own, so paused in week 1 for nine
  * days it came back in week 2 and finished nine days early (found by the solo
- * flows, 2026-11-17). The program active till then is demoted as making
- * another active demotes it.
+ * flows, 2026-11-17). Finished by its last session done after its plan's last
+ * day (late, with nothing of it after), it left off where the plan ended, that
+ * session its last, late: the days past the plan were never its own, so they're
+ * held up to that session, which keeps its number, and it picks up the day
+ * after it (tomorrow, when that was today). Carried on from the day after that
+ * session instead, those days came back as its own, the session moved on to
+ * the occurrence they brought (Push's 3rd became its 4th, the 3rd missed),
+ * and carried on the same day, today's next workout read as done by it (found
+ * by the solo flows, 2026-11-21). The program active till then is demoted as
+ * making another active demotes it.
+ *
+ * `programs` as they are, `id` as it finished; `edit` is what carrying it on
+ * changes (the builder's edit: its new length above all), made here. Where
+ * its run left off is read from it as it finished, before the edit: made
+ * longer first, its plan's last day was the new length's, so a last session
+ * done past the old one never read as late.
  */
 export function carryOnProgram(
   programs: SavedProgram[],
   id: string,
+  edit: (p: SavedProgram) => SavedProgram,
   history: readonly CompletedWorkout[],
   todayYMD: string,
 ): { programs: SavedProgram[]; finished: FinishedProgram | null } {
@@ -584,19 +601,28 @@ export function carryOnProgram(
   // read), or its last session after that, and from the day after it today
   // stands in.
   const finishedOn = parseStoredDate(target.completedDate) ?? programFinishDate(target);
-  let ended = finishedOn ? toYMD(finishedOn) : null;
+  const finishedYMD = finishedOn ? toYMD(finishedOn) : null;
+  let ended = finishedYMD;
   const runStart = runStartYMD(target);
   for (const w of history) {
     if (ended && w.date > ended && w.date <= todayYMD && (!runStart || w.date >= runStart) && workoutBelongsToProgram(w, target)) ended = w.date;
   }
   const heldThrough = ended ? target.holds?.find(h => h.from < h.to && h.from <= ended! && ended! < h.to) : undefined;
-  const from = heldThrough ? heldThrough.from : ended ? addDaysYMD(ended, 1) : todayYMD;
+  // Its last session done past the plan's last day, nothing of it after.
+  const planEnd = programFinishDate(target);
+  const planEndYMD = planEnd ? toYMD(planEnd) : null;
+  const lateLast = !heldThrough && !!ended && ended === finishedYMD && !!planEndYMD && ended > planEndYMD
+    && history.some(w => w.date === ended && workoutBelongsToProgram(w, target));
+  const from = heldThrough ? heldThrough.from
+    : lateLast ? addDaysYMD(planEndYMD!, 1)
+    : ended ? addDaysYMD(ended, 1) : todayYMD;
+  const resumeOn = lateLast && ended! >= todayYMD ? addDaysYMD(ended!, 1) : todayYMD;
   const holds = heldThrough ? target.holds!.filter(h => h !== heldThrough) : target.holds;
   const reopened: SavedProgram = {
-    ...target, status: "active", completedDate: undefined, pausedAt: undefined,
+    ...edit(target), status: "active", completedDate: undefined, pausedAt: undefined,
     holds: holdsEndedOn(holds?.length ? holds : undefined, todayYMD),
   };
-  const carried = from < todayYMD ? resumedFrom(reopened, from, "whereILeftOff", todayYMD) : normalizeDriftDates(reopened);
+  const carried = from < resumeOn ? resumedFrom(reopened, from, "whereILeftOff", resumeOn) : normalizeDriftDates(reopened);
   const todayStr = formatStoredDate(today);
   let finished: FinishedProgram | null = null;
   const updated = programs.map((p): SavedProgram => {

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, Keyboard, TouchableWithoutFeedback } from "react-native";
+import { View, Text, StyleSheet, TextInput, Keyboard, TouchableWithoutFeedback, Alert } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
@@ -13,10 +13,15 @@ import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
 import KeyboardDismissButton from "../components/KeyboardDismissButton";
 import { useTheme } from "../contexts/ThemeContext";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT } from "../constants/theme";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ON_FILL } from "../constants/theme";
 import { darkGlow, PILL_RADIUS } from "../constants/buttons";
 import { ABOVE_KEYBOARD_TOOLS, scrollEndPadding } from "../constants/floatingBars";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
+import { isReportLimitError, sendAppReport } from "../lib/appReports";
+import { alertMessage } from "../utils/errors";
+
+/** The most either box takes (the server keeps up to 4000 of the first). */
+const MAX_CHARS = 2000;
 
 const TP = APP_LIGHT.tp;
 
@@ -31,15 +36,33 @@ export default function RequestFeatureScreen() {
   const [idea, setIdea] = useState("");
   const [why, setWhy] = useState("");
   const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
 
   const canSend = idea.trim().length > 0;
 
-  const onSend = () => {
-    if (!canSend) return;
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  // Sent to app_reports (lib/appReports.ts, migration 0065). Until 2026-11-21
+  // this said "We've got your idea" and sent nothing. A send that fails says
+  // so and keeps what was typed.
+  const onSend = async () => {
+    if (!canSend || sending) return;
     Keyboard.dismiss();
-    setSent(true);
+    setSending(true);
+    try {
+      await sendAppReport("feature", idea, why);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setSent(true);
+    } catch (e) {
+      Alert.alert(
+        "Couldn't send your idea",
+        isReportLimitError(e)
+          ? "You've sent a lot today. Try again tomorrow."
+          : alertMessage(e, "Check your connection and try again."),
+      );
+    } finally {
+      setSending(false);
+    }
   };
+  const ready = canSend && !sending;
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
@@ -104,6 +127,7 @@ export default function RequestFeatureScreen() {
                 <TextInput
                   value={idea}
                   onChangeText={setIdea}
+                  maxLength={MAX_CHARS}
                   placeholder="Describe the feature you'd like…"
                   placeholderTextColor={t.ts}
                   multiline
@@ -117,6 +141,7 @@ export default function RequestFeatureScreen() {
                 <TextInput
                   value={why}
                   onChangeText={setWhy}
+                  maxLength={MAX_CHARS}
                   placeholder="What problem does this solve?"
                   placeholderTextColor={t.ts}
                   multiline
@@ -126,18 +151,19 @@ export default function RequestFeatureScreen() {
               </NeuCard>
 
               <BounceButton
-                onPress={onSend}
+                onPress={() => void onSend()}
+                needsConnection
                 style={[
                   styles.primaryBtn,
                   {
-                    backgroundColor: canSend ? ACCT : (isDark ? t.div : "#cfd4dc"),
-                    shadowColor: canSend ? ACCT : "transparent",
+                    backgroundColor: ready ? ACCT : t.quietCtrl,
+                    shadowColor: ready ? ACCT : "transparent",
                   },
                 ]}
                 accessibilityLabel="Send request"
                 accessibilityRole="button"
               >
-                <Text style={[styles.primaryBtnText, !canSend && { color: t.ts }]}>Send Request</Text>
+                <Text style={[styles.primaryBtnText, !ready && { color: t.ts }]}>{sending ? "Sending…" : "Send Request"}</Text>
               </BounceButton>
             </>
           )}
@@ -164,7 +190,7 @@ const styles = StyleSheet.create({
   multilineInput:       { fontFamily: FontFamily.regular, fontSize: 15, paddingHorizontal: 16, paddingVertical: 14, minHeight: 140, lineHeight: 21 },
   multilineInputShort:  { fontFamily: FontFamily.regular, fontSize: 15, paddingHorizontal: 16, paddingVertical: 14, minHeight: 80, lineHeight: 21 },
   primaryBtn:           { borderRadius: PILL_RADIUS, paddingVertical: 16, alignItems: "center", justifyContent: "center", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 10, marginTop: 8 },
-  primaryBtnText:       { fontFamily: FontFamily.bold, fontSize: 16, color: "#fff" },
+  primaryBtnText:       { fontFamily: FontFamily.bold, fontSize: 16, color: ON_FILL },
   successWrap:          { alignItems: "center", paddingTop: 24, paddingHorizontal: 8 },
   successIconCard:      { width: 80, height: 80, borderRadius: 40, marginBottom: 16 },
   successIconInner:     { width: 80, height: 80, alignItems: "center", justifyContent: "center" },

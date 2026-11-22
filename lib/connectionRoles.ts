@@ -33,17 +33,11 @@ async function myUid(): Promise<string | null> {
   return session?.user?.id ?? null;
 }
 
-/** PostgREST's "no such function / table": a server without this migration. */
-function isMissing(error: { code?: string; message?: string }): boolean {
-  return error.code === "PGRST202" || error.code === "PGRST205" || error.code === "42P01" || error.code === "42883"
-    || /could not find the (function|table)/i.test(error.message ?? "");
-}
-
 // ─── Filings ─────────────────────────────────────────────────────────────────
 
 /** How I file each connection, as the server has it. Throws when it can't be
- *  asked (offline, signed out, or no 0041), so callers can tell "none" from
- *  "don't know". Refreshes the device's copy. */
+ *  asked (offline or signed out), so callers can tell "none" from "don't
+ *  know". Refreshes the device's copy. */
 export async function fetchConnectionRoles(): Promise<Map<string, ConnectionRole>> {
   const uid = await myUid();
   if (!uid) throw new Error("not signed in");
@@ -170,10 +164,7 @@ export async function fetchConnectionNotices(): Promise<ConnectionNotice[]> {
     .select("id, other_id, kind, other_name, withdrawn_reviews, created_at")
     .eq("user_id", uid)
     .order("created_at", { ascending: false });
-  if (error) {
-    if (isMissing(error)) return []; // no 0041: there's nothing to show
-    throw new Error(`load notices: ${error.message}`);
-  }
+  if (error) throw new Error(`load notices: ${error.message}`);
   return ((data as { id: string; other_id: string; kind: string; other_name: string | null; withdrawn_reviews: number | null; created_at: string }[] | null) ?? [])
     .filter(r => (NOTICE_KINDS as string[]).includes(r.kind))
     .map(r => ({
@@ -197,18 +188,13 @@ export async function dismissConnectionNotice(id: string): Promise<void> {
 /**
  * Switch this account between Trainer and Gym User, with everything that goes
  * with it done by the server for everyone connected (change_account_type).
- * Only the Profile screen's confirmed save calls this; the launch-time drift
- * repair (lib/cloud.ts:reconcileAccountType) writes the column alone.
- *
- * A server without 0041 gets the column write alone, as before this existed.
+ * Only the Profile screen's confirmed save calls this. It's the one way the
+ * type moves once the account has a connection (0064): a direct write to the
+ * column keeps the old type, and the launch check takes the server's
+ * (lib/cloud.ts:accountTypeToAdopt).
  */
 export async function changeAccountType(accountType: AccountType): Promise<void> {
   const p_account_type = accountType === "pt" ? "pt" : "user";
   const { error } = await supabase.rpc("change_account_type", { p_account_type });
-  if (!error) return;
-  if (!isMissing(error)) throw new Error(`save account type: ${error.message}`);
-  const uid = await myUid();
-  if (!uid) throw new Error("not signed in");
-  const { error: colError } = await supabase.from("profiles").update({ account_type: p_account_type }).eq("id", uid);
-  if (colError) throw new Error(`save account type: ${colError.message}`);
+  if (error) throw new Error(`save account type: ${error.message}`);
 }

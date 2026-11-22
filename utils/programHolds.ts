@@ -7,7 +7,7 @@
 // re-labels every day before the hold. These undo that for a past date. Pure,
 // so the program page and the verify scripts can use them.
 
-import type { SavedProgram } from "../constants/programs";
+import type { ProgramHold, SavedProgram } from "../constants/programs";
 import { daysBetweenYMD, formatStoredDate, parseStoredDate, todayYMD, toYMD } from "./dates";
 
 /** The day this run began, as a Date, or null when startDate can't be read. */
@@ -83,15 +83,35 @@ export function heldOn(program: SavedProgram, ymd: string): boolean {
  * still count for the days before it, utils/cycleDrift.ts realignedFrom).
  */
 export function programAsOf(program: SavedProgram, ymd: string): SavedProgram {
+  return withHoldsUndone(program, h => h.from > ymd);
+}
+
+/**
+ * `program` as `ymd` read on the day itself: programAsOf, and the hold `ymd`
+ * is in undone too, since on a held day that hold hadn't been resumed yet.
+ * What a session logged on a held day is placed by (utils/sessionTrack.ts
+ * placeSessions). Read through the resume instead, a held day replays the days
+ * before the hold (the resume moved startDate on by the days held), so
+ * resuming a hold, or carrying a finished run on through the days since it
+ * ended, moved a session logged in those days to another occurrence (found by
+ * the solo flows, 2026-11-21). For a day in no hold it's programAsOf.
+ */
+export function programAsLogged(program: SavedProgram, ymd: string): SavedProgram {
+  return withHoldsUndone(program, h => h.to > ymd);
+}
+
+/** `program` with the holds `undone` picks taken back off: startDate (and
+ *  cycleOffset) as before they were resumed, the rest kept on the copy. */
+function withHoldsUndone(program: SavedProgram, undone: (h: ProgramHold) => boolean): SavedProgram {
   const holds = program.holds ?? [];
-  const later = holds.filter(h => h.from > ymd);
+  const later = holds.filter(undone);
   if (later.length === 0) return program;
   const start = parseStoredDate(program.startDate);
   if (!start) return program;
   start.setDate(start.getDate() - later.reduce((n, h) => n + h.shift, 0));
   const back = later.reduce((n, h) => n + h.offsetShift, 0);
   const offset = ((((program.cycleOffset ?? 0) - back) % program.cycleDays) + program.cycleDays) % program.cycleDays;
-  const earlier = holds.filter(h => h.from <= ymd);
+  const earlier = holds.filter(h => !undone(h));
   return {
     ...program,
     startDate: formatStoredDate(start),

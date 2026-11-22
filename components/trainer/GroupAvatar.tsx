@@ -13,6 +13,8 @@ import { Image } from "expo-image";
 
 import PeopleIcon from "../icons/PeopleIcon";
 import { avatarColors } from "../../constants/theme";
+import { SUPABASE_URL } from "../../lib/supabase";
+import { isShowablePhoto } from "../../utils/photoLinks";
 
 export default function GroupAvatar({ uri, size, isDark, colorKey }: {
   uri?: string;
@@ -23,7 +25,8 @@ export default function GroupAvatar({ uri, size, isDark, colorKey }: {
 }) {
   const radius = size / 2;
 
-  if (uri) {
+  // Only from this project's storage or this phone (utils/photoLinks.ts).
+  if (isShowablePhoto(uri, SUPABASE_URL)) {
     return (
       <Image
         source={{ uri }}

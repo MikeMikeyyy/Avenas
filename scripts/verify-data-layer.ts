@@ -16,7 +16,6 @@ import {
   buildPrevByName,
   buildPrevNotesByName,
   prevDayScopeFor,
-  normalizeExerciseName,
   swapOrigin,
   buildPrevNoteLookup,
   buildPrevSetsLookup,
@@ -24,6 +23,7 @@ import {
   prevHintsForRows,
   finishedSessionPrevSets,
 } from "../utils/workout";
+import { exerciseKey } from "../utils/exerciseNames";
 import { parseStoredDate, formatStoredDate, todayYMD, sessionTimeRange, fmtAgo, fmtDayDate } from "../utils/dates";
 import { stampSession, timeValFromDate } from "../utils/sessionTime";
 import {
@@ -35,8 +35,8 @@ import { keepsHeldSession, sameWorkout } from "../utils/heldSession";
 import { stampHolds } from "../utils/holdMigration";
 import { assignProgramDayIds, backfillHistoryDayIds, resolveHistoricDayId } from "../utils/dayIdMigration";
 import {
-  canonicalizeWorkouts, dayIdAt, dayLabel, forkChangedDayIds, historicalDays,
-  normalizeDayIds, parseDayKey, programDays, trainingDayKeys,
+  canonicalizeWorkouts, dayIdAt, dayLabel, forkChangedDayIds,
+  normalizeDayIds, parseDayKey, trainingDayKeys,
 } from "../utils/programDays";
 import {
   programToRow, programFromRow,
@@ -289,6 +289,24 @@ eq(
   "resolveForDate free workout, no program",
 );
 eq(resolveWorkoutForDate(null, null, "2026-01-01"), null, "resolveForDate null program + null override -> null");
+// A custom workout's pick (utils/customWorkout.ts customPick): the custom
+// workout itself, even named like one of the program's days, with or without
+// a program.
+eq(
+  resolveWorkoutForDate(p, { date: "2026-01-01", workoutName: "Pull", custom: true }, "2026-01-01"),
+  { dayIndex: -1, name: "Pull", exercises: [], custom: true },
+  "resolveForDate custom workout named like a program day -> the custom workout, none of the day's exercises",
+);
+eq(
+  resolveWorkoutForDate(null, { date: "2026-01-01", workoutName: "Arms", custom: true }, "2026-01-01"),
+  { dayIndex: -1, name: "Arms", exercises: [], custom: true },
+  "resolveForDate custom workout, no program",
+);
+eq(
+  resolveWorkoutForDate(p, { date: "2025-12-31", workoutName: "Arms", custom: true }, "2026-01-01")?.name,
+  "Push",
+  "resolveForDate yesterday's custom workout's pick ignored",
+);
 
 // ── resolveWorkoutForDate: cross-program override (override.programId) ─────────
 // Change-day can pick a day from a NON-active program. The override records the
@@ -877,7 +895,7 @@ eq(buildPrevByName(crossProgram, undefined, upperB)["incline press"]?.working, [
   );
 }
 
-eq(normalizeExerciseName("  Bench Press  "), "bench press", "normalizeExerciseName trims + lowercases");
+eq(exerciseKey("  Bench Press  "), "bench press", "exerciseKey trims + lowercases");
 
 // ── mappers: app <-> Supabase row round-trips ──────────────────────────────────
 {
@@ -1301,6 +1319,27 @@ for (const bw of ["BW", "", "—"]) {
   eq(keepsHeldSession(held({ started: true }), MON, legs), true,
     "held: a started session stays whatever the day now schedules: it's never swapped out underneath");
   eq(sameWorkout({ name: "Upper" }, { name: " upper " }), true, "held: a workout with no day id is matched by name");
+
+  // A custom workout (user request, 2026-11-21): begun, it isn't started, and
+  // stays while the day's pick is still a custom workout, whatever it's called
+  // by then (a rename) and whatever's in it.
+  const arms = { name: "Arms" };
+  const armsPicked = { name: "Arms", custom: true };
+  const custom = (over: Partial<Parameters<typeof keepsHeldSession>[0]>) => held({ custom: true, shaped: true, workout: arms, ...over });
+  eq(keepsHeldSession(custom({}), MON, armsPicked), true, "held: a custom workout just begun, nothing in it, is kept on its day");
+  eq(keepsHeldSession(custom({ shaped: false }), MON, armsPicked), true, "held: ...shaped or not");
+  eq(keepsHeldSession(custom({}), MON, { name: "Biceps", custom: true }), true, "held: ...through a rename (its pick written again)");
+  eq(keepsHeldSession(custom({ workout: { name: "Arms", programId: "P" } }), MON, armsPicked), true,
+    "held: ...and when it's to be added to the program (the pick names no program)");
+  eq(keepsHeldSession(custom({}), MON, push), false,
+    "held: an unstarted custom workout goes once the day's pick does (Set Workout Date, a program made active)");
+  eq(keepsHeldSession(custom({}), MON, { ...push, name: "Arms" }), false, "held: ...even for a program day of its name");
+  eq(keepsHeldSession(custom({}), MON, null), false, "held: ...or the day is made a rest day");
+  eq(keepsHeldSession(custom({ shaped: false, started: true }), MON, push), true,
+    "held: a custom workout under way stays whatever the day now schedules: only a replace (asked first) takes it");
+  eq(keepsHeldSession(custom({}), NEXT_MON, armsPicked), false, "held: an unstarted custom workout never outlives its day");
+  eq(keepsHeldSession(custom({ day: "2026-10-04", started: true, live: true, lastActivityAt: NOW - 10 * MIN }), MON, null, NOW), true,
+    "held: one still being logged past midnight carries on, as any session does");
 }
 
 // ── report ─────────────────────────────────────────────────────────────────────

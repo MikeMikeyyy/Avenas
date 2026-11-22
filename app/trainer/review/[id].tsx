@@ -29,7 +29,7 @@ import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../../constants/theme"
 import { darkGlow, PILL_RADIUS, PILL_SHADOW } from "../../../constants/buttons";
 import { useTheme } from "../../../contexts/ThemeContext";
 import { useAuth } from "../../../contexts/AuthContext";
-import { loadGroupReviewPrograms, loadSentPrograms, returnReview, type SentProgram } from "../../../utils/trainerStore";
+import { loadGroupReviewPrograms, loadSentPrograms, returnReview, reviewTakenBack, ReviewWithdrawnError, type SentProgram } from "../../../utils/trainerStore";
 import { peekPTHub } from "../../../utils/trainerHub";
 import { peekGroupPage } from "../../../utils/groupPage";
 import { firstName } from "../../../utils/trainerLists";
@@ -46,6 +46,20 @@ function KeyboardDismissIcon({ color }: { color: string }) {
       <Path d="M13 16v4M10.5 18.5l2.5 2.5 2.5-2.5" stroke={color} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
     </Svg>
   );
+}
+
+/** The first name of who asked, where the group page's or the Trainer tab's
+ *  saved copy knows it (as the screen's `asker` reads it); null when neither
+ *  does. */
+function knownAsker(entry: SentProgram, uid: string): string | null {
+  if (entry.groupId) {
+    const member = peekGroupPage(uid, entry.groupId)?.members.find(m => m.id === entry.senderId);
+    return member ? firstName(member.name) : null;
+  }
+  if (!entry.senderId) return null;
+  const hub = peekPTHub(uid);
+  const person = hub?.clients.find(c => c.id === entry.senderId) ?? hub?.trainers?.find(tr => tr.id === entry.senderId);
+  return person ? firstName(person.name) : null;
 }
 
 export default function ReviewScreen() {
@@ -73,6 +87,24 @@ export default function ReviewScreen() {
     return () => { show.remove(); hide.remove(); };
   }, []);
 
+  // The request as this screen last showed it: who asked, and what it's
+  // called, for saying who took it back once it's gone.
+  const shown = useRef<SentProgram | null>(null);
+  /** Taken back by the person who asked (user request, 2026-11-22): said,
+   *  then back to the list, as Send Back leaves. Coming back from the builder
+   *  with it gone, or Send Back finding it gone, it used to be a bare "Review
+   *  not found", or "Couldn't send it" with nowhere to go. */
+  const sayTakenBack = useCallback((was: SentProgram | null) => {
+    const who = was ? knownAsker(was, userId ?? "") : null;
+    Alert.alert(
+      who ? `Removed by ${who}` : "Taken Back",
+      was
+        ? `${who ?? "The person who asked"} took "${was.programName}" back before you sent it, so there's nothing to send back. Any changes you made went with it.`
+        : "The person who asked took this program back, so there's nothing to review.",
+      [{ text: "OK", onPress: () => router.back() }],
+    );
+  }, [router, userId]);
+
   useFocusEffect(useCallback(() => {
     let cancelled = false;
     (async () => {
@@ -83,11 +115,20 @@ export default function ReviewScreen() {
       const list = groupId ? await loadGroupReviewPrograms(groupId) : await loadSentPrograms();
       if (cancelled) return;
       const found = list.find(s => s.id === id) ?? null;
+      // Gone, and its row with it: the person who asked took it back (a
+      // trainer's Remove leaves the row). Anything else gone is Not Found.
+      if (!found && await reviewTakenBack(id)) {
+        if (cancelled) return;
+        sayTakenBack(shown.current);
+        return;
+      }
+      if (cancelled) return;
+      shown.current = found;
       setEntry(found);
       setLoaded(true);
     })();
     return () => { cancelled = true; };
-  }, [id, groupId]));
+  }, [id, groupId, sayTakenBack]));
 
   /** Send Back and Send Update are the same step (returnReview): the client
    *  gets this version, with the comments, and an Accept for it. Both open
@@ -99,9 +140,12 @@ export default function ReviewScreen() {
   // down, the page leaves at once.
   const sheetUp = useRef(false);
   const sent = useRef(false);
+  // Send Back found it taken back: said once the sheet has gone.
+  const takenBack = useRef(false);
   const openSend = useCallback((mode: SendBackMode) => {
     sheetUp.current = true;
     sent.current = false;
+    takenBack.current = false;
     setSendMode(mode);
   }, []);
   const sendBack = useCallback(async (comments: string): Promise<boolean> => {
@@ -109,19 +153,31 @@ export default function ReviewScreen() {
     try {
       await returnReview(entry.id, comments);
     } catch (e) {
+      // Taken back while it was open: nothing to send it to. The sheet goes,
+      // then it says who took it back and leaves.
+      if (e instanceof ReviewWithdrawnError) {
+        if (!sheetUp.current) { sayTakenBack(entry); return false; }
+        takenBack.current = true;
+        return true;
+      }
       Alert.alert("Couldn't send it", alertMessage(e, "Check your connection and try again."));
       return false;
     }
     if (sheetUp.current) sent.current = true;
     else router.back();
     return true;
-  }, [entry, router]);
+  }, [entry, router, sayTakenBack]);
   const sheetClosed = useCallback(() => {
     sheetUp.current = false;
     setSendMode(null);
+    if (takenBack.current) {
+      takenBack.current = false;
+      sayTakenBack(entry);
+      return;
+    }
     // Back to the list once it's gone, as Send Back always went.
     if (sent.current) router.back();
-  }, [router]);
+  }, [router, entry, sayTakenBack]);
 
   const handleSendUpdate = useCallback(() => openSend("update"), [openSend]);
   // Comments alone, once it's back, with no new edits to send (user request,

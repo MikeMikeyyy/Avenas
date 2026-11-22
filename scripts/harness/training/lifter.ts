@@ -32,9 +32,11 @@ import { applyRestDay } from "../../../utils/restDay";
 import { pauseProgram, resumeWithPrompt, settleActiveProgram } from "../../../utils/programPause";
 import { activateProgram, completeProgram, deactivateProgram, programsAfterPastLog } from "../../../utils/programLifecycle";
 import { completeIfFinished, reopenIfUnfinished } from "../../../utils/programFinish";
+import { customPick } from "../../../utils/customWorkout";
 import { awardProgramAchievement, awardWorkoutAchievements } from "../../../utils/achievementStore";
 import { stampSession, timeValFromDate } from "../../../utils/sessionTime";
 import { programDays } from "../../../utils/programDays";
+import { takesSessionOn } from "../../../utils/programRuns";
 import { CUSTOM_WORKOUT, EXTRA_LIFTS, FULL_BODY, LIFTS, PPL, UPPER_LOWER, startingPrograms, type LiftKind } from "./programs";
 
 // ─── The ledger ──────────────────────────────────────────────────────────────
@@ -734,9 +736,10 @@ export class Lifter {
     const tab = await this.workoutTab();
     if (tab.completed) return;
     const active = tab.active && !tab.active.pausedAt ? tab.active : null;
-    const add = addToProgram && !!active;
+    // Add to the program is offered only once it's started (takesSessionOn).
+    const add = addToProgram && !!active && takesSessionOn(active, tab.today);
     const name = CUSTOM_WORKOUT.name;
-    await this.run(() => setJSON(WORKOUT_DAY_OVERRIDE_KEY, { date: tab.today, workoutName: name }));
+    await this.run(() => setJSON(WORKOUT_DAY_OVERRIDE_KEY, customPick(tab.today, name)));
     const exercises: LedgerExercise[] = CUSTOM_WORKOUT.exercises.map(n => ({
       name: n, kind: LIFTS[n].kind, sets: this.setsFor(n, null), note: this.exerciseNote(),
     }));
