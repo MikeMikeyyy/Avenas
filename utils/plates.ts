@@ -212,6 +212,31 @@ export function typedWeight(text: string | undefined | null): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
+/**
+ * The weight the calculator opens on for row `at` (user request, 2026-11-27:
+ * "if last week we did 100kg for a set the bar auto fills to 100kg etc so we
+ * dont need to add up to 100kg"): what the row has, typed or, its box empty,
+ * last time's at its row (the rows as the plates line reads them); else the
+ * program's weight for the set (`planned`, in the calculator's unit); else
+ * the nearest set above it of its kind with a weight (a set more than last
+ * time had). Null for none of those: it opens on the bar.
+ */
+export function plateStartWeight(
+  rows: readonly { weight: string; kind: string }[],
+  at: number,
+  planned: number | null,
+): number | null {
+  const own = typedWeight(rows[at]?.weight);
+  if (own !== null) return own;
+  if (planned !== null) return planned;
+  for (let i = Math.min(at, rows.length) - 1; i >= 0; i--) {
+    if (rows[i].kind !== rows[at]?.kind) continue;
+    const w = typedWeight(rows[i].weight);
+    if (w !== null) return w;
+  }
+  return null;
+}
+
 /** The step the sheet's − and + move by: one pair of the lightest plate. */
 export function plateStep(plates: readonly number[]): number {
   const lightest = plates.length > 0 ? Math.min(...plates) : 1.25;
@@ -224,12 +249,15 @@ export function plateStep(plates: readonly number[]): number {
 export type PlateLineInfo = { flatIdx: number; weight: number; side: number[]; fromSide: number[]; change: string | null; machine: boolean };
 
 /**
- * The plates line for a card (user request, 2026-11-26): once a set is ticked,
- * the set up next after the last one ticked, with its weight as it will be
- * ticked (`weight`: typed, else what its tick fills in). Each ticked set's
- * plates are worked out from the one before (loadFor's `from`), so the line's
- * change is what a lifter would do: 140 kg then 145, "+2.5 a side". Null:
- * nothing ticked yet, nothing after it to do, or no weight for it.
+ * The plates line for a card (user request, 2026-11-26): the set up next, the
+ * first not ticked after the last one ticked, or the first set before any is
+ * (user request, 2026-11-27: "make it show on the first set not sure why we
+ * wouldnt"; it waited for a tick), warm-ups and drop sets as much as working
+ * sets, with its weight as it will be ticked (`weight`: typed, else what its
+ * tick fills in). Each ticked set's plates are worked out from the one before
+ * (loadFor's `from`), so the line's change is what a lifter would do: 140 kg
+ * then 145, "+2.5 a side". The first set has none: it would only say its
+ * plates again. Null: nothing after the last ticked to do, or no weight for it.
  */
 export function plateLineFor(
   rows: readonly { done: boolean; weight: string }[],
@@ -239,14 +267,13 @@ export function plateLineFor(
   const bar = mine.bars[kind];
   let lastDone = -1;
   rows.forEach((r, i) => { if (r.done) lastDone = i; });
-  if (lastDone < 0) return null;
   const next = rows.findIndex((r, i) => i > lastDone && !r.done);
   if (next < 0) return null;
   const weight = typedWeight(rows[next].weight);
   if (weight === null) return null;
   const onBar = sideOnBar(rows, next, kind, mine);
   const side = loadFor(weight, bar, mine.plates, onBar).side;
-  return { flatIdx: next, weight, side, fromSide: onBar, change: changeLabel(onBar, side), machine: kind === "machine" };
+  return { flatIdx: next, weight, side, fromSide: onBar, change: lastDone < 0 ? null : changeLabel(onBar, side), machine: kind === "machine" };
 }
 
 /** What's on each side of the bar before row `upTo`: the ticked sets before

@@ -1,7 +1,8 @@
-// The plates line (user request, 2026-11-26: option B, after a set is logged):
-// under the set up next on a plate-loaded lift's card, once one of its sets is
-// ticked, what goes on each side for it and what changes from the set before
-// ("+2.5 a side"). A tap opens the Plate Calculator on that set
+// The plates line (user request, 2026-11-26: option B): under the set up next
+// on a plate-loaded lift's card, warm-up, working or drop set, what goes on
+// each side for it and what changes from the set before ("+2.5 a side"). From
+// the first set on (user request, 2026-11-27: it waited for a set to be
+// ticked, so a lift's first set had none), that one with no change. A tap opens the Plate Calculator on that set
 // (components/PlateCalculatorSheet.tsx). The screen works out which set and
 // what's on it (utils/plates.ts); this only draws it.
 

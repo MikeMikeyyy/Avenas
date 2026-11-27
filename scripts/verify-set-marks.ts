@@ -185,11 +185,8 @@ eq([effortPickOf(rated), effortPickOf(work("1", "1", { failure: true, rpe: 9 }))
 eq(withoutDrop({ weight: "70", drop: true as const, rpe: 8 }), { weight: "70", rpe: 8 }, "moved to the warm-ups: no longer a drop set");
 
 // ── Phase 2: where a drop set fits ──
-eq(dropSetFits({ hold: false, assisted: false, weights: ["", "—", "100"] }), true, "a weight typed: a drop set fits");
-eq(dropSetFits({ hold: false, assisted: false, weights: ["", undefined, "0"] }), false, "bodyweight with no weight: none");
-eq(dropSetFits({ hold: true, assisted: false, weights: ["20"] }), false, "a timed hold: none, weight or not");
-eq(dropSetFits({ hold: false, assisted: true, weights: ["0"] }), true, "assisted: no help (0) is a weight, its drop set adds help");
-eq(dropSetFits({ hold: false, assisted: true, weights: [""] }), false, "assisted with nothing typed: none");
+eq(dropSetFits({ hold: false }), true, "any exercise takes a drop set, a weight typed or not (a new lift found none)");
+eq(dropSetFits({ hold: true }), false, "a timed hold: none (its reps are seconds)");
 
 // ── Phase 2: rounds, rest and order ──
 eq(workingRounds([false, false, true, false, true, true]), [0, 1, 1, 2, 2, 2], "a drop set is in its set's round");

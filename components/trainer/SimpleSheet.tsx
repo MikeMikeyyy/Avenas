@@ -21,7 +21,10 @@
 // floats (user report, 2026-11-05: typing why a review was removed, nothing
 // put the keyboard away, a many-line box's return key being a new line). The
 // page's own key can't show over the sheet's Modal, so the sheet draws one,
-// and stands clear of it as any field does (ABOVE_KEYBOARD_TOOLS).
+// and stands clear of it as any field does (ABOVE_KEYBOARD_TOOLS). A sheet
+// with a button of its own in its footer that puts the keyboard away (Your
+// Plates' Done) passes `keyboardKey={false}`: no key, no room for it, the
+// sheet on the keys (user report, 2026-11-27: the room squeezed it).
 
 import { ReactNode, useCallback, useEffect, useState } from "react";
 import {
@@ -60,9 +63,13 @@ interface Props {
    *  guide to it (components/GuideCard.tsx). A pop-up can't open over a
    *  pop-up any other way, one RN Modal at a time. */
   over?: ReactNode;
+  /** The floating down key over the keyboard, and the room the sheet leaves
+   *  for it. Off only where a button in the sheet's footer, always in reach,
+   *  puts the keyboard away. */
+  keyboardKey?: boolean;
 }
 
-export default function SimpleSheet({ visible, onClose, onBack, children, footer, scrollEnabled = true, over }: Props) {
+export default function SimpleSheet({ visible, onClose, onBack, children, footer, scrollEnabled = true, over, keyboardKey = true }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
@@ -125,7 +132,7 @@ export default function SimpleSheet({ visible, onClose, onBack, children, footer
   const bottomGap = kbVisible ? 12 : sheetFootGap(insets.bottom) + 12;
   // The down key floats over the keyboard on iOS only (Android has its own),
   // so only there does the sheet stand above it.
-  const overKeyboardTools = kbVisible && Platform.OS === "ios";
+  const overKeyboardTools = keyboardKey && kbVisible && Platform.OS === "ios";
 
   return (
     <Modal visible={visible} animationType="none" transparent onRequestClose={dismiss}>
@@ -163,7 +170,7 @@ export default function SimpleSheet({ visible, onClose, onBack, children, footer
         </View>
       </KeyboardAvoidingView>
       {/* Under the sheet, over the keyboard, where every page has it. */}
-      <KeyboardDismissButton />
+      {keyboardKey ? <KeyboardDismissButton /> : null}
       {over}
     </Modal>
   );

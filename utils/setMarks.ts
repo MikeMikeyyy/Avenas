@@ -6,8 +6,8 @@
 // to leave them behind. Phase 1 keeps them: an import brings them
 // (utils/workoutImport.ts), the export writes them (utils/workoutExport.ts),
 // and the screens that show a logged session show them. Phase 2 logs them on
-// the Workout tab: Add Drop Set in an exercise's ··· sheet where a drop set
-// fits (dropSetFits), and the effort chips in the row of the set just ticked,
+// the Workout tab: Add Drop Set in an exercise's ··· sheet, any but a timed
+// hold (dropSetFits), and the effort chips in the row of the set just ticked,
 // each behind its Settings switch (utils/setLoggingStore.ts). An exercise can
 // have any number of drop sets, anywhere after a straight set (user request,
 // 2026-11-27): the builder adds them one a tap, and a tap on a set's number
@@ -155,21 +155,17 @@ export function withoutRatingsAsked<S extends Rated, X extends { warmup: S[]; wo
 }
 
 /**
- * Whether a drop set fits an exercise (user request, 2026-11-26: "it might
- * not be for every exercise"): only after a working set with a weight to drop
- * from, typed today, there last time, or in the program. Never on a timed
- * hold, a bodyweight lift with no weight on it, or cardio. Its equipment can't
- * say (a treadmill is a "Machine", as a leg press is); its weights can. For an
- * assisted exercise a weight is its help (utils/assisted.ts), and a 0 typed,
- * no help at all, is still a weight: its drop set adds help.
+ * Whether a drop set fits an exercise: any but a timed hold, whose reps are
+ * seconds. It used to need a weight to drop from on a working set, typed
+ * today, there last time or in the program (user request, 2026-11-26: "it
+ * might not be for every exercise"), so a new lift had no + Drop Set till a
+ * weight was typed and it couldn't be found (user report, 2026-11-27: "i cant
+ * see the + drop set now though"; the user's pick: show it always, push-ups
+ * and the treadmill too). Equipment can't tell a lift from cardio (a
+ * treadmill is a "Machine", as a leg press is), so nothing else is asked.
  */
-export function dropSetFits(ex: { hold: boolean; assisted: boolean; weights: readonly (string | undefined)[] }): boolean {
-  if (ex.hold) return false;
-  return ex.weights.some(w => {
-    const n = parseFloat((w ?? "").replace(",", "."));
-    if (!Number.isFinite(n) || n < 0) return false;
-    return n > 0 || (ex.assisted && (w ?? "").trim() !== "");
-  });
+export function dropSetFits(ex: { hold: boolean }): boolean {
+  return !ex.hold;
 }
 
 /** `s` no longer a drop set: a set moved among the warm-ups (the Workout

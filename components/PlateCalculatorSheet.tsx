@@ -5,18 +5,38 @@
 // (components/PlateLine.tsx), and from Settings' Your Plates, which opens on
 // its second step alone.
 //
-// − and + move the weight by a pair of the lightest plate; the bar's chips
-// change what the lift's bar weighs, for this lift and every one on that bar
-// from now on (Your Plates keeps it). Use writes the weight into the set's
+// It opens on the set's weight: typed, else last time's, the program's or the
+// set above's (utils/plates.ts plateStartWeight; user request, 2026-11-27, so
+// 100 kg isn't counted up to from the bar). The big number is typed into as
+// well (a tap on it, the same day): the plates follow each key, and a weight
+// under the bar goes back to the bar as typing ends. A tap on the sheet away
+// from a button puts the keyboard away, as does Use or Your Plates.
+//
+// − and + move the weight by a pair of the lightest plate, round buttons
+// (STEPPER, a circle of its own inside BounceButton: its width and height go
+// to the button's outer touchable, so a fill on the button itself was only
+// the icon's size, a small blob; user report, 2026-11-27). Under BAR WEIGHT
+// and "Pick what your empty Smith machine bar weighs.", the bar's chips are
+// what the lift's bar weighs (not saved weights: the user read "SMITH MACHINE
+// 20 kg 15 kg 10 kg" as those), for this lift and every
+// one on that bar from now on (Your Plates keeps it). Use writes the weight into the set's
 // box. A weight the plates can't make exactly says so and loads the closest
 // under it, which is what Use then writes.
 //
 // Your Plates, its second step (a sheet's interactions are steps of one
 // sheet): each bar's weight, and which plates the gym has, in the unit the app
-// is in (utils/plates.ts PlateSetup, kept on this phone).
+// is in (utils/plates.ts PlateSetup, kept on this phone). Its bar boxes
+// bring up the number pad with no floating down key and no room left for one
+// (SimpleSheet `keyboardKey={false}`; user report, 2026-11-27: the key's gap
+// left the sheet squeezed between it and the keyboard), the sheet on the keys.
+//
+// Each step's buttons are the sheet's footer, pinned under what scrolls, so
+// they're in reach however the step runs: Your Plates' Done was the last thing
+// in it, under the keyboard's top until scrolled to (user report, the same
+// day). Done puts the keyboard away with it, so it's the way out of typing.
 
 import { memo, useState } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
 import Reanimated, { FadeIn } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -36,6 +56,12 @@ import { trimNumber, typedNumber } from "../utils/units";
 
 /** The bars the sheet offers as chips, beside the one the lift has. */
 const BAR_CHIPS: Record<PlateUnit, number[]> = { kg: [20, 15, 10], lb: [45, 35, 25] };
+/** Each bar in words, for BAR WEIGHT's line: "your empty Smith machine bar". */
+const BAR_NOUN: Record<Exclude<PlateKind, "machine">, string> = {
+  barbell: "barbell", ez: "EZ bar", smith: "Smith machine bar", trap: "trap bar",
+};
+/** The − and + buttons' size. */
+const STEPPER = 60;
 /** Highest the − and + go. */
 const MAX_WEIGHT: Record<PlateUnit, number> = { kg: 500, lb: 1100 };
 
@@ -75,11 +101,15 @@ function PlateCalculatorSheet({
   // render), and on the calculator unless it's Settings' Your Plates.
   const [shownFor, setShownFor] = useState(visible);
   const [weight, setWeight] = useState(() => initialWeight ?? bar);
+  // The big number as it's typed, while its box has the keyboard; null
+  // otherwise, when it shows the weight.
+  const [typing, setTyping] = useState<string | null>(null);
   const [step, setStep] = useState<"load" | "plates">(settingsOnly ? "plates" : "load");
   if (visible !== shownFor) {
     setShownFor(visible);
     if (visible) {
       setWeight(initialWeight ?? bar);
+      setTyping(null);
       setStep(settingsOnly ? "plates" : "load");
     }
   }
@@ -87,7 +117,24 @@ function PlateCalculatorSheet({
   const load = loadFor(weight, bar, mine.plates, fromSide);
   const step1 = plateStep(mine.plates);
   const unitWord = unit === "kg" ? "kg" : "lbs";
-  const nudge = (by: number) => setWeight(w => Math.min(MAX_WEIGHT[unit], Math.max(bar, Math.round((w + by) * 100) / 100)));
+  const nudge = (by: number) => {
+    const next = Math.min(MAX_WEIGHT[unit], Math.max(bar, Math.round((weight + by) * 100) / 100));
+    setWeight(next);
+    if (typing !== null) setTyping(fmt(next));
+  };
+  // Typed into the big number: the weight follows each key; under the bar it
+  // goes back to the bar as typing ends.
+  const typeWeight = (v: string) => {
+    const typed = typedNumber(v);
+    setTyping(typed);
+    const n = parseFloat(typed);
+    if (Number.isFinite(n) && n >= 0) setWeight(Math.min(MAX_WEIGHT[unit], Math.round(n * 100) / 100));
+  };
+  const endTyping = () => {
+    setTyping(null);
+    setWeight(w => Math.max(bar, w));
+  };
+  const shown = typing ?? fmt(weight);
 
   const setBar = (k: PlateKind, kg: number) =>
     onSetupChange({ ...setup, [unit]: { ...mine, bars: { ...mine.bars, [k]: kg } } });
@@ -100,14 +147,48 @@ function PlateCalculatorSheet({
   };
 
   return (
-    <SimpleSheet visible={visible} onClose={onClose}>
-      {close => {
+    <SimpleSheet
+      visible={visible}
+      onClose={onClose}
+      keyboardKey={false}
+      footer={close => (step === "plates" ? (
+        <View style={styles.footRow}>
+          <SheetPill
+            label="Done"
+            variant="primary"
+            onPress={() => {
+              Keyboard.dismiss();
+              if (settingsOnly) close(); else setStep("load");
+            }}
+          />
+        </View>
+      ) : (
+        <View style={[styles.footRow, styles.foot]}>
+          <SheetPill label="Your Plates" onPress={() => { Keyboard.dismiss(); setStep("plates"); }} style={styles.footPill} />
+          {onUse ? (
+            <SheetPill
+              label={`Use ${fmt(load.achieved)} ${unitWord}`}
+              variant="primary"
+              onPress={() => { Keyboard.dismiss(); onUse(fmt(load.achieved)); close(); }}
+              style={styles.footPill}
+            />
+          ) : null}
+        </View>
+      ))}
+    >
+      {() => {
         if (step === "plates") {
           return (
             <Reanimated.View entering={FadeIn.duration(160)} style={styles.body}>
               <Text style={[styles.title, { color: t.tp }]}>Your Plates</Text>
 
-              <Text style={[styles.section, { color: t.ts }]}>BARS</Text>
+              {/* What each bar weighs empty, said in words: a box beside a
+                  bar's name read as a weight to save for it (user report,
+                  2026-11-27). */}
+              <View style={styles.barHead}>
+                <Text style={[styles.section, { color: t.ts }]}>BAR WEIGHTS</Text>
+                <Text style={[styles.barHint, { color: t.ts }]}>What each bar weighs empty. The calculator adds your plates to it.</Text>
+              </View>
               <View>
                 {PLATE_KINDS.filter(k => k !== "machine").map((k, i) => (
                   <BarRow
@@ -134,13 +215,6 @@ function PlateCalculatorSheet({
                   />
                 ))}
               </View>
-
-              <SheetPill
-                label="Done"
-                variant="primary"
-                onPress={() => (settingsOnly ? close() : setStep("load"))}
-                style={styles.done}
-              />
             </Reanimated.View>
           );
         }
@@ -157,23 +231,34 @@ function PlateCalculatorSheet({
             </View>
 
             <View style={styles.weightRow}>
-              <BounceButton
-                onPress={() => nudge(-step1)}
-                style={[styles.stepper, { backgroundColor: t.ctrl }]}
-                accessibilityLabel={`${fmt(step1)} ${unitWord} less`}
-              >
-                <Ionicons name="remove" size={24} color={t.tp} />
+              <BounceButton onPress={() => nudge(-step1)} accessibilityLabel={`${fmt(step1)} ${unitWord} less`} accessibilityRole="button">
+                <View style={[styles.stepper, { backgroundColor: t.ctrl }]}>
+                  <Ionicons name="remove" size={30} color={t.tp} />
+                </View>
               </BounceButton>
-              <View style={styles.weightText} accessible accessibilityLabel={`${fmt(weight)} ${unitWord}`}>
-                <Text style={[styles.weight, { color: t.tp }]}>{fmt(weight)}</Text>
+              {/* The weight, typed into with a tap: a box of its own, as
+                  every number you type is. The hidden copy of its text sizes
+                  it, the box over it taking its width. */}
+              <View style={[styles.weightBox, setInputSurface(t, isDark)]}>
+                <View>
+                  <Text style={[styles.weight, styles.weightSizer]} accessibilityElementsHidden importantForAccessibility="no">{shown || "0"}</Text>
+                  <TextInput
+                    value={shown}
+                    onChangeText={typeWeight}
+                    onFocus={() => setTyping(fmt(weight))}
+                    onBlur={endTyping}
+                    keyboardType="decimal-pad"
+                    selectTextOnFocus
+                    style={[StyleSheet.absoluteFill, styles.weight, styles.weightInput, { color: t.tp }]}
+                    accessibilityLabel={`Weight in ${unitWord}`}
+                  />
+                </View>
                 <Text style={[styles.weightUnit, { color: t.ts }]}>{unitWord}</Text>
               </View>
-              <BounceButton
-                onPress={() => nudge(step1)}
-                style={[styles.stepper, { backgroundColor: t.ctrl }]}
-                accessibilityLabel={`${fmt(step1)} ${unitWord} more`}
-              >
-                <Ionicons name="add" size={24} color={t.tp} />
+              <BounceButton onPress={() => nudge(step1)} accessibilityLabel={`${fmt(step1)} ${unitWord} more`} accessibilityRole="button">
+                <View style={[styles.stepper, { backgroundColor: t.ctrl }]}>
+                  <Ionicons name="add" size={30} color={t.tp} />
+                </View>
               </BounceButton>
             </View>
 
@@ -201,7 +286,13 @@ function PlateCalculatorSheet({
 
             {kind && kind !== "machine" ? (
               <View style={styles.barRow}>
-                <Text style={[styles.section, { color: t.ts }]}>{PLATE_KIND_LABEL[kind].toUpperCase()}</Text>
+                {/* What the bar weighs, said in words: under the bar's name
+                    alone the chips read as saved weights (user report,
+                    2026-11-27). */}
+                <View style={styles.barHead}>
+                  <Text style={[styles.section, { color: t.ts }]}>BAR WEIGHT</Text>
+                  <Text style={[styles.barHint, { color: t.ts }]}>{`Pick what your empty ${BAR_NOUN[kind]} weighs.`}</Text>
+                </View>
                 <View style={styles.barChips}>
                   {[...new Set([...BAR_CHIPS[unit], bar])].sort((a, b) => b - a).map(b => (
                     <FilterChip
@@ -215,18 +306,6 @@ function PlateCalculatorSheet({
                 </View>
               </View>
             ) : null}
-
-            <View style={styles.foot}>
-              <SheetPill label="Your Plates" onPress={() => setStep("plates")} style={styles.footPill} />
-              {onUse ? (
-                <SheetPill
-                  label={`Use ${fmt(load.achieved)} ${unitWord}`}
-                  variant="primary"
-                  onPress={() => { onUse(fmt(load.achieved)); close(); }}
-                  style={styles.footPill}
-                />
-              ) : null}
-            </View>
           </View>
         );
       }}
@@ -279,9 +358,12 @@ const styles = StyleSheet.create({
   section:     { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 1 },
   sectionAfter:{ marginTop: 6 },
   weightRow:   { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4 },
-  stepper:     { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", ...PILL_SHADOW },
-  weightText:  { flexDirection: "row", alignItems: "baseline", gap: 6 },
+  stepper:     { width: STEPPER, height: STEPPER, borderRadius: STEPPER / 2, alignItems: "center", justifyContent: "center", ...PILL_SHADOW },
+  weightBox:   { flexDirection: "row", alignItems: "center", gap: 6, height: 66, borderRadius: 18, paddingHorizontal: 16 },
   weight:      { fontFamily: FontFamily.bold, fontSize: 44, letterSpacing: -1 },
+  // Its width only: a little over the text, so the caret has room.
+  weightSizer: { opacity: 0, paddingHorizontal: 3, minWidth: 40 },
+  weightInput: { textAlign: "center", padding: 0 },
   weightUnit:  { fontFamily: FontFamily.bold, fontSize: 18 },
   sideHead:    { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
   perSide:     { fontFamily: FontFamily.semibold, fontSize: 14 },
@@ -291,11 +373,13 @@ const styles = StyleSheet.create({
   dot:         { width: 12, height: 12, borderRadius: 6, borderWidth: StyleSheet.hairlineWidth },
   note:        { fontFamily: FontFamily.semibold, fontSize: 14, lineHeight: 19 },
   barRow:      { gap: 8 },
+  barHead:     { gap: 3 },
+  barHint:     { fontFamily: FontFamily.semibold, fontSize: 14, lineHeight: 19 },
   barChips:    { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   chips:       { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  foot:        { flexDirection: "row", gap: 10, paddingTop: 4 },
+  footRow:     { paddingHorizontal: 20, paddingTop: 12 },
+  foot:        { flexDirection: "row", gap: 10 },
   footPill:    { flex: 1 },
-  done:        { marginTop: 8 },
   row:         { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 52 },
   rowLabel:    { flex: 1, fontFamily: FontFamily.semibold, fontSize: 16 },
   input:       { width: 76, height: 36, borderRadius: 10, justifyContent: "center" },

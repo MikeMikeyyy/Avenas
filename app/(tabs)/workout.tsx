@@ -75,7 +75,7 @@ import { exercisePageParams, exerciseSummaryParams } from "../../utils/customExe
 import { applyRestDay, clearRestDay, isDateSkipped } from "../../utils/restDay";
 import { startDay, startsLabel, startsLater } from "../../utils/programStart";
 import { takesSessionOn } from "../../utils/programRuns";
-import { formatWeightForDisplay, formatPrevHint, loggedKg, reinterpretWeightUnit, prescribedPlaceholder, parseWeightToKg, typedNumber } from "../../utils/units";
+import { formatWeightForDisplay, formatPrevHint, loggedKg, reinterpretWeightUnit, prescribedPlaceholder, prescribedWeight, parseWeightToKg, typedNumber } from "../../utils/units";
 import { bestLiftsBefore, prSetsOfWorkout, prTrophySets } from "../../utils/achievements";
 import { repBestsBefore, repPrSets, repPrSetsOfWorkout } from "../../utils/repPrs";
 import {
@@ -88,8 +88,8 @@ import { confirmedKgOf, setsToCheck, weightCheckOf, type CheckedExercise } from 
 import { askWeightCheck, askWeightChecks } from "../../utils/weightCheckPrompt";
 import EffortChips from "../../components/EffortChips";
 import {
-  dropSetFits, effortMark, effortPickOf, isDropSet, marksFor, marksInWords, prescribesEffort, programSetsForRows, setLabels,
-  asWarmUp, ratingAsked, withEffort, withoutRatingsAsked, withRatingAsked, type EffortPick, type EffortScale,
+  dropSetFits, effortMark, effortPickOf, isDropSet, kindOf, marksFor, marksInWords, prescribesEffort, programSetsForRows, setLabels,
+  ratingAsked, withEffort, withoutRatingsAsked, withRatingAsked, type EffortPick, type EffortScale,
 } from "../../utils/setMarks";
 import { useSetLogging } from "../../hooks/useSetLogging";
 import PrTrophy, { type PrMark } from "../../components/PrTrophy";
@@ -97,7 +97,7 @@ import PlateCalculatorSheet from "../../components/PlateCalculatorSheet";
 import { PlateLineReveal } from "../../components/PlateLine";
 import PlatesIcon from "../../components/icons/PlatesIcon";
 import {
-  DEFAULT_PLATE_SETUP, plateKindFor, plateLineFor, sideOnBar, typedWeight,
+  DEFAULT_PLATE_SETUP, plateKindFor, plateLineFor, plateStartWeight, sideOnBar, typedWeight,
   type PlateKind, type PlateLineInfo, type PlateSetup,
 } from "../../utils/plates";
 import { loadPlateCalcOn, loadPlateSetup, savePlateSetup } from "../../utils/plateStore";
@@ -155,6 +155,11 @@ const NOTES_OPEN = { duration: 320, easing: ReEasing.out(ReEasing.cubic) };
 
 /** The space under each exercise card (styles.exCard). */
 const EX_CARD_GAP = 20;
+/** The column headers' side padding (SET, PREV, WEIGHT, REPS). */
+const COL_HEADER_PAD = 4;
+/** Where the S of SET starts in its 36pt column, till it's measured: the
+ *  lines under a card's name line up with it. */
+const SET_LABEL_X = 6;
 /** Where the line joining a superset's cards runs (components/SupersetLink.tsx):
  *  through the centre of each card's number circle, exCardInner's 16pt padding
  *  plus half the 32pt NumberBadge. */
@@ -176,7 +181,7 @@ const SUPERSET_LINE_X = 32;
 // `failure` and `rpe` (the effort chips). `toRate` is a set whose chips are
 // open (utils/setMarks.ts ratingAsked): in the draft, so a set ticked on the
 // lock screen is still to rate when the app's opened again; Finish copies none.
-type SetLog = { id?: string; weight: string; reps: string; done: boolean; doneAt?: number; untickedAt?: number; fillKey: number; originWorkingIdx?: number; okKg?: number; drop?: true; failure?: true; rpe?: number; toRate?: true };
+type SetLog = { id?: string; weight: string; reps: string; done: boolean; doneAt?: number; untickedAt?: number; fillKey: number; okKg?: number; drop?: true; failure?: true; rpe?: number; toRate?: true };
 type ExerciseLog = { warmup: SetLog[]; working: SetLog[]; notes: string };
 type WorkoutLog = Record<string, ExerciseLog>;
 
@@ -840,6 +845,9 @@ function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpda
   // typing in a set from re-rendering every other card.
   const router = useRouter();
   const divider = isDark ? "rgba(255,255,255,0.12)" : t.div;
+  // Where SET's S starts in its column, measured off it (the lines under the
+  // name line up with it).
+  const [setLabelX, setSetLabelX] = useState(SET_LABEL_X);
   // A set's weight and reps boxes: the card's button look on light, a step
   // above the card on dark (setInputSurface, shared with every page's boxes).
   const inputSurface = setInputSurface(t, isDark);
@@ -912,19 +920,22 @@ function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpda
           )}
         </View>
 
-        {/* ── What today's session did with it, else what last time did ──
-            One line, lined up with the name (past the number badge in list
-            mode, flush in focus mode), tucked up under it. Only on a card
-            whose exercise changed. Under it, where Previous came from when
-            it's another day's ("Previous from Upper Lower"). */}
+        {/* ── Where Previous came from, and what changed ──
+            Tucked up under the name, lined up with the S of the SET column
+            below (setLabelX, measured off it; user request, 2026-11-27: it
+            stood past the number badge, under the name, and read as part of
+            the title). First where Previous came from when it's another
+            day's ("Previous from Upper Lower"), then what today's session did
+            with it, else what last time did ("Last session: Pec Deck
+            instead"), each wrapping rather than cut short. */}
         {sessionCue || changeCue || prevFrom ? (
-          <View style={[styles.changeCue, numberBadge != null && styles.changeCueBesideBadge]}>
+          <View style={[styles.changeCue, { paddingLeft: COL_HEADER_PAD + setLabelX }]}>
+            {prevFrom ? <PrevFromLine from={prevFrom} isDark={isDark} /> : null}
             {sessionCue ? (
               <SessionCueLine cue={sessionCue} isDark={isDark} />
             ) : changeCue ? (
               <LastTimeCueLine cue={changeCue} isDark={isDark} />
             ) : null}
-            {prevFrom ? <PrevFromLine from={prevFrom} isDark={isDark} /> : null}
           </View>
         ) : null}
 
@@ -937,7 +948,16 @@ function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpda
 
         {/* ── Column headers ── */}
         <View style={styles.colHeaderRow}>
-          <Text style={[styles.colHeaderText, styles.setCol, { color: t.ts }]}>SET</Text>
+          {/* Centred in its column, hugging its text, so its x is where the
+              S starts: the lines under the name line up with it. */}
+          <View style={styles.setColBox}>
+            <Text
+              style={[styles.colHeaderText, { color: t.ts }]}
+              onLayout={e => { const x = e.nativeEvent.layout.x; if (x !== setLabelX) setSetLabelX(x); }}
+            >
+              SET
+            </Text>
+          </View>
           <View style={styles.prevCol}>
             <Text style={[styles.colHeaderText, { color: t.ts }]}>PREV</Text>
           </View>
@@ -1130,8 +1150,8 @@ function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpda
                 />
               </View>
             </View>
-            {/* The plates line, under the set up next once a set's ticked
-                (components/PlateLine.tsx): a plate-loaded lift's only. */}
+            {/* The plates line, under the set up next, the first set before
+                any is ticked (components/PlateLine.tsx): a plate-loaded lift's only. */}
             {plateLine !== undefined && !isLocked ? (
               <PlateLineReveal
                 info={plateLine?.flatIdx === flatIdx ? plateLine : null}
@@ -2149,38 +2169,6 @@ function WorkoutScreen() {
     });
   }, [markShaped]);
 
-  const toggleSetType = useCallback((exId: string, type: "warmup" | "working", localIdx: number) => {
-    markShaped();
-    setLog(prev => {
-      const exLog = prev[exId];
-      if (!exLog) return prev;
-      if (type === "warmup") {
-        // Warmup → working: restore to original position (clamped to current working length)
-        const set = exLog.warmup[localIdx];
-        const insertAt = Math.min(set.originWorkingIdx ?? 0, exLog.working.length);
-        const newWorking = [...exLog.working];
-        newWorking.splice(insertAt, 0, { ...set, originWorkingIdx: undefined });
-        return { ...prev, [exId]: {
-          ...exLog,
-          warmup: exLog.warmup.filter((_, i) => i !== localIdx),
-          working: newWorking,
-        }};
-      } else {
-        // Working → warmup: store original position, append to end of warmup.
-        // An exercise keeps one straight working set; a warm-up is never a
-        // drop set and never rated, so its mark, its effort and any chips
-        // open on it go (utils/setMarks.ts asWarmUp).
-        const set = exLog.working[localIdx];
-        if (!set || (!set.drop && exLog.working.filter(w => !w.drop).length <= 1)) return prev;
-        return { ...prev, [exId]: {
-          ...exLog,
-          working: exLog.working.filter((_, i) => i !== localIdx),
-          warmup: [...exLog.warmup, { ...withRatingAsked(asWarmUp(set), false), originWorkingIdx: localIdx }],
-        }};
-      }
-    });
-  }, [markShaped]);
-
   // The set whose row just closed, by its key, never "the last set" (see
   // utils/setRows.ts). An exercise always keeps one set.
   const removeSet = useCallback((exId: string, rowKey: string) => {
@@ -2257,9 +2245,6 @@ function WorkoutScreen() {
   const closeExerciseSheet = useCallback(() => setSheetExId(null), []);
   // The screen's own handlers with the sheet's exercise bound in. Change,
   // History and Remove (and Move, openReorder) run once the sheet has closed.
-  const sheetToggleSetType = useCallback((type: SetType, localIdx: number) => {
-    if (sheetExId) toggleSetType(sheetExId, type, localIdx);
-  }, [sheetExId, toggleSetType]);
   const sheetAddSet = useCallback((type: SetType | "drop") => {
     if (sheetExId) addSet(sheetExId, type);
   }, [sheetExId, addSet]);
@@ -3119,9 +3104,10 @@ function WorkoutScreen() {
   const plateRowsOf = useCallback((exId: string, log: WorkoutLog) => {
     const l = log[exId];
     const hints = prevHintsById[exId];
-    return (l ? [...l.warmup, ...l.working] : []).map((s, i) => ({
+    return (l ? [...l.warmup.map(s => ({ s, type: "warmup" as const })), ...l.working.map(s => ({ s, type: "working" as const }))] : []).map(({ s, type }, i) => ({
       done: s.done,
       weight: s.done || s.weight.trim() ? s.weight : prevFillFor(s, hints?.[i])?.weight ?? "",
+      kind: kindOf({ type, drop: s.drop }),
     }));
   }, [prevHintsById]);
   // Each card's line, kept by what it shows so a card redraws only when its
@@ -3150,13 +3136,22 @@ function WorkoutScreen() {
     const rows = plateRowsOf(target.exId, logRef.current);
     // Its set's number as the card shows it: W for a warm-up.
     const setLabel = target.type === "warmup" ? "Warm-up" : `Set ${target.idx + 1}`;
+    // The program's weight for the set, as the card's placeholder reads it,
+    // when it's in the calculator's unit (a prescription is never converted).
+    const plan = programSetsForRows(normaliseSets(ex), [
+      ...exLog.warmup.map(() => ({ type: "warmup" as const })),
+      ...exLog.working.map(s => ({ type: "working" as const, drop: s.drop })),
+    ])[flatIdx];
+    const prescribed = plan?.weightKg ? prescribedWeight(plan.weightKg, plan.weightUnit, isKg) : null;
     setPlateSheetFor({
       ...target, kind, name: ex.name, setLabel,
-      weight: typedWeight(rows[flatIdx]?.weight),
+      // What it has, else last time's, the program's or the set above's: never
+      // the bar to count up from when there's a weight to start on.
+      weight: plateStartWeight(rows, flatIdx, prescribed && prescribed.unit === plateUnit ? typedWeight(prescribed.text) : null),
       fromSide: sideOnBar(rows, flatIdx, kind, plateSetup[plateUnit]),
     });
     setPlateSheetOpen(true);
-  }, [workoutInfo, plateKindById, plateRowsOf, plateSetup, plateUnit, setPlateSheetFor, setPlateSheetOpen]);
+  }, [workoutInfo, plateKindById, plateRowsOf, plateSetup, plateUnit, setPlateSheetFor, setPlateSheetOpen, isKg]);
   const openPlatesAt = useCallback((exId: string, flatIdx: number) => {
     const exLog = logRef.current[exId];
     if (!exLog) return;
@@ -3176,24 +3171,15 @@ function WorkoutScreen() {
   const showPlatesKey = plateCalcOn && !!plateFocus && !!plateKindById[plateFocus.exId];
 
   // Add Drop Set in the sheet (utils/setMarks.ts dropSetFits): Settings' Drop
-  // Sets on, and a weight to drop from on one of the exercise's straight sets,
-  // typed today, there last time (its hints, "80×8"), or in the program.
+  // Sets on, on any exercise but a timed hold (user pick, 2026-11-27: it
+  // waited for a weight, so a new lift had none to find).
   const sheetDropFits = (() => {
     if (!sheetExercise || !sheetLog) return false;
     // Settings' Drop Sets alone (user decision, 2026-11-27: a program's own
     // drop sets used to turn it on for the exercise; they still open as drop
     // sets, setting on or off).
     if (!setLogging.drops) return false;
-    const identity = exerciseIdentity(sheetExercise);
-    return dropSetFits({
-      hold: isometricExIds.has(sheetExercise.id),
-      assisted: isAssistedIdentity(identity),
-      weights: [
-        ...sheetLog.working.filter(s => !s.drop).map(s => s.weight),
-        ...(prevHintsById[sheetExercise.id] ?? []).map(h => h.split("×")[0]),
-        ...normaliseSets(sheetExercise).filter(s => s.type === "working").map(s => s.weightKg),
-      ],
-    });
+    return dropSetFits({ hold: isometricExIds.has(sheetExercise.id) });
   })();
 
   // ── Lock-screen Live Activity ─────────────────────────────────────────────
@@ -4320,7 +4306,6 @@ function WorkoutScreen() {
         warmup={sheetLog?.warmup ?? NO_SETS}
         working={sheetLog?.working ?? NO_SETS}
         isHold={!!sheetExId && isometricExIds.has(sheetExId)}
-        onToggleSetType={sheetToggleSetType}
         onAddSet={sheetAddSet}
         canAddDrop={sheetDropFits}
         effortOn={!!sheetExId && effortOnFor(sheetExId)}
@@ -4583,8 +4568,6 @@ const styles = StyleSheet.create({
   exNumLabel:   { fontFamily: FontFamily.semibold, fontSize: 13 },
   // The card's gap is 10; the cue sits 4 under the name, as the design has it.
   changeCue:    { marginTop: -6, gap: 2 },
-  // Past the number badge (32) and the header's gap (10), under the name.
-  changeCueBesideBadge: { paddingLeft: 42 },
   // A Skipped row on the finished session keeps the cards' own gap.
   skippedGap:   { marginBottom: EX_CARD_GAP },
   exName:       { fontFamily: FontFamily.bold, fontSize: 22, flex: 1 },
@@ -4593,12 +4576,12 @@ const styles = StyleSheet.create({
   // components/ExerciseNotesField, shared with log-workout.
 
   // Column headers
-  colHeaderRow:   { flexDirection: "row", alignItems: "flex-end", paddingHorizontal: 4, paddingBottom: 4 },
+  colHeaderRow:   { flexDirection: "row", alignItems: "flex-end", paddingHorizontal: COL_HEADER_PAD, paddingBottom: 4 },
   colHeaderText:  { fontFamily: FontFamily.semibold, fontSize: 13, textAlign: "center" },
   headerDivider:  { height: 1, marginBottom: 4, opacity: 0.6 },
 
   // Column widths — match old app exactly
-  setCol:        { width: 36, textAlign: "center" },
+  setColBox:     { width: 36, alignItems: "center" },
   setCell:       { width: 36, alignItems: "center", justifyContent: "center" },
   prevCol:       { width: 72, alignItems: "center", justifyContent: "center" },
   inputHeaderCol:{ flex: 1, alignItems: "center", justifyContent: "flex-end", marginHorizontal: 4 },

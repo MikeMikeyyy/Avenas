@@ -7,7 +7,7 @@
 
 import {
   DEFAULT_PLATE_SETUP, catalogueKind, changeLabel, isPlateKind, loadFor, plateChange, plateKindFor, plateLineFor,
-  plateSetupOf, plateStep, sideCounts, sideLabel, typedWeight,
+  plateSetupOf, plateStartWeight, plateStep, sideCounts, sideLabel, typedWeight,
 } from "../utils/plates";
 import { EXERCISES } from "../constants/exerciseData";
 import type { CustomExercise } from "../constants/exercises";
@@ -81,7 +81,16 @@ eq([typedWeight("62.5"), typedWeight("62,5"), typedWeight(""), typedWeight("BW")
 
 // ── The line under the set up next ──
 const row = (weight: string, done: boolean) => ({ weight, done });
-eq(plateLineFor([row("140", false), row("140", false)], "barbell", KG), null, "nothing ticked: no line");
+{
+  const first = plateLineFor([row("140", false), row("140", false)], "barbell", KG);
+  eq(first && [first.flatIdx, first.side, first.change], [0, [25, 25, 10], null], "nothing ticked: under the first set, its plates and no change");
+}
+eq(plateLineFor([row("60", false), row("100", false)], "barbell", KG)?.flatIdx, 0, "a warm-up first: the line is under it");
+eq(plateLineFor([row("", false), row("100", false)], "barbell", KG), null, "the first set with no weight: no line yet");
+{
+  const drop = plateLineFor([row("100", true), row("100", true), row("70", false)], "barbell", KG);
+  eq(drop && [drop.flatIdx, drop.change], [2, "Take off 15 a side"], "a drop set up next: under it, what comes off (100 is 25 + 15 a side, 70 is 25)");
+}
 const line = plateLineFor([row("140", true), row("140", true), row("145", false), row("145", false)], "barbell", KG);
 eq(line && [line.flatIdx, line.side, line.fromSide, line.change], [2, [25, 25, 10, 2.5], [25, 25, 10], "+2.5 a side"], "under the set up next, with the change");
 eq(plateLineFor([row("140", true), row("140", false)], "barbell", KG)?.change, null, "the same weight: the same plates");
@@ -96,6 +105,23 @@ eq(plateSetupOf(null), DEFAULT_PLATE_SETUP, "nothing stored: the defaults");
 const stored = plateSetupOf({ kg: { plates: [20, 999, 10], bars: { barbell: 15, ez: -3, smith: "x" } } });
 eq([stored.kg.plates, stored.kg.bars.barbell, stored.kg.bars.ez, stored.kg.bars.smith, stored.lb], [[20, 10], 15, 10, 15, DEFAULT_PLATE_SETUP.lb],
   "a stored setup: unknown plates and bad bars dropped, the rest kept");
+
+// ── What the calculator opens on (plateStartWeight) ──
+{
+  // The rows as the plates line reads them: an empty box already holds last time's weight.
+  const rows = [
+    { weight: "60", kind: "warmup" },
+    { weight: "100", kind: "working" },   // last time's 100, nothing typed
+    { weight: "", kind: "working" },      // a set more than last time had
+    { weight: "", kind: "drop" },
+  ];
+  eq(plateStartWeight(rows, 1, null), 100, "opens on last time's 100, not the bar");
+  eq(plateStartWeight([{ weight: "102,5", kind: "working" }], 0, 90), 102.5, "what's typed first, over the program's");
+  eq(plateStartWeight(rows, 2, 105), 105, "no weight of its own: the program's for the set");
+  eq(plateStartWeight(rows, 2, null), 100, "nor that: the set above of its kind");
+  eq(plateStartWeight(rows, 3, null), null, "a drop set with none above of its kind: the bar");
+  eq(plateStartWeight([{ weight: "", kind: "working" }], 0, null), null, "a first time with no program weight: the bar");
+}
 
 if (failures.length > 0) {
   console.error(failures.join("\n"));

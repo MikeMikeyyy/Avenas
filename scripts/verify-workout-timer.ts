@@ -520,7 +520,8 @@ eq(upNextFrom(undefined, ["a"], "kg"), null, "up next: no set left, none");
   // Up next line (user report, 2026-10-28: a warm-up taken away stayed among
   // the lock screen's dots). Two warm-ups, the first done, and two working
   // sets; then − takes the last set, and the other warm-up is turned into a
-  // working set (to the front of them, as the Workout tab's toggleSetType does).
+  // working set, to the front of them (the Workout tab once had a switch for
+  // it; a kind changed in the log at all still has to show at once).
   type Set = { id: string; weight: string; reps: string; done: boolean; doneAt?: number };
   const set = (id: string, doneAt?: number): Set => ({ id, weight: "", reps: "", done: doneAt !== undefined, doneAt });
   const exercises = [{ id: "bench", name: "Barbell Bench Press" }];

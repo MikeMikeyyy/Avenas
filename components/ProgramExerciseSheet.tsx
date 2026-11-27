@@ -36,7 +36,7 @@ import SheetPill, { SheetToggle } from "./SheetPill";
 import MaskedView from "./MaskedView";
 import TrashIcon from "./TrashIcon";
 import SupersetPickStep, { namesList, type SupersetChoice } from "./SupersetPickStep";
-import { accentTextColor, APP_DARK, APP_LIGHT, DANGER_BRIGHT, FontFamily, dropTextColor } from "../constants/theme";
+import { accentTextColor, APP_DARK, APP_LIGHT, FontFamily, dropTextColor } from "../constants/theme";
 import FilterChip from "./FilterChip";
 import { EFFORT_RPES, effortTargetText, effortValueText, type EffortScale } from "../utils/setMarks";
 import { useTheme } from "../contexts/ThemeContext";
@@ -404,7 +404,9 @@ function ProgramExerciseSheet({
             )}
             <SheetPill
               label="Remove Exercise"
-              tint={DANGER_BRIGHT}
+              // Red with white words, as its own confirm (user request,
+              // 2026-11-27: it was red words on a white pill).
+              variant="danger"
               icon={c => <TrashIcon size={17} color={c} />}
               onPress={() => setStep("remove")}
             />

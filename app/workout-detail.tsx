@@ -61,7 +61,6 @@ import { useUnit } from "../contexts/UnitContext";
 import { useClientUnit } from "../hooks/useClientUnit";
 import { formatWeightForDisplay, keepSavedKg, unitLabel, unitOf, typedNumber } from "../utils/units";
 import { dropSetFits, effortMark, effortPickOf, isDropSet, kindAfterTap, kindInWords, marksInWords, setLabels, withEffort, withKind, withoutDrop } from "../utils/setMarks";
-import { isAssisted } from "../utils/assisted";
 import SetMarksSheet from "../components/SetMarksSheet";
 import { loggedText } from "../components/ExerciseSheet";
 import { useSetLogging } from "../hooks/useSetLogging";
@@ -1226,16 +1225,12 @@ export default function WorkoutDetailScreen() {
         const set = marksAt ? ex?.sets[marksAt.setIdx] : undefined;
         const straight = ex ? ex.sets.filter(x => x.type === "working" && !x.drop).length : 0;
         // Only with Settings' Drop Sets on and where a drop set fits, as Add
-        // Drop Set on the Workout tab (dropSetFits): after a straight set with
-        // a weight to drop from, never on a hold, and keeping one straight
-        // set. Off, a drop set already there can still be made straight.
+        // Drop Set on the Workout tab (dropSetFits): never on a hold, after a
+        // straight set to drop from, and keeping one straight set. Off, a
+        // drop set already there can still be made straight.
         const dropFits = setLogging.drops && !!ex && !!marksAt && straight > 1
           && ex.sets.slice(0, marksAt.setIdx).some(x => x.type === "working" && !x.drop)
-          && dropSetFits({
-            hold: editedIsIsometric[marksAt.exIdx] ?? false,
-            assisted: isAssisted(ex),
-            weights: ex.sets.filter(x => x.type === "working" && !x.drop).map(x => x.weight),
-          });
+          && dropSetFits({ hold: editedIsIsometric[marksAt.exIdx] ?? false });
         const label = ex && marksAt ? setLabels(ex.sets)[marksAt.setIdx] : "";
         // Which set it is, by what was logged on it: "Bench Press · 100 kg × 8".
         const logged = set && marksAt ? loggedText(set, editedIsIsometric[marksAt.exIdx] ?? false, unitLabel(unitOf(isKg))) : null;

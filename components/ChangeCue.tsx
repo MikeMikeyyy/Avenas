@@ -14,9 +14,14 @@
 // and so does a card moved, swapped or added in the session still under way,
 // in place of its "Last session" line (user request, 2026-10-22).
 //
-// A card whose Previous came from another day says where, under that line
-// (user request, 2026-11-25), on the Workout tab and Log Workout:
+// A card whose Previous came from another day says where (user request,
+// 2026-11-25), on the Workout tab and Log Workout, first, with the line about
+// what changed under it (user request, 2026-11-27):
 //     "Previous from Upper Lower" · "Previous from Push A" · "Previous from another Upper"
+//
+// Every line wraps rather than ending in "…": a program's name is never cut
+// short, and an exercise's ("Last session: Single Arm Cable Lateral Raise
+// instead") shouldn't be either.
 
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -45,8 +50,8 @@ function CueLine({ kind, lead, fact, wrap = false, isDark, style }: {
   /** Plain words before the fact ("Last session: "). */
   lead?: string;
   fact: string;
-  /** Wraps rather than ending in "…": for a program's name, which is never
-   *  cut short. Its glyph stays by the first line. */
+  /** Wraps rather than ending in "…" (every line does: a program's name is
+   *  never cut short, nor an exercise's). Its glyph stays by the first line. */
   wrap?: boolean;
   isDark: boolean;
   style?: StyleProp<ViewStyle>;
@@ -75,7 +80,7 @@ export function LastTimeCueLine({ cue, isDark, style }: {
     cue.kind === "moved" ? `done ${ordinal(cue.donePosition)}`
     : cue.kind === "swapped" ? `${cue.to} instead`
     : "skipped";
-  return <CueLine kind={cue.kind} lead="Last session: " fact={fact} isDark={isDark} style={style} />;
+  return <CueLine kind={cue.kind} lead="Last session: " fact={fact} wrap isDark={isDark} style={style} />;
 }
 
 /** A card's line when its Previous came from another day: the program,
@@ -99,7 +104,7 @@ export function SessionCueLine({ cue, isDark, style }: {
     : cue.kind === "swapped" ? `Instead of ${cue.from}`
     : cue.kind === "added" ? "Added"
     : "Skipped";
-  return <CueLine kind={cue.kind} fact={fact} isDark={isDark} style={style} />;
+  return <CueLine kind={cue.kind} fact={fact} wrap isDark={isDark} style={style} />;
 }
 
 /** A planned exercise the session left out, in its planned place: an empty

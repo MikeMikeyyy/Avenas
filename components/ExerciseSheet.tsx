@@ -1,8 +1,10 @@
 // The sheet ··· on a Workout tab exercise card opens: everything that changes
 // an exercise rather than logs it (user request and canvas pick, 2026-10-29).
-// Its sets come first, each with its own Warm-up / Working switch and its own
-// delete; a warm-up set is added after the warm-ups and a working set after
-// the working sets. Then the exercise's own actions: Move, Change, Timed Hold,
+// Its sets come first, each with its own delete (−); a warm-up set is added
+// after the warm-ups and a working set after the working sets. No switch
+// between the two on a set (user request, 2026-11-27: "lets stop having that
+// toggle button ... just keep it clean"): a set's kind is how it was added,
+// shown by its badge (W, its number, D), and changing one is a − and a +. Then the exercise's own actions: Move, Change, Timed Hold,
 // Exercise History and Remove.
 //
 // It replaced the card's edit mode, which opened a panel of chips under the
@@ -18,10 +20,10 @@
 // beside + Warm-up, + Working the full width under them, since a working set
 // is what's added most (user request, 2026-11-27; three to a row cut all
 // three labels short). Only with
-// Settings' Drop Sets on and where one fits (dropSetFits: after a working set
-// with a weight); each tap adds one after the working sets, so a program day
-// that has none takes as many as wanted. Its row reads D and Drop Set in place
-// of the switch, and goes by its delete. With Log Effort on, each working
+// Settings' Drop Sets on and on any exercise but a timed hold (dropSetFits;
+// user pick, 2026-11-27: it waited for a weight, so a new lift had none); each tap adds one after the working sets, so a program day
+// that has none takes as many as wanted. Its row reads D, and goes by its
+// delete. With Log Effort on, each working
 // set's effort under its numbers ("@8", "F", or Rate), opening the Effort
 // step: the chips the card shows as a set is ticked, to rate it or change it.
 // An exercise keeps one straight set.
@@ -40,11 +42,10 @@ import SimpleSheet from "./trainer/SimpleSheet";
 import CollapsibleCard from "./CollapsibleCard";
 import SheetPill, { SheetToggle } from "./SheetPill";
 import SupersetPickStep, { namesList, type SupersetChoice } from "./SupersetPickStep";
-import SegmentedControl, { type SegmentOption } from "./SegmentedControl";
 import DeleteCircleButton from "./DeleteCircleButton";
 import TrashIcon from "./TrashIcon";
 import HistoryIcon from "./HistoryIcon";
-import { accentTextColor, APP_DARK, APP_LIGHT, ACCT, DANGER, DANGER_BRIGHT, FontFamily, WARMUP_ORANGE, dangerTextColor, dropTextColor } from "../constants/theme";
+import { accentTextColor, APP_DARK, APP_LIGHT, ACCT, DANGER, FontFamily, WARMUP_ORANGE, dangerTextColor, dropTextColor } from "../constants/theme";
 import FilterChip from "./FilterChip";
 import {
   EFFORT_RPES, effortMark, effortPickOf, effortValueText, isDropSet, setLabels,
@@ -59,12 +60,6 @@ import { firstRows, nextRows, rowsChanged, setRowKey, type SetType } from "../ut
  *  marks (utils/setMarks.ts). */
 export type SheetSet = { id?: string; weight: string; reps: string; drop?: true; rpe?: number; failure?: true };
 
-const TYPE_OPTIONS: readonly SegmentOption<SetType>[] = [
-  { key: "warmup", label: "Warm-up" },
-  { key: "working", label: "Working" },
-];
-/** An exercise keeps one working set, so its last can't become a warm-up. */
-const LAST_WORKING: readonly SetType[] = ["warmup"];
 
 /** What's logged on a set in words ("60 kg × 8", "45 s"), null for nothing.
  *  Non-breaking inside the weight and inside the reps, so a pair too long for
@@ -89,13 +84,11 @@ interface Props {
   working: readonly SheetSet[];
   /** A timed hold: its reps are seconds. */
   isHold: boolean;
-  /** Flips a set between warm-up and working; `type` is what it is now. */
-  onToggleSetType: (type: SetType, localIdx: number) => void;
   /** A warm-up set goes after the warm-ups, a working set after the working
    *  sets, and a drop set after them too (it's a working set). */
   onAddSet: (type: SetType | "drop") => void;
-  /** Whether Add Drop Set shows: Settings' Drop Sets on, and a drop set fits
-   *  the exercise (utils/setMarks.ts dropSetFits). */
+  /** Whether Add Drop Set shows: Settings' Drop Sets on, and not a timed
+   *  hold (utils/setMarks.ts dropSetFits). */
   canAddDrop?: boolean;
   /** Settings' Log Effort: each working set's effort, and its Effort step. */
   effortOn?: boolean;
@@ -126,7 +119,7 @@ interface Props {
 // swap (utils/supersets.ts).
 function ExerciseSheet({
   visible, onClose, name, position, warmup, working, isHold,
-  onToggleSetType, onAddSet, onRemoveSet, onToggleHold, onMove, onChange, onHistory, onRemove,
+  onAddSet, onRemoveSet, onToggleHold, onMove, onChange, onHistory, onRemove,
   supersetChoices, supersetWith, onSuperset, onLeaveSuperset,
   canAddDrop = false, effortOn = false, effortScale = "rpe", onRateSet,
 }: Props) {
@@ -312,21 +305,6 @@ function ExerciseSheet({
                           <Text style={[styles.effortPillText, { color: markColor }]}>{mark.text}</Text>
                         ) : null}
                       </View>
-                      {drop ? (
-                        // A drop set stays one: it goes by its delete.
-                        <View style={[styles.typeSwitch, styles.dropTag, { backgroundColor: `${labelColor}24` }]}>
-                          <Text style={[styles.dropTagText, { color: labelColor }]}>Drop Set</Text>
-                        </View>
-                      ) : (
-                        <SegmentedControl
-                          options={TYPE_OPTIONS}
-                          value={row.type}
-                          onChange={() => onToggleSetType(row.type, row.localIdx)}
-                          disabled={lastWorking ? LAST_WORKING : undefined}
-                          segmentLabel={label => `${spoken}, ${label}`}
-                          style={styles.typeSwitch}
-                        />
-                      )}
                       <DeleteCircleButton
                         minus
                         onPress={() => { if (closingKey === null) setClosingKey(key); }}
@@ -413,7 +391,9 @@ function ExerciseSheet({
             />
             <SheetPill
               label="Remove Exercise"
-              tint={DANGER_BRIGHT}
+              // Red with white words, as its own confirm (user request,
+              // 2026-11-27: it was red words on a white pill).
+              variant="danger"
               icon={c => <TrashIcon size={17} color={c} />}
               onPress={() => setStep("remove")}
             />
@@ -446,10 +426,7 @@ const styles = StyleSheet.create({
   logged:       { fontFamily: FontFamily.semibold, fontSize: 14, lineHeight: 18 },
   effortPill:   { height: 22, paddingHorizontal: 9, borderRadius: 11, borderWidth: 1, justifyContent: "center" },
   effortPillText: { fontFamily: FontFamily.bold, fontSize: 12 },
-  dropTag:      { height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
-  dropTagText:  { fontFamily: FontFamily.bold, fontSize: 13 },
   effortChips:  { flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center", paddingVertical: 4 },
-  typeSwitch:   { width: 144 },
   addRow:       { flexDirection: "row", gap: 12 },
   addPill:      { flex: 1 },
 });
