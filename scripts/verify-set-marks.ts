@@ -5,18 +5,23 @@
 // reading last time's drop sets, filling drop sets, said on the lock screen,
 // and kept by Finish. Phase 3: a program prescribes them (an effort target, a
 // drop set), the session lines its rows up with them by kind, saved workouts
-// and Log Workout keep them, and Insights is told them.
+// and Log Workout keep them, and Insights is told them. Then (2026-11-27):
+// any number of drop sets, the builder's Add Drop Set one a tap, a tap on a
+// set's number 1 → W → D → 1 with Settings' Drop Sets on (now on by default).
 //
 // Run:  npx tsx scripts/verify-set-marks.ts
 // Exits non-zero if any assertion fails.
 
 import type { CompletedSet, CompletedWorkout, ProgramSet, SavedProgram } from "../constants/programs";
 import {
-  countMarks, dropSetFits, effortMark, effortPickOf, effortTargetOf, effortTargetText, effortValueText, isDropSet, marksFor,
-  marksInWords, marksLine, normalRpe, prescribesDrop, prescribesEffort, programSetsForRows, setLabels, withDropSet,
-  withBadgeTapped, withEffort, withEffortTarget, withoutDrop, withSetType, withStraightSetAdded,
+  countMarks, dropSetCount, dropSetFits, effortMark, effortPickOf, effortTargetOf, effortTargetText, effortValueText, isDropSet,
+  kindAfterTap, kindInWords, kindOf, marksFor, marksInWords, marksLine, normalRpe, prescribesDrop, prescribesEffort,
+  programSetsForRows, setLabels, withBadgeTapped, withDropSetAdded, withEffort, withEffortTarget, withKind, withoutDrop,
+  withoutDropSets, withSetType, withStraightSetAdded,
 } from "../utils/setMarks";
-import { restAfterSet, setsInSessionOrder, workingRounds } from "../utils/supersets";
+import { setsText } from "../utils/widgetSnapshot";
+import { blocksOf, restAfterSet, setsInSessionOrder, workingRounds } from "../utils/supersets";
+import { nextSetOf, pendingSetsInOrder } from "../utils/nextSet";
 import { fillDownRows, rowTypesOf } from "../utils/setRows";
 import { completedExercises } from "../utils/unfinishedSession";
 import { buildLiveActivityQueue } from "../utils/liveActivity";
@@ -138,6 +143,11 @@ eq(prev({ name: "Barbell Bench Press" }), { warmup: ["60×8"], working: ["100×8
   "last time's working sets leave the drop set out, and it's last time's drop set");
 eq(prevHintsForRows(prev({ name: "Barbell Bench Press" }), ["warmup", "working", "working", "working", "drop"]),
   ["60×8", "100×8", "100×8", "—", "70×10"], "a drop row reads last time's drop set, a 3rd working set none");
+const prevTwo = buildPrevSetsLookup([at("e", 21, [work("100", "8"), work("80", "8", { drop: true }), work("60", "8", { drop: true })])]);
+eq(prevHintsForRows(prevTwo({ name: "Barbell Bench Press" }), ["working", "drop", "drop", "drop"]),
+  ["100×8", "80×8", "60×8", "—"], "two drop sets last time: each drop row reads its own by number, a third none");
+eq(prevHintsForRows(prevTwo({ name: "Barbell Bench Press" }), ["working", "drop"]), ["100×8", "80×8"],
+  "one drop row today: last time's heavier drop set");
 
 // ── Insights ──
 const summary = buildTrainingSummary({ history: [OURS[0]], programs: [], customs: [], isKg: true, now: new Date(2026, 10, 26, 12) });
@@ -184,6 +194,166 @@ eq(restAfterSet(alone, { a: { warmup: [], working: [tick(true), tick(false, true
 eq(restAfterSet(alone, { a: { warmup: [], working: [tick(false), tick(true, true), tick(false)] } }, "a", "working", 0), 90,
   "its drop set already done: the set rests as ever");
 eq(restAfterSet(alone, { a: { warmup: [tick(false)], working: [tick(false)] } }, "a", "warmup", 0), 90, "a warm-up rests as ever");
+const twoDrops = { a: { warmup: [], working: [tick(true), tick(true, true), tick(false, true), tick(false)] } };
+eq([restAfterSet(alone, twoDrops, "a", "working", 1), restAfterSet(alone, twoDrops, "a", "working", 2)], [0, 90],
+  "two drop sets in a row: straight on from the first to the second, the rest after the second");
+eq(setsInSessionOrder(["s", "s"], [{ warmup: 0, working: 4, drop: [false, true, true, false] }, { warmup: 0, working: 2 }]),
+  [[0, "working", 0], [0, "working", 1], [0, "working", 2], [1, "working", 0], [0, "working", 3], [1, "working", 1]],
+  "a superset: A1 and both its drop sets, B1, then A2, B2");
+eq(restAfterSet(alone, { a: { warmup: [tick(true)], working: [tick(false, true), tick(false)] } }, "a", "warmup", 0), 90,
+  "a warm-up rests before a drop set with no set before it (its set made a warm-up): it drops from nothing, a round of its own");
+
+// ── Drop sets with supersets, several of them, and warm-ups (2026-11-27) ──
+// A session as the Workout tab runs it, ticked in its order: two supersets
+// and a lift on its own between them, warm-ups on three, drop sets two in a
+// row, after the first set, and at the end. Each tick's rest is the card's
+// (restAfterSet), the lock screen's queue says the same set, label and rest,
+// and the next set is the one after it.
+type Sim = { weight: string; reps: string; done: boolean; doneAt?: number; drop?: true };
+const S = (): Sim => ({ weight: "80", reps: "8", done: false });
+const D = (): Sim => ({ weight: "60", reps: "8", done: false, drop: true });
+const W = (): Sim => ({ weight: "40", reps: "10", done: false });
+{
+  const exercises = [
+    { id: "a", name: "Bench", restSeconds: 90, supersetId: "s1" },
+    { id: "b", name: "Row", restSeconds: 90, supersetId: "s1" },
+    { id: "c", name: "Squat", restSeconds: 120 },
+    { id: "d", name: "Curl", restSeconds: 60, supersetId: "s2" },
+    { id: "e", name: "Pushdown", restSeconds: 60, supersetId: "s2" },
+  ];
+  const log: Record<string, { warmup: Sim[]; working: Sim[] }> = {
+    a: { warmup: [W(), W()], working: [S(), S(), S(), D(), D()] },
+    b: { warmup: [W()], working: [S(), D(), S(), S()] },
+    c: { warmup: [W()], working: [S(), S(), D()] },
+    d: { warmup: [], working: [S(), D(), D(), S()] },
+    e: { warmup: [], working: [S(), S(), S(), D()] },
+  };
+  const ids = exercises.map(e => e.id);
+  const sids = exercises.map(e => e.supersetId);
+  const want: [string, "warmup" | "working", number, string, number][] = [
+    ["a", "warmup", 0, "Warmup 1", 90], ["a", "warmup", 1, "Warmup 2", 90], ["b", "warmup", 0, "Warmup 1", 90],
+    ["a", "working", 0, "Set 1 of 3", 0], ["b", "working", 0, "Set 1 of 3", 0], ["b", "working", 1, "Drop set", 90],
+    ["a", "working", 1, "Set 2 of 3", 0], ["b", "working", 2, "Set 2 of 3", 90],
+    ["a", "working", 2, "Set 3 of 3", 0], ["a", "working", 3, "Drop set", 0], ["a", "working", 4, "Drop set", 0], ["b", "working", 3, "Set 3 of 3", 90],
+    ["c", "warmup", 0, "Warmup 1", 120], ["c", "working", 0, "Set 1 of 2", 120], ["c", "working", 1, "Set 2 of 2", 0], ["c", "working", 2, "Drop set", 120],
+    ["d", "working", 0, "Set 1 of 2", 0], ["d", "working", 1, "Drop set", 0], ["d", "working", 2, "Drop set", 0], ["e", "working", 0, "Set 1 of 3", 60],
+    ["d", "working", 3, "Set 2 of 2", 0], ["e", "working", 1, "Set 2 of 3", 60],
+    ["e", "working", 2, "Set 3 of 3", 0], ["e", "working", 3, "Drop set", 60],
+  ];
+  const queue = buildLiveActivityQueue(exercises, log, () => []).queue;
+  eq(queue.map(q => [q.exId, q.setType, q.setIdx, q.setLabel, q.restSeconds]), want,
+    "two supersets, warm-ups and drop sets: the lock screen's queue, its labels and rests");
+  const ticked: (string | number)[][] = [];
+  want.forEach(([exId, type, idx], k) => {
+    const next = nextSetOf(ids, log, sids);
+    const set = log[exId][type][idx];
+    log[exId][type][idx] = { ...set, done: true, doneAt: k + 1 };
+    ticked.push([next?.exId ?? "", next?.setType ?? "", next?.setIdx ?? -1, restAfterSet(exercises, log, exId, type, idx)]);
+  });
+  eq(ticked, want.map(([exId, type, idx, , rest]) => [exId, type, idx, rest]),
+    "ticked in order: each next set the one up, each rest the queue's (none inside a round or before a drop set)");
+  eq(nextSetOf(ids, log, sids), null, "all done: no next set");
+  const finished = completedExercises(exercises.map(e => ({ ...e, sets: [] })), { ...Object.fromEntries(Object.entries(log).map(([k, v]) => [k, { ...v, notes: "" }])) }, true, new Set());
+  eq(finished.map(fe => [fe.supersetId ?? null, setLabels(fe.sets).join("")]),
+    [["s1", "WW123DD"], ["s1", "W1D23"], [null, "W12D"], ["s2", "1DD2"], ["s2", "123D"]],
+    "Finish keeps every set where it stood, and both supersets");
+}
+
+// Random sessions: up to six lifts, supersets of two or three (several in
+// one session), up to two warm-ups each, drop sets anywhere after a set, two
+// or three in a row, and now and then one with no set before it (its set
+// made a warm-up). The rules every session keeps, ticked in order and out.
+{
+  let seed = 20261127;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const problems: string[] = [];
+  const problem = (s: string) => { if (problems.length < 5) problems.push(s); };
+  for (let t = 0; t < 1500; t++) {
+    const n = 1 + Math.floor(rnd() * 6);
+    const exercises: { id: string; name: string; restSeconds: number; supersetId?: string }[] = [];
+    const log: Record<string, { warmup: Sim[]; working: Sim[] }> = {};
+    for (let i = 0; i < n; i++) {
+      exercises.push({ id: `e${i}`, name: `Lift ${i}`, restSeconds: [0, 60, 90, 120][Math.floor(rnd() * 4)] });
+      const working: Sim[] = [];
+      const len = 1 + Math.floor(rnd() * 6);
+      for (let k = 0; k < len; k++) working.push((t % 5 === 0 || working.some(s => !s.drop)) && rnd() < 0.4 ? D() : S());
+      if (!working.some(s => !s.drop)) working.push(S());
+      log[`e${i}`] = { warmup: Array.from({ length: Math.floor(rnd() * 3) }, W), working };
+    }
+    for (let i = 0, ss = 0; i < n - 1;) {
+      if (rnd() >= 0.55) { i += 1; continue; }
+      const size = Math.min(n - i, 2 + Math.floor(rnd() * 2));
+      for (let k = i; k < i + size; k++) { exercises[k].supersetId = `ss${ss}`; exercises[k].restSeconds = exercises[i].restSeconds; }
+      ss += 1;
+      i += size;
+    }
+    const ids = exercises.map(e => e.id);
+    const sids = exercises.map(e => e.supersetId);
+    const shape = () => exercises.map(e => `${e.supersetId ?? "-"}:${setLabels([...log[e.id].warmup.map(() => ({ type: "warmup" as const })), ...log[e.id].working.map(s => ({ type: "working" as const, drop: s.drop }))]).join("")}`).join(" ");
+    const order = setsInSessionOrder(sids, exercises.map(e => ({ warmup: log[e.id].warmup.length, working: log[e.id].working.length, drop: log[e.id].working.map(s => s.drop === true) })));
+    const total = exercises.reduce((m, e) => m + log[e.id].warmup.length + log[e.id].working.length, 0);
+    const at = new Map(order.map((o, k) => [`${o[0]}:${o[1]}:${o[2]}`, k]));
+    if (order.length !== total || at.size !== total) problem(`every set once: ${shape()}`);
+    // Each lift's sets in their own order; a drop set straight after the set before it.
+    exercises.forEach((e, i) => {
+      for (const kind of ["warmup", "working"] as const) {
+        if (!order.filter(o => o[0] === i && o[1] === kind).every((o, k) => o[2] === k)) problem(`${kind} sets in order: ${shape()}`);
+      }
+      log[e.id].working.forEach((s, k) => {
+        if (s.drop && k > 0 && at.get(`${i}:working:${k}`) !== (at.get(`${i}:working:${k - 1}`) ?? -9) + 1) problem(`a drop set straight after its set: ${shape()}`);
+      });
+    });
+    // Each block whole, a superset's warm-ups before its rounds, its rounds in turn.
+    let from = 0;
+    for (const block of blocksOf(exercises)) {
+      const size = block.reduce((m, i) => m + log[ids[i]].warmup.length + log[ids[i]].working.length, 0);
+      const slice = order.slice(from, from + size);
+      from += size;
+      if (!slice.every(o => block.includes(o[0]))) problem(`a block whole: ${shape()}`);
+      const firstWorking = slice.findIndex(o => o[1] === "working");
+      if (firstWorking >= 0 && slice.slice(firstWorking).some(o => o[1] === "warmup")) problem(`warm-ups before the rounds: ${shape()}`);
+      const rounds = new Map(block.map(i => [i, workingRounds(log[ids[i]].working.map(s => s.drop))]));
+      const seq = slice.filter(o => o[1] === "working").map(o => [rounds.get(o[0])![o[2]], block.indexOf(o[0])]);
+      if (!seq.every((s, k) => k === 0 || s[0] > seq[k - 1][0] || (s[0] === seq[k - 1][0] && s[1] >= seq[k - 1][1]))) problem(`rounds in turn: ${shape()}`);
+    }
+    // Ticked in order: the next set is the one up; a rest only after a round's
+    // last set (a lift on its own: each set) and never before a drop set; the
+    // lock screen's queue the same sets, labels and rests.
+    const queue = buildLiveActivityQueue(exercises, log, () => []).queue;
+    order.forEach(([i, kind, k], step) => {
+      const ex = exercises[i];
+      const next = nextSetOf(ids, log, sids);
+      if (!next || next.exIndex !== i || next.setType !== kind || next.setIdx !== k) problem(`next set at step ${step}: ${shape()}`);
+      log[ex.id][kind][k] = { ...log[ex.id][kind][k], done: true, doneAt: step + 1 };
+      const rest = restAfterSet(exercises, log, ex.id, kind, k);
+      const after = log[ex.id].working[k + 1];
+      const block = blocksOf(exercises).find(b => b.includes(i))!;
+      const round = workingRounds(log[ex.id].working.map(s => s.drop))[k];
+      const waiting = kind === "working" && block.length > 1 && block.some(j => j !== i
+        && log[ids[j]].working.some((s, jj) => !s.done && workingRounds(log[ids[j]].working.map(x => x.drop))[jj] === round));
+      const want = kind === "working" && after?.drop && !after.done ? 0 : waiting ? 0 : ex.restSeconds;
+      if (rest !== want) problem(`rest after ${ex.id} ${kind} ${k}: ${rest}, not ${want}: ${shape()}`);
+      const q = queue[step];
+      const straight = log[ex.id].working.filter(s => !s.drop);
+      const label = kind === "warmup" ? `Warmup ${k + 1}`
+        : log[ex.id].working[k].drop ? "Drop set" : `Set ${log[ex.id].working.slice(0, k + 1).filter(s => !s.drop).length} of ${straight.length}`;
+      if (!q || q.exId !== ex.id || q.setType !== kind || q.setIdx !== k || q.restSeconds !== rest || q.setLabel !== label) problem(`the queue at step ${step}: ${shape()}`);
+    });
+    // Ticked in any order: always a set still to do, never one twice.
+    for (const e of exercises) for (const s of [...log[e.id].warmup, ...log[e.id].working]) { s.done = false; delete s.doneAt; }
+    const seen = new Set<string>();
+    for (let step = 0; step < total; step++) {
+      const pending = pendingSetsInOrder(ids, log, sids);
+      if (pending.length !== total - step) { problem(`pending at step ${step}: ${shape()}`); break; }
+      const p = rnd() < 0.7 ? pending[0] : pending[Math.floor(rnd() * pending.length)];
+      const key = `${p.exId}:${p.setType}:${p.setIdx}`;
+      if (seen.has(key)) problem(`ticked twice: ${shape()}`);
+      seen.add(key);
+      log[p.exId][p.setType][p.setIdx] = { ...log[p.exId][p.setType][p.setIdx], done: true, doneAt: 1000 + step };
+    }
+  }
+  eq(problems, [], "1,500 random sessions with supersets, warm-ups and drop sets keep every rule");
+}
 const pair = [{ id: "a", restSeconds: 90, supersetId: "s" }, { id: "b", restSeconds: 90, supersetId: "s" }];
 eq(restAfterSet(pair, { a: { warmup: [], working: [tick(true), tick(false, true)] }, b: { warmup: [], working: [tick(false)] } }, "a", "working", 1), 0,
   "a superset: the drop set's round partner still to do, no rest");
@@ -230,8 +400,10 @@ eq([binned.e1.working[0].drop, binned.e1.working[0].rpe, binned.e1.working[0].fa
   "the bin: a drop set stays one (the workout's shape), its rating goes with its numbers");
 
 // ── Phase 2: Settings ──
-eq(setLoggingOf(null), { effort: false, scale: "rpe", drops: false }, "nothing stored: both off, RPE");
-eq(setLoggingOf({ effort: true, scale: "rir", drops: "yes" }), { effort: true, scale: "rir", drops: false }, "a stored value, anything wrong left off");
+eq(setLoggingOf(null), { effort: false, scale: "rpe", drops: true }, "nothing stored: Log Effort off, RPE, Drop Sets on (on for everyone)");
+eq(setLoggingOf({ effort: true, scale: "rir", drops: "yes" }), { effort: true, scale: "rir", drops: true }, "a stored value: effort on only when on, drop sets on unless off");
+eq(setLoggingOf({ effort: true, scale: "rpe" }).drops, true, "a stored value with no Drop Sets in it: on");
+eq(setLoggingOf({ effort: false, scale: "rpe", drops: false }).drops, false, "turned off: stays off");
 
 // ── Phase 3: a program prescribes them ──
 const plan: ProgramSet[] = [
@@ -245,38 +417,77 @@ eq(targeted.map(x => x.rpe ?? null), [null, 8, 8], "Target Effort: on each strai
 eq([effortTargetOf(targeted), prescribesEffort(targeted), prescribesEffort(plan)], [8, true, false], "read back as one target");
 eq(effortTargetOf([{ type: "working", rpe: 7 }, { type: "working", rpe: 8 }]), "varies", "targets that differ: varies");
 eq(withEffortTarget(targeted, null).some(x => x.rpe !== undefined), false, "No Target takes them all off");
-const dropped = withDropSet(targeted, true);
-eq(dropped.at(-1), { type: "working", drop: true, reps: "8" }, "Drop Set: one after the sets, with their reps and no target");
+const dropped = withDropSetAdded(targeted);
+eq(dropped.at(-1), { type: "working", drop: true, reps: "8" }, "Add Drop Set: one after the sets, with their reps and no target");
 eq([prescribesDrop(dropped), effortTargetOf(dropped)], [true, 8], "the drop set never counts against the target");
-eq(withDropSet(withDropSet(dropped, true), true).filter(x => x.drop).length, 1, "on twice is still one");
-eq(withDropSet(dropped, false), targeted, "off: gone, the rest as they were");
+const droppedTwice = withDropSetAdded(dropped.map((x, i) => (i === dropped.length - 1 ? { ...x, reps: "12" } : x)));
+eq([dropSetCount(droppedTwice), droppedTwice.at(-1)], [2, { type: "working", drop: true, reps: "12" }],
+  "a second tap: a second drop set, with the reps of the drop set before it");
+eq(dropSetCount(withDropSetAdded(withDropSetAdded(withDropSetAdded(targeted)))), 3, "three taps, three drop sets");
+eq(withDropSetAdded([{ type: "working", repMode: "range", repsMin: "8", repsMax: "12" }]).at(-1),
+  { type: "working", drop: true, repMode: "range", repsMin: "8", repsMax: "12" }, "a rep range carries into it");
+eq(withoutDropSets(droppedTwice), targeted, "made a timed hold: every drop set gone, the rest as they were");
 eq([effortTargetText(8, "rpe"), effortTargetText(8, "rir"), effortTargetText(undefined, "rpe")], ["RPE 8", "RIR 2", ""], "a target in words");
 
-// The builder's Add Set and its set badge, with a drop set and a target.
+// The builder's Add Set and its set badge, with drop sets and a target.
 const added = withStraightSetAdded(dropped);
 eq(added.map(x => [x.type, x.drop ?? false, x.rpe ?? null, x.reps ?? null]),
   [["warmup", false, null, "10"], ["working", false, 8, "8"], ["working", false, 8, "8"], ["working", false, 8, "8"], ["working", true, null, "8"]],
   "Add Set: a copy of the last straight set, target and all, before the drop set, which stays last");
+eq(withStraightSetAdded(droppedTwice).map(kindOf), ["warmup", "working", "working", "working", "drop", "drop"],
+  "Add Set: before both drop sets the exercise ends with");
 eq(withStraightSetAdded(plan).at(-1), { type: "working", reps: "8" }, "Add Set with no drop set: at the end, as ever");
 eq(withStraightSetAdded([{ type: "warmup", reps: "10" }]).at(-1), { type: "working" }, "never a warm-up's numbers");
-const tappedToWarmup = withBadgeTapped(targeted, 2);
+const on = { drops: true, hold: false };
+const off = { drops: false, hold: false };
+const tappedToWarmup = withBadgeTapped(targeted, 2, on);
 eq([tappedToWarmup[2].type, tappedToWarmup[2].rpe ?? null], ["warmup", null], "a straight set made a warm-up takes no target with it");
 eq(effortTargetOf(tappedToWarmup), 8, "and the exercise keeps its one target");
-const tappedToWorking = withBadgeTapped(targeted, 0);
+const tappedToWorking = withBadgeTapped(targeted, 0, on);
 eq([tappedToWorking[0].type, tappedToWorking[0].rpe ?? null, effortTargetOf(tappedToWorking)], ["working", 8, 8],
-  "a warm-up made a straight set takes the exercise's target: never EFFORT VARIES");
-const tappedDrop = withBadgeTapped(dropped, 3);
+  "the top set, a warm-up, goes back to a straight set (no set before it to drop from) and takes the exercise's target");
+const tappedDrop = withBadgeTapped(dropped, 3, on);
 eq([tappedDrop[3].drop ?? false, tappedDrop[3].rpe ?? null, effortTargetOf(tappedDrop)], [false, 8, 8], "a drop set made straight takes it too");
-eq(withBadgeTapped(plan, 0)[0], { type: "working", reps: "10" }, "with no target, nothing is added");
+eq(withBadgeTapped(plan, 0, on)[0], { type: "working", reps: "10" }, "with no target, nothing is added");
 const varied: ProgramSet[] = [{ type: "warmup", rpe: 6 }, { type: "working", rpe: 7 }, { type: "working", rpe: 8 }];
-eq([withBadgeTapped(varied, 0)[0].rpe ?? null, withBadgeTapped(varied, 1)[1].rpe ?? null], [null, null],
+eq([withBadgeTapped(varied, 0, on)[0].rpe ?? null, withBadgeTapped(varied, 1, on)[1].rpe ?? null], [null, null],
   "targets that vary: a set switched either way is given none and keeps none");
+
+// A tap on a set's number: 1 → W → D → 1 (user request, 2026-11-27).
+const tap1 = withBadgeTapped(targeted, 2, on);
+const tap2 = withBadgeTapped(tap1, 2, on);
+const tap3 = withBadgeTapped(tap2, 2, on);
+eq([tap1, tap2, tap3].map(x => kindOf(x[2])), ["warmup", "drop", "working"], "1 → W → D → 1");
+eq([tap2[2].rpe ?? null, tap2[2].reps, tap3[2].rpe ?? null], [null, "8", 8], "the drop set takes no target and keeps its reps; made straight again, the target");
+eq(setLabels(tap2), ["W", "1", "D"], "and reads D");
+eq(kindOf(withBadgeTapped(tap1, 2, off)[2]), "working", "Drop Sets off: W goes back to a straight set, as before");
+eq(kindOf(withBadgeTapped(tap1, 2, { drops: true, hold: true })[2]), "working", "a timed hold: never a drop set");
+eq(kindOf(withBadgeTapped(tap2, 2, off)[2]), "working", "Drop Sets off: a drop set already there still taps to a straight set");
+eq(kindAfterTap([{ type: "working" }, { type: "warmup" }, { type: "working" }], 1, on), "drop", "a warm-up between straight sets: a drop set from the one before");
+eq(kindAfterTap([{ type: "working", drop: true }, { type: "warmup" }], 1, on), "working", "after only a drop set: nothing to drop from, a straight set");
+eq(kindAfterTap([], 0, on), "working", "no such set: a straight set, harmlessly");
+eq([kindInWords("warmup"), kindInWords("drop"), kindInWords("working")], ["a warm-up", "a drop set", "a working set"], "what a tap is said to make it");
+
+// The same tap on a logged set (Log Workout, the Journal's workout page): its numbers and effort stay.
+const loggedRows = [work("100", "8"), { ...warm("80", "8"), rpe: 9 }];
+const tappedLogged = withKind(loggedRows[1], kindAfterTap(loggedRows, 1, on));
+eq(tappedLogged, { type: "working", weight: "80", reps: "8", done: true, rpe: 9, drop: true }, "a logged warm-up made a drop set keeps what was logged");
+eq(withKind(tappedLogged, "working"), { type: "working", weight: "80", reps: "8", done: true, rpe: 9 }, "made straight: the mark goes, the rest stays");
+eq(withKind(tappedLogged, "warmup"), { type: "warmup", weight: "80", reps: "8", done: true, rpe: 9 }, "a warm-up is never a drop set");
 
 const lined = programSetsForRows(dropped, [
   { type: "warmup" }, { type: "working" }, { type: "working", drop: true }, { type: "working" }, { type: "working" },
 ]);
 eq(lined.map(x => (x ? (x.drop ? "drop" : x.type) : null)), ["warmup", "working", "drop", "working", null],
   "rows lined up by kind: a drop set added in the session takes the program's drop set, never the next straight set's");
+const twoDifferent: ProgramSet[] = [...dropped, { type: "working", drop: true, reps: "12" }];
+const linedTwo = programSetsForRows(twoDifferent, [
+  { type: "warmup" }, { type: "working" }, { type: "working" }, { type: "working", drop: true }, { type: "working", drop: true }, { type: "working", drop: true },
+]);
+eq(linedTwo.map(x => (x ? `${kindOf(x)}${x.reps ?? ""}` : null)), ["warmup10", "working8", "working8", "drop8", "drop12", null],
+  "two drop sets: each row the program's drop set of its number, a third added in the session none");
+eq(setsText({ id: "e", name: "Curl", sets: droppedTwice }, "rpe"), "2 × 8 + 2 drop sets · RPE 8", "the widget says how many");
+eq(setsText({ id: "e", name: "Curl", sets: dropped }, "rpe"), "2 × 8 + drop set · RPE 8", "and one as ever");
 
 eq(savedExercises([{ id: "e1", name: "Barbell Bench Press" }], () => ({ warmup: 1, working: 3, drop: [false, false, true] }), new Set())[0].sets,
   [{ type: "warmup" }, { type: "working" }, { type: "working" }, { type: "working", drop: true }],

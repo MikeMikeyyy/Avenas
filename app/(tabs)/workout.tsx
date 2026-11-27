@@ -89,7 +89,7 @@ import { confirmedKgOf, setsToCheck, weightCheckOf, type CheckedExercise } from 
 import { askWeightCheck, askWeightChecks } from "../../utils/weightCheckPrompt";
 import EffortChips from "../../components/EffortChips";
 import {
-  dropSetFits, effortMark, effortPickOf, isDropSet, marksFor, marksInWords, prescribesDrop, prescribesEffort, programSetsForRows, setLabels,
+  dropSetFits, effortMark, effortPickOf, isDropSet, marksFor, marksInWords, prescribesEffort, programSetsForRows, setLabels,
   withEffort, withoutDrop, type EffortPick, type EffortScale,
 } from "../../utils/setMarks";
 import { useSetLogging } from "../../hooks/useSetLogging";
@@ -173,7 +173,7 @@ const SUPERSET_LINE_X = 32;
 // (kg) said to be right when the typo guard asked about it (utils/weightCheck.ts),
 // so it isn't asked about again; a different weight typed since asks again.
 // A set's marks ride in it as a saved set has them, and Finish keeps them
-// (utils/setMarks.ts): `drop` (only a working set: + Drop in the sheet),
+// (utils/setMarks.ts): `drop` (only a working set: Add Drop Set in the sheet),
 // `failure` and `rpe` (the effort chips).
 type SetLog = { id?: string; weight: string; reps: string; done: boolean; doneAt?: number; untickedAt?: number; fillKey: number; originWorkingIdx?: number; okKg?: number; drop?: true; failure?: true; rpe?: number };
 type ExerciseLog = { warmup: SetLog[]; working: SetLog[]; notes: string };
@@ -2122,8 +2122,8 @@ function WorkoutScreen() {
 
   // A warm-up set goes after the warm-ups and a working set after the working
   // sets: each lands where it belongs, with nothing to switch over after. A
-  // drop set (+ Drop, utils/setMarks.ts) is a working set, after the set done
-  // last: the working sets' end, in the order they're added.
+  // drop set (Add Drop Set, utils/setMarks.ts) is a working set, after the
+  // set done last: the working sets' end, as many as are added, in order.
   const addSet = useCallback((exId: string, type: SetType | "drop") => {
     markShaped();
     setLog(prev => {
@@ -3169,13 +3169,15 @@ function WorkoutScreen() {
   }, []);
   const showPlatesKey = plateCalcOn && !!plateFocus && !!plateKindById[plateFocus.exId];
 
-  // + Drop in the sheet (utils/setMarks.ts dropSetFits): Settings' Drop Sets
-  // on, and a weight to drop from on one of the exercise's straight sets,
+  // Add Drop Set in the sheet (utils/setMarks.ts dropSetFits): Settings' Drop
+  // Sets on, and a weight to drop from on one of the exercise's straight sets,
   // typed today, there last time (its hints, "80×8"), or in the program.
   const sheetDropFits = (() => {
     if (!sheetExercise || !sheetLog) return false;
-    // Settings' Drop Sets, or a drop set its program prescribes on it.
-    if (!setLogging.drops && !prescribesDrop(normaliseSets(sheetExercise))) return false;
+    // Settings' Drop Sets alone (user decision, 2026-11-27: a program's own
+    // drop sets used to turn it on for the exercise; they still open as drop
+    // sets, setting on or off).
+    if (!setLogging.drops) return false;
     const identity = exerciseIdentity(sheetExercise);
     return dropSetFits({
       hold: isometricExIds.has(sheetExercise.id),

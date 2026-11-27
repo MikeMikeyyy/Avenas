@@ -13,12 +13,15 @@
 // step. Move, Change and Remove run once the sheet has slid away, so what
 // they open never goes up over it (one RN Modal at a time).
 //
-// Target Effort and Drop Set (utils/setMarks.ts; user decisions, 2026-11-26,
-// phase 3): under SETS, the RPE its straight working sets are to be done at
-// (a step of chips, as the Workout tab rates a set, in the reader's RPE or
-// RIR), and a drop set after its sets. Never a drop set on a timed hold. A
-// session started from the program begins with the drop set, shows the
-// target, and opens the effort chips by itself.
+// Target Effort and Add Drop Set (utils/setMarks.ts; user decisions,
+// 2026-11-26, phase 3): under SETS, the RPE its straight working sets are to
+// be done at (a step of chips, as the Workout tab rates a set, in the
+// reader's RPE or RIR), and drop sets after its sets. Add Drop Set adds one a
+// tap, the sheet staying open, and counts them (user request, 2026-11-27: it
+// was a switch for one; "tap 3 times for 3 drop sets"); only with Settings'
+// Drop Sets on, never on a timed hold. A drop set goes by a tap on its D on
+// the card, or Remove Set. A session started from the program begins with
+// its drop sets, shows the target, and opens the effort chips by itself.
 //
 // The screen binds the exercise into the handlers and owns the sheet, as it
 // does every sheet on the builder.
@@ -33,7 +36,7 @@ import SheetPill, { SheetToggle } from "./SheetPill";
 import MaskedView from "./MaskedView";
 import TrashIcon from "./TrashIcon";
 import SupersetPickStep, { namesList, type SupersetChoice } from "./SupersetPickStep";
-import { accentTextColor, APP_DARK, APP_LIGHT, DANGER_BRIGHT, FontFamily } from "../constants/theme";
+import { accentTextColor, APP_DARK, APP_LIGHT, DANGER_BRIGHT, FontFamily, dropTextColor } from "../constants/theme";
 import FilterChip from "./FilterChip";
 import { EFFORT_RPES, effortTargetText, effortValueText, type EffortScale } from "../utils/setMarks";
 import { useTheme } from "../contexts/ThemeContext";
@@ -160,9 +163,13 @@ interface Props {
   /** Which way it reads (Settings' Effort As). Kept as RPE. */
   effortScale: EffortScale;
   onSetEffortTarget: (rpe: number | null) => void;
-  /** Whether it ends with a drop set, and its switch. */
-  hasDrop: boolean;
-  onToggleDrop: () => void;
+  /** How many drop sets it has, shown on Add Drop Set. */
+  dropCount: number;
+  /** Whether Add Drop Set shows: Settings' Drop Sets on, not a timed hold,
+   *  and a straight set to drop from. */
+  canAddDrop: boolean;
+  /** One more drop set after its sets; the sheet stays open. */
+  onAddDrop: () => void;
   /** What it can be put in a superset with (utils/supersets.ts): the day's
    *  others, in order, but its own superset's members. In one, its rest timer
    *  is the superset's, after each round (the screen sets every member's). */
@@ -183,7 +190,7 @@ function ProgramExerciseSheet({
   visible, onClose, name, position, restSeconds, isHold, isRange,
   onSetRest, onToggleRange, onToggleHold, onApplyRestToAll, onMove, onChange, onRemove,
   supersetChoices, supersetWith, onSuperset, onLeaveSuperset,
-  effortTarget, effortScale, onSetEffortTarget, hasDrop, onToggleDrop,
+  effortTarget, effortScale, onSetEffortTarget, dropCount, canAddDrop, onAddDrop,
 }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -352,14 +359,15 @@ function ProgramExerciseSheet({
               accessibilityLabel={`Target effort, ${effortTarget === "varies" ? "varies" : effortTarget === null ? "off" : effortTargetText(effortTarget, effortScale)}`}
             />
             ) : null}
-            {/* A drop set drops a weight: never on a timed hold. */}
-            {!isHold ? (
-              <SheetToggle
-                label="Drop Set"
-                icon={c => <Ionicons name="trending-down-outline" size={18} color={c} />}
-                value={hasDrop}
-                onChange={onToggleDrop}
-                outline={false}
+            {/* One more drop set a tap, the count on the right (a drop set
+                drops a weight: never on a timed hold). */}
+            {canAddDrop ? (
+              <SheetPill
+                label="Add Drop Set"
+                icon={() => <Ionicons name="trending-down-outline" size={18} color={dropTextColor(isDark)} />}
+                badge={dropCount > 0 ? <Text style={[styles.pillValue, { color: t.ts }]}>{dropCount}</Text> : undefined}
+                onPress={onAddDrop}
+                accessibilityLabel={dropCount > 0 ? `Add a drop set, ${dropCount} so far` : "Add a drop set"}
               />
             ) : null}
 

@@ -259,9 +259,12 @@ export function setsInSessionOrder(
  * not; the set itself never counts.
  *
  * And none before a drop set (utils/setMarks.ts; user decision, 2026-11-26):
- * a set with an unticked drop set after it goes straight on to it, and the
- * rest starts after the drop set. A superset's round is its sets with their
- * drop sets (workingRounds).
+ * a working set with an unticked drop set after it goes straight on to it,
+ * and the rest starts after the drop set. A superset's round is its sets with
+ * their drop sets (workingRounds). A warm-up always rests: a drop set right
+ * after the warm-ups drops from nothing (its set made a warm-up since), and
+ * is a round of its own, so the warm-ups rested 0 before the first working
+ * set.
  */
 export function restAfterSet(
   exercises: readonly (SupersetMember & { id: string; restSeconds?: number })[],
@@ -273,12 +276,10 @@ export function restAfterSet(
   const i = exercises.findIndex(e => e.id === exId);
   if (i < 0) return 0;
   const own = exercises[i].restSeconds ?? 0;
-  const sets = log[exId];
-  const next = type === "warmup"
-    ? (idx + 1 < (sets?.warmup.length ?? 0) ? sets?.warmup[idx + 1] : sets?.working[0])
-    : sets?.working[idx + 1];
-  if (next && next.drop && !next.done) return 0;
   if (type !== "working") return own;
+  const sets = log[exId];
+  const next = sets?.working[idx + 1];
+  if (next && next.drop && !next.done) return 0;
   const run = runOf(exercises, i);
   if (!run) return own;
   const roundOf = (id: string) => workingRounds((log[id]?.working ?? []).map(s => s.drop));

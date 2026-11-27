@@ -14,14 +14,17 @@
 // beside the tick the numbers were cut short). A pair too long for the row
 // wraps between the weight and the reps rather than ending in "...".
 //
-// A drop set (utils/setMarks.ts; user decisions, 2026-11-26): + Drop Set under
-// + Warm-up and + Working (beside them, a third of the sheet each cut all three
-// labels short), only with Settings' Drop Sets on and where one fits
-// (dropSetFits: after a working set with a weight), added after the set done
-// last; its row reads D and Drop Set in place of the switch, and goes by its
-// delete. With Log Effort on, each working set's effort under its numbers
-// ("@8", "F", or Rate), opening the Effort step: the chips the card shows as a
-// set is ticked, to rate it or change it. An exercise keeps one straight set.
+// A drop set (utils/setMarks.ts; user decisions, 2026-11-26): Add Drop Set on
+// a row of its own under + Warm-up and + Working (beside them, a third of the
+// sheet each cut all three labels short), the drop set's own pill as the
+// builder's, not a third + of the pair (user request, 2026-11-27). Only with
+// Settings' Drop Sets on and where one fits (dropSetFits: after a working set
+// with a weight); each tap adds one after the working sets, so a program day
+// that has none takes as many as wanted. Its row reads D and Drop Set in place
+// of the switch, and goes by its delete. With Log Effort on, each working
+// set's effort under its numbers ("@8", "F", or Rate), opening the Effort
+// step: the chips the card shows as a set is ticked, to rate it or change it.
+// An exercise keeps one straight set.
 //
 // The screen binds the exercise into the handlers, so the sheet knows nothing
 // of where the exercise is kept: Log Workout and the Journal's workout page
@@ -91,8 +94,8 @@ interface Props {
   /** A warm-up set goes after the warm-ups, a working set after the working
    *  sets, and a drop set after them too (it's a working set). */
   onAddSet: (type: SetType | "drop") => void;
-  /** Whether + Drop shows: Settings' Drop Sets on, and a drop set fits the
-   *  exercise (utils/setMarks.ts dropSetFits). */
+  /** Whether Add Drop Set shows: Settings' Drop Sets on, and a drop set fits
+   *  the exercise (utils/setMarks.ts dropSetFits). */
   canAddDrop?: boolean;
   /** Settings' Log Effort: each working set's effort, and its Effort step. */
   effortOn?: boolean;
@@ -352,11 +355,13 @@ function ExerciseSheet({
               />
             </View>
             {/* On a row of its own: a third of the sheet beside the other two
-                cut every label short ("+ W…", "+ W…", "+ D…") on every phone. */}
+                cut every label short ("+ W…", "+ W…", "+ D…") on every phone.
+                The drop set's own pill, as the builder's, rather than a third
+                + of the pair. */}
             {canAddDrop ? (
               <SheetPill
-                label="Drop Set"
-                icon={() => <Ionicons name="add" size={20} color={dropTextColor(isDark)} />}
+                label="Add Drop Set"
+                icon={() => <Ionicons name="trending-down-outline" size={18} color={dropTextColor(isDark)} />}
                 onPress={() => onAddSet("drop")}
                 accessibilityLabel="Add a drop set"
               />

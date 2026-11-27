@@ -52,7 +52,7 @@ import { clashingDays, planImport, readWorkoutCsv, type DayChoice, type Exercise
 import { matchExerciseName } from "../../../utils/exerciseMatch";
 import { broughtBack, loadImports, saveImport, undoImport, type ImportRecord } from "../../../utils/importStore";
 import { joinSuperset, restAfterSet, supersetRuns } from "../../../utils/supersets";
-import { effortTargetOf, prescribesDrop, withDropSet, withEffort, withEffortTarget } from "../../../utils/setMarks";
+import { dropSetCount, effortTargetOf, withDropSetAdded, withEffort, withEffortTarget, withoutDropSets } from "../../../utils/setMarks";
 import { repPrSetsOfWorkout } from "../../../utils/repPrs";
 import { nextSetOf } from "../../../utils/nextSet";
 import { completedExercises, hasEnteredSets, type DraftSet, type WorkoutDraft } from "../../../utils/unfinishedSession";
@@ -1571,20 +1571,22 @@ const programSteps: Step[] = [
     },
   },
   {
-    // Target Effort and Drop Set in an exercise's ··· sheet (utils/setMarks.ts;
-    // user decisions, 2026-11-26, phase 3): RPE 8 on the active program's first
-    // exercise and a drop set after its sets, saved as doUpdate saves an edit.
-    // The program keeps its days and dates, the day's exercise reads both
-    // back, and a session logged from it in the Journal keeps the drop set as
-    // one (utils/logWorkout.ts).
-    label: "Program builder: an effort target and a drop set on the active program's first exercise",
+    // Target Effort and Add Drop Set in an exercise's ··· sheet
+    // (utils/setMarks.ts; user decisions, 2026-11-26, phase 3; two taps for
+    // two drop sets, 2026-11-27): RPE 8 on the active program's first exercise
+    // and two drop sets after its sets, saved as doUpdate saves an edit. The
+    // program keeps its days and dates, the day's exercise reads them all
+    // back, and a session logged from it in the Journal keeps both drop sets
+    // as drop sets (utils/logWorkout.ts).
+    label: "Program builder: an effort target and two drop sets on the active program's first exercise",
     enabled: s => !!offered(s) && Object.values(activeOf(s)?.workouts ?? {}).some(list => list.some(e => !e.isIsometric)),
     run: async s => {
       const active = activeOf(s)!;
       const [key, list] = Object.entries(active.workouts).find(([, l]) => l.some(e => !e.isIsometric))!;
       const at = list.findIndex(e => !e.isIsometric);
       const target = list[at];
-      const sets = withDropSet(withEffortTarget(normaliseSets(target), 8), true);
+      // Two taps on an exercise with none, however many a run before left.
+      const sets = withDropSetAdded(withDropSetAdded(withEffortTarget(withoutDropSets(normaliseSets(target)), 8)));
       const edited: SavedProgram = { ...active, workouts: { ...active.workouts, [key]: list.map((e, i) => (i === at ? { ...e, sets } : e)) } };
       await writePrograms((await readPrograms()).map(x => (x.id === active.id ? marksAfterEdit(x, edited) : x)));
       return { programId: active.id, key, exerciseId: target.id };
@@ -1596,13 +1598,14 @@ const programSteps: Step[] = [
       const now = after.programs.find(x => x.id === programId);
       if (!now) return ["the program edited is gone"];
       const sets = normaliseSets(now.workouts[key]?.find(e => e.id === exerciseId) ?? { id: "", name: "", sets: [] });
-      if (effortTargetOf(sets) !== 8 || !prescribesDrop(sets)) issues.push(`its exercise saved as ${JSON.stringify(sets)}`);
+      if (effortTargetOf(sets) !== 8 || dropSetCount(sets) !== 2) issues.push(`its exercise saved as ${JSON.stringify(sets)}`);
       if (was && (was.startDate !== now.startDate || JSON.stringify(was.cyclePattern) !== JSON.stringify(now.cyclePattern))) {
-        issues.push("setting an effort target and a drop set moved the program's days");
+        issues.push("setting an effort target and drop sets moved the program's days");
       }
       const logged = loggedExercises(logExercisesFor(now.workouts[key] ?? []), true);
       const loggedSets = logged.find(e => (now.workouts[key] ?? []).find(x => x.id === exerciseId)?.name === e.name)?.sets ?? [];
-      if (!loggedSets.some(x => x.drop)) issues.push("a session logged from it in the Journal lost its drop set");
+      const loggedDrops = loggedSets.filter(x => x.drop).length;
+      if (loggedDrops !== 2) issues.push(`a session logged from it in the Journal kept ${loggedDrops} of its 2 drop sets`);
       return issues;
     },
   },

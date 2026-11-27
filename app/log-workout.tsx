@@ -33,7 +33,8 @@ import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, s
 import { TimeRow, computeDurationMins, fmtDurationMins, fmtTimeVal, stampSession, type WorkoutTime } from "../components/TimeWheelPicker";
 import SessionDurationLine from "../components/SessionDurationLine";
 import { APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, DANGER_BRIGHT, CARD_SHADE, CARD_SHADE_DARK, accentTextColor, dropTextColor } from "../constants/theme";
-import { isDropSet, setLabels, withSetType } from "../utils/setMarks";
+import { isDropSet, kindAfterTap, kindInWords, setLabels, withKind } from "../utils/setMarks";
+import { useSetLogging } from "../hooks/useSetLogging";
 import { cardButton, CARD_BUTTON_BORDER, darkGlow, glowOpacity, haloGlow, pillGlow, PILL_H, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../constants/buttons";
 import {
   PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, logDraftKey,
@@ -336,6 +337,8 @@ interface ExerciseCardProps {
   onUpdateSet: (setIdx: number, field: "weight" | "reps", value: string, cascade?: boolean) => void;
   onToggleDone: (setIdx: number) => void;
   onToggleType: (setIdx: number) => void;
+  /** Settings' Drop Sets, for what a set's tap is said to make it. */
+  drops: boolean;
   onAddSet: () => void;
   onRemoveLastSet: () => void;
   onRemoveExercise: () => void;
@@ -370,7 +373,7 @@ interface ExerciseCardProps {
 
 function ExerciseCard({
   ex, exIndex, totalExercises, isDark,
-  onUpdateSet, onToggleDone, onToggleType, onAddSet, onRemoveLastSet,
+  onUpdateSet, onToggleDone, onToggleType, drops, onAddSet, onRemoveLastSet,
   onRemoveExercise, onOpenReorder, onChangeExercise, inSuperset, onOpenSuperset, onToggleIsometric, onUpdateNotes,
   onInputFocus, prevSets, prevNote, prevFrom, prevNoteFrom, prSets, repSets,
 }: ExerciseCardProps) {
@@ -488,8 +491,10 @@ function ExerciseCard({
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                       activeOpacity={0.6}
                       style={s.setCol}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${isWU ? "Warm-up set" : isDropSet(set) ? "Drop set" : `Set ${setLabel}`}, make it ${kindInWords(kindAfterTap(ex.sets, idx, { drops, hold: !!ex.isIsometric }))}`}
                     >
-                      <View style={[s.setEditBadge, { borderColor: isWU ? WARMUP_ORANGE : divider, alignSelf: "center" }]}>
+                      <View style={[s.setEditBadge, { borderColor: isWU ? WARMUP_ORANGE : isDropSet(set) ? dropTextColor(isDark) : divider, alignSelf: "center" }]}>
                         <Text style={[s.setText, { color: isWU ? WARMUP_ORANGE : isDropSet(set) ? dropTextColor(isDark) : t.tp }]}>{setLabel}</Text>
                       </View>
                     </TouchableOpacity>
@@ -730,6 +735,9 @@ export default function LogWorkoutScreen() {
   const { isDark } = useTheme();
   const { isKg } = useUnit();
   const t = isDark ? APP_DARK : APP_LIGHT;
+  // Settings' Drop Sets: the D a set's number taps to (utils/setMarks.ts
+  // kindAfterTap).
+  const { drops } = useSetLogging();
 
   const [exercises, setExercises] = useState<LogExercise[]>([]);
   // Which unit `exercises`' weight strings are in (they're display-unit until
@@ -1108,19 +1116,17 @@ export default function LogWorkoutScreen() {
     }));
   }, []);
 
+  // A tap on a set's number while editing: 1 → W → D → 1, the D with Drop Sets
+  // on, never on a hold, and only after a straight set, as in the builder and
+  // the Journal (utils/setMarks.ts kindAfterTap; user request, 2026-11-27). A
+  // warm-up is never a drop set (withKind).
   const toggleType = useCallback((exId: string, setIdx: number) => {
     setExercises(prev => prev.map(ex => {
       if (ex.id !== exId) return ex;
-      return {
-        ...ex,
-        // A warm-up is never a drop set (utils/setMarks.ts withSetType).
-        sets: ex.sets.map((s, i) => i === setIdx
-          ? withSetType(s, s.type === "warmup" ? "working" : "warmup")
-          : s
-        ),
-      };
+      const kind = kindAfterTap(ex.sets, setIdx, { drops, hold: !!ex.isIsometric });
+      return { ...ex, sets: ex.sets.map((s, i) => (i === setIdx ? withKind(s, kind) : s)) };
     }));
-  }, []);
+  }, [drops]);
 
   const addSet = useCallback((exId: string) => {
     setExercises(prev => prev.map(ex => {
@@ -1434,6 +1440,7 @@ export default function LogWorkoutScreen() {
                 onUpdateSet={(setIdx, field, value, cascade) => updateSet(ex.id, setIdx, field, value, cascade)}
                 onToggleDone={setIdx => toggleDone(ex.id, setIdx)}
                 onToggleType={setIdx => toggleType(ex.id, setIdx)}
+                drops={drops}
                 onAddSet={() => addSet(ex.id)}
                 onRemoveLastSet={() => removeLastSet(ex.id)}
                 onRemoveExercise={() => removeExercise(ex.id)}

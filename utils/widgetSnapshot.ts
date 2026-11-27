@@ -30,7 +30,7 @@ import { MAX_TIER_DAYS, STREAK_TIERS, getTier } from "../constants/streakTiers";
 import { addDaysYMD, fromYMD, toYMD } from "./dates";
 import { displayWorkoutName } from "./programDays";
 import { startsLabel, startsLater } from "./programStart";
-import { effortTargetOf, effortTargetText, prescribesDrop, type EffortScale } from "./setMarks";
+import { dropSetCount, effortTargetOf, effortTargetText, type EffortScale } from "./setMarks";
 import { STREAK_GRACE_DAYS, isStreakRiskDay, missedStreakDays, type StreakRecord } from "./streak";
 import type { SavedClock, WorkoutDraft } from "./unfinishedSession";
 import { buildWeekSchedule, weekStartFor } from "./weekSchedule";
@@ -120,7 +120,8 @@ export function widgetMoments(now: Date, days: number = WIDGET_DAYS): Date[] {
 }
 
 /** A lift's sets as the program has them: "4 × 5", "3 × 10–12", "3 × 30s",
- *  "3 × 12 + drop set", with its target ("· RPE 8"). "" for none. */
+ *  "3 × 12 + drop set", "3 × 12 + 2 drop sets", with its target ("· RPE 8").
+ *  "" for none. */
 export function setsText(ex: Exercise, scale: EffortScale): string {
   const sets = normaliseSets(ex);
   const straight = sets.filter(s => s.type === "working" && !s.drop);
@@ -133,7 +134,8 @@ export function setsText(ex: Exercise, scale: EffortScale): string {
   const reps = new Set(straight.map(repsOf));
   const one = reps.size === 1 ? [...reps][0] : "";
   const base = one ? `${straight.length} × ${one}` : plural(straight.length, "set");
-  const drop = prescribesDrop(sets) ? " + drop set" : "";
+  const drops = dropSetCount(sets);
+  const drop = drops === 0 ? "" : drops === 1 ? " + drop set" : ` + ${drops} drop sets`;
   const target = ex.isIsometric ? null : effortTargetOf(sets);
   const effort = typeof target === "number" ? ` · ${effortTargetText(target, scale)}` : "";
   return `${base}${drop}${effort}`;

@@ -60,7 +60,7 @@ import { reopenIfUnfinished } from "../utils/programFinish";
 import { useUnit } from "../contexts/UnitContext";
 import { useClientUnit } from "../hooks/useClientUnit";
 import { formatWeightForDisplay, keepSavedKg, unitLabel, unitOf, typedNumber } from "../utils/units";
-import { dropSetFits, effortMark, effortPickOf, isDropSet, marksInWords, setLabels, withEffort, withoutDrop, withSetType } from "../utils/setMarks";
+import { dropSetFits, effortMark, effortPickOf, isDropSet, kindAfterTap, kindInWords, marksInWords, setLabels, withEffort, withKind, withoutDrop } from "../utils/setMarks";
 import { isAssisted } from "../utils/assisted";
 import SetMarksSheet from "../components/SetMarksSheet";
 import { loggedText } from "../components/ExerciseSheet";
@@ -589,12 +589,15 @@ export default function WorkoutDetailScreen() {
     }));
   };
 
-  // A drop set switched to a warm-up stops being one (utils/setMarks.ts
-  // withSetType): a warm-up is never a drop set.
+  // A tap on a set's number while editing: 1 → W → D → 1, the D with
+  // Settings' Drop Sets on, never on a hold, and only after a straight set,
+  // as in the builder (utils/setMarks.ts kindAfterTap; user request,
+  // 2026-11-27). A warm-up is never a drop set (withKind).
   const toggleSetType = (exIdx: number, setIdx: number) => {
+    const opts = { drops: setLogging.drops, hold: editedIsIsometric[exIdx] ?? false };
     setEditedExercises(prev => prev.map((ex, i) => i !== exIdx ? ex : {
       ...ex,
-      sets: ex.sets.map((s, j) => j !== setIdx ? s : withSetType(s, s.type === "warmup" ? "working" : "warmup")),
+      sets: ex.sets.map((s, j) => j !== setIdx ? s : withKind(s, kindAfterTap(ex.sets, setIdx, opts))),
     }));
   };
 
@@ -943,8 +946,10 @@ export default function WorkoutDetailScreen() {
                                   onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); toggleSetType(ei, j); }}
                                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                                   activeOpacity={0.6}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`${isWU ? "Warm-up set" : isDropSet(set) ? "Drop set" : `Set ${label}`}, make it ${kindInWords(kindAfterTap(ex.sets, j, { drops: setLogging.drops, hold: isIsometric }))}`}
                                 >
-                                  <View style={[styles.setBadge, { borderColor: isWU ? WARMUP_ORANGE : divider }]}>
+                                  <View style={[styles.setBadge, { borderColor: isWU ? WARMUP_ORANGE : isDropSet(set) ? labelColor : divider }]}>
                                     <Text style={[styles.setBadgeText, { color: labelColor }]}>{label}</Text>
                                   </View>
                                 </TouchableOpacity>
@@ -1223,10 +1228,11 @@ export default function WorkoutDetailScreen() {
         const ex = marksAt ? editedExercises[marksAt.exIdx] : undefined;
         const set = marksAt ? ex?.sets[marksAt.setIdx] : undefined;
         const straight = ex ? ex.sets.filter(x => x.type === "working" && !x.drop).length : 0;
-        // Only where a drop set fits, as + Drop on the Workout tab (dropSetFits):
-        // after a straight set with a weight to drop from, never on a hold,
-        // and keeping one straight set.
-        const dropFits = !!ex && !!marksAt && straight > 1
+        // Only with Settings' Drop Sets on and where a drop set fits, as Add
+        // Drop Set on the Workout tab (dropSetFits): after a straight set with
+        // a weight to drop from, never on a hold, and keeping one straight
+        // set. Off, a drop set already there can still be made straight.
+        const dropFits = setLogging.drops && !!ex && !!marksAt && straight > 1
           && ex.sets.slice(0, marksAt.setIdx).some(x => x.type === "working" && !x.drop)
           && dropSetFits({
             hold: editedIsIsometric[marksAt.exIdx] ?? false,

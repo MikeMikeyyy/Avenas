@@ -85,10 +85,11 @@ import { loadCarriedExercises } from "../lib/exerciseMedia";
 import { arrangeTrainingDays, canonicalizeWorkouts, dayLabel, forkChangedDayIds, normalizeDayIds, parseDayKey, readsAsRest, reorderCycleSlots, REST_NAME_TAKEN, trainingDayKeys, trainingDayName, type CycleSlots } from "../utils/programDays";
 import { fillDownRows } from "../utils/setRows";
 import {
-  effortTargetOf, effortTargetText, isDropSet, prescribesDrop, setLabels, withBadgeTapped, withDropSet, withEffortTarget, withStraightSetAdded,
-  type EffortScale,
+  dropSetCount, effortTargetOf, effortTargetText, isDropSet, kindAfterTap, kindInWords, kindOf, prescribesDrop, setLabels, withBadgeTapped,
+  withDropSetAdded, withEffortTarget, withoutDropSets, withStraightSetAdded,
 } from "../utils/setMarks";
 import { useSetLogging } from "../hooks/useSetLogging";
+import { DEFAULT_SET_LOGGING, type SetLogging } from "../utils/setLoggingStore";
 
 import { cleanSupersets, joinSuperset, leaveSuperset, moveKeepingSupersets, runOf, supersetChoicesFor, supersetLines, supersetPlaces } from "../utils/supersets";
 import { alertMessage } from "../utils/errors";
@@ -97,9 +98,10 @@ import { liveIndexOf, withCurrentCustomNames, withoutCustomExercise } from "../u
 import { deleteCustomExercise as deleteCustomEverywhere } from "../utils/customExerciseStore";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 
-/** Which way an effort target reads on the builder's cards (Settings' Effort
- *  As), given once by the screen rather than through every memoised card. */
-const EffortScaleContext = createContext<EffortScale>("rpe");
+/** Settings' set logging on the builder's cards, given once by the screen
+ *  rather than through every memoised card: which way an effort target reads
+ *  (Effort As), and Drop Sets, the D a set's number taps to. */
+const SetLoggingContext = createContext<SetLogging>(DEFAULT_SET_LOGGING);
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -233,9 +235,11 @@ type WarmupTipPhase = "open" | "closing";
  * working set and a warm-up (user request, 2026-10-29). It sits under the
  * first exercise's sets on the page, pointing up at their numbers, and
  * unfolds a moment after it mounts. Once it's done with (Got it, or any set
- * switched) the screen sets it "closing": it folds away, then unmounts.
+ * switched) the screen sets it "closing": it folds away, then unmounts. With
+ * Settings' Drop Sets on it says the tap reaches a drop set too
+ * (utils/setMarks.ts kindAfterTap), with no order, since the top set skips it.
  */
-function WarmupTip({ open, isDark, onDone }: { open: boolean; isDark: boolean; onDone: () => void }) {
+function WarmupTip({ open, isDark, drops, onDone }: { open: boolean; isDark: boolean; drops: boolean; onDone: () => void }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   const fill = tipFill(isDark);
   // The demo badges sit on the card's own colour, as the real ones do.
@@ -266,7 +270,9 @@ function WarmupTip({ open, isDark, onDone }: { open: boolean; isDark: boolean; o
           </View>
           <View style={styles.tipFoot}>
             <Text style={[styles.tipBody, { color: t.ts }]}>
-              Tap a set&apos;s number to make it a warm-up. Tap it again to make it a working set.
+              {drops
+                ? "Tap a set's number to switch it between a working set, a warm-up and a drop set."
+                : "Tap a set's number to make it a warm-up. Tap it again to make it a working set."}
             </Text>
             <BounceButton onPress={onDone} accessibilityLabel="Got it" accessibilityRole="button">
               <View style={[styles.tipBtn, cardButton(t)]}>
@@ -454,7 +460,10 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
   // Its Target Effort, on a line of its own under the name. Beside its rest
   // above the name, "EXERCISE 3 OF 8 · REST 2m 30s · RPE 8" needed 233pt of a
   // 375pt phone's 195, so the target was the part cut to "…".
-  const effortScale = useContext(EffortScaleContext);
+  const { scale: effortScale, drops } = useContext(SetLoggingContext);
+  // What a tap on a set's number makes it: 1 → W → D → 1, the D with Drop Sets
+  // on and never on a hold (utils/setMarks.ts kindAfterTap).
+  const tapOpts = { drops, hold: !!exercise.isIsometric };
   const target = effortTargetOf(sets);
   const targetLine = target === null ? "" : target === "varies" ? "EFFORT VARIES" : `TARGET ${effortTargetText(target, effortScale).toUpperCase()}`;
 
@@ -615,6 +624,7 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
         const isDrop = isDropSet(set);
         const label = labels[idx];
         const repMode = set.repMode ?? currentRepMode;
+        const spoken = isWarmup ? "Warm-up set" : isDrop ? "Drop set" : `Set ${label}`;
         return (
           <CollapsibleCard
             key={idx}
@@ -632,18 +642,18 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
               <TouchableOpacity
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  // W to a working set, a working set to W, and a drop set (D)
-                  // to a straight working set: a warm-up is never a drop set,
-                  // and the exercise's effort target goes with the switch
-                  // (utils/setMarks.ts withBadgeTapped).
-                  onUpdateSets(withBadgeTapped(sets, idx));
+                  // A working set to W, W to a drop set (D) with Drop Sets on
+                  // and a straight set before it (else back to a working set),
+                  // and D to a straight set: the exercise's effort target goes
+                  // with the switch (utils/setMarks.ts withBadgeTapped).
+                  onUpdateSets(withBadgeTapped(sets, idx, tapOpts));
                   // Switching a set is what the warm-up tip teaches, so it's done with.
                   onWarmupTipDone();
                 }}
                 style={[styles.exSetBadge, { borderColor: isWarmup ? WARMUP_ORANGE : isDrop ? dropTextColor(isDark) : divider }]}
                 activeOpacity={0.7}
                 accessibilityRole="button"
-                accessibilityLabel={isWarmup ? "Warm-up set, make it a working set" : isDrop ? "Drop set, make it a straight set" : `Set ${label}, make it a warm-up`}
+                accessibilityLabel={`${spoken}, make it ${kindInWords(kindAfterTap(sets, idx, tapOpts))}`}
               >
                 <Text style={[styles.exSetBadgeText, { color: isWarmup ? WARMUP_ORANGE : isDrop ? dropTextColor(isDark) : t.tp }]}>{label}</Text>
               </TouchableOpacity>
@@ -727,7 +737,7 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
         );
       })}
 
-      {warmupTip && <WarmupTip open={warmupTip === "open"} isDark={isDark} onDone={onWarmupTipDone} />}
+      {warmupTip && <WarmupTip open={warmupTip === "open"} isDark={isDark} drops={drops} onDone={onWarmupTipDone} />}
 
       {/* Add / Remove row */}
       <View style={[styles.exAddRemoveRow, { borderTopColor: divider }]}>
@@ -2631,6 +2641,16 @@ export default function NewProgramScreen() {
       return { ...prev, [day]: list.map(e => e.id === id ? { ...e, sets } : e) };
     });
   }, []);
+  // A change made to an exercise's sets as they are when it lands, not as the
+  // last render had them, so taps quicker than a render each count (Add Drop
+  // Set: three taps, three drop sets).
+  const changeExerciseSets = useCallback((day: string, id: string, change: (sets: ProgramSet[]) => ProgramSet[]) => {
+    setWorkouts(prev => {
+      const list = prev[day];
+      if (!list) return prev;
+      return { ...prev, [day]: list.map(e => e.id === id ? { ...e, sets: change(normaliseSets(e)) } : e) };
+    });
+  }, []);
 
   // "Apply to All" in the rest picker: one rest value for every exercise on
   // every day. Individual exercises can still be changed afterwards.
@@ -3543,7 +3563,7 @@ export default function NewProgramScreen() {
             );
           })()}
           <UnitLens isKg={builderIsKg}>
-          <EffortScaleContext.Provider value={setLogging.scale}>
+          <SetLoggingContext.Provider value={setLogging}>
           <Step2
             workouts={workouts}
             onOpenPicker={openPickerForDay}
@@ -3562,7 +3582,7 @@ export default function NewProgramScreen() {
             onWarmupTipDone={doneWithWarmupTip}
             cameFrom={cameFrom}
           />
-          </EffortScaleContext.Provider>
+          </SetLoggingContext.Provider>
           </UnitLens>
           </>
         )}
@@ -3743,16 +3763,19 @@ export default function NewProgramScreen() {
         onToggleHold={() => {
           if (!optionsEx || !optionsDay) return;
           updateExercise(optionsDay, optionsEx.id, "isIsometric", !optionsEx.isIsometric);
-          // A timed hold has no drop set and no effort target (utils/setMarks.ts).
+          // A timed hold has no drop sets and no effort target (utils/setMarks.ts).
           if (!optionsEx.isIsometric && (prescribesDrop(optionsSets) || effortTargetOf(optionsSets) !== null)) {
-            updateExerciseSets(optionsDay, optionsEx.id, withEffortTarget(withDropSet(optionsSets, false), null));
+            updateExerciseSets(optionsDay, optionsEx.id, withEffortTarget(withoutDropSets(optionsSets), null));
           }
         }}
         effortTarget={effortTargetOf(optionsSets)}
         effortScale={setLogging.scale}
         onSetEffortTarget={rpe => { if (optionsEx && optionsDay) updateExerciseSets(optionsDay, optionsEx.id, withEffortTarget(optionsSets, rpe)); }}
-        hasDrop={prescribesDrop(optionsSets)}
-        onToggleDrop={() => { if (optionsEx && optionsDay) updateExerciseSets(optionsDay, optionsEx.id, withDropSet(optionsSets, !prescribesDrop(optionsSets))); }}
+        // Add Drop Set, one a tap (user request, 2026-11-27): with Settings'
+        // Drop Sets on, never on a hold, and with a straight set to drop from.
+        dropCount={dropSetCount(optionsSets)}
+        canAddDrop={setLogging.drops && !optionsEx?.isIsometric && optionsSets.some(s => kindOf(s) === "working")}
+        onAddDrop={() => { if (optionsEx && optionsDay) changeExerciseSets(optionsDay, optionsEx.id, withDropSetAdded); }}
         onApplyRestToAll={secs => setTimeout(() => applyRestToAll(secs), 0)}
         onMove={() => { if (optionsDay) openReorderForDay(optionsDay); }}
         onChange={() => { if (optionsEx && optionsDay) editExerciseInPicker(optionsDay, optionsEx.id); }}

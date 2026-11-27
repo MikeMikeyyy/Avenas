@@ -6,10 +6,15 @@
 //            Effort in its exercise's ··· sheet. Off by default: most people
 //            never rate a set.
 //   scale    which way effort reads, RPE or RIR. Kept as RPE either way.
-//   drops    + Drop in an exercise's ··· sheet, where a drop set fits. Off by
-//            default.
+//   drops    Add Drop Set in an exercise's ··· sheet (the Workout tab's where
+//            a drop set fits, the builder's), and the D a tap on a set's
+//            number comes to (utils/setMarks.ts kindAfterTap). On by default
+//            (user decision, 2026-11-27: "enable that setting for all
+//            users"), and the one switch for them: a program's own drop sets
+//            turn nothing on.
 // Off hides the buttons, never what's logged: a drop set or an RPE already
-// there (logged before, or imported) still shows, in whichever scale is set.
+// there (logged before, imported, or in a program) still shows, in whichever
+// scale is set.
 // Read by the screens that log or show them as they come into view
 // (hooks/useSetLogging.ts).
 
@@ -19,7 +24,7 @@ import type { EffortScale } from "./setMarks";
 
 export type SetLogging = { effort: boolean; scale: EffortScale; drops: boolean };
 
-export const DEFAULT_SET_LOGGING: SetLogging = { effort: false, scale: "rpe", drops: false };
+export const DEFAULT_SET_LOGGING: SetLogging = { effort: false, scale: "rpe", drops: true };
 
 /** A stored value, anything it lacks or got wrong from the default. */
 export function setLoggingOf(stored: unknown): SetLogging {
@@ -27,7 +32,8 @@ export function setLoggingOf(stored: unknown): SetLogging {
   return {
     effort: s.effort === true,
     scale: s.scale === "rir" ? "rir" : "rpe",
-    drops: s.drops === true,
+    // On unless turned off.
+    drops: s.drops !== false,
   };
 }
 

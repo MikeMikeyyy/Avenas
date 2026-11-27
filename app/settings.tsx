@@ -108,9 +108,10 @@ const SECTIONS: { title: string; items: SettingsItem[] }[] = [
       // up next (utils/plates.ts; user request, 2026-11-26). On by default.
       { icon: "", label: "Plate Calculator", plateCalcToggle: true, renderIcon: (c: string) => <PlatesIcon size={21} color={c} /> },
       { icon: "options-outline", label: "Your Plates", yourPlates: true },
-      // Logging a set's marks on the Workout tab (utils/setMarks.ts; user
-      // decisions, 2026-11-26): the effort chips as a set is ticked, and + Drop
-      // in an exercise's ··· sheet. Both off by default.
+      // Logging a set's marks (utils/setMarks.ts; user decisions, 2026-11-26):
+      // the effort chips as a set is ticked, off by default, and drop sets
+      // (Add Drop Set in an exercise's ··· sheet, the D a set's number taps
+      // to), on by default (user decision, 2026-11-27).
       { icon: "speedometer-outline", label: "Log Effort", effortToggle: true },
       { icon: "", label: "Effort As", effortScale: true, renderIcon: () => <View style={{ width: 20 }} /> },
       { icon: "trending-down-outline", label: "Drop Sets", dropsToggle: true },

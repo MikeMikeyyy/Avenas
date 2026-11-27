@@ -6,9 +6,12 @@
 // to leave them behind. Phase 1 keeps them: an import brings them
 // (utils/workoutImport.ts), the export writes them (utils/workoutExport.ts),
 // and the screens that show a logged session show them. Phase 2 logs them on
-// the Workout tab: + Drop in an exercise's ··· sheet where a drop set fits
-// (dropSetFits), and the effort chips in the row of the set just ticked,
-// each behind its Settings switch (utils/setLoggingStore.ts).
+// the Workout tab: Add Drop Set in an exercise's ··· sheet where a drop set
+// fits (dropSetFits), and the effort chips in the row of the set just ticked,
+// each behind its Settings switch (utils/setLoggingStore.ts). An exercise can
+// have any number of drop sets, anywhere after a straight set (user request,
+// 2026-11-27): the builder adds them one a tap, and a tap on a set's number
+// goes 1 → W → D → 1 (kindAfterTap).
 //
 // A drop set is a working set with a mark, never a kind of its own
 // (CompletedSet.drop): about 30 files ask whether a set is a working set, and
@@ -23,6 +26,7 @@
 // Pure + RN-free (scripts/verify-set-marks.ts).
 
 import type { CompletedSet, CompletedWorkout, ProgramSet } from "../constants/programs";
+import type { RowKind } from "./setRows";
 import { trimNumber } from "./units";
 
 type Marked = Pick<CompletedSet, "type" | "drop" | "failure" | "rpe">;
@@ -148,6 +152,48 @@ export function withSetType<S extends Pick<CompletedSet, "type" | "drop">>(s: S,
   return { ...rest, type } as S;
 }
 
+/** A set's kind: a warm-up, a straight working set, or a drop set. */
+export function kindOf(s: Pick<CompletedSet, "type" | "drop">): RowKind {
+  return s.type === "warmup" ? "warmup" : isDropSet(s) ? "drop" : "working";
+}
+
+/**
+ * What a tap on set `idx`'s number makes it (user request, 2026-11-27: "click
+ * the set number similar to it going to warm up where if we click again it
+ * will go to the drop set"): a numbered set a warm-up, a warm-up a drop set,
+ * a drop set a numbered set again, 1 → W → D → 1. The same in the builder,
+ * Log Workout and the Journal's workout page. A drop set only with Settings'
+ * Drop Sets on, never on a timed hold, and only after a straight set, the one
+ * it drops from, so the top set goes W → 1. Otherwise a warm-up goes back to
+ * a numbered set, as it always did.
+ */
+export function kindAfterTap(
+  sets: readonly Pick<CompletedSet, "type" | "drop">[],
+  idx: number,
+  opts: { drops: boolean; hold: boolean },
+): RowKind {
+  const s = sets[idx];
+  if (!s || isDropSet(s)) return "working";
+  if (s.type === "working") return "warmup";
+  const fromOne = sets.slice(0, idx).some(x => kindOf(x) === "working");
+  return opts.drops && !opts.hold && fromOne ? "drop" : "working";
+}
+
+/** A kind as a set's tap says it'll make it: "make it a drop set". */
+export function kindInWords(kind: RowKind): string {
+  return kind === "warmup" ? "a warm-up" : kind === "drop" ? "a drop set" : "a working set";
+}
+
+/** `s` made `kind`, its numbers and effort kept: a warm-up or a straight set
+ *  without the drop set mark (a warm-up is never one), a drop set a working
+ *  set with it. */
+export function withKind<S extends Pick<CompletedSet, "type" | "drop">>(s: S, kind: RowKind): S {
+  if (kind === "drop") return { ...s, type: "working", drop: true } as S;
+  if (kind === "warmup") return withSetType(s, "warmup");
+  const { drop: _drop, ...rest } = s;
+  return { ...rest, type: "working" } as S;
+}
+
 /** How many sets of these sessions carry each mark: what an import says it
  *  brings (app/import-review.tsx). */
 export function countMarks(workouts: readonly CompletedWorkout[]): { drop: number; failure: number; rpe: number } {
@@ -180,9 +226,10 @@ export function marksLine(m: { drop: number; failure: number; rpe: number }): st
 
 // ─── Programs prescribing them (phase 3) ─────────────────────────────────────
 // A program's sets carry them as targets (ProgramSet.drop, ProgramSet.rpe): the
-// builder's Target Effort and Drop Set in an exercise's ··· sheet, the AI
-// builder's from prompt version 3. A session started from one begins with its
-// drop sets, shows its targets, and opens the effort chips by itself.
+// builder's Target Effort and Add Drop Set in an exercise's ··· sheet and the
+// tap on a set's number, the AI builder's from prompt version 3. A session
+// started from one begins with its drop sets, shows its targets, and opens
+// the effort chips by itself.
 
 type Prescribed = Pick<ProgramSet, "type" | "drop" | "rpe">;
 
@@ -215,25 +262,37 @@ export function prescribesDrop(sets: readonly Prescribed[]): boolean {
   return sets.some(s => isDropSet(s));
 }
 
-/** `sets` with a drop set after them (on) or none (off): the builder's Drop
- *  Set. One, after the last set, with the last straight set's reps target; its
- *  weight is the lifter's to pick. */
-export function withDropSet<S extends ProgramSet>(sets: readonly S[], on: boolean): S[] {
-  const kept = sets.filter(s => !isDropSet(s));
-  if (!on) return kept;
-  const last = [...kept].reverse().find(s => s.type === "working");
+/** How many drop sets a program's exercise prescribes. */
+export function dropSetCount(sets: readonly Prescribed[]): number {
+  return sets.filter(s => isDropSet(s)).length;
+}
+
+/** `sets` with one more drop set at the end: the builder's Add Drop Set, one a
+ *  tap (user request, 2026-11-27: "tap 3 times for 3 drop sets"; it was a
+ *  switch for one). It takes the reps target of the drop set before it, else
+ *  of the last straight set, and no effort target; its weight is the lifter's
+ *  to pick. */
+export function withDropSetAdded<S extends ProgramSet>(sets: readonly S[]): S[] {
+  const from = [...sets].reverse().find(s => isDropSet(s)) ?? [...sets].reverse().find(s => kindOf(s) === "working");
   const reps: Partial<ProgramSet> = {};
-  if (last?.repMode) reps.repMode = last.repMode;
-  if (last?.reps) reps.reps = last.reps;
-  if (last?.repsMin) reps.repsMin = last.repsMin;
-  if (last?.repsMax) reps.repsMax = last.repsMax;
-  return [...kept, { type: "working", drop: true, ...reps } as S];
+  const repMode = from?.repMode ?? sets[sets.length - 1]?.repMode;
+  if (repMode) reps.repMode = repMode;
+  if (from?.reps) reps.reps = from.reps;
+  if (from?.repsMin) reps.repsMin = from.repsMin;
+  if (from?.repsMax) reps.repsMax = from.repsMax;
+  return [...sets, { type: "working", drop: true, ...reps } as S];
+}
+
+/** `sets` with no drop sets: an exercise made a timed hold (a hold drops no
+ *  weight). */
+export function withoutDropSets<S extends ProgramSet>(sets: readonly S[]): S[] {
+  return sets.filter(s => !isDropSet(s));
 }
 
 /** `sets` with a straight set added, the builder's Add Set: a copy of the last
  *  straight set's targets (its effort target with them, never a warm-up's
- *  numbers), put before the drop set the exercise ends with, so that stays
- *  after the sets it drops from. Added after it, the session ran 1, 2, 3, D, 4. */
+ *  numbers), put before the drop sets the exercise ends with, so they stay
+ *  after the set they drop from. Added after them, the session ran 1, 2, 3, D, 4. */
 export function withStraightSetAdded<S extends ProgramSet>(sets: readonly S[]): S[] {
   const last = [...sets].reverse().find(s => s.type === "working" && !s.drop);
   const added = { ...(last ?? {}), type: "working" } as S;
@@ -249,20 +308,19 @@ function withoutTarget<S extends ProgramSet>(s: S): S {
 }
 
 /**
- * Set `idx` switched by a tap on its badge in the builder: a warm-up to a
- * straight set, a straight set to a warm-up, a drop set to a straight set.
- * The exercise's one target (Target Effort) follows: a set made straight takes
- * it, and a warm-up keeps none. A warm-up kept its RPE and showed it as its
- * target, and a set made straight had none, so the card read EFFORT VARIES.
+ * Set `idx` moved on by a tap on its badge in the builder (kindAfterTap: 1 →
+ * W → D → 1, the D with Settings' Drop Sets on). The exercise's one target
+ * (Target Effort) follows: a set made straight takes it, and a warm-up or a
+ * drop set keeps none. A warm-up kept its RPE and showed it as its target,
+ * and a set made straight had none, so the card read EFFORT VARIES.
  */
-export function withBadgeTapped<S extends ProgramSet>(sets: readonly S[], idx: number): S[] {
+export function withBadgeTapped<S extends ProgramSet>(sets: readonly S[], idx: number, opts: { drops: boolean; hold: boolean }): S[] {
   const target = effortTargetOf(sets);
-  const straight = (s: S): S => (typeof target === "number" ? { ...s, rpe: target } : withoutTarget(s));
+  const kind = kindAfterTap(sets, idx, opts);
   return sets.map((s, i) => {
     if (i !== idx) return s;
-    if (isDropSet(s)) return straight(withoutDrop(s));
-    if (s.type === "warmup") return straight(withSetType(s, "working"));
-    return withoutTarget(withSetType(s, "warmup"));
+    const made = withKind(s, kind);
+    return kind === "working" && typeof target === "number" ? { ...made, rpe: target } : withoutTarget(made);
   });
 }
 

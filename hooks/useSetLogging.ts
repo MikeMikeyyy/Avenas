@@ -2,8 +2,8 @@
 //
 // Settings' set logging switches (utils/setLoggingStore.ts): Log Effort, which
 // way it reads (RPE or RIR), and Drop Sets. Read as the screen comes into
-// view, so a change in Settings shows on the way back; the defaults (all off,
-// RPE) until the read lands.
+// view, so a change in Settings shows on the way back; the defaults (Log
+// Effort off, RPE, Drop Sets on) until the read lands.
 
 import { useCallback, useState } from "react";
 import { useFocusEffect } from "expo-router";
