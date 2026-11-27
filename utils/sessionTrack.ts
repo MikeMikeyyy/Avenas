@@ -127,8 +127,8 @@ export function placingOccurrences(
 
 /**
  * Which occurrence of its day each session filled, as an index into
- * `occurrences` (placingOccurrences). A session the schedule can't place is
- * absent, and the caller counts it instead.
+ * `occurrences.dates` (placingOccurrences). A session the schedule can't
+ * place is absent, and the caller counts it instead.
  *
  * A session fills its day's occurrence in the same cycle, which is read off the
  * slot the program had on the session's date (cycleIndexForDate, moves and
@@ -138,7 +138,11 @@ export function placingOccurrences(
  *
  *   Later in the cycle than its day (logged late), it's the latest occurrence
  *   before it: a session done a day or two late fills its own week rather than
- *   stealing the next, which is what happens every time a workout slides.
+ *   stealing the next, which is what happens every time a workout slides. One
+ *   that came round: after a run stopped, the next one listed never did. Late
+ *   for that one, a session done after a finished program (a one-off of its
+ *   day) read one number, then another once it was carried on, the days since
+ *   held and that occurrence with them (found by the solo flows, 2026-11-26).
  *
  *   Earlier in the cycle than its day (Change Workout Day picking a later day
  *   of the week, or a day done anyway on the date Move to Tomorrow emptied),
@@ -166,18 +170,19 @@ export function placingOccurrences(
 export function placeSessions(
   program: SavedProgram,
   dayId: string,
-  occurrences: readonly string[],
+  occurrences: { dates: readonly string[]; cameRound: number },
   sessions: readonly Pick<CompletedWorkout, "id" | "date">[],
 ): Record<string, number> {
   const placed: Record<string, number> = {};
   const slot = indexOfDayId(program, dayId);
   const startYMD = runStartYMD(program);
   if (slot < 0 || !startYMD) return placed;
+  const { dates, cameRound } = occurrences;
   for (const w of sessions) {
-    // The latest occurrence on or before its date.
+    // The latest occurrence come round on or before its date.
     let before = -1;
-    while (before + 1 < occurrences.length && occurrences[before + 1] <= w.date) before++;
-    if (before >= 0 && occurrences[before] === w.date) {
+    while (before + 1 < cameRound && dates[before + 1] <= w.date) before++;
+    if (before >= 0 && dates[before] === w.date) {
       placed[w.id] = before;
       continue;
     }
@@ -243,10 +248,11 @@ export function buildSessionTrack({ program, dayId, history, todayYMD, trainedDa
   trainedDates?: ReadonlySet<string>;
   endYMD?: string | null;
 }): SessionTrackInfo {
-  const { dates, cameRound } = placingOccurrences(program, dayId, endYMD && endYMD < todayYMD ? endYMD : todayYMD);
+  const occurrences = placingOccurrences(program, dayId, endYMD && endYMD < todayYMD ? endYMD : todayYMD);
+  const { dates, cameRound } = occurrences;
   const numberById: Record<string, number> = {};
   const filled = new Set<number>();
-  for (const [id, i] of Object.entries(placeSessions(program, dayId, dates, history))) {
+  for (const [id, i] of Object.entries(placeSessions(program, dayId, occurrences, history))) {
     numberById[id] = i + 1;
     filled.add(i);
   }

@@ -8,21 +8,48 @@ import * as Haptics from "expo-haptics";
 import { useTheme } from "../contexts/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 import { useUserProfile } from "../contexts/UserProfileContext";
+import { Image } from "expo-image";
+
 import NeuCard from "../components/NeuCard";
+import AuroraBackdrop from "../components/AuroraBackdrop";
 import PrimaryButton from "../components/PrimaryButton";
+import StepProgress from "../components/onboarding/StepProgress";
 import { acceptTerms } from "../utils/agreements";
-import { APP_DARK, APP_LIGHT, ACCT, FontFamily } from "../constants/theme";
+import {
+  APP_DARK, APP_LIGHT, ACCT, FontFamily, GOLD, ON_FILL, ROLE_MEMBER, ROLE_TRAINER, accentTextColor, roleTextColor,
+} from "../constants/theme";
+import { TROPHY_ICON } from "../constants/icons";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 
 // A summary of the Terms of Service and Privacy Policy, so it must never promise
 // something they don't. It used to say workout data stays on the device (it backs
-// up to the account) and mention an optional Pro plan that doesn't exist.
-const POINTS = [
-  "Avenas is free to use.",
-  "Your training data is backed up while you're signed in, and only you and trainers you connect with can see it.",
-  "Be respectful when using community and trainer features.",
-  "You can edit or delete your details anytime in Settings.",
+// up to the account) and mention an optional Pro plan that doesn't exist. Since
+// Recent Wins (0070) a group's members see your wins, so it says so (the
+// Privacy Policy's section 6; found on the Onboarding Redesign canvas,
+// 2026-11-27): "only you and trainers" was no longer the whole story.
+type PointMark = "free" | "backup" | "wins" | "respect" | "edit";
+const POINTS: { mark: PointMark; text: string }[] = [
+  { mark: "free",    text: "Avenas is free to use." },
+  { mark: "backup",  text: "Your training is backed up while you're signed in. Only you and trainers you connect with can see it." },
+  { mark: "wins",    text: "Members of groups you join see your wins, like a new PR, unless you turn off Share My Wins." },
+  { mark: "respect", text: "Be respectful when using community and trainer features." },
+  { mark: "edit",    text: "You can edit or delete your details anytime in Settings." },
 ];
+
+/** A point's mark in its circle. */
+function PointIcon({ mark, isDark }: { mark: PointMark; isDark: boolean }) {
+  const t = isDark ? APP_DARK : APP_LIGHT;
+  const [wash, icon] = (() => {
+    switch (mark) {
+      case "free":    return [`${ACCT}29`, <Ionicons key="i" name="pricetag-outline" size={16} color={accentTextColor(isDark)} />];
+      case "backup":  return [`${ROLE_MEMBER}2E`, <Ionicons key="i" name="cloud-outline" size={16} color={roleTextColor("member", isDark)} />];
+      case "wins":    return [`${GOLD}33`, <Image key="i" source={TROPHY_ICON} style={styles.trophy} contentFit="contain" />];
+      case "respect": return [`${ROLE_TRAINER}2E`, <Ionicons key="i" name="people-outline" size={16} color={roleTextColor("trainer", isDark)} />];
+      case "edit":    return [t.quietCtrl, <Ionicons key="i" name="create-outline" size={16} color={t.icon} />];
+    }
+  })();
+  return <View style={[styles.pointIcon, { backgroundColor: wash }]}>{icon}</View>;
+}
 
 export default function AcceptTermsScreen() {
   const insets = useSafeAreaInsets();
@@ -49,24 +76,23 @@ export default function AcceptTermsScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
+      <AuroraBackdrop dark={isDark} tint="home" height={460} />
       <BackButton />
+      <StepProgress step={2} of={2} isDark={isDark} />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + BACK_TOP + BACK_SIZE + 12, paddingBottom: 24 }]}
+        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + BACK_TOP + BACK_SIZE + 20, paddingBottom: 24 }]}
       >
-        <View style={[styles.iconWrap, { backgroundColor: ACCT + "1A" }]}>
-          <Ionicons name="shield-checkmark-outline" size={30} color={ACCT} />
-        </View>
         <Text style={[styles.title, { color: t.tp }]}>Terms & Privacy</Text>
-        <Text style={[styles.subtitle, { color: t.ts }]}>One last step. Please review and accept to finish creating your account.</Text>
+        <Text style={[styles.subtitle, { color: t.ts }]}>The short version, then the full ones.</Text>
 
         <NeuCard dark={isDark} style={styles.card}>
           <View style={styles.cardInner}>
             {POINTS.map((point, i) => (
-              <View key={i} style={[styles.point, i > 0 && styles.pointGap]}>
-                <Ionicons name="checkmark-circle" size={18} color={ACCT} style={styles.pointIcon} />
-                <Text style={[styles.pointText, { color: t.tp }]}>{point}</Text>
+              <View key={point.mark} style={[styles.point, i > 0 && styles.pointGap]}>
+                <PointIcon mark={point.mark} isDark={isDark} />
+                <Text style={[styles.pointText, { color: t.tp }]}>{point.text}</Text>
               </View>
             ))}
           </View>
@@ -109,7 +135,7 @@ export default function AcceptTermsScreen() {
           accessibilityLabel="I agree to the Terms of Service and Privacy Policy"
         >
           <View style={[styles.box, { borderColor: agreed ? ACCT : t.div }, agreed && { backgroundColor: ACCT }]}>
-            {agreed && <Ionicons name="checkmark" size={15} color="#fff" />}
+            {agreed && <Ionicons name="checkmark" size={15} color={ON_FILL} />}
           </View>
           <Text style={[styles.agreeText, { color: t.tp }]}>
             I have read and agree to the Terms of Service and Privacy Policy.
@@ -127,15 +153,16 @@ export default function AcceptTermsScreen() {
 const styles = StyleSheet.create({
   root:      { flex: 1 },
   scroll:    { paddingHorizontal: 28 },
-  iconWrap:  { alignSelf: "center", width: 60, height: 60, borderRadius: 30, alignItems: "center", justifyContent: "center", marginBottom: 16 },
-  title:     { fontFamily: FontFamily.bold, fontSize: 26, textAlign: "center" },
-  subtitle:  { fontFamily: FontFamily.regular, fontSize: 15, textAlign: "center", marginTop: 8, marginBottom: 24, lineHeight: 21 },
-  card:      { borderRadius: 18, marginBottom: 16 },
-  cardInner: { padding: 16 },
+  title:     { fontFamily: FontFamily.bold, fontSize: 28, textAlign: "center" },
+  subtitle:  { fontFamily: FontFamily.regular, fontSize: 15, textAlign: "center", marginTop: 8, marginBottom: 18, lineHeight: 21 },
+  card:      { borderRadius: 18, marginBottom: 14 },
+  cardInner: { padding: 14 },
   point:     { flexDirection: "row", alignItems: "flex-start" },
   pointGap:  { marginTop: 12 },
-  pointIcon: { marginTop: 1 },
-  pointText: { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 20, flex: 1, marginLeft: 10 },
+  pointIcon: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" },
+  trophy:    { width: 17, height: 17 },
+  // Its first line level with the icon's middle.
+  pointText: { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 20, flex: 1, marginLeft: 12, paddingTop: 5 },
   linkRow:   { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 15 },
   linkText:  { fontFamily: FontFamily.semibold, fontSize: 15, flex: 1 },
   divider:   { height: 1, marginHorizontal: 16 },

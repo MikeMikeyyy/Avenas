@@ -69,7 +69,7 @@ import { calendarWeeks, monthWorkouts, pastPlanFrom, type CalendarDay } from "..
 import { trainingTotals, type TopSet } from "../../../utils/trainingTotals";
 import { addDaysYMD, toYMD } from "../../../utils/dates";
 import {
-  buildPrevNoteLookup, buildPrevSetsLookup, finishedSessionPrevSets, getEffectiveToday, lastSessionOfDay, prevDayScopeFor, prevHintsForRows, resolveWorkoutForDate, type DayOverride,
+  buildPrevNoteLookup, buildPrevSetsLookup, finishedSessionPrev, getEffectiveToday, lastSessionOfDay, prevDayScopeFor, prevHintsForRows, resolveWorkoutForDate, type DayOverride,
 } from "../../../utils/workout";
 import { formatPrevHint, formatWeightForDisplay, trimNumber } from "../../../utils/units";
 import { detectWorkoutAchievements, prSetsOfWorkout } from "../../../utils/achievements";
@@ -133,6 +133,14 @@ function repsDone(s: LedgerSession, holds = false): number {
 }
 
 const near = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
+
+/** A set's estimated one-rep max, the harness's own copy of the rule (user
+ *  decision, 2026-11-25): a single is the weight lifted, 2 to 12 reps Epley,
+ *  weight × (1 + reps / 30), and past 12 reps none (a burnout set read as a
+ *  heavier "1RM" than a real triple). */
+const oneRepMax = (kg: number, reps: number): number =>
+  (kg <= 0 || reps < 1 || reps > 12 ? 0 : reps === 1 ? kg : kg * (1 + reps / 30));
+
 /** Stored kg keep three decimals, so a sum can drift by that per set. */
 const tolFor = (sessions: LedgerSession[]) => 0.01 + 0.001 * sessions.reduce((n, s) => n + repsDone(s, true), 0);
 
@@ -555,9 +563,10 @@ function checkChart(
     if (!near(p.topWeight, top, 0.002) || !near(p.sessionVolume, volume, 0.01 + 0.001 * sets.length * 20)) {
       out.push({ code: "progress/chart-values", what: `${at} ${s.date}: dot reads ${fmt(p.topWeight)} kg top / ${fmt(p.sessionVolume)} volume; lifted ${fmt(top)} / ${fmt(volume)}` });
     }
-    // Est. 1RM: the best set, as weight × (1 + reps / 30). A timed hold has
+    // Est. 1RM: the best set by the rule (oneRepMax below: a single its own
+    // weight, 2 to 12 reps weight × (1 + reps / 30), past 12 none). A timed hold has
     // none: its "reps" are seconds.
-    const e1rm = kind === "hold" ? 0 : Math.max(0, ...sets.map(x => x.kg * (1 + x.reps / 30)));
+    const e1rm = kind === "hold" ? 0 : Math.max(0, ...sets.map(x => oneRepMax(x.kg, x.reps)));
     if (!near(p.e1rm, e1rm, 0.01)) {
       out.push({ code: "progress/chart-e1rm", what: `${at} ${s.date}: Est. 1RM reads ${fmt(p.e1rm)} kg; the best set lifted works out at ${fmt(e1rm)}` });
     }
@@ -624,9 +633,9 @@ function checkChart(
     }
   }
   // Estimated 1RM, the record row marked as an estimate: the best set lifted,
-  // as weight × (1 + reps / 30). A timed hold has none.
+  // by the rule (oneRepMax). A timed hold has none.
   if (kind !== "hold") {
-    const best = Math.max(0, ...everySet.filter(x => x.kg > 0).map(x => x.kg * (1 + x.reps / 30)));
+    const best = Math.max(0, ...everySet.filter(x => x.kg > 0).map(x => oneRepMax(x.kg, x.reps)));
     if (best > 0 ? !prs.oneRepMax || !near(prs.oneRepMax.value, best, 0.01) : prs.oneRepMax !== null) {
       out.push({ code: "progress/pr-e1rm", what: `${at}: Estimated 1RM reads ${prs.oneRepMax ? fmt(prs.oneRepMax.value) : "—"}; the best set lifted works out at ${fmt(best)}` });
     }
@@ -1369,6 +1378,17 @@ function ledgerLast(
   return undefined;
 }
 
+/** For a card its day has none of, the lift's last time anywhere else, per
+ *  the ledger (user request, 2026-11-25): the newest of `others` (every other
+ *  day's sessions, newest first) that did it, the first time it comes in it. */
+function ledgerElsewhere(others: readonly LedgerSession[], name: string): { session: LedgerSession; exercise: LedgerExercise } | undefined {
+  for (const s of others) {
+    const exercise = s.exercises.find(x => liftKey(x.name) === liftKey(name));
+    if (exercise) return { session: s, exercise };
+  }
+  return undefined;
+}
+
 export function checkHints(b: BeforeLog): Problem[] {
   const out: Problem[] = [];
   const { lifter: l, workout, cards, isKg } = b;
@@ -1377,18 +1397,21 @@ export function checkHints(b: BeforeLog): Problem[] {
   const scope = prevDayScopeFor(workout, program);
   const setsOf = buildPrevSetsLookup(b.history, undefined, scope);
   const noteOf = buildPrevNoteLookup(b.history, undefined, scope);
-  // The ledger's sessions of this day, newest first.
-  const day = l.sessions
-    .filter(s => s.programId === workout.programId && s.dayId === workout.dayId)
-    .sort((x, y) => y.finishedAt - x.finishedAt);
+  // The ledger's sessions of this day, newest first, and every other day's,
+  // which a lift the day has never had reads.
+  const onDay = (s: LedgerSession) => s.programId === workout.programId && s.dayId === workout.dayId;
+  const day = l.sessions.filter(onDay).sort((x, y) => y.finishedAt - x.finishedAt);
+  const others = l.sessions.filter(s => !onDay(s)).sort((x, y) => y.finishedAt - x.finishedAt);
   for (const card of cards) {
     const where = `${workout.name} (${workout.dayId}) › ${card.name}${card.swappedFrom ? ` (in for ${card.swappedFrom})` : ""}`;
     // Sets: lined up with the card's rows as it's finished with, each row its
-    // own kind.
-    const last = ledgerLast(day, card, b.plan);
+    // own kind. The day's own, else the lift's last time anywhere else.
+    const own = ledgerLast(day, card, b.plan);
+    const other = own ? undefined : ledgerElsewhere(others, card.name);
+    const last = own ?? (other ? { sets: other.exercise.sets, unit: other.session.unit } : undefined);
     const want = hintRows(last?.sets ?? [], last?.unit ?? "kg", isKg, card.rows);
-    const shown = prevHintsForRows(setsOf({ name: card.name, programExerciseId: card.programExerciseId, swappedFrom: card.swappedFrom }), card.rows)
-      .map(t => formatPrevHint(t, isKg));
+    const prev = setsOf({ name: card.name, programExerciseId: card.programExerciseId, swappedFrom: card.swappedFrom });
+    const shown = prevHintsForRows(prev, card.rows).map(t => formatPrevHint(t, isKg));
     const same = want.length === shown.length && want.every((t, i) => sameToken(t, shown[i], isKg));
     if (!same) {
       const weightOnly = want.some((t, i) => t.endsWith("×") && shown[i] !== t);
@@ -1398,17 +1421,27 @@ export function checkHints(b: BeforeLog): Problem[] {
         what: `${where}: Previous reads ${shown.join("  ")}; should read ${want.join("  ")} on rows ${card.rows.map(r => (r === "warmup" ? "W" : "#")).join("")}, last time was ${lifted} (${isKg ? "kg" : "lbs"} on screen)`,
       });
     }
+    // Borrowed, it names the session it came from; the day's own names none.
+    if ((prev?.from?.id ?? null) !== (other?.session.id ?? null)) {
+      out.push({
+        code: "hints/prev-from",
+        what: `${where}: Previous says it's from ${prev?.from ? `${prev.from.workoutName} ${prev.from.date}` : "this day"}; it's ${other ? `${other.session.workoutName} ${other.session.date}'s` : "this day's own"}`,
+      });
+    }
     // Notes: the last session that did the lift as itself (ledgerDid), or by
-    // a swap-in for it in its place; an empty note blocks an older one.
+    // a swap-in for it in its place; an empty note blocks an older one. With
+    // none of the day's answering, the lift's last time anywhere else.
     if (card.programExerciseId && !card.swappedFrom) {
       const place = card.programExerciseId;
       let note: string | undefined;
+      let answered = false;
       for (const s of day) {
         const e = ledgerDid(s, card.name, place, b.plan)
           ?? s.exercises.find(x => x.place === place && !!x.swappedFrom && liftKey(x.swappedFrom) === liftKey(card.name));
-        if (e) { note = e.note.trim() || undefined; break; }
+        if (e) { note = e.note.trim() || undefined; answered = true; break; }
       }
-      const shownNote = noteOf({ name: card.name, programExerciseId: card.programExerciseId });
+      if (!answered) note = ledgerElsewhere(others, card.name)?.exercise.note.trim() || undefined;
+      const shownNote = noteOf({ name: card.name, programExerciseId: card.programExerciseId })?.text;
       if (shownNote !== note) out.push({ code: "hints/prev-note", what: `${where}: the note hint reads "${shownNote ?? ""}"; last time's note was "${note ?? ""}"` });
     }
   }
@@ -1533,7 +1566,7 @@ function prsSet(run: CompletedWorkout[], history: CompletedWorkout[]): number {
     const before = history.filter(h => h.completedAt < w.completedAt);
     for (const key of new Set(w.exercises.map(e => liftKey(e.name)))) {
       const best = before.reduce((m, h) => Math.max(m, top(h, key)), 0);
-      if (best > 0 && top(w, key) > best) n += 1;
+      if (best > 0 && top(w, key) - best >= SAME_KG) n += 1;
     }
   }
   return n;
@@ -1725,25 +1758,37 @@ export function checkSave(a: AfterSave): Problem[] {
   const names = [...new Set(saved.exercises.map(e => liftKey(e.name)))];
   const want = names.filter(n => {
     const before = topOf(prior, n);
-    return before > 0 && topOf([saved], n) > before;
+    // Heavier by SAME_KG or more (user decision, 2026-11-25): closer is the
+    // same weight, as 220.5 lbs is 100 kg.
+    return before > 0 && topOf([saved], n) - before >= SAME_KG;
   });
   // The session's cards once it's finished (the Workout tab's locked view)
   // keep the "Previous" they were done against: the day's last session before
-  // this one, row by row (user report, 2026-11-06: they went blank). Next
-  // time round, checkHints holds this session as the day's Previous.
+  // this one, row by row (user report, 2026-11-06: they went blank), or for a
+  // lift the day had never had, its last time anywhere else, still saying
+  // where. Next time round, checkHints holds this session as the day's
+  // Previous.
   if (ledger.dayId) {
-    const day = lifter.sessions
-      .filter(s => s.id !== ledger.id && s.programId === ledger.programId && s.dayId === ledger.dayId && s.finishedAt <= ledger.finishedAt)
+    const before = lifter.sessions
+      .filter(s => s.id !== ledger.id && s.finishedAt <= ledger.finishedAt)
       .sort((x, y) => y.finishedAt - x.finishedAt);
+    const onDay = (s: LedgerSession) => s.programId === ledger.programId && s.dayId === ledger.dayId;
+    const day = before.filter(onDay);
+    const others = before.filter(s => !onDay(s));
     const program = a.programs.find(p => p.id === saved.programId) ?? null;
-    const shown = finishedSessionPrevSets(saved, [saved, ...prior], program);
+    const shown = finishedSessionPrev(saved, [saved, ...prior], program);
     ledger.exercises.forEach((e, i) => {
       const rows = [...e.sets.filter(x => x.type === "warmup"), ...e.sets.filter(x => x.type !== "warmup")].map(x => x.type);
-      const last = ledgerLast(day, { name: e.name, programExerciseId: e.place, swappedFrom: e.swappedFrom }, ledger.plan);
+      const own = ledgerLast(day, { name: e.name, programExerciseId: e.place, swappedFrom: e.swappedFrom }, ledger.plan);
+      const other = own ? undefined : ledgerElsewhere(others, e.name);
+      const last = own ?? (other ? { sets: other.exercise.sets, unit: other.session.unit } : undefined);
       const want = hintRows(last?.sets ?? [], last?.unit ?? "kg", isKg, rows);
-      const got = (shown[i] ?? []).map(t => formatPrevHint(t, isKg));
+      const got = (shown[i]?.hints ?? []).map(t => formatPrevHint(t, isKg));
       if (!(want.length === got.length && want.every((t, j) => sameToken(t, got[j], isKg)))) {
         out.push({ code: "hints/finished-prev", what: `${ledger.workoutName} ${ledger.date} › ${e.name}, finished: Previous reads ${got.join("  ") || "nothing"}; was ${want.join("  ")} while it ran` });
+      }
+      if ((shown[i]?.from?.id ?? null) !== (other?.session.id ?? null)) {
+        out.push({ code: "hints/finished-from", what: `${ledger.workoutName} ${ledger.date} › ${e.name}, finished: Previous says it's from ${shown[i]?.from ? `${shown[i].from!.workoutName} ${shown[i].from!.date}` : "this day"}; it's ${other ? `${other.session.workoutName} ${other.session.date}'s` : "this day's own"}` });
       }
     });
   }

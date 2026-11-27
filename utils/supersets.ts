@@ -201,25 +201,50 @@ export function moveKeepingSupersets<T extends SupersetMember>(list: readonly T[
   return cleanSupersets(out);
 }
 
-/** A set as the order and the rest read it. */
-type Ticked = { done: boolean };
+/** A set as the order and the rest read it: ticked or not, and whether it's
+ *  a drop set (utils/setMarks.ts). */
+type Ticked = { done: boolean; drop?: boolean };
 type RoundLog = Readonly<Record<string, { warmup: readonly Ticked[]; working: readonly Ticked[] } | undefined>>;
+
+/**
+ * Each working set's round: the straight sets one round each, in order, and a
+ * drop set in the round of the set before it (user decision, 2026-11-26: a
+ * drop set goes straight on from its set, with no rest between). So in a
+ * superset a round is a set of each member with its drop sets after it, and
+ * an exercise's second straight set is in round 2 however many drop sets came
+ * before it. `drop`: each working set's drop set mark, in order.
+ */
+export function workingRounds(drop: readonly (boolean | undefined)[]): number[] {
+  let round = -1;
+  return drop.map(d => (d && round >= 0 ? round : ++round));
+}
 
 /** A session's sets in the order they're done: block by block, a superset's
  *  warm-ups (each member's, in turn) then its rounds, any other exercise its
  *  warm-ups then its working sets. Each is [exercise index, kind, index in
- *  that kind]. */
+ *  that kind]. `drop`: each working set's drop set mark, so a drop set comes
+ *  straight after its set in its round (workingRounds); left out, none is. */
 export function setsInSessionOrder(
   supersetIds: readonly (string | undefined)[],
-  counts: readonly { warmup: number; working: number }[],
+  counts: readonly { warmup: number; working: number; drop?: readonly (boolean | undefined)[] }[],
 ): [number, "warmup" | "working", number][] {
   const out: [number, "warmup" | "working", number][] = [];
   // One per exercise in `counts`, each with its id when it has one.
   for (const block of blocksOf(counts.map((_, i) => ({ supersetId: supersetIds[i] })))) {
     for (const i of block) for (let k = 0; k < (counts[i]?.warmup ?? 0); k++) out.push([i, "warmup", k]);
-    const rounds = Math.max(0, ...block.map(i => counts[i]?.working ?? 0));
+    const roundsOf = new Map(block.map(i => {
+      const n = counts[i]?.working ?? 0;
+      const drop = counts[i]?.drop ?? [];
+      return [i, workingRounds(Array.from({ length: n }, (_, k) => drop[k]))];
+    }));
+    const rounds = Math.max(0, ...block.map(i => {
+      const r = roundsOf.get(i) ?? [];
+      return r.length > 0 ? r[r.length - 1] + 1 : 0;
+    }));
     for (let r = 0; r < rounds; r++) {
-      for (const i of block) if (r < (counts[i]?.working ?? 0)) out.push([i, "working", r]);
+      for (const i of block) {
+        (roundsOf.get(i) ?? []).forEach((round, k) => { if (round === r) out.push([i, "working", k]); });
+      }
     }
   }
   return out;
@@ -232,6 +257,11 @@ export function setsInSessionOrder(
  * rest still running). So a round rests once, after its last set, whichever
  * order its sets were done in. `log` is as it stands with the set ticked or
  * not; the set itself never counts.
+ *
+ * And none before a drop set (utils/setMarks.ts; user decision, 2026-11-26):
+ * a set with an unticked drop set after it goes straight on to it, and the
+ * rest starts after the drop set. A superset's round is its sets with their
+ * drop sets (workingRounds).
  */
 export function restAfterSet(
   exercises: readonly (SupersetMember & { id: string; restSeconds?: number })[],
@@ -243,10 +273,23 @@ export function restAfterSet(
   const i = exercises.findIndex(e => e.id === exId);
   if (i < 0) return 0;
   const own = exercises[i].restSeconds ?? 0;
+  const sets = log[exId];
+  const next = type === "warmup"
+    ? (idx + 1 < (sets?.warmup.length ?? 0) ? sets?.warmup[idx + 1] : sets?.working[0])
+    : sets?.working[idx + 1];
+  if (next && next.drop && !next.done) return 0;
   if (type !== "working") return own;
   const run = runOf(exercises, i);
   if (!run) return own;
-  const waiting = run.some(k => k !== i && log[exercises[k].id]?.working[idx]?.done === false);
+  const roundOf = (id: string) => workingRounds((log[id]?.working ?? []).map(s => s.drop));
+  const round = roundOf(exId)[idx];
+  const waiting = run.some(k => {
+    if (k === i) return false;
+    const partner = log[exercises[k].id];
+    if (!partner) return false;
+    const rounds = roundOf(exercises[k].id);
+    return partner.working.some((s, j) => rounds[j] === round && !s.done);
+  });
   return waiting ? 0 : own;
 }
 

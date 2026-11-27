@@ -35,7 +35,9 @@
 
 import { setsInSessionOrder } from "./supersets";
 
-export type TickableSet = { done: boolean; doneAt?: number; untickedAt?: number };
+/** A set as the order reads it. `drop`: a drop set, straight after its set
+ *  (utils/supersets.ts workingRounds). */
+export type TickableSet = { done: boolean; doneAt?: number; untickedAt?: number; drop?: boolean };
 
 type TickableLog = Record<string, { warmup: TickableSet[]; working: TickableSet[] } | undefined>;
 
@@ -62,7 +64,11 @@ export function pendingSetsInOrder(
 ): PendingSetRef[] {
   type Row = Omit<PendingSetRef, "skipped"> & { set: TickableSet };
   const rows: Row[] = [];
-  const counts = exerciseIds.map(id => ({ warmup: log[id]?.warmup.length ?? 0, working: log[id]?.working.length ?? 0 }));
+  const counts = exerciseIds.map(id => ({
+    warmup: log[id]?.warmup.length ?? 0,
+    working: log[id]?.working.length ?? 0,
+    drop: log[id]?.working.map(s => s.drop === true),
+  }));
   for (const [exIndex, setType, setIdx] of setsInSessionOrder(exerciseIds.map((_, i) => supersetIds[i]), counts)) {
     const exId = exerciseIds[exIndex];
     const exLog = log[exId];

@@ -24,7 +24,6 @@ import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
 import { LinearGradient } from "expo-linear-gradient";
 import Svg, { Circle } from "react-native-svg";
-import { Image } from "expo-image";
 import Reanimated from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -32,6 +31,8 @@ import { useFloatingBarsReach, usePinnedLift } from "../hooks/useFloatingBars";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { scheduleCloudPush } from "../lib/syncManager";
 import { EXERCISE_PHOTO, pickFromLibrary, pickSquarePhoto } from "../lib/photoPicker";
+import { mediaUri } from "../lib/mediaFiles";
+import { mediaToSave } from "../utils/mediaFiles";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
@@ -55,6 +56,10 @@ import ExerciseImage from "../components/ExerciseImage";
 import StepsEditor, { newStep, type Step } from "../components/StepsEditor";
 import { useTheme } from "../contexts/ThemeContext";
 import AppSwitch from "../components/AppSwitch";
+import FilterChip from "../components/FilterChip";
+import ExpandReveal, { useReveal } from "../components/ExpandReveal";
+import PlatesIcon from "../components/icons/PlatesIcon";
+import { PLATE_KINDS, PLATE_KIND_LABEL, isPlateKind, type PlateKind } from "../utils/plates";
 import { alertMessage } from "../utils/errors";
 import { exerciseByName } from "../utils/exerciseLookup";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
@@ -169,6 +174,13 @@ export default function CreateCustomExerciseScreen() {
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
   const [assisted, setAssisted] = useState(false);
+  // Loaded with Plates, and on what (utils/plates.ts; user request,
+  // 2026-11-26): the plate calculator on its sets. The bar picked stays while
+  // the switch is off, so turning it back on finds it.
+  const [platesOn, setPlatesOn] = useState(false);
+  const [plateKind, setPlateKind] = useState<PlateKind>("barbell");
+  const platesReveal = useReveal();
+  useEffect(() => { platesReveal.setOpen(platesOn); }, [platesOn, platesReveal]);
   const [steps, setSteps] = useState<Step[]>([]);
   // A step held to move it: the page holds still under it.
   const [stepsDragging, setStepsDragging] = useState(false);
@@ -201,6 +213,8 @@ export default function CreateCustomExerciseScreen() {
       setVideoUri(ex.videoUri ?? null);
       setMuted(ex.muted ?? false);
       setAssisted(ex.assisted === true);
+      setPlatesOn(isPlateKind(ex.plates));
+      if (isPlateKind(ex.plates)) setPlateKind(ex.plates);
       // Prefer saved steps; otherwise seed the editor from a legacy description
       // (one step per line) so old exercises convert cleanly when re-saved.
       const words = ex.steps && ex.steps.length > 0
@@ -221,14 +235,16 @@ export default function CreateCustomExerciseScreen() {
 
   // Both through lib/photoPicker, which every photo pick in the app shares (no
   // permission prompt first, one picker at a time); the photo framed on its
-  // Move and Scale.
+  // Move and Scale. Each is copied into the app's folder and kept by its file
+  // NAME, never its full address: that has the app's container in it, which a
+  // new build's install moves (utils/mediaFiles.ts).
   const pickImage = async () => {
     try {
       const photo = await pickSquarePhoto(EXERCISE_PHOTO);
       if (photo) {
-        const dest = `${FileSystem.documentDirectory}exercise_icon_${Date.now()}.jpg`;
-        await FileSystem.copyAsync({ from: photo.uri, to: dest });
-        setImageUri(dest);
+        const name = `exercise_icon_${Date.now()}.jpg`;
+        await FileSystem.copyAsync({ from: photo.uri, to: mediaUri(name) });
+        setImageUri(name);
       }
     } catch (e) {
       Alert.alert("Couldn't add photo", alertMessage(e, "Please try again."));
@@ -266,9 +282,9 @@ export default function CreateCustomExerciseScreen() {
           );
           return;
         }
-        const dest = `${FileSystem.documentDirectory}exercise_video_${Date.now()}.mp4`;
-        await FileSystem.copyAsync({ from: asset.uri, to: dest });
-        setVideoUri(dest);
+        const name = `exercise_video_${Date.now()}.mp4`;
+        await FileSystem.copyAsync({ from: asset.uri, to: mediaUri(name) });
+        setVideoUri(name);
       }
     } catch (e) {
       Alert.alert("Couldn't add video", alertMessage(e, "Please try again."));
@@ -306,14 +322,17 @@ export default function CreateCustomExerciseScreen() {
       const id = before ? before.id : newCustomId();
       // In the order they stand, empty ones left out.
       const cleanSteps = steps.map(s => s.text.trim()).filter(Boolean);
+      // The photo and video by their file names: one an older build saved as a
+      // full address is the same file (utils/mediaFiles.ts).
       const updated: CustomExercise = {
         ...(id ? { id } : {}),
         name,
         muscles: selectedMuscles,
-        ...(imageUri ? { imageUri } : {}),
-        ...(videoUri ? { videoUri, ...(muted ? { muted: true } : {}) } : {}),
+        ...(imageUri ? { imageUri: mediaToSave(imageUri) } : {}),
+        ...(videoUri ? { videoUri: mediaToSave(videoUri), ...(muted ? { muted: true } : {}) } : {}),
         ...(cleanSteps.length > 0 ? { steps: cleanSteps } : {}),
         ...(assisted ? { assisted: true } : {}),
+        ...(platesOn ? { plates: plateKind } : {}),
       };
       if (before) {
         current[idx] = updated;
@@ -486,7 +505,9 @@ export default function CreateCustomExerciseScreen() {
           <OptionRow
             isDark={isDark}
             icon={imageUri
-              ? <Image source={{ uri: imageUri }} style={styles.optThumb} contentFit="cover" />
+              // Through ExerciseImage, which finds the file on this phone.
+              ? <ExerciseImage exerciseId={`custom:${name}`} overrideUri={imageUri} size={36} radius={10}
+                  backgroundColor={t.field} fallbackColor={t.icon} />
               : <Ionicons name="image-outline" size={18} color={t.icon} />}
             title="Photo"
             sub={imageUri ? "Added" : "Shows on the exercise and in your list"}
@@ -539,6 +560,25 @@ export default function CreateCustomExerciseScreen() {
           >
             <AppSwitch value={assisted} onValueChange={setAssisted} accessibilityLabel="Assisted" />
           </OptionRow>
+          <View style={[styles.hairline, styles.optDivider, { backgroundColor: t.div }]} />
+          {/* Loaded with Plates (user request, 2026-11-26): the plate
+              calculator on its sets, counting the bar picked below
+              (utils/plates.ts). No fade on the reveal: its chips are glass. */}
+          <OptionRow
+            isDark={isDark}
+            icon={<PlatesIcon size={20} color={t.icon} />}
+            title="Loaded with Plates"
+            sub="Shows the plates for each side as you log it"
+          >
+            <AppSwitch value={platesOn} onValueChange={setPlatesOn} accessibilityLabel="Loaded with Plates" />
+          </OptionRow>
+          <ExpandReveal progress={platesReveal.progress} open={platesOn}>
+            <View style={styles.plateKinds}>
+              {PLATE_KINDS.map(k => (
+                <FilterChip key={k} label={PLATE_KIND_LABEL[k]} picked={plateKind === k} onPress={() => setPlateKind(k)} />
+              ))}
+            </View>
+          </ExpandReveal>
         </NeuCard>
 
         {/* How to do it: numbered steps, typed in place, moved by their
@@ -641,11 +681,11 @@ const styles = StyleSheet.create({
   // Make it yours.
   optRow:          { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
   optIcon:         { width: 36, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-  optThumb:        { width: 36, height: 36 },
   optText:         { flex: 1, gap: 1 },
   optTitle:        { fontFamily: FontFamily.semibold, fontSize: 15 },
   optSub:          { fontFamily: FontFamily.regular, fontSize: 12 },
   // Under the words, not the icons, as a list's lines run.
+  plateKinds:      { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingLeft: 64, paddingRight: 16, paddingBottom: 14 },
   optDivider:      { marginLeft: 64, marginRight: 0 },
   pillPair:        { flexDirection: "row", gap: 6 },
   cardPill:        { height: 32, paddingHorizontal: 13, borderRadius: 16, alignItems: "center", justifyContent: "center" },

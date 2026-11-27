@@ -1,8 +1,9 @@
 // An import, looked over before it's saved (from Settings > Import & Export,
 // which read the file into utils/importStore.ts's pendingImport). What's in it,
-// what's left out (a day already logged in Avenas, user decision 2026-10-23),
-// the unit its weights are in when the file doesn't say (Strong's older
-// export), and what each of its exercises becomes.
+// what each day already logged in Avenas gets (Skip, Replace or Keep Both, day
+// by day, Skip unless chosen; user decision 2026-11-25), the unit its weights
+// are in when the file doesn't say (Strong's older export), and what each of
+// its exercises becomes.
 //
 // Exercises are matched as utils/exerciseMatch.ts says: sure ones under
 // Matched, guesses under To Check, the rest under No Match, which come in under
@@ -11,8 +12,9 @@
 // (changing={its name}), or keeps its own name. A custom exercise made from the
 // picker comes back to the same exercise's picker, as the builder's swap does.
 //
-// Import plans against the history as it is then (utils/workoutImport.ts
-// planImport) and saves through utils/importStore.ts, which can undo it.
+// Import saves the plan as this page shows it (utils/workoutImport.ts
+// planImport) through utils/importStore.ts, which leaves out a day logged on
+// since and can undo it. One that replaces any of yours asks first.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Platform } from "react-native";
@@ -31,28 +33,34 @@ import ExercisePicker from "../components/ExercisePicker";
 import SegmentedControl from "../components/SegmentedControl";
 import { useTheme } from "../contexts/ThemeContext";
 import { useUnit } from "../contexts/UnitContext";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ON_FILL, accentTextColor } from "../constants/theme";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ON_FILL, accentTextColor, replacedTextColor } from "../constants/theme";
 import { PILL_H, darkGlow, pillGlow } from "../constants/buttons";
 import { BAR_STACK_GAP, scrollEndPadding } from "../constants/floatingBars";
 import { useFloatingBarsReach } from "../hooks/useFloatingBars";
 import { CUSTOM_KEY, type CustomExercise } from "../constants/exercises";
-import { WORKOUT_HISTORY_KEY, type CompletedWorkout } from "../constants/programs";
+import { PROGRAMS_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
 import { getJSON } from "../utils/storage";
 import { MONTH_NAMES, fromYMD } from "../utils/dates";
 import type { WeightUnit } from "../utils/units";
-import { exercisesIn, planImport, SOURCE_NAMES, type ExerciseChoice } from "../utils/workoutImport";
+import { displayWorkoutName } from "../utils/programDays";
+import {
+  clashingDays, exercisesIn, planImport, SOURCE_NAMES, type DayChoice, type DayClash, type ExerciseChoice,
+} from "../utils/workoutImport";
 import { matchExerciseName, type ExerciseMatch } from "../utils/exerciseMatch";
 import { ANDROID_HISTORY_LIMIT_CHARS, ImportTooLargeError, pendingImport, saveImport, setPendingImport } from "../utils/importStore";
 import { liveCustoms } from "../utils/customExercises";
 import { deleteCustomExercise as deleteCustomEverywhere } from "../utils/customExerciseStore";
 import { ALERT_SETTLE_MS } from "../lib/photoPicker";
 import { scheduleCloudPush } from "../lib/syncManager";
+import { marksLine } from "../utils/setMarks";
 
 /** One exercise of the file: how it was first matched (its group, which it
  *  stays in so the list doesn't move under a finger) and what it becomes now. */
 type Row = { name: string; sets: number; found: ExerciseMatch["kind"]; choice: ExerciseChoice };
 
 const UNITS = [{ key: "kg", label: "kg" }, { key: "lb", label: "lbs" }] as const;
+
+const DAY_CHOICE_LABELS: Record<DayChoice, string> = { skip: "Skip", replace: "Replace", both: "Keep Both" };
 
 /** "18 Mar 2023" */
 function fmtDay(ymd: string | null): string {
@@ -72,6 +80,9 @@ export default function ImportReviewScreen() {
   const parsed = pending?.parsed ?? null;
   const [customs, setCustoms] = useState<CustomExercise[] | null>(null);
   const [history, setHistory] = useState<CompletedWorkout[] | null>(null);
+  const [programs, setPrograms] = useState<SavedProgram[]>([]);
+  // What each day already logged gets; one not in here is skipped.
+  const [days, setDays] = useState<Record<string, DayChoice>>({});
   const [rows, setRows] = useState<Row[] | null>(null);
   const [unit, setUnit] = useState<WeightUnit>(parsed?.weightUnit ?? (isKg ? "kg" : "lb"));
   const [pickingFor, setPickingFor] = useState<string | null>(null);
@@ -97,7 +108,8 @@ export default function ImportReviewScreen() {
         return { name, sets, found: m.kind, choice: m.kind === "none" ? null : { name: m.name, ...(m.customId ? { customId: m.customId } : {}) } };
       }) : null));
     });
-    void getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []).then(setHistory);
+    void getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []).then(list => setHistory(Array.isArray(list) ? list : []));
+    void getJSON<SavedProgram[]>(PROGRAMS_KEY, []).then(list => setPrograms(Array.isArray(list) ? list : []));
     if (pendingPick.current) {
       setPickingFor(pendingPick.current);
       pendingPick.current = null;
@@ -117,22 +129,66 @@ export default function ImportReviewScreen() {
     return out;
   }, [rows, customs]);
 
+  const clashes = useMemo(() => (parsed && history ? clashingDays(parsed, history) : []), [parsed, history]);
+
+  // What Import saves, as the page shows it.
+  const plan = useMemo(
+    () => (parsed && history ? planImport(parsed, { weightUnit: unit, choices, history, days }) : null),
+    [parsed, history, unit, choices, days],
+  );
+
   const summary = useMemo(() => {
-    const taken = new Set((history ?? []).map(w => w.date));
-    let adding = 0;
-    let skipped = 0;
-    let sets = 0;
-    let first: string | null = null;
-    let last: string | null = null;
-    for (const w of parsed?.workouts ?? []) {
-      if (taken.has(w.date)) { skipped++; continue; }
-      adding++;
-      for (const e of w.exercises) sets += e.sets.length;
-      if (!first || w.date < first) first = w.date;
-      if (!last || w.date > last) last = w.date;
-    }
-    return { adding, skipped, sets, first, last };
-  }, [parsed, history]);
+    const dates = (plan?.workouts ?? []).map(w => w.date).sort();
+    return {
+      adding: plan?.workouts.length ?? 0,
+      replacing: plan?.replaced.length ?? 0,
+      already: plan?.alreadyThere ?? 0,
+      sets: plan?.sets ?? 0,
+      // What comes over with the sets (utils/setMarks.ts): it used to be
+      // left behind, so it's said.
+      marks: plan ? marksLine(plan.marks) : null,
+      first: dates[0] ?? null,
+      last: dates[dates.length - 1] ?? null,
+    };
+  }, [plan]);
+
+  const dayChoice = (date: string): DayChoice => days[date] ?? "skip";
+  /** The choice every day has, or null when they differ. */
+  const allChoice = clashes.length > 0 && clashes.every(c => dayChoice(c.date) === dayChoice(clashes[0].date))
+    ? dayChoice(clashes[0].date)
+    : null;
+
+  /** A session of yours as the day's row says it: its name, and its program's. */
+  const yoursLabel = (w: CompletedWorkout) => {
+    const program = w.programId ? (programs.find(p => p.id === w.programId)?.name ?? w.programName) : w.programName;
+    return program ? `${displayWorkoutName(w.workoutName)} (${program})` : displayWorkoutName(w.workoutName);
+  };
+  const theirsLabel = (c: DayClash) => c.theirs.map(w => w.title || "Workout").join(", ");
+
+  const askDay = (title: string, message: string, pick: (choice: DayChoice) => void) => {
+    Alert.alert(title, message, [
+      ...(["skip", "replace", "both"] as const).map(k => ({ text: DAY_CHOICE_LABELS[k], onPress: () => pick(k) })),
+      { text: "Cancel", style: "cancel" as const },
+    ]);
+  };
+
+  const onDay = (c: DayClash) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const program = c.yours.find(w => w.programId)?.programId;
+    const programName = program ? (programs.find(p => p.id === program)?.name ?? null) : null;
+    const lines = [
+      `In Avenas: ${c.yours.map(yoursLabel).join(", ")}`,
+      `From ${SOURCE_NAMES[parsed!.source]}: ${theirsLabel(c)}`,
+      programName ? `Replace keeps the day in ${programName}.` : "",
+    ].filter(Boolean);
+    askDay(fmtDay(c.date), lines.join("\n\n"), choice => setDays(prev => ({ ...prev, [c.date]: choice })));
+  };
+
+  const onAllDays = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    askDay(`All ${clashes.length} Days`, "Choose what every day already logged in Avenas gets.", choice =>
+      setDays(Object.fromEntries(clashes.map(c => [c.date, choice]))));
+  };
 
   const setChoice = (name: string, choice: ExerciseChoice) =>
     setRows(prev => prev?.map(r => (r.name === name ? { ...r, choice } : r)) ?? prev);
@@ -148,15 +204,26 @@ export default function ImportReviewScreen() {
     ]);
   };
 
-  const onImport = async () => {
-    if (!parsed || saving || summary.adding === 0) return;
+  const onImport = () => {
+    if (!parsed || !plan || saving || summary.adding === 0) return;
+    const n = summary.replacing;
+    if (n === 0) { void save(); return; }
+    Alert.alert(
+      `Replace ${n} ${n === 1 ? "Workout" : "Workouts"}?`,
+      `${n} ${n === 1 ? "workout" : "workouts"} you logged in Avenas will be replaced by ${SOURCE_NAMES[parsed.source]}'s. Undo Import on Import & Export puts ${n === 1 ? "it" : "them"} back.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Replace", style: "destructive", onPress: () => void save() },
+      ],
+    );
+  };
+
+  const save = async () => {
+    if (!parsed || !plan || saving) return;
     setSaving(true);
     try {
-      // Against the history as it is now: something may have been logged
-      // since this page opened.
-      const latest = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
-      const plan = planImport(parsed, { weightUnit: unit, choices, history: latest });
-      await saveImport(plan.workouts, parsed.source, Platform.OS === "android" ? { maxHistoryChars: ANDROID_HISTORY_LIMIT_CHARS } : {});
+      // As this page shows it: a day logged on since is left out by the save.
+      await saveImport(plan, parsed.source, Platform.OS === "android" ? { maxHistoryChars: ANDROID_HISTORY_LIMIT_CHARS } : {});
       scheduleCloudPush();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.back();
@@ -186,6 +253,8 @@ export default function ImportReviewScreen() {
   const source = SOURCE_NAMES[parsed.source];
   const ready = rows !== null && history !== null;
   const nothingNew = ready && summary.adding === 0;
+  const choiceColor = (c: DayChoice | null) =>
+    c === "replace" ? replacedTextColor(isDark) : c === "both" ? accentTextColor(isDark) : t.ts;
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
@@ -240,13 +309,26 @@ export default function ImportReviewScreen() {
                     {summary.first === summary.last ? fmtDay(summary.first) : `${fmtDay(summary.first)} to ${fmtDay(summary.last)}`}
                   </Text>
                 )}
-                {summary.skipped > 0 && (
+                {summary.adding > 0 && summary.marks ? (
+                  <Text style={[styles.body, { color: t.ts }]}>{summary.marks}</Text>
+                ) : null}
+                {summary.replacing > 0 && (
+                  <Text style={[styles.body, { color: replacedTextColor(isDark) }]}>
+                    {`Replaces ${summary.replacing} ${summary.replacing === 1 ? "workout" : "workouts"} you logged in Avenas`}
+                  </Text>
+                )}
+                {(summary.already > 0 || (nothingNew && clashes.length > 0)) && (
                   <View style={styles.noteRow}>
                     <Ionicons name="information-circle-outline" size={18} color={t.ts} />
                     <Text style={[styles.body, { color: t.ts, flex: 1 }]}>
-                      {nothingNew
-                        ? "Every workout in this file is on a day you've already logged in Avenas, so there's nothing new to import."
-                        : `${summary.skipped} ${summary.skipped === 1 ? "workout is" : "workouts are"} on days you've already logged in Avenas, so ${summary.skipped === 1 ? "it'll" : "they'll"} be skipped.`}
+                      {nothingNew && clashes.length === 0
+                        ? "Everything in this file is already in Avenas, so there's nothing new to import."
+                        : [
+                            summary.already > 0
+                              ? `${summary.already} ${summary.already === 1 ? "workout in this file is" : "workouts in this file are"} already in Avenas, so ${summary.already === 1 ? "it's" : "they're"} left out.`
+                              : "",
+                            nothingNew ? "Choose Replace or Keep Both on a day below to import it." : "",
+                          ].filter(Boolean).join(" ")}
                     </Text>
                   </View>
                 )}
@@ -259,6 +341,62 @@ export default function ImportReviewScreen() {
             )}
           </View>
         </NeuCard>
+
+        {ready && clashes.length > 0 && (
+          <>
+            <Text style={[styles.sectionLabel, { color: t.ts }]}>Days Already Logged ({clashes.length})</Text>
+            <Text style={[styles.groupNote, { color: t.ts }]}>
+              {`Skip keeps yours. Replace puts ${source}'s in its place, in its program on a program day. Keep Both keeps the two. Tap a day to choose.`}
+            </Text>
+            <NeuCard dark={isDark} style={styles.card}>
+              {clashes.length > 1 && (
+                <>
+                  <TouchableOpacity
+                    onPress={onAllDays}
+                    activeOpacity={0.6}
+                    style={styles.row}
+                    accessibilityRole="button"
+                    accessibilityLabel={`All days, ${allChoice ? DAY_CHOICE_LABELS[allChoice] : "mixed"}`}
+                  >
+                    <Text style={[styles.rowSource, { color: t.tp, flex: 1 }]}>All Days</Text>
+                    <Text style={[styles.rowChoice, { color: choiceColor(allChoice) }]}>
+                      {allChoice ? DAY_CHOICE_LABELS[allChoice] : "Mixed"}
+                    </Text>
+                    <Ionicons name="chevron-forward" size={16} color={t.ts} />
+                  </TouchableOpacity>
+                  <View style={[styles.divider, { backgroundColor: t.div }]} />
+                </>
+              )}
+              {clashes.map((c, i) => {
+                const choice = dayChoice(c.date);
+                return (
+                  <View key={c.date}>
+                    {i > 0 && <View style={[styles.divider, { backgroundColor: t.div }]} />}
+                    <TouchableOpacity
+                      onPress={() => onDay(c)}
+                      activeOpacity={0.6}
+                      style={styles.row}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${fmtDay(c.date)}, ${DAY_CHOICE_LABELS[choice]}`}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.rowSource, { color: t.tp }]}>{fmtDay(c.date)}</Text>
+                        <Text style={[styles.rowDetail, { color: t.ts }]}>
+                          {`In Avenas: ${c.yours.map(yoursLabel).join(", ")}`}
+                        </Text>
+                        <Text style={[styles.rowDetail, { color: t.ts }]}>
+                          {`From ${source}: ${theirsLabel(c)}`}
+                        </Text>
+                      </View>
+                      <Text style={[styles.rowChoice, { color: choiceColor(choice) }]}>{DAY_CHOICE_LABELS[choice]}</Text>
+                      <Ionicons name="chevron-forward" size={16} color={t.ts} />
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </NeuCard>
+          </>
+        )}
 
         {parsed.weightUnit === null && (
           <>
@@ -382,6 +520,8 @@ const styles = StyleSheet.create({
   rowSource:     { fontFamily: FontFamily.semibold, fontSize: 15 },
   rowTarget:     { fontFamily: FontFamily.semibold, fontSize: 13, marginTop: 2 },
   rowSets:       { fontFamily: FontFamily.regular, fontSize: 12 },
+  rowDetail:     { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18, marginTop: 2 },
+  rowChoice:     { fontFamily: FontFamily.semibold, fontSize: 13 },
   importRow:     { position: "absolute", left: 20, right: 20, gap: 8 },
   importContent: { gap: 8 },
   importGlow:    pillGlow(ACCT, 0.35),

@@ -25,7 +25,7 @@ import {
 } from "../utils/savedWorkouts";
 import { customDayKeyer } from "../utils/programDays";
 import { customWorkoutDays } from "../utils/progressStats";
-import { buildPrevSetsLookup, prevDayScopeFor } from "../utils/workout";
+import { buildPrevSetsLookup, prevDayScopeFor, prevFromName } from "../utils/workout";
 
 declare const process: { exitCode?: number };
 
@@ -122,6 +122,15 @@ eq(isSavedAsIs({ ...asSaved, exercises: kept.map((e, i) => (i === 0 ? { ...e, na
 eq(isSavedAsIs({ ...asSaved, exercises: kept.map((e, i) => (i === 0 ? { ...e, sets: [...e.sets, { type: "working" as const }] } : e)) }, [pushA]), false,
   "changed: a set added");
 eq(isSavedAsIs({ ...asSaved, name: "Push B" }, [pushA]), false, "changed: renamed");
+// A drop set is kept where it stands (utils/setMarks.ts): one in a straight
+// set's place is a change, and one kept as it was isn't.
+{
+  const withDrop = kept.map((e, i) => (i === 0 ? { ...e, sets: [...e.sets, { type: "working" as const, drop: true as const }] } : e));
+  const dropSaved = { ...pushA, exercises: withDrop };
+  eq(isSavedAsIs({ ...asSaved, exercises: withDrop }, [dropSaved]), true, "as saved: its drop set where it was");
+  eq(isSavedAsIs({ ...asSaved, exercises: kept.map((e, i) => (i === 0 ? { ...e, sets: [...e.sets, { type: "working" as const }] } : e)) }, [dropSaved]), false,
+    "changed: a straight set where its drop set was");
+}
 eq(isSavedAsIs({ ...asSaved, savedId: undefined }, [pushA]), false, "never saved: offered");
 eq(isSavedAsIs(asSaved, []), false, "its saved one deleted since: offered");
 
@@ -166,8 +175,15 @@ eq(isSavedAsIs(asSaved, []), false, "its saved one deleted since: offered");
   // Last time's numbers: begun again under its new name, its sessions by id.
   const lastTime = buildPrevSetsLookup(sessions, "2026-11-20", prevDayScopeFor({ name: "Push Day", programId: "", savedId: "a" }));
   eq(lastTime({ name: "Bench Press" })?.working, ["80×8"], "last time: its sessions under its old name");
+  eq(lastTime({ name: "Bench Press" })?.from, undefined, "last time: its own, though another saved one's of its name is newer");
+  // Another saved one's is never its own, though it has the name: only with
+  // none of its own does it read it, as another workout's (user request,
+  // 2026-11-25: a lift's last time anywhere, saying where).
   const notMine = buildPrevSetsLookup([sessions[3]], "2026-11-20", prevDayScopeFor({ name: "Push Day", programId: "", savedId: "a" }));
-  eq(notMine({ name: "Bench Press" }), undefined, "last time: never another saved one's, though it has the name");
+  const borrowed = notMine({ name: "Bench Press" });
+  eq([borrowed?.working, borrowed?.from?.id], [["80×8"], "s4"], "last time: another saved one's only with none of its own, saying which");
+  eq(borrowed?.from && prevFromName(borrowed.from, [], { programId: "", name: "Push Day" }), "another Push Day",
+    "last time: ...named as another Push Day's");
 }
 
 if (failures.length) {

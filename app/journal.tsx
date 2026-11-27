@@ -39,13 +39,13 @@ import SessionFilter, { RecentActivityHeading, SessionGroupHeading, useSessionFi
 import SheetPill from "../components/SheetPill";
 import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "../components/SheetChrome";
 import SquarePenIcon from "../components/SquarePenIcon";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ORB_GRADS } from "../constants/theme";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ORB_GRADS, dangerTextColor } from "../constants/theme";
 import { glowOpacity } from "../constants/buttons";
 import {
   PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, WORKOUT_DAY_OVERRIDE_KEY,
   type SavedProgram, type CompletedWorkout, type ProgramDayRef,
 } from "../constants/programs";
-import { programDays } from "../utils/programDays";
+import { programDays, readsAsRest, REST_NAME_TAKEN } from "../utils/programDays";
 import { getEffectiveToday, getWorkoutForDate, type DayOverride } from "../utils/workout";
 import { takesSessionOn } from "../utils/programRuns";
 import { plannedThisWeek } from "../utils/trainingTotals";
@@ -363,6 +363,9 @@ function WorkoutPickerSheet({ visible, isDark, date, activeProgram: active, prog
 
     if (step === "custom") {
       const addToActive = assocProgramId === activeProgram?.id && activeProgram != null;
+      // No workout may be called Rest: the word marks a rest day
+      // (utils/programDays.ts readsAsRest).
+      const namedRest = readsAsRest(customName);
       return (
         <>
           <StepHeader title="Name Your Workout" onBack={() => setStep("menu")} />
@@ -379,6 +382,9 @@ function WorkoutPickerSheet({ visible, isDark, date, activeProgram: active, prog
               onChangeText={setCustomName}
               autoCapitalize="words"
             />
+            {namedRest ? (
+              <Text style={[styles.restNameNote, { color: dangerTextColor(isDark) }]}>{REST_NAME_TAKEN}</Text>
+            ) : null}
             {activeProgram && (
               <TouchableOpacity
                 activeOpacity={0.75}
@@ -402,6 +408,7 @@ function WorkoutPickerSheet({ visible, isDark, date, activeProgram: active, prog
             <SheetPill
               label="Custom Workout"
               variant="primary"
+              disabled={namedRest}
               onPress={() => { dismiss(); onSelect(customName.trim() || "Custom Workout", assocProgramId ?? undefined, undefined); }}
             />
           </View>
@@ -841,6 +848,7 @@ const styles = StyleSheet.create({
   pickerBackBtn:     { width: 36, height: 36, alignItems: "center", justifyContent: "center", borderRadius: 18 },
   pickerStepTitle:   { fontFamily: FontFamily.bold, fontSize: 17, color: TP, textAlign: "center", flex: 1 },
   customInput:       { fontFamily: FontFamily.regular, fontSize: 16, borderWidth: 1, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 13, marginBottom: 4 },
+  restNameNote:      { fontFamily: FontFamily.semibold, fontSize: 13, lineHeight: 18, marginTop: 6, marginBottom: 4, paddingHorizontal: 4 },
   confirmRow:        { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 4 },
   cnToggleRow:       { flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 4, paddingVertical: 16, marginTop: 12, borderTopWidth: 1, borderBottomWidth: 1 },
   cnToggleTitle:     { fontFamily: FontFamily.semibold, fontSize: 15 },

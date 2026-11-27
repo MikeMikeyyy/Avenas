@@ -52,6 +52,11 @@ export type CustomExercise = {
    *  Assisted switch. Synced as `custom_exercises.assisted` (migration 0058),
    *  and carried with programs in `customDetails`. */
   assisted?: boolean;
+  /** Loaded with plates, on what (utils/plates.ts): Create Exercise's Loaded
+   *  with Plates switch and its bar. Absent: not loaded with plates. Synced as
+   *  `custom_exercises.plates` (migration 0069), and carried with programs in
+   *  `customDetails`. */
+  plates?: PlateKind;
 };
 
 /**
@@ -106,4 +111,19 @@ export type Exercise = {
   /** Its weight is help, not load (an assisted pull-up machine's
    *  counterweight): less is harder, so less is its record (utils/assisted.ts). */
   assisted?: boolean;
+  /** What it's loaded on, where its equipment says wrong (utils/plates.ts
+   *  catalogueKind): a plate-loaded machine, a trap bar, or "none" for a lift
+   *  on a bar the plate calculator can't count (a landmine, an inverted row). */
+  plates?: PlateKind | "none";
 };
+
+/** What a plate-loaded lift is loaded on (utils/plates.ts): a bar, its
+ *  weight counted in, or a machine's plates alone. */
+export type PlateKind = "barbell" | "ez" | "smith" | "trap" | "machine";
+
+/** The plate calculator's switch in Settings: false off, anything else on
+ *  (the default). Read by the Workout tab on focus (utils/plateStore.ts). */
+export const PLATE_CALC_KEY = "@avenas/plate_calculator";
+/** Your Plates (utils/plates.ts PlateSetup): the plates a gym has and each
+ *  bar's weight, per unit. Absent: the defaults. On this phone only. */
+export const PLATE_SETUP_KEY = "@avenas/plate_setup";

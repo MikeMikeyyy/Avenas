@@ -14,10 +14,12 @@
 import { normaliseSets, type CompletedExercise, type Exercise, type ProgramSet } from "../constants/programs";
 import { parseWeightToKg } from "./units";
 import { cleanSupersets, supersetIdsOf } from "./supersets";
+import { marksFor } from "./setMarks";
 
 /** A set as a card holds it: the numbers as typed, in the log's unit, and the
- *  program's target, shown as its placeholders. */
-export type LogSet = { type: "warmup" | "working"; weight: string; reps: string; done: boolean; programSet?: ProgramSet };
+ *  program's target, shown as its placeholders. A drop set the program
+ *  prescribes is one here too, and is saved as one (utils/setMarks.ts). */
+export type LogSet = { type: "warmup" | "working"; weight: string; reps: string; done: boolean; programSet?: ProgramSet; drop?: true; failure?: true; rpe?: number };
 
 export type LogExercise = {
   id: string;
@@ -53,7 +55,10 @@ export function logExercisesFor(template: readonly Exercise[], makeId: () => str
     id: makeId(),
     name: ex.name,
     ...(ex.customId ? { customId: ex.customId } : {}),
-    sets: normaliseSets(ex).map(ps => ({ type: ps.type, weight: "", reps: "", done: false, programSet: ps })),
+    sets: normaliseSets(ex).map((ps): LogSet => ({
+      type: ps.type, weight: "", reps: "", done: false, programSet: ps,
+      ...(ps.drop && ps.type === "working" ? { drop: true as const } : {}),
+    })),
     notes: "",
     programNotes: ex.programNotes,
     isIsometric: ex.isIsometric,
@@ -71,7 +76,8 @@ export function loggedExercises(exercises: readonly LogExercise[], isKg: boolean
     name: ex.name,
     // Which custom exercise it was (utils/exerciseNames.ts exerciseIdentity).
     ...(ex.customId ? { customId: ex.customId } : {}),
-    sets: ex.sets.map(s => ({ type: s.type, weight: parseWeightToKg(s.weight, isKg), reps: s.reps, done: s.done })),
+    // Each with its marks, a drop set's only on a working set (marksFor).
+    sets: ex.sets.map(s => ({ type: s.type, weight: parseWeightToKg(s.weight, isKg), reps: s.reps, done: s.done, ...marksFor(s, s.type) })),
     notes: ex.notes,
     ...(ex.swappedFrom ? { swappedFrom: ex.swappedFrom } : {}),
     ...(ex.swappedFrom && ex.swappedFromId ? { swappedFromId: ex.swappedFromId } : {}),

@@ -23,7 +23,7 @@ import {
   reorderCycleSlots,
   workoutKey,
 } from "../utils/programDays";
-import { buildPrevByName, getWorkoutForDate, prevDayScopeFor } from "../utils/workout";
+import { buildPrevByName, buildPrevSetsLookup, getWorkoutForDate, prevDayScopeFor } from "../utils/workout";
 import {
   collectExerciseHistory,
   collectLoggedExercisesForDay,
@@ -239,10 +239,13 @@ function checkUpperB(label: string, after: SavedProgram, slot: number, expectAtt
     2,
     "B swap exercise: dropped exercise's trend is still readable",
   );
-  // The exercise swapped IN has no history on this day, so it shows nothing
-  // rather than borrowing the other Upper day's numbers.
+  // The exercise swapped IN has no history on this day, so the day's own map
+  // has nothing for it. Its card would read its last time on another day,
+  // saying where (verify-data-layer), but it's never been done anywhere.
   const scope = prevDayScopeFor({ name: "Upper", programId: "P", dayId: "d3" }, after);
-  eq(buildPrevByName(history, undefined, scope)["cable row"], undefined, "B swap exercise: new exercise has no prev yet");
+  eq(buildPrevByName(history, undefined, scope)["cable row"], undefined, "B swap exercise: new exercise has no prev of the day's own yet");
+  eq(buildPrevSetsLookup(history, undefined, scope)({ name: "Cable Row", programExerciseId: "c4" }), undefined,
+    "B swap exercise: never done anywhere, its card reads —");
 }
 
 // ─── C. reorder AND swap on Upper B ──────────────────────────────────────────
@@ -700,6 +703,43 @@ function checkUpperB(label: string, after: SavedProgram, slot: number, expectAtt
   const kept = { ...session(closing, addDaysYMD(lastDay, 3)), date: addDaysYMD(lastDay, 3), id: "kept" };
   const legacy = carryOnProgram([ended], ended.id, tenWeeks, [...finishedHistory, kept], later).programs[0];
   eq(legacy.holds?.at(-1)?.from, addDaysYMD(lastDay, 4), "M carry on: from the last session logged after it ended");
+  // Not one done while another program ran: a one-off of its day (Change
+  // Workout Day, the Journal). Those days were never its own: carried on, they're
+  // held, through the one-off done today, it picks up tomorrow, and the one-off
+  // keeps its number. Counted its own, the days came back as its run's, read
+  // as missed, and the one-off moved on to the occurrence they brought (found
+  // by the solo flows, 2026-11-26).
+  {
+    const offDay = addDaysYMD(lastDay, 9);
+    const running: SavedProgram = { ...run({}, 0), id: "R", startDate: formatStoredDate(fromYMD(addDaysYMD(lastDay, 3))!) };
+    const oneOff: CompletedWorkout = { ...session(closing, lastDay), id: "one-off", date: offDay, completedAt: `${offDay}T09:00:00.000Z` };
+    const h = [...finishedHistory, oneOff];
+    const numbersAmong = (programs: SavedProgram[]) => {
+      const tracks = buildSessionTracks(h, programs, offDay);
+      return h.map(w => tracks.numberById[w.id]);
+    };
+    const carriedPrograms = carryOnProgram([ended, running], ended.id, tenWeeks, h, offDay).programs;
+    const back = carriedPrograms[0];
+    eq(back.holds?.at(-1), { from: addDaysYMD(lastDay, 1), to: addDaysYMD(offDay, 1), shift: 9, offsetShift: 0 },
+      "M carry on one-off: the days since it ended held, through the one-off done today");
+    eq(getWorkoutForDate(back, addDaysYMD(offDay, 1))?.dayId, getWorkoutForDate(tenWeeks(closing), addDaysYMD(lastDay, 1))?.dayId,
+      "M carry on one-off: ...and tomorrow is the day after the one it ended on");
+    eq(numbersAmong(carriedPrograms), numbersAmong([ended, running]), "M carry on one-off: every session keeps its number, the one-off too");
+    const between = buildProgramHistory(back, h, offDay).weeks.flatMap(w => w.days).filter(d => d.ymd > lastDay && d.ymd < offDay);
+    ok(between.length > 0 && between.every(d => d.state === "held" || d.state === "rest"), "M carry on one-off: nothing in the days since it ended reads as missed");
+  }
+  // A shelved program's one-off later on doesn't stretch its run over the days
+  // it wasn't run: it stopped when the next program began (programRunOn). Its
+  // last session standing in for its end, the finished program's own days
+  // trained on after it ended read as the shelved one's (found by a code
+  // review, 2026-11-26).
+  {
+    const shelved: SavedProgram = { ...run({}, 70), id: "S", status: "paused" };
+    const keptOn: CompletedWorkout = { ...session(closing, addDaysYMD(lastDay, 2)), id: "kept-2", date: addDaysYMD(lastDay, 2) };
+    const theirs: CompletedWorkout = { ...session(shelved, addDaysYMD(lastDay, 5), "S"), id: "theirs", date: addDaysYMD(lastDay, 5) };
+    const back = carryOnProgram([ended, shelved], ended.id, tenWeeks, [...finishedHistory, keptOn, theirs], later).programs[0];
+    eq(back.holds?.at(-1)?.from, addDaysYMD(lastDay, 3), "M carry on: a shelved program's later one-off leaves it its own days");
+  }
 
   // Its last session done late, past its plan's last day, which ended it: the
   // plan's last, late. Carried on, it keeps its number, the days past the plan

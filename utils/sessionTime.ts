@@ -25,6 +25,25 @@ export function computeDurationMins(start: TimeVal, end: TimeVal): number {
   return e >= s ? e - s : 24 * 60 - s + e;
 }
 
+/** A session this long or longer is likelier a slip of the wheels than a
+ *  workout: the time sheets say so under its duration (sessionTimesWarning). */
+export const LONG_SESSION_MINS = 5 * 60;
+
+/**
+ * What the time sheets say under a session's duration when its times look
+ * wrong, or null. An end before the start runs past midnight, which is right
+ * for a late session (11 pm to 12:30 am) but a slip when it makes one
+ * LONG_SESSION_MINS or more: 6:00 pm to 5:55 pm saved a 23h 55m workout, with
+ * nothing said, into every total of time trained (found in review,
+ * 2026-11-25). It only says: a long session is still saved if it's meant.
+ */
+export function sessionTimesWarning(start: TimeVal, end: TimeVal): string | null {
+  if (computeDurationMins(start, end) < LONG_SESSION_MINS) return null;
+  return toTotalMins(end) < toTotalMins(start)
+    ? "The end is before the start, so this runs past midnight. Check the times."
+    : "That's a long workout. Check the start and end times.";
+}
+
 export function fmtTimeVal(tv: TimeVal): string {
   return `${tv.hour}:${String(tv.minute).padStart(2, "0")} ${tv.period}`;
 }

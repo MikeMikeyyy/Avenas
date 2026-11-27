@@ -12,18 +12,24 @@
 // its superset_id beside the exercise; blank for one in none (user request,
 // 2026-11-15, so a file exported and imported again keeps them).
 //
+// A set's marks (utils/setMarks.ts; 2026-11-26): a drop set's set_type is
+// "drop", and its RPE and whether it went to failure have columns of their
+// own, blank for none, after `seconds`. Our import reads all three back; a
+// file from before them reads as having none.
+//
 // Pure, so scripts/verify-import.ts covers it.
 
 import { toCsv } from "./csv";
 import { toYMD } from "./dates";
 import { formatWeightForDisplay } from "./units";
 import { supersetRuns } from "./supersets";
+import { isDropSet, normalRpe } from "./setMarks";
 import type { CompletedWorkout, SavedProgram } from "../constants/programs";
 
 export function exportColumns(isKg: boolean): string[] {
   return [
     "date", "workout", "program", "start_time", "end_time", "exercise", "superset", "set", "set_type",
-    isKg ? "weight_kg" : "weight_lbs", "reps", "seconds", "done", "exercise_notes", "workout_notes",
+    isKg ? "weight_kg" : "weight_lbs", "reps", "seconds", "rpe", "failure", "done", "exercise_notes", "workout_notes",
   ];
 }
 
@@ -66,10 +72,12 @@ export function workoutsToCsv(
           ex.name,
           superset[e],
           i + 1,
-          s.type === "warmup" ? "warmup" : "working",
+          s.type === "warmup" ? "warmup" : isDropSet(s) ? "drop" : "working",
           formatWeightForDisplay(s.weight ?? "", isKg),
           ex.isIsometric ? "" : s.reps,
           ex.isIsometric ? s.reps : "",
+          normalRpe(s.rpe) ?? "",
+          s.failure ? "yes" : "",
           s.done ? "yes" : "no",
           ex.notes ?? "",
           notes,
@@ -77,7 +85,8 @@ export function workoutsToCsv(
         wrote = true;
       });
     });
-    if (!wrote) rows.push([...head, "", "", "", "", "", "", "", "", "", notes]);
+    // Blank to the workout's notes: every column between, whatever their number.
+    if (!wrote) rows.push([...head, ...Array<string>(exportColumns(isKg).length - head.length - 1).fill(""), notes]);
   }
   return toCsv(rows);
 }

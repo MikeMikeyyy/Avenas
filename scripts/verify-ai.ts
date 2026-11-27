@@ -5,7 +5,7 @@
 
 import {
   costMicros, ERRORS, isOutOfCredit, LIMITS, limitCode, MODELS, parseRequest, parseSse, AI_MUSCLES, CHOICES_MARK, HANDOFF_MARK, PROFILE_FIELDS,
-  PROGRAM_SCHEMA, PROGRAM_SCHEMA_V1, PROMPT_VERSION, READY_MARK, sseLine, splitChoices, splitHandoff, splitReady, type GeneratedProgram,
+  PROGRAM_SCHEMA, PROGRAM_SCHEMA_V1, PROGRAM_SCHEMA_V3, PROMPT_VERSION, READY_MARK, sseLine, splitChoices, splitHandoff, splitReady, type GeneratedProgram,
 } from "../supabase/functions/ai/request";
 import { AI_EXERCISES } from "../supabase/functions/ai/exercises";
 
@@ -288,6 +288,7 @@ const walk = (node: unknown, at: string) => {
   }
   if (n.items) walk(n.items, `${at}[]`);
 };
+walk(PROGRAM_SCHEMA_V3, "program v3");
 walk(PROGRAM_SCHEMA, "program");
 walk(PROGRAM_SCHEMA_V1, "program v1");
 eq(loose, [], "builder: the program's JSON shape is closed and complete everywhere, in every version");
@@ -390,7 +391,7 @@ eq(builtMessage("P", { added: [], noRoom: ["A"], dropped: ["A", "B", "C"], swapp
 // which the app's tsconfig doesn't take (tsx runs them fine).
 const PROMPTS_FILE = "../supabase/functions/ai/prompts";
 const { CHAT_SYSTEM, INTERVIEW_SYSTEM, PROGRAM_SYSTEM, SYSTEMS } = require(PROMPTS_FILE) as Record<"CHAT_SYSTEM" | "INTERVIEW_SYSTEM" | "PROGRAM_SYSTEM", string>
-  & { SYSTEMS: Record<1 | 2, Record<"chat" | "interview" | "program", string>> };
+  & { SYSTEMS: Record<1 | 2 | 3, Record<"chat" | "interview" | "program", string>> };
 // Loading them here is what catches a prompt file that no longer parses.
 const listBlock = AI_EXERCISES.join("\n");
 eq([INTERVIEW_SYSTEM.includes(listBlock), PROGRAM_SYSTEM.includes(listBlock)], [true, true], "prompts: both builder prompts carry the whole exercise list, a line each");
@@ -489,10 +490,10 @@ const versionOf = (body: Record<string, unknown>) => {
   const r = parseRequest({ feature: "chat", messages: [q("hi")], ...body });
   return r.ok ? r.req.version : null;
 };
-eq([versionOf({}), versionOf({ version: 2 }), versionOf({ version: 7 }), versionOf({ version: "2" })], [1, 2, 2, 1],
-  "versions: none sent (build 60 and before) is 1, 2 is 2, an app newer than the function gets its newest, only a number counts");
-eq(PROMPT_VERSION, 2, "versions: this app reads version 2's replies");
-const everyPrompt = ([1, 2] as const).flatMap(v => [SYSTEMS[v].chat, SYSTEMS[v].interview, SYSTEMS[v].program]);
+eq([versionOf({}), versionOf({ version: 2 }), versionOf({ version: 3 }), versionOf({ version: 7 }), versionOf({ version: "2" })], [1, 2, 3, 3, 1],
+  "versions: none sent (build 60 and before) is 1, 2 is 2, 3 is 3, an app newer than the function gets its newest, only a number counts");
+eq(PROMPT_VERSION, 3, "versions: this app reads version 3's replies");
+const everyPrompt = ([1, 2, 3] as const).flatMap(v => [SYSTEMS[v].chat, SYSTEMS[v].interview, SYSTEMS[v].program]);
 eq([SYSTEMS[PROMPT_VERSION].chat, SYSTEMS[PROMPT_VERSION].interview, SYSTEMS[PROMPT_VERSION].program], [CHAT_SYSTEM, INTERVIEW_SYSTEM, PROGRAM_SYSTEM],
   "versions: the app's own prompts are its version's");
 eq([SYSTEMS[1].chat.includes(HANDOFF_MARK), SYSTEMS[1].interview.includes(CHOICES_MARK), SYSTEMS[1].interview.includes("What they told the Program Builder before"), SYSTEMS[1].program.includes("profile:")],
@@ -507,6 +508,36 @@ eq(/nippard|israetel|schoenfeld/i.test(everyPrompt.join(" ")), false, "versions:
 eq([Object.keys(PROGRAM_SCHEMA_V1.properties).includes("profile"), (PROGRAM_SCHEMA.required as readonly string[]).includes("profile")], [false, true],
   "versions: version 1's program has no profile, version 2's must");
 eq(Object.keys(PROGRAM_SCHEMA.properties.profile.properties), [...PROFILE_FIELDS], "remember: the profile's answers, in order");
+
+// ── Version 3: effort targets and drop sets (utils/setMarks.ts; 2026-11-26) ──
+const exerciseOf = (schema: { properties: { days: { items: { properties: { exercises: { items: { required: readonly string[] } } } } } } }) =>
+  [...schema.properties.days.items.properties.exercises.items.required];
+eq([exerciseOf(PROGRAM_SCHEMA_V3).includes("effort_rpe"), exerciseOf(PROGRAM_SCHEMA_V3).includes("drop_set"), exerciseOf(PROGRAM_SCHEMA).includes("effort_rpe")],
+  [true, true, false], "version 3: each exercise's effort target and drop set, which version 2's never has");
+eq((PROGRAM_SCHEMA_V3.required as readonly string[]).includes("profile"), true, "version 3: still version 2's profile");
+eq([SYSTEMS[3].program.includes("effort_rpe"), SYSTEMS[3].program.includes("drop_set"), SYSTEMS[2].program.includes("effort_rpe"), SYSTEMS[1].program.includes("drop_set")],
+  [true, true, false, false], "version 3: only its program prompt asks for them");
+eq([SYSTEMS[3].chat === SYSTEMS[2].chat, SYSTEMS[3].interview === SYSTEMS[2].interview], [true, true],
+  "version 3: Insights and the interview as version 2's");
+const effortDraft = draftFromGenerated({
+  name: "x", weeks: 8, days: [{ name: "Upper", rest: false, exercises: [
+    gx("Barbell Bench Press", { sets: 3, effort_rpe: 8 }),
+    gx("Cable Lateral Raise", { sets: 2, effort_rpe: 9.2, drop_set: true }),
+    gx("Plank", { sets: 2, reps: "30-45", hold: true, effort_rpe: 8, drop_set: true }),
+    gx("Barbell Curl", { sets: 2, effort_rpe: 0 }),
+  ] }],
+}, [], { now: 1 });
+const effortDay = Object.values(effortDraft?.draft.workouts ?? {})[0] ?? [];
+const marksOf = (name: string) => (effortDay.find(e => e.name === name)?.sets ?? []).map(s => [s.type, s.rpe ?? null, s.drop ?? false]);
+eq(marksOf("Barbell Bench Press"), [["working", 8, false], ["working", 8, false], ["working", 8, false]], "version 3: an effort target on every working set");
+eq(marksOf("Cable Lateral Raise"), [["working", 9, false], ["working", 9, false], ["working", null, true]],
+  "version 3: a target to the nearest half, and the drop set after them with none");
+eq(marksOf("Plank"), [["working", null, false], ["working", null, false]], "version 3: a timed hold takes neither");
+eq(marksOf("Barbell Curl"), [["working", null, false], ["working", null, false]], "version 3: 0 is no target");
+eq(Object.values(draftFromGenerated({ name: "x", weeks: 8, days: [{ name: "A", rest: false, exercises: [gx("Barbell Bench Press")] }] }, [], { now: 1 })?.draft.workouts ?? {})[0]?.[0]?.sets
+  .some(s => s.rpe !== undefined || s.drop), false, "version 3: an older function's reply has neither");
+eq(sessionMinutes([{ id: "a", name: "x", restSeconds: 120, sets: [{ type: "working" }, { type: "working", drop: true }] }]) < sessionMinutes([{ id: "a", name: "x", restSeconds: 120, sets: [{ type: "working" }, { type: "working" }] }]),
+  true, "version 3: no rest before a drop set in the session's time");
 
 // ── Answers to tap (request.ts splitChoices; user ask, 2026-11-22) ──────────
 eq(splitChoices(`How many days a week can you train?\n${CHOICES_MARK}\n3 days\n• 4 days\n- 5 days\n4 DAYS\n\n${"x".repeat(60)}`),

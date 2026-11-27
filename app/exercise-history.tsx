@@ -36,9 +36,14 @@ import {
   GOLD_DARK,
   ON_FILL,
   WARMUP_ORANGE,
+  accentTextColor,
+  dangerTextColor,
+  dropTextColor,
 } from "../constants/theme";
 import { PILL_H_XS, PILL_SHADOW, darkGlow, pill, pillGlow } from "../constants/buttons";
 import { formatWeightForDisplay, toDisplayWeight, trimNumber } from "../utils/units";
+import { effortMark, isDropSet, marksInWords, setLabels, type EffortScale } from "../utils/setMarks";
+import { useSetLogging } from "../hooks/useSetLogging";
 import { displayWorkoutName } from "../utils/programDays";
 import {
   PROGRAMS_KEY,
@@ -96,11 +101,21 @@ function hasWeight(stored: string): boolean {
 }
 
 /** What a session's top set did against the one before it, for its row:
- *  "▲ 2.5 kg", "▼ 1 rep", "▲ 5 s", "Same as last". */
-function describeChange(c: TopSetChange, isKg: boolean, unit: string, hold: boolean): { text: string; spoken: string; up: boolean } {
+ *  "▲ 2.5 kg", "▼ 1 rep", "▲ 5 s", "Same as last". An assisted exercise's
+ *  weight is its help (utils/assisted.ts): "▼ 5 kg help", in green, is less
+ *  of it, the better; it read more help as up. */
+function describeChange(c: TopSetChange, isKg: boolean, unit: string, hold: boolean, assisted: boolean): { text: string; spoken: string; up: boolean } {
   if (c.kind === "same") return { text: "Same as last", spoken: "the same as last time", up: false };
   const amount = c.kind === "weight" ? toDisplayWeight(c.kg, isKg) : c.reps;
   const n = Math.abs(amount);
+  if (c.kind === "weight" && assisted) {
+    const help = `${trimNumber(n, isKg ? 2 : 1)} ${unit}`;
+    return {
+      text: `${amount > 0 ? "▲" : "▼"} ${help} help`,
+      spoken: `${help} ${amount > 0 ? "more" : "less"} help than last time`,
+      up: amount < 0,
+    };
+  }
   const what = c.kind === "weight"
     ? `${trimNumber(n, isKg ? 2 : 1)} ${unit}`
     : hold ? `${trimNumber(n)} s` : `${trimNumber(n)} ${n === 1 ? "rep" : "reps"}`;
@@ -138,6 +153,8 @@ export default function ExerciseHistoryScreen() {
   // name then go back to.
   const { exerciseName, customId, dayName, dayId, programId, customDay, clientId, fromSummary } = useLocalSearchParams<{ exerciseName: string; customId?: string; dayName?: string; dayId?: string; programId?: string; customDay?: string; clientId?: string; fromSummary?: string }>();
   const { isDark } = useTheme();
+  // Which way a set's effort reads (Settings' Effort As).
+  const setLogging = useSetLogging();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const gold = isDark ? GOLD_DARK : GOLD;
   const { isKg: ownIsKg } = useUnit();
@@ -145,6 +162,9 @@ export default function ExerciseHistoryScreen() {
   const clientIsKg = useClientUnit(clientId);
   const isKg = clientIsKg ?? ownIsKg;
   const unit = isKg ? "kg" : "lbs";
+  // Its weights are help (utils/assisted.ts): a session's change is in help,
+  // less the better.
+  const assisted = isAssisted({ name: exerciseName ?? "", customId });
   const insets = useSafeAreaInsets();
   // How far up the workout bar reaches, so the page scrolls clear of it.
   const barsReach = useFloatingBarsReach();
@@ -265,7 +285,8 @@ export default function ExerciseHistoryScreen() {
       });
     }
     if (prs.oneRepMax) {
-      // Worked out from a set, weight × (1 + reps / 30), and called what it
+      // Worked out from a set (utils/progressStats.ts epley: a single is its
+      // own weight, 2 to 12 reps weight × (1 + reps / 30)), and called what it
       // is: never "Best 1RM" (user request, 2026-10-08).
       const e = prs.oneRepMax;
       out.push({
@@ -505,6 +526,8 @@ export default function ExerciseHistoryScreen() {
                     t={t}
                     isKg={isKg}
                     unit={unit}
+                    assisted={assisted}
+                    effortScale={setLogging.scale}
                     onPress={() => goToWorkout(row.workoutId)}
                   />
                 </View>
@@ -541,6 +564,8 @@ function SessionCard({
   t,
   isKg,
   unit,
+  assisted,
+  effortScale,
   onPress,
 }: {
   row: SessionRow;
@@ -548,12 +573,16 @@ function SessionCard({
   t: typeof APP_LIGHT | typeof APP_DARK;
   isKg: boolean;
   unit: string;
+  /** An assisted exercise: its change in weight is in help, less the better. */
+  assisted: boolean;
+  /** Which way a set's effort reads, RPE or RIR (Settings). */
+  effortScale: EffortScale;
   onPress: () => void;
 }) {
   // Done with weight at all: the weight column. Done only at bodyweight (or a
   // plank held), the reps or seconds stand alone.
   const weighted = row.sets.some(s => hasWeight(s.weight));
-  const change = row.change ? describeChange(row.change, isKg, unit, row.isHold) : null;
+  const change = row.change ? describeChange(row.change, isKg, unit, row.isHold, assisted) : null;
   // The note is information, so it's held to 4.5:1 like a change cue.
   const ink = isDark ? CUE_INK_DARK : CUE_INK;
   const top = row.top >= 0 ? row.sets[row.top] : null;
@@ -561,9 +590,8 @@ function SessionCard({
     ? `, top set ${hasWeight(top.weight) ? `${formatWeightForDisplay(top.weight.trim(), isKg)} ${unit} ${row.isHold ? "for" : "times"} ` : ""}${top.reps}${row.isHold ? " seconds" : ""}${change ? `, ${change.spoken}` : ""}`
     : "";
   // Each set's number: W for a warmup, the working sets counted 1, 2, 3.
-  const labels: string[] = [];
-  let working = 0;
-  for (const s of row.sets) labels.push(s.type === "warmup" ? "W" : String(++working));
+  // W, D and the working sets numbered among themselves (utils/setMarks.ts).
+  const labels = setLabels(row.sets);
 
   return (
     <BounceButton
@@ -592,6 +620,7 @@ function SessionCard({
             // Warmups quieter, the top set bolder, so the working sets lead.
             const numStyle = { color: warm ? t.ts : t.tp, fontFamily: isTop ? FontFamily.bold : FontFamily.semibold };
             const reps = (s.reps ?? "").trim();
+            const effort = effortMark(s, effortScale);
             const repsText = !reps
               ? "—"
               : row.isHold
@@ -605,7 +634,7 @@ function SessionCard({
                       Mounted only on a PR: a logged set never gains or
                       loses one here. */}
                   <View>
-                    <Text style={[styles.setLabel, { color: warm ? WARMUP_ORANGE : t.tp }]}>
+                    <Text style={[styles.setLabel, { color: warm ? WARMUP_ORANGE : isDropSet(s) ? dropTextColor(isDark) : t.tp }]}>
                       {labels[i]}
                     </Text>
                     {row.prs[i] ? <PrTrophy mark="weight" />
@@ -629,10 +658,21 @@ function SessionCard({
                   </>
                 ) : null}
                 <Text style={[styles.setReps, numStyle]} numberOfLines={1}>{repsText}</Text>
+                {/* Its effort, "@8" or "F", beside the reps (utils/setMarks.ts). */}
+                {effort ? (
+                  <Text
+                    style={[styles.setEffort, { color: effort.failure ? dangerTextColor(isDark) : accentTextColor(isDark) }]}
+                    accessibilityLabel={marksInWords(s, effortScale)}
+                  >
+                    {effort.text}
+                  </Text>
+                ) : null}
                 {/* Up in the accent green the Progress page's change uses
                     (user decision, 2026-10-22), down or level in grey: a
                     lighter session isn't a warning. */}
-                <Text style={[styles.setChange, { color: change?.up ? ACCT : t.ts }]} numberOfLines={1}>
+                {/* Shrinks a little rather than end in "…": beside an effort
+                    mark, a 375pt phone had 70pt for "Same as last" (77). */}
+                <Text style={[styles.setChange, { color: change?.up ? ACCT : t.ts }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
                   {isTop && change ? change.text : ""}
                 </Text>
               </View>
@@ -766,6 +806,7 @@ const styles = StyleSheet.create({
   setTimes: { width: 26, textAlign: "center", fontFamily: FontFamily.regular, fontSize: 13 },
   setReps: { minWidth: 32, fontSize: 15, fontVariant: ["tabular-nums"] },
   setChange: { flex: 1, marginLeft: 8, textAlign: "right", fontFamily: FontFamily.bold, fontSize: 13 },
+  setEffort: { marginLeft: 6, fontFamily: FontFamily.bold, fontSize: 12 },
 
   // What was written on the exercise that session, under a hairline.
   note: {

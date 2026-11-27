@@ -28,19 +28,37 @@
 // has no place for one. A Hevy superset comes over as one (its superset_id;
 // user request, 2026-11-15: utils/supersets.ts), its exercises side by side as
 // Hevy has them, and so does one in an Avenas file (its `superset` column, the
-// same day). RPE and the drop and failure labels don't come over. Every
-// imported session is a free workout: no program.
+// same day). So do a set's marks (utils/setMarks.ts; user request, 2026-11-26):
+// a drop set (Hevy's set_type dropset, Strong's Set Order D, ours "drop"), a
+// set to failure (Hevy's failure, Strong's F, our failure column) and its RPE
+// (each file's rpe column; 1 to 10 in halves, anything else none). An imported
+// session is a free workout (no program), except one that replaces a session
+// of yours that had a place (below).
 //
-// A day that already has a workout in Avenas is left out whole (user
-// decision, 2026-10-23), which also makes importing a file twice add nothing.
+// A day that already has a workout in Avenas is the person's to choose, day by
+// day (user decision, 2026-11-25; until then it was left out whole): Skip
+// (the default: yours stays, the file's is left out), Replace (yours goes, the
+// file's comes in) or Keep Both. A Replace keeps the day where it was: the
+// file's session takes the place of yours in its program (its program, cycle
+// day, plan and the day's name) or saved workout, so a program run has no
+// gap, and each of its exercises is matched to the plan by which exercise it
+// is (programExerciseId), so the Journal reads it as it reads a session done
+// on the Workout tab: "Added", "Skipped", "Planned 2nd". A session of the file
+// that's already in Avenas (finished at the same moment on the same day: an
+// earlier import of this file) is never offered, so importing a file twice
+// adds nothing, and is never yours to replace: a Replace takes out only your
+// sessions that aren't the file's own, and a day with only the file's own on
+// it takes its new workouts as an empty day does.
 //
 // Pure, so scripts/verify-import.ts covers it.
 
 import { parseCsv } from "./csv";
 import { MONTH_FULL, MONTH_NAMES, toYMD } from "./dates";
 import { parseWeightToKg, trimNumber, type WeightUnit } from "./units";
-import type { CompletedExercise, CompletedSet, CompletedWorkout } from "../constants/programs";
+import type { CompletedExercise, CompletedSet, CompletedWorkout, PlannedExercise } from "../constants/programs";
 import { cleanSupersets } from "./supersets";
+import { sameExercise } from "./exerciseNames";
+import { countMarks, marksFor } from "./setMarks";
 
 export type ImportSource = "hevy" | "strong" | "avenas";
 
@@ -49,6 +67,11 @@ export const SOURCE_NAMES: Record<ImportSource, string> = { hevy: "Hevy", strong
 /** One set as the file has it, numbers in the file's own units. */
 export type ImportedSet = {
   warmup: boolean;
+  /** A drop set (only a working set is one), taken to failure, its RPE as the
+   *  file has it (utils/setMarks.ts marksFor keeps only a good one). */
+  drop: boolean;
+  failure: boolean;
+  rpe: number | null;
   weight: number | null;
   reps: number | null;
   seconds: number | null;
@@ -167,6 +190,12 @@ export function parseDurationText(text: string): number {
 
 /** A number in a cell: "82.5", "82,5" (a comma for a decimal point), or null
  *  when it's blank or not a number. */
+/** A set_type as written, in lower case with its spaces and dashes gone:
+ *  Hevy's "dropset", ours "drop", "warmup". */
+function setTypeOf(text: string | undefined): string {
+  return (text ?? "").trim().toLowerCase().replace(/[\s_-]+/g, "");
+}
+
 function num(text: string | undefined): number | null {
   if (text === undefined) return null;
   const s = text.trim().replace(/^(-?\d+),(\d+)$/, "$1.$2");
@@ -224,6 +253,7 @@ function hevyRows(header: string[], body: string[][]): { rows: Row[]; weightUnit
   const title = col("title"), start = col("start_time"), end = col("end_time"), description = col("description");
   const exercise = col("exercise_title"), superset = col("superset_id"), notes = col("exercise_notes");
   const index = col("set_index"), type = col("set_type"), reps = col("reps"), seconds = col("duration_seconds");
+  const rpe = col("rpe");
   const kg = header.some(h => h.trim().toLowerCase() === "weight_kg");
   const weight = col("weight_kg", "weight_lbs", "weight_lb");
   const km = header.some(h => h.trim().toLowerCase() === "distance_km");
@@ -241,7 +271,11 @@ function hevyRows(header: string[], body: string[][]): { rows: Row[]; weightUnit
     order: num(index(r)),
     exerciseNotes: notes(r) ?? "",
     set: {
-      warmup: (type(r) ?? "").trim().toLowerCase() === "warmup",
+      // Hevy's kinds: normal, warmup, dropset, failure.
+      warmup: setTypeOf(type(r)) === "warmup",
+      drop: setTypeOf(type(r)) === "dropset",
+      failure: setTypeOf(type(r)) === "failure",
+      rpe: num(rpe(r)),
       weight: num(weight(r)),
       reps: num(reps(r)),
       seconds: num(seconds(r)),
@@ -259,6 +293,7 @@ function strongRows(header: string[], body: string[][]): { rows: Row[]; weightUn
   const durationSec = col("duration (sec)", "duration (seconds)"), durationText = col("duration", "workout duration");
   const exercise = col("exercise name"), order = col("set order"), reps = col("reps"), seconds = col("seconds");
   const notes = col("notes"), workoutNotes = col("workout notes");
+  const rpe = col("rpe");
   const weight = col("weight (kg)", "weight (lbs)", "weight (lb)", "weight");
   const rowUnit = col("weight unit");
   const distance = col("distance (meters)", "distance (m)", "distance (km)", "distance (miles)", "distance");
@@ -293,6 +328,9 @@ function strongRows(header: string[], body: string[][]): { rows: Row[]; weightUn
       set: isSet
         ? {
             warmup: /^w$/i.test(setOrder),
+            drop: /^d$/i.test(setOrder),
+            failure: /^f$/i.test(setOrder),
+            rpe: num(rpe(r)),
             weight: w,
             reps: num(reps(r)),
             seconds: num(seconds(r)),
@@ -310,6 +348,8 @@ function avenasRows(header: string[], body: string[][]): { rows: Row[]; weightUn
   const date = col("date"), workout = col("workout"), start = col("start_time"), end = col("end_time");
   const exercise = col("exercise"), set = col("set"), type = col("set_type"), reps = col("reps"), seconds = col("seconds");
   const done = col("done"), notes = col("exercise_notes"), workoutNotes = col("workout_notes");
+  // A file from before them has none: no marks.
+  const rpe = col("rpe"), failure = col("failure");
   // A file from before it had one has none: no supersets.
   const superset = col("superset");
   const kg = header.some(h => h.trim().toLowerCase() === "weight_kg");
@@ -328,7 +368,10 @@ function avenasRows(header: string[], body: string[][]): { rows: Row[]; weightUn
     order: num(set(r)),
     exerciseNotes: notes(r) ?? "",
     set: {
-      warmup: (type(r) ?? "").trim().toLowerCase() === "warmup",
+      warmup: setTypeOf(type(r)) === "warmup",
+      drop: setTypeOf(type(r)) === "drop",
+      failure: (failure(r) ?? "").trim().toLowerCase() === "yes",
+      rpe: num(rpe(r)),
       weight: num(weight(r)),
       reps: num(reps(r)),
       seconds: num(seconds(r)),
@@ -459,12 +502,37 @@ export function exercisesIn(parsed: ParsedImport): { name: string; sets: number 
  *  its own name. */
 export type ExerciseChoice = { name: string; customId?: string } | null;
 
+/** What a day the file and Avenas both have a workout on gets: yours kept and
+ *  the file's left out, the file's in place of yours, or both. */
+export type DayChoice = "skip" | "replace" | "both";
+
+/** A day the file and Avenas both have a workout on. */
+export type DayClash = {
+  date: string;
+  /** Your sessions that day, earliest first: the file's own (an earlier import
+   *  of it) left out. */
+  yours: CompletedWorkout[];
+  /** The file's workouts that day not already in Avenas, earliest first. */
+  theirs: ImportedWorkout[];
+};
+
 export type ImportPlan = {
   /** The sessions to add, newest first. */
   workouts: CompletedWorkout[];
-  /** Workouts left out because their day already has one in Avenas. */
+  /** Your sessions to take out: those on the days chosen Replace. */
+  replaced: CompletedWorkout[];
+  /** Each day this goes in on beside or in place of yours (Replace, Keep
+   *  Both): the ids of your sessions on it as planned, so a save can tell a day
+   *  logged on since (utils/importStore.ts saveImport). */
+  seen: Record<string, string[]>;
+  /** The file's workouts left out on days chosen Skip. */
   skippedDays: number;
+  /** The file's workouts already in Avenas. */
+  alreadyThere: number;
   sets: number;
+  /** How many of the sets coming in are drop sets, taken to failure, or have
+   *  an RPE (utils/setMarks.ts): what the review says comes over with them. */
+  marks: { drop: number; failure: number; rpe: number };
 };
 
 /** A distance for a note: "5 km", "2.4 mi", "400 m". */
@@ -472,43 +540,147 @@ function distanceText(n: number, unit: string): string {
   return unit ? `${trimNumber(n, 2)} ${unit}` : trimNumber(n, 2);
 }
 
+/** Your sessions by day, earliest first on each. */
+function byDay(history: readonly CompletedWorkout[]): Map<string, CompletedWorkout[]> {
+  const days = new Map<string, CompletedWorkout[]>();
+  for (const w of history) days.set(w.date, [...(days.get(w.date) ?? []), w]);
+  for (const list of days.values()) list.sort((a, b) => a.completedAt.localeCompare(b.completedAt));
+  return days;
+}
+
+/** In Avenas already: a session that day finished at the same moment (what an
+ *  earlier import of this file saved). */
+function alreadyIn(w: ImportedWorkout, onDay: readonly CompletedWorkout[]): boolean {
+  const end = w.end.getTime();
+  return onDay.some(x => Date.parse(x.completedAt) === end);
+}
+
+/** When the file's workouts finished, by day. */
+function fileEnds(parsed: ParsedImport): Map<string, Set<number>> {
+  const ends = new Map<string, Set<number>>();
+  for (const w of parsed.workouts) ends.set(w.date, (ends.get(w.date) ?? new Set<number>()).add(w.end.getTime()));
+  return ends;
+}
+
+/** Your sessions on `date` that aren't one of the file's own (one finished
+ *  when a workout of the file's that day did: an earlier import of it). Only
+ *  these are in question: a Replace never takes out one of the file's own (it
+ *  took out the earlier import's session and, that being in already, never
+ *  brought it back), and a day with only the file's own on it takes the file's
+ *  new workouts as an empty day does. */
+function yoursOn(days: Map<string, CompletedWorkout[]>, ends: Map<string, Set<number>>, date: string): CompletedWorkout[] {
+  const own = ends.get(date);
+  return (days.get(date) ?? []).filter(x => !own?.has(Date.parse(x.completedAt)));
+}
+
+/** Each day of the file that Avenas has a workout of yours on too, earliest
+ *  first; a day whose workouts are all in Avenas already isn't one. */
+export function clashingDays(parsed: ParsedImport, history: readonly CompletedWorkout[]): DayClash[] {
+  const days = byDay(history);
+  const ends = fileEnds(parsed);
+  const clashes = new Map<string, DayClash>();
+  for (const w of parsed.workouts) {
+    const yours = yoursOn(days, ends, w.date);
+    if (yours.length === 0 || alreadyIn(w, days.get(w.date) ?? [])) continue;
+    const c = clashes.get(w.date) ?? { date: w.date, yours, theirs: [] };
+    c.theirs.push(w);
+    clashes.set(w.date, c);
+  }
+  for (const c of clashes.values()) c.theirs.sort((a, b) => a.end.getTime() - b.end.getTime());
+  return [...clashes.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** A session of yours with a place: in a program (or a legacy one, read as
+ *  its program's by name), or a saved workout's. A Replace puts the file's in
+ *  that place. */
+function hasPlace(w: CompletedWorkout): boolean {
+  return w.programId !== "" || !!w.savedId;
+}
+
+/** A session's program places, by exercise: its plan, or for one saved before
+ *  plans, the places its exercises were done in. */
+function placesOf(w: CompletedWorkout): PlannedExercise[] {
+  if (w.plan) return w.plan;
+  return w.exercises.flatMap(e => (e.programExerciseId ? [{ id: e.programExerciseId, name: e.name, ...(e.customId ? { customId: e.customId } : {}) }] : []));
+}
+
+/** `s` from the file in the place `into` had: its program, cycle day, plan and
+ *  day's name (or its saved workout), each exercise on the plan's place for it
+ *  where the plan has that exercise. Its own exercises, sets, times and notes. */
+export function inPlaceOf(s: CompletedWorkout, into: CompletedWorkout): CompletedWorkout {
+  let exercises = s.exercises;
+  // A program's session, a legacy one (no programId) included.
+  if (into.programId !== "") {
+    const places = placesOf(into);
+    const used = new Set<string>();
+    exercises = s.exercises.map(e => {
+      const p = places.find(x => !used.has(x.id) && sameExercise(x, e));
+      if (!p) return e;
+      used.add(p.id);
+      return { ...e, programExerciseId: p.id };
+    });
+  }
+  return {
+    id: s.id,
+    date: s.date,
+    completedAt: s.completedAt,
+    workoutName: into.workoutName,
+    durationSeconds: s.durationSeconds,
+    exercises,
+    ...(s.sessionNotes ? { sessionNotes: s.sessionNotes } : {}),
+    ...(into.programId !== undefined ? { programId: into.programId } : {}),
+    ...(into.dayId ? { dayId: into.dayId } : {}),
+    ...(into.plan ? { plan: into.plan } : {}),
+    ...(into.programName ? { programName: into.programName } : {}),
+    ...(into.savedId ? { savedId: into.savedId } : {}),
+  };
+}
+
 /**
  * The file's workouts as sessions to save. `weightUnit` is the file's (or what
  * the person said it is); `choices` what each exercise name becomes;
- * `history` what's already logged, whose days are left out; `now` makes the
- * ids.
+ * `history` what's already logged; `days` what each day both have gets (Skip
+ * when it isn't there); `now` makes the ids.
  */
 export function planImport(
   parsed: ParsedImport,
   opts: {
     weightUnit: WeightUnit;
     choices: Record<string, ExerciseChoice>;
-    history: readonly Pick<CompletedWorkout, "date">[];
+    history: readonly CompletedWorkout[];
+    days?: Record<string, DayChoice>;
     now?: number;
   },
 ): ImportPlan {
-  const taken = new Set(opts.history.map(w => w.date));
+  const days = byDay(opts.history);
+  const ends = fileEnds(parsed);
   const isKg = opts.weightUnit === "kg";
   const stamp = opts.now ?? Date.now();
-  const workouts: CompletedWorkout[] = [];
   let skippedDays = 0;
+  let alreadyThere = 0;
   let sets = 0;
-  parsed.workouts.forEach((w, i) => {
-    if (taken.has(w.date)) { skippedDays++; return; }
+
+  /** The file's workout as a session, or null when nothing in it was done. */
+  const toSession = (w: ImportedWorkout, i: number): CompletedWorkout | null => {
     const exercises: CompletedExercise[] = [];
     for (const e of w.exercises) {
       const kept = e.sets.filter(hasAnything);
       if (kept.length === 0) continue;
       // Done for time, with no reps: a hold, its seconds counted as reps.
       const timed = !kept.some(s => positive(s.reps)) && kept.some(s => positive(s.seconds));
-      const out: CompletedSet[] = kept.map(s => ({
-        type: s.warmup ? "warmup" : "working",
-        weight: positive(s.weight) ? parseWeightToKg(String(s.weight), isKg) : "",
-        reps: timed
-          ? (positive(s.seconds) ? trimNumber(s.seconds, 0) : "")
-          : (positive(s.reps) ? trimNumber(s.reps, 1) : ""),
-        done: s.done,
-      }));
+      const out: CompletedSet[] = kept.map(s => {
+        const type = s.warmup ? "warmup" as const : "working" as const;
+        return {
+          type,
+          weight: positive(s.weight) ? parseWeightToKg(String(s.weight), isKg) : "",
+          reps: timed
+            ? (positive(s.seconds) ? trimNumber(s.seconds, 0) : "")
+            : (positive(s.reps) ? trimNumber(s.reps, 1) : ""),
+          done: s.done,
+          // Its drop, failure and RPE, as kept (utils/setMarks.ts).
+          ...marksFor(s, type),
+        };
+      });
       const distances = kept.flatMap(s => (positive(s.distance) ? [distanceText(s.distance, parsed.distanceUnit)] : []));
       const notes = [e.notes, distances.length ? `Distance: ${distances.join(", ")}` : ""].filter(Boolean).join("\n");
       const choice = opts.choices[e.name] ?? null;
@@ -521,10 +693,9 @@ export function planImport(
         // Its superset in the file, the same id for its partners there.
         ...(e.superset ? { supersetId: `import_${e.superset}` } : {}),
       });
-      sets += out.length;
     }
-    if (exercises.length === 0) return;
-    workouts.push({
+    if (exercises.length === 0) return null;
+    return {
       id: `workout_${stamp}_${i}`,
       date: w.date,
       completedAt: w.end.toISOString(),
@@ -535,8 +706,40 @@ export function planImport(
       // more (one with no sets left out leaves its partner alone).
       exercises: cleanSupersets(exercises),
       ...(w.notes ? { sessionNotes: w.notes } : {}),
-    });
+    };
+  };
+
+  const workouts: CompletedWorkout[] = [];
+  const replaced: CompletedWorkout[] = [];
+  const seen: Record<string, string[]> = {};
+  // The file's sessions on each day yours are replaced on, to put in their
+  // places once the day's all read.
+  const replacing = new Map<string, CompletedWorkout[]>();
+
+  parsed.workouts.forEach((w, i) => {
+    const onDay = days.get(w.date) ?? [];
+    if (alreadyIn(w, onDay)) { alreadyThere++; return; }
+    const choice = yoursOn(days, ends, w.date).length > 0 ? (opts.days?.[w.date] ?? "skip") : null;
+    if (choice === "skip") { skippedDays++; return; }
+    const s = toSession(w, i);
+    if (!s) return;
+    for (const e of s.exercises) sets += e.sets.length;
+    if (choice === "replace") replacing.set(w.date, [...(replacing.get(w.date) ?? []), s]);
+    else workouts.push(s);
+    // A day with anything on it goes in only as it is now (saveImport).
+    if (onDay.length > 0) seen[w.date] = onDay.map(x => x.id);
   });
+
+  for (const [date, theirs] of replacing) {
+    const yours = yoursOn(days, ends, date);
+    // Yours with a place take the file's in time order, so a program day
+    // stays a program day; any more of the file's come in free.
+    const places = yours.filter(hasPlace);
+    theirs.sort((a, b) => a.completedAt.localeCompare(b.completedAt));
+    theirs.forEach((s, k) => workouts.push(places[k] ? inPlaceOf(s, places[k]) : s));
+    replaced.push(...yours);
+  }
+
   workouts.sort((a, b) => b.completedAt.localeCompare(a.completedAt));
-  return { workouts, skippedDays, sets };
+  return { workouts, replaced, seen, skippedDays, alreadyThere, sets, marks: countMarks(workouts) };
 }

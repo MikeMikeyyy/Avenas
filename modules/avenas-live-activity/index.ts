@@ -80,6 +80,8 @@ type NativeModule = {
    *  absent in builds before it, so called only when there. */
   setRestAlerts?(on: boolean): void;
   cancelRestAlert?(): void;
+  /** From the build with the home screen widgets (2026-11-26) on. */
+  setWidgetSnapshot?(json: string): void;
 };
 
 let native: NativeModule | null = null;
@@ -145,6 +147,18 @@ export function setLockScreenRestAlerts(on: boolean): void {
     native.setRestAlerts(on);
   } catch (e) {
     warn("setRestAlerts", e);
+  }
+}
+
+/** The home and lock screen widgets' snapshot (utils/widgetSnapshot.ts), as
+ *  JSON: kept in the app group for targets/workout-widget/HomeWidget.swift,
+ *  and every widget redrawn. A no-op in Expo Go and builds before them. */
+export function setHomeWidgetSnapshot(json: string): void {
+  if (typeof native?.setWidgetSnapshot !== "function") return;
+  try {
+    native.setWidgetSnapshot(json);
+  } catch (e) {
+    warn("setWidgetSnapshot", e);
   }
 }
 

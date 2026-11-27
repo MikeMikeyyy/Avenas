@@ -10,7 +10,8 @@ import * as FileSystem from "expo-file-system/legacy";
 import { CUSTOM_KEY, FAVOURITE_EXERCISES_KEY, MAX_CUSTOM, type CustomExercise, type SelectableMuscle } from "../constants/exercises";
 import { NEW_PROGRAM_DRAFT_KEY, PROGRAMS_KEY, type SavedProgram, type WorkoutMap } from "../constants/programs";
 import { scheduleCloudPush } from "../lib/syncManager";
-import { isRemoteUri } from "./customExerciseDetails";
+import { mediaUri } from "../lib/mediaFiles";
+import { isRemoteUri } from "./mediaFiles";
 import { customNameTaken, liveCustoms, liveIndexOf, newCustomId, tombstoneOf, withRenamedCustom, withoutCustomExercise } from "./customExercises";
 import { refreshAssisted } from "./assistedStore";
 import { exerciseByName } from "./exerciseLookup";
@@ -57,10 +58,12 @@ export async function deleteCustomExercise(name: string): Promise<CustomExercise
   const unstarred = favourites.filter(f => normalizeFavourite(f) !== key);
   if (unstarred.length !== favourites.length) await setJSON(FAVOURITE_EXERCISES_KEY, unstarred);
 
-  // Its photo and video, off the phone. A copy uploaded with a program you
-  // sent stays: the people it went to still show it.
-  for (const uri of [target.imageUri, target.videoUri]) {
-    if (uri && !isRemoteUri(uri)) await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+  // Its photo and video, off the phone, found where they are now: a full
+  // address saved before this install names a folder that's gone
+  // (utils/mediaFiles.ts). A copy uploaded with a program you sent stays: the
+  // people it went to still show it.
+  for (const saved of [target.imageUri, target.videoUri]) {
+    if (saved && !isRemoteUri(saved)) await FileSystem.deleteAsync(mediaUri(saved), { idempotent: true }).catch(() => {});
   }
 
   scheduleCloudPush();

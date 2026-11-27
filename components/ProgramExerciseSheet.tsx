@@ -13,6 +13,13 @@
 // step. Move, Change and Remove run once the sheet has slid away, so what
 // they open never goes up over it (one RN Modal at a time).
 //
+// Target Effort and Drop Set (utils/setMarks.ts; user decisions, 2026-11-26,
+// phase 3): under SETS, the RPE its straight working sets are to be done at
+// (a step of chips, as the Workout tab rates a set, in the reader's RPE or
+// RIR), and a drop set after its sets. Never a drop set on a timed hold. A
+// session started from the program begins with the drop set, shows the
+// target, and opens the effort chips by itself.
+//
 // The screen binds the exercise into the handlers and owns the sheet, as it
 // does every sheet on the builder.
 
@@ -27,6 +34,8 @@ import MaskedView from "./MaskedView";
 import TrashIcon from "./TrashIcon";
 import SupersetPickStep, { namesList, type SupersetChoice } from "./SupersetPickStep";
 import { accentTextColor, APP_DARK, APP_LIGHT, DANGER_BRIGHT, FontFamily } from "../constants/theme";
+import FilterChip from "./FilterChip";
+import { EFFORT_RPES, effortTargetText, effortValueText, type EffortScale } from "../utils/setMarks";
 import { useTheme } from "../contexts/ThemeContext";
 
 // ─── Rest timer ───────────────────────────────────────────────────────────────
@@ -145,6 +154,15 @@ interface Props {
   onSetRest: (secs: number) => void;
   onToggleRange: () => void;
   onToggleHold: () => void;
+  /** Its Target Effort: the RPE its straight sets are to be done at, null for
+   *  none, "varies" when they differ (utils/setMarks.ts effortTargetOf). */
+  effortTarget: number | null | "varies";
+  /** Which way it reads (Settings' Effort As). Kept as RPE. */
+  effortScale: EffortScale;
+  onSetEffortTarget: (rpe: number | null) => void;
+  /** Whether it ends with a drop set, and its switch. */
+  hasDrop: boolean;
+  onToggleDrop: () => void;
   /** What it can be put in a superset with (utils/supersets.ts): the day's
    *  others, in order, but its own superset's members. In one, its rest timer
    *  is the superset's, after each round (the screen sets every member's). */
@@ -165,11 +183,12 @@ function ProgramExerciseSheet({
   visible, onClose, name, position, restSeconds, isHold, isRange,
   onSetRest, onToggleRange, onToggleHold, onApplyRestToAll, onMove, onChange, onRemove,
   supersetChoices, supersetWith, onSuperset, onLeaveSuperset,
+  effortTarget, effortScale, onSetEffortTarget, hasDrop, onToggleDrop,
 }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
 
-  const [step, setStep] = useState<"actions" | "rest" | "remove" | "superset">("actions");
+  const [step, setStep] = useState<"actions" | "rest" | "remove" | "superset" | "effort">("actions");
   // In a superset, its rest is the superset's, after each round.
   const restLabel = supersetWith.length > 0 ? "Rest After Each Round" : "Rest Timer";
   // Each opening starts on its actions.
@@ -214,6 +233,38 @@ function ProgramExerciseSheet({
               <Text style={[styles.title, { color: t.tp }]}>Remove {name}?</Text>
               <Text style={[styles.message, { color: t.ts }]}>It comes out of this day, with its sets.</Text>
               <SheetPill label="Remove" variant="danger" icon={c => <TrashIcon size={17} color={c} />} onPress={() => leave(onRemove)} />
+              <SheetPill label="Cancel" variant="cancel" onPress={() => setStep("actions")} />
+            </Reanimated.View>
+          );
+        }
+
+        // Target Effort: one RPE for its straight sets, or none.
+        if (step === "effort") {
+          const word = effortScale === "rir" ? "RIR" : "RPE";
+          const pick = (rpe: number | null) => { onSetEffortTarget(rpe); setStep("actions"); };
+          return (
+            <Reanimated.View entering={FadeIn.duration(160)} style={styles.body}>
+              <View style={styles.head}>
+                <Text style={[styles.title, { color: t.tp }]}>Target Effort</Text>
+                <Text style={[styles.subtitle, { color: t.ts }]} numberOfLines={2}>{name}</Text>
+              </View>
+              <Text style={[styles.message, { color: t.ts }]}>
+                {effortScale === "rir"
+                  ? "Reps to leave in the tank on each working set (RIR): 0 is none left."
+                  : "How hard each working set is to be (RPE): 10 is nothing left, 8 is two reps left."}
+              </Text>
+              <View style={styles.effortChips}>
+                {EFFORT_RPES.map(rpe => (
+                  <FilterChip
+                    key={rpe}
+                    label={effortValueText(rpe, effortScale)}
+                    picked={effortTarget === rpe}
+                    onPress={() => pick(rpe)}
+                    accessibilityLabel={`${word} ${effortValueText(rpe, effortScale)}`}
+                  />
+                ))}
+              </View>
+              {effortTarget !== null ? <SheetPill label="No Target" onPress={() => pick(null)} /> : null}
               <SheetPill label="Cancel" variant="cancel" onPress={() => setStep("actions")} />
             </Reanimated.View>
           );
@@ -287,6 +338,30 @@ function ProgramExerciseSheet({
               onChange={onToggleHold}
               outline={false}
             />
+            {/* Nor an effort target: a hold is timed, not rated. */}
+            {!isHold ? (
+            <SheetPill
+              label="Target Effort"
+              icon={c => <Ionicons name="speedometer-outline" size={18} color={c} />}
+              badge={
+                <Text style={[styles.pillValue, { color: t.ts }]}>
+                  {effortTarget === "varies" ? "Varies" : effortTarget === null ? "Off" : effortTargetText(effortTarget, effortScale)}
+                </Text>
+              }
+              onPress={() => setStep("effort")}
+              accessibilityLabel={`Target effort, ${effortTarget === "varies" ? "varies" : effortTarget === null ? "off" : effortTargetText(effortTarget, effortScale)}`}
+            />
+            ) : null}
+            {/* A drop set drops a weight: never on a timed hold. */}
+            {!isHold ? (
+              <SheetToggle
+                label="Drop Set"
+                icon={c => <Ionicons name="trending-down-outline" size={18} color={c} />}
+                value={hasDrop}
+                onChange={onToggleDrop}
+                outline={false}
+              />
+            ) : null}
 
             <Text style={[styles.section, styles.sectionAfter, { color: t.ts }]}>EXERCISE</Text>
             <SheetPill
@@ -346,6 +421,7 @@ const styles = StyleSheet.create({
   section:      { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 1, paddingHorizontal: 4, marginBottom: -4 },
   sectionAfter: { marginTop: 8 },
   pillValue:    { fontFamily: FontFamily.semibold, fontSize: 15 },
+  effortChips:  { flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center", paddingVertical: 4 },
   pair:         { flexDirection: "row", gap: 12, paddingTop: 4 },
   pairPill:     { flex: 1 },
   // The wheel, as the card's own picker drew it.

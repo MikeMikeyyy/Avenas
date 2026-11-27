@@ -155,6 +155,7 @@ export function tombstoneOf(c: CustomExercise, today: string): CustomExercise {
     ...(c.description ? { description: c.description } : {}),
     // Its sessions are still read the way up it was (utils/assisted.ts).
     ...(c.assisted ? { assisted: true } : {}),
+    ...(c.plates ? { plates: c.plates } : {}),
     deletedAt: today,
   };
 }

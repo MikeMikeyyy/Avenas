@@ -60,6 +60,17 @@ export async function loadAchievements(): Promise<AchievementsState> {
 // a workout is saved can't overwrite the other's card.
 let chain: Promise<unknown> = Promise.resolve();
 
+// Told when something's earned, once it's written: the groups' Recent Wins
+// share it then (components/GroupWinsWatcher.tsx, utils/winsStore.ts). A
+// listener, so this store needs nothing of the server's.
+const earnedListeners = new Set<() => void>();
+
+/** Calls `listener` each time an achievement is earned. Returns its removal. */
+export function onAchievementsEarned(listener: () => void): () => void {
+  earnedListeners.add(listener);
+  return () => { earnedListeners.delete(listener); };
+}
+
 function record(
   detect: (state: AchievementsState, now: Date) => Achievement[],
   /** A change to the cards that announces nothing (withMilestoneCardMoved). */
@@ -71,6 +82,7 @@ function record(
     const now = new Date();
     const earned = detect(state, now);
     if (earned.length > 0 || state !== loaded) await setJSON(ACHIEVEMENTS_KEY, applyAchievements(state, earned, now));
+    if (earned.length > 0) earnedListeners.forEach(l => l());
     return earned;
   });
   chain = run.catch(() => {});

@@ -19,6 +19,8 @@ import { ConnectivityProvider, useOffline } from "../contexts/ConnectivityContex
 import { APP_DARK, APP_LIGHT, NEU_BG, NEU_BG_DARK } from "../constants/theme";
 import WorkoutActiveBar from "../components/WorkoutActiveBar";
 import UnfinishedWorkoutWatcher from "../components/UnfinishedWorkoutWatcher";
+import HomeWidgetWatcher from "../components/HomeWidgetWatcher";
+import GroupWinsWatcher from "../components/GroupWinsWatcher";
 import RestTimerBanner from "../components/RestTimerBanner";
 import ForceUpdateGate from "../components/ForceUpdateGate";
 import CommunityGate from "../components/CommunityGate";
@@ -289,6 +291,12 @@ function AppShell() {
                       was saved to the Journal unfinished, and reminds on the
                       way out. Draws nothing. */}
                   <AppErrorBoundary fallback="nothing" where="unfinished workout"><UnfinishedWorkoutWatcher /></AppErrorBoundary>
+                  {/* The home and lock screen widgets kept in step with the
+                      app (utils/widgetStore.ts). Draws nothing. */}
+                  <AppErrorBoundary fallback="nothing" where="home widget"><HomeWidgetWatcher /></AppErrorBoundary>
+                  {/* This phone's wins kept in its groups' Recent Wins
+                      (utils/winsStore.ts). Draws nothing. */}
+                  <AppErrorBoundary fallback="nothing" where="group wins"><GroupWinsWatcher /></AppErrorBoundary>
                   {/* Move and Scale for a picked photo, over everything,
                       the bars included (lib/photoPicker.ts:pickSquarePhoto). */}
                   <AppErrorBoundary fallback="nothing" where="photo framer"><PhotoFramerHost /></AppErrorBoundary>

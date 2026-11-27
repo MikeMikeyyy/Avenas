@@ -86,14 +86,15 @@ export type SessionExerciseShape = Pick<Exercise, "id" | "name" | "customId" | "
  */
 export function savedExercises(
   exercises: readonly SessionExerciseShape[],
-  rows: (exId: string) => { warmup: number; working: number },
+  rows: (exId: string) => { warmup: number; working: number; drop?: readonly boolean[] },
   holds: ReadonlySet<string>,
 ): Exercise[] {
   const kept: Exercise[] = exercises.map((ex, i) => {
     const r = rows(ex.id);
+    // Its drop sets where they stand (utils/setMarks.ts): the workout's shape.
     const sets: ProgramSet[] = [
       ...Array.from({ length: r.warmup }, () => ({ type: "warmup" as const })),
-      ...Array.from({ length: r.working }, () => ({ type: "working" as const })),
+      ...Array.from({ length: r.working }, (_, k): ProgramSet => (r.drop?.[k] ? { type: "working", drop: true } : { type: "working" })),
     ];
     return {
       id: `sw_${i + 1}`,
@@ -128,8 +129,9 @@ export function withFreshIds(exercises: readonly Exercise[], prefix: string): Ex
   });
 }
 
-/** What a saved workout is, ids aside: each exercise by identity, its rows,
- *  hold and rest, and which exercises share a superset. */
+/** What a saved workout is, ids aside: each exercise by identity, its rows
+ *  (a drop set apart from a straight set: a saved workout keeps it where it
+ *  stands), hold and rest, and which exercises share a superset. */
 function shapeOf(exercises: readonly Exercise[]): string {
   const groups = new Map<string, number>();
   return JSON.stringify(exercises.map(ex => {
@@ -140,7 +142,7 @@ function shapeOf(exercises: readonly Exercise[]): string {
     }
     return [
       exerciseIdentity(ex),
-      (ex.sets ?? []).map(s => (s.type === "warmup" ? "w" : "s")).join(""),
+      (ex.sets ?? []).map(s => (s.type === "warmup" ? "w" : s.drop ? "d" : "s")).join(""),
       ex.isIsometric === true,
       ex.restSeconds ?? null,
       group,

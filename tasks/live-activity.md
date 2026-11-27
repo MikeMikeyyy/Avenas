@@ -36,6 +36,8 @@ development is unaffected.
 | Lifecycle hook (push / end / replay actions) | `hooks/useWorkoutLiveActivity.ts` (when pushes go: `cardPushes` in `utils/liveActivity.ts`) |
 | Screen wiring | `app/(tabs)/workout.tsx` ("Lock-screen Live Activity" block) |
 | Settings toggle | `app/settings.tsx` (`LIVE_ACTIVITY_KEY`, default ON) |
+| Home and lock screen widgets (same extension) | `targets/workout-widget/HomeWidget.swift`, registered in `index.swift`'s `AvenasWidgets` |
+| Their snapshot (pure) and its writer | `utils/widgetSnapshot.ts`, `utils/widgetStore.ts`, `components/HomeWidgetWatcher.tsx` |
 
 ### Invariants (breaking these breaks the feature)
 

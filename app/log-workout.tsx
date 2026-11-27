@@ -31,7 +31,9 @@ import SupersetLink from "../components/SupersetLink";
 import SupersetSheet from "../components/SupersetSheet";
 import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "../components/SheetChrome";
 import { TimeRow, computeDurationMins, fmtDurationMins, fmtTimeVal, stampSession, type WorkoutTime } from "../components/TimeWheelPicker";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, DANGER_BRIGHT, CARD_SHADE, CARD_SHADE_DARK, accentTextColor } from "../constants/theme";
+import SessionDurationLine from "../components/SessionDurationLine";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, DANGER_BRIGHT, CARD_SHADE, CARD_SHADE_DARK, accentTextColor, dropTextColor } from "../constants/theme";
+import { isDropSet, setLabels, withSetType } from "../utils/setMarks";
 import { cardButton, CARD_BUTTON_BORDER, darkGlow, glowOpacity, haloGlow, pillGlow, PILL_H, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../constants/buttons";
 import {
   PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, logDraftKey,
@@ -46,13 +48,18 @@ import { CUSTOM_KEY, type CustomExercise } from "../constants/exercises";
 import { fmtDayDate } from "../utils/dates";
 import { programsAfterPastLog } from "../utils/programLifecycle";
 import { completeIfFinished } from "../utils/programFinish";
-import { buildPrevSetsLookup, buildPrevNoteLookup, buildPrevSessionNote, prevDayScopeFor, prevHintsForRows, swapOrigin, type PrevExerciseKey, type PrevSets } from "../utils/workout";
+import { buildPrevSetsLookup, buildPrevNoteLookup, buildPrevSessionNote, prevDayScopeFor, prevFromName, prevHintsForRows, swapOrigin, type PrevExerciseKey, type PrevNote, type PrevSets, type PrevSource } from "../utils/workout";
+import { PrevFromLine } from "../components/ChangeCue";
 import { deleteCustomExercise as deleteCustomEverywhere } from "../utils/customExerciseStore";
 import { indexOfDayId, workoutKey } from "../utils/programDays";
-import { parseWeightToKg, formatPrevHint, reinterpretWeightUnit, prescribedPlaceholder } from "../utils/units";
+import { parseWeightToKg, formatPrevHint, loggedKg, reinterpretWeightUnit, prescribedPlaceholder, typedNumber } from "../utils/units";
+import { fillDownRows } from "../utils/setRows";
 import { bestLiftsBefore, prTrophySets } from "../utils/achievements";
 import { repBestsBefore, repPrSets } from "../utils/repPrs";
 import { exerciseIdentity } from "../utils/exerciseNames";
+import { isAssistedIdentity } from "../utils/assisted";
+import { setsToCheck } from "../utils/weightCheck";
+import { askWeightChecks } from "../utils/weightCheckPrompt";
 import { exercisePageParams } from "../utils/customExerciseDetails";
 import PrTrophy from "../components/PrTrophy";
 import { useUnit } from "../contexts/UnitContext";
@@ -145,8 +152,8 @@ function TimePickerSheet({ visible, isDark, initialTime, onConfirm, onClear, onC
   // Held by its top (the handle and the title row) and dragged down, it closes.
   const drag = useSheetDrag({ slideY, backdrop: backdropOp, onClose: dismiss });
 
-  const durationMins = computeDurationMins(wt.start, wt.end);
-  const divider = isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.07)";
+  // A line between rows on a sheet is the sheet's own (t.sheetLine).
+  const divider = t.sheetLine;
 
   return (
     <Modal visible={visible} transparent presentationStyle="overFullScreen" statusBarTranslucent animationType="none" onRequestClose={dismiss}>
@@ -184,10 +191,8 @@ function TimePickerSheet({ visible, isDark, initialTime, onConfirm, onClear, onC
           />
         </View>
 
-        {/* Duration */}
-        <Text style={[s.timeDuration, { color: t.ts }]}>
-          Duration: {fmtDurationMins(durationMins)}
-        </Text>
+        {/* Duration, and what's wrong when the times look like a slip */}
+        <SessionDurationLine start={wt.start} end={wt.end} isDark={isDark} />
 
         {/* Confirm */}
         <View style={{ alignItems: "center", paddingHorizontal: 20 }}>
@@ -348,6 +353,13 @@ interface ExerciseCardProps {
    *  (utils/workout.ts buildPrevNoteLookup). Shown as the empty box's
    *  placeholder; Reuse and Undo write through onUpdateNotes. */
   prevNote?: string;
+  /** Where `prevSets` came from when the day had none of the lift before this
+   *  date (utils/workout.ts prevFromName), one line under the name, as on the
+   *  Workout tab. */
+  prevFrom?: string;
+  /** Where `prevNote` came from, when it's another day's and not where
+   *  `prevFrom` says: named in its "Previous:" tag. */
+  prevNoteFrom?: string;
   /** Per set, whether it wears the PR trophy, worked out across the session's
    *  cards (utils/achievements.ts prTrophySets). */
   prSets?: readonly boolean[];
@@ -360,7 +372,7 @@ function ExerciseCard({
   ex, exIndex, totalExercises, isDark,
   onUpdateSet, onToggleDone, onToggleType, onAddSet, onRemoveLastSet,
   onRemoveExercise, onOpenReorder, onChangeExercise, inSuperset, onOpenSuperset, onToggleIsometric, onUpdateNotes,
-  onInputFocus, prevSets, prevNote, prSets, repSets,
+  onInputFocus, prevSets, prevNote, prevFrom, prevNoteFrom, prSets, repSets,
 }: ExerciseCardProps) {
   const { isKg } = useUnit();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -384,7 +396,7 @@ function ExerciseCard({
   }
   const [setRowHeight, setSetRowHeight] = useState(0);
 
-  let workingCounter = 0;
+  const labels = setLabels(ex.sets);
 
   return (
     <NeuCard dark={isDark} style={s.exCard}>
@@ -425,6 +437,10 @@ function ExerciseCard({
           </TouchableOpacity>
         </View>
 
+        {/* Where Previous came from when it's another day's ("Previous from
+            Upper Lower"), tucked up under the name as on the Workout tab. */}
+        {prevFrom ? <PrevFromLine from={prevFrom} isDark={isDark} style={s.prevFrom} /> : null}
+
         {/* Program notes */}
         {ex.programNotes ? (
           <Text style={{ fontFamily: FontFamily.regular, fontSize: 13, color: t.ts, lineHeight: 19, paddingHorizontal: 2, paddingBottom: 10 }}>
@@ -445,8 +461,8 @@ function ExerciseCard({
         <View>
           {ex.sets.map((set, idx) => {
             const isWU = set.type === "warmup";
-            if (!isWU) workingCounter++;
-            const setLabel = isWU ? "W" : String(workingCounter);
+            // W, the straight sets numbered, D for a drop set (utils/setMarks.ts).
+            const setLabel = labels[idx];
             const isLast = idx === ex.sets.length - 1;
             const prMark = prSets?.[idx] ? "weight" : repSets?.[idx] ? (ex.isIsometric ? "hold" : "reps") : null;
 
@@ -474,7 +490,7 @@ function ExerciseCard({
                       style={s.setCol}
                     >
                       <View style={[s.setEditBadge, { borderColor: isWU ? WARMUP_ORANGE : divider, alignSelf: "center" }]}>
-                        <Text style={[s.setText, { color: isWU ? WARMUP_ORANGE : t.tp }]}>{setLabel}</Text>
+                        <Text style={[s.setText, { color: isWU ? WARMUP_ORANGE : isDropSet(set) ? dropTextColor(isDark) : t.tp }]}>{setLabel}</Text>
                       </View>
                     </TouchableOpacity>
                   ) : (
@@ -482,7 +498,7 @@ function ExerciseCard({
                       {/* The trophy hangs off the number's own left edge
                           (components/PrTrophy.tsx). */}
                       <View>
-                        <Text style={[s.setText, { color: isWU ? WARMUP_ORANGE : t.tp }]}>{setLabel}</Text>
+                        <Text style={[s.setText, { color: isWU ? WARMUP_ORANGE : isDropSet(set) ? dropTextColor(isDark) : t.tp }]}>{setLabel}</Text>
                         <PrTrophy mark={prMark} />
                       </View>
                     </View>
@@ -678,6 +694,7 @@ function ExerciseCard({
             value={ex.notes ?? ""}
             onChange={onUpdateNotes}
             prevNote={prevNote}
+            prevFrom={prevNoteFrom}
             onFocus={() => onInputFocus(null, null)}
             isDark={isDark}
           />
@@ -801,7 +818,10 @@ export default function LogWorkoutScreen() {
   // Functions in state, so the updater form is needed to store them (a bare
   // function would be called as one). Empty until history has loaded.
   const [prevSetsOf, setPrevSetsOf] = useState<(ex: PrevExerciseKey) => PrevSets | undefined>(() => () => undefined);
-  const [prevNoteOf, setPrevNoteOf] = useState<(ex: PrevExerciseKey) => string | undefined>(() => () => undefined);
+  const [prevNoteOf, setPrevNoteOf] = useState<(ex: PrevExerciseKey) => PrevNote | undefined>(() => () => undefined);
+  // What a card calls a borrowed Previous's session (prevFromName), against
+  // the programs as they were read with history.
+  const [prevFromOf, setPrevFromOf] = useState<(from: PrevSource) => string>(() => (from: PrevSource) => from.workoutName);
   const [prevSessionNote, setPrevSessionNote] = useState<string | undefined>(undefined);
   // Every saved session, for the PR trophy: a ticked set heavier than its
   // exercise's best from before this log (utils/achievements.ts). "Before" is
@@ -826,7 +846,7 @@ export default function LogWorkoutScreen() {
     () => prTrophySets(
       exercises.map(ex => ({
         identity: exerciseIdentity(ex),
-        sets: ex.sets.map(s => ({ type: s.type, done: s.done, reps: s.reps, weightKg: parseFloat(parseWeightToKg(s.weight, isKg)) || 0 })),
+        sets: ex.sets.map(s => ({ type: s.type, done: s.done, reps: s.reps, weightKg: loggedKg(parseWeightToKg(s.weight, isKg)) })),
       })),
       identity => bestLifts.get(identity),
     ),
@@ -839,7 +859,8 @@ export default function LogWorkoutScreen() {
       exercises.map(ex => ({
         identity: exerciseIdentity(ex),
         hold: !!ex.isIsometric,
-        sets: ex.sets.map(s => ({ type: s.type, done: s.done, reps: s.reps, weightKg: parseFloat(parseWeightToKg(s.weight, isKg)) || 0 })),
+        // A drop set never wears the medal (utils/repPrs.ts), live as saved.
+        sets: ex.sets.map(s => ({ type: s.type, done: s.done, reps: s.reps, weightKg: loggedKg(parseWeightToKg(s.weight, isKg)), ...(s.drop ? { drop: true } : {}) })),
       })),
       repBests,
     ),
@@ -1001,9 +1022,11 @@ export default function LogWorkoutScreen() {
   }, [draftRestored, draftKey, exercises, notes, workoutTime, isKg]);
 
   useEffect(() => {
-    // Previous values come only from earlier sessions of the day being logged —
-    // see buildPrevSetsLookup. Programs are read alongside history because the
-    // day's own program decides whether it absorbs sessions that recorded no dayId.
+    // Previous values come from earlier sessions of the day being logged, or,
+    // for a lift the day had never had, its last time anywhere else before
+    // this date, named on its card (see buildPrevSetsLookup). Programs are read
+    // alongside history because the day's own program decides whether it
+    // absorbs sessions that recorded no dayId, and they name a borrowed one.
     Promise.all([
       AsyncStorage.getItem(WORKOUT_HISTORY_KEY),
       AsyncStorage.getItem(PROGRAMS_KEY),
@@ -1018,13 +1041,14 @@ export default function LogWorkoutScreen() {
       const history = JSON.parse(histRaw);
       if (Array.isArray(history)) setHistory(history);
       // Sets and the "Last time" notes (each exercise's and the session's), all
-      // from sessions of this day before the date being logged. A program
-      // exercise is found by its place in the program, so two of the same
-      // exercise each keep their own.
+      // from sessions of this day before the date being logged, a lift it never
+      // had reading another day's. A program exercise is found by its place in
+      // the program, so two of the same exercise each keep their own.
       const setsLookup = buildPrevSetsLookup(history, date, scope);
       const noteLookup = buildPrevNoteLookup(history, date, scope);
       setPrevSetsOf(() => setsLookup);
       setPrevNoteOf(() => noteLookup);
+      setPrevFromOf(() => (from: PrevSource) => prevFromName(from, progs, { programId: pid, name: workoutName ?? "" }));
       setPrevSessionNote(buildPrevSessionNote(history, date, scope));
     }).catch(() => {});
   }, []);
@@ -1048,18 +1072,27 @@ export default function LogWorkoutScreen() {
 
   // ── Mutations ──
 
-  // "Fill down" — same as the program builder: a TYPED value (cascade=true)
-  // applies to this set AND every set below it, so identical sets are entered
-  // once. Programmatic fills (the checkbox's copy-from-prev) pass cascade=false
-  // and stay single-set — otherwise ticking one empty set would overwrite the
-  // sets below with that set's prev values. Each affected set that ends up with
-  // both weight + reps is auto-marked done (the existing single-set rule), so
-  // e.g. 3 matching sets get logged in one entry instead of three.
-  const updateSet = useCallback((exId: string, setIdx: number, field: "weight" | "reps", value: string, cascade = false) => {
+  // "Fill down" — same as the program builder (utils/setRows.ts fillDownRows):
+  // a TYPED value (cascade=true) applies to this set AND the sets below it of
+  // its kind (warm-ups to warm-ups, working sets to working sets) that are
+  // empty or still hold what this one held, so identical sets are entered once
+  // and a set with its own number keeps it. Programmatic fills (the checkbox's
+  // copy-from-prev) pass cascade=false and stay single-set — otherwise ticking
+  // one empty set would overwrite the sets below with that set's prev values.
+  // Each affected set that ends up with both weight + reps is auto-marked done
+  // (the existing single-set rule), so e.g. 3 matching sets get logged in one
+  // entry instead of three.
+  const updateSet = useCallback((exId: string, setIdx: number, field: "weight" | "reps", typed: string, cascade = false) => {
+    // Its decimal mark a point, whatever the phone's region types
+    // (utils/units.ts typedNumber): "62,5" was saved as 62.
+    const value = typedNumber(typed);
     setExercises(prev => prev.map(ex => {
       if (ex.id !== exId) return ex;
+      const fill = cascade
+        ? fillDownRows(ex.sets, setIdx, s => (s.drop ? "drop" : s.type), s => s[field])
+        : ex.sets.map((_, i) => i === setIdx);
       const updatedSets = ex.sets.map((s, i) => {
-        if (i < setIdx || (i > setIdx && !cascade)) return s;
+        if (!fill[i]) return s;
         const next = { ...s, [field]: value };
         if (!next.done && next.weight.trim() && next.reps.trim()) next.done = true;
         return next;
@@ -1080,8 +1113,9 @@ export default function LogWorkoutScreen() {
       if (ex.id !== exId) return ex;
       return {
         ...ex,
+        // A warm-up is never a drop set (utils/setMarks.ts withSetType).
         sets: ex.sets.map((s, i) => i === setIdx
-          ? { ...s, type: (s.type === "warmup" ? "working" : "warmup") as "warmup" | "working" }
+          ? withSetType(s, s.type === "warmup" ? "working" : "warmup")
           : s
         ),
       };
@@ -1285,18 +1319,40 @@ export default function LogWorkoutScreen() {
     const incomplete = exercises.some(ex =>
       ex.sets.some(s => !s.done || !s.weight.trim() || !s.reps.trim())
     );
-    if (incomplete) {
-      Alert.alert(
-        "Incomplete Sets",
-        "Some sets haven't been filled out or ticked. Would you like to save anyway?",
-        [
-          { text: "Go Back", style: "cancel" },
-          { text: "Save Anyway", onPress: doSave },
-        ]
-      );
-    } else {
-      doSave();
-    }
+    const checkSets = () => {
+      if (incomplete) {
+        Alert.alert(
+          "Incomplete Sets",
+          "Some sets haven't been filled out or ticked. Would you like to save anyway?",
+          [
+            { text: "Go Back", style: "cancel" },
+            { text: "Save Anyway", onPress: doSave },
+          ]
+        );
+      } else {
+        doSave();
+      }
+    };
+    // The typo guard first (utils/weightCheck.ts): a set here ticks itself as
+    // its numbers go in, so a weight far past the exercise's best (the PR
+    // trophy's, bestLifts) is asked about here, before it's saved.
+    const flagged = setsToCheck(
+      exercises.map(ex => {
+        const identity = exerciseIdentity(ex);
+        return {
+          identity,
+          assisted: isAssistedIdentity(identity),
+          sets: ex.sets.map(s => ({ done: s.done, kg: loggedKg(parseWeightToKg(s.weight, isKg)) })),
+        };
+      }),
+      identity => bestLifts.get(identity),
+    );
+    if (flagged.length === 0) { checkSets(); return; }
+    askWeightChecks(flagged.map(f => ({ name: exercises[f.exIndex].name, check: f.check })), isKg, {
+      fixLabel: "Go Back",
+      onFix: () => {},
+      onConfirm: checkSets,
+    });
   };
 
   // As the Journal's Log a Workout sheet showed the day picked (utils/dates.ts).
@@ -1365,7 +1421,10 @@ export default function LogWorkoutScreen() {
 
           {/* Exercise cards, each in a box with the line joining it to the
               next under it when they're a superset (components/SupersetLink.tsx). */}
-          {exercises.map((ex, idx) => (
+          {exercises.map((ex, idx) => {
+            const prev = prevSetsOf(ex);
+            const prevNote = prevNoteOf(ex);
+            return (
             <View key={ex.id}>
               <ExerciseCard
                 ex={ex}
@@ -1388,8 +1447,12 @@ export default function LogWorkoutScreen() {
                 // Last time's sets lined up with this card's rows by kind
                 // (prevHintsForRows). A set turned into a warm-up here stays
                 // where it is, so a warm-up row can sit between working ones.
-                prevSets={prevHintsForRows(prevSetsOf(ex), ex.sets.map(s => s.type)).map(p => formatPrevHint(p, isKg))}
-                prevNote={prevNoteOf(ex)}
+                prevSets={prevHintsForRows(prev, ex.sets.map(s => (s.drop ? "drop" : s.type))).map(p => formatPrevHint(p, isKg))}
+                prevNote={prevNote?.text}
+                // Where a borrowed Previous came from; the note's tag names
+                // its own only when that's somewhere else again.
+                prevFrom={prev?.from ? prevFromOf(prev.from) : undefined}
+                prevNoteFrom={prevNote?.from && prevNote.from.id !== prev?.from?.id ? prevFromOf(prevNote.from) : undefined}
                 prSets={prSetsByCard[idx]}
                 repSets={repSetsByCard[idx]}
               />
@@ -1397,7 +1460,8 @@ export default function LogWorkoutScreen() {
                 <SupersetLink gap={EX_CARD_GAP} x={SUPERSET_LINE_X} isDark={isDark} />
               ) : null}
             </View>
-          ))}
+            );
+          })}
 
         </ScrollView>
 
@@ -1634,6 +1698,8 @@ const s = StyleSheet.create({
   exCard:     { marginBottom: 20, borderRadius: 20 },
   exInner:    { padding: 16, gap: 10 },
   exHeader:   { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 2 },
+  // Tucked up under the name, as the Workout tab's lines are.
+  prevFrom:   { marginTop: -6 },
   exNumLabel: { fontFamily: FontFamily.semibold, fontSize: 13 },
   exName:     { fontFamily: FontFamily.bold, fontSize: 22, flex: 1 },
 
@@ -1717,7 +1783,6 @@ const s = StyleSheet.create({
   timeRowDivider:  { height: 1, marginVertical: 4 },
   wheelGroup:      { flexDirection: "row", alignItems: "center", gap: 2 },
   wheelColon:      { fontFamily: FontFamily.bold, fontSize: 22, paddingHorizontal: 2 },
-  timeDuration:    { fontFamily: FontFamily.regular, fontSize: 14, textAlign: "center", paddingVertical: 14 },
   timeConfirmWrap: { borderRadius: 50, backgroundColor: ACCT, shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.4, shadowRadius: 10 },
   timeConfirmBtn:  { borderRadius: 50, backgroundColor: ACCT, paddingVertical: 11, paddingHorizontal: 32 },
   timeConfirmText: { fontFamily: FontFamily.semibold, fontSize: 15, color: "#fff" },

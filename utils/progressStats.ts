@@ -22,6 +22,7 @@ import { startsLater } from "./programStart";
 import { musclesForExercise, RADAR_GROUPS } from "./muscleGroups";
 import { currentExerciseName, exerciseIdentity, type ExerciseRef } from "./exerciseNames";
 import { isAssisted, liftBeats } from "./assisted";
+import { loggedKg } from "./units";
 import type {
   ExerciseDataPoint,
   ExerciseSetPoint,
@@ -614,6 +615,9 @@ export function collectExerciseHistory(
     const sets: ExerciseSetPoint[] = [];
     let did = false;
     let isHold = false;
+    // An assisted exercise's least help has been found: a 0 typed (no help at
+    // all) is the least there is, where a topWeight of 0 is otherwise none.
+    let helped = false;
     for (const ex of w.exercises) {
       if (exerciseIdentity(ex) !== want) continue;
       if (ex.isIsometric) isHold = true;
@@ -623,16 +627,22 @@ export function collectExerciseHistory(
         if (r === 0) continue;
         did = true;
         totalReps += r;
+        if (assisted) {
+          // Assistance: the least is the best set, no help at all (a 0
+          // typed) the least there is, and nothing typed nothing to go by. It's
+          // help, not weight lifted, so no volume and no estimated 1RM
+          // (utils/assisted.ts).
+          const help = loggedKg(s.weight);
+          sets.push({ weight: help ?? 0, reps: r, ...(help === 0 ? { noHelp: true as const } : {}) });
+          if (help === null) continue;
+          if (!helped || help < topWeight || (help === topWeight && r > topReps)) { topWeight = help; topReps = r; }
+          helped = true;
+          continue;
+        }
         const wt = parsePositive(s.weight);
         // Every set, in the order done, for the Sets tab's blocks.
         sets.push({ weight: wt, reps: r });
         if (wt === 0) continue; // bodyweight: reps, and nothing to weigh
-        if (assisted) {
-          // Assistance: the least is the best set, and it's help, not weight
-          // lifted, so no volume and no estimated 1RM (utils/assisted.ts).
-          if (topWeight === 0 || wt < topWeight || (wt === topWeight && r > topReps)) { topWeight = wt; topReps = r; }
-          continue;
-        }
         if (ex.isIsometric) {
           // A hold's load is its weight, and its "reps" are seconds: a
           // heaviest, but no volume.
@@ -685,6 +695,7 @@ export function collectExerciseHistory(
       sets,
       ...(isHold ? { isHold: true as const } : {}),
       ...(assisted ? { isAssisted: true as const } : {}),
+      ...(assisted && helped && topWeight === 0 ? { noHelp: true as const } : {}),
     });
   }
   // Two finishing at the same moment (a log given another session's minute):
@@ -713,8 +724,19 @@ function bySaved(a: string, b: string): number {
 
 // ─── public: PRs ─────────────────────────────────────────────────────────────
 
-function epley(weight: number, reps: number): number {
-  if (weight <= 0 || reps < 1) return 0;
+/** The most reps a set may have for an estimated 1RM to be worked out from it
+ *  (user decision, 2026-11-25). Past about a dozen the formula stops saying
+ *  much: 60 kg × 25 came out at 110 kg, level with a real 100 kg × 3, so a
+ *  burnout set could take the Estimated 1RM record. */
+export const E1RM_MAX_REPS = 12;
+
+/** The estimated one-rep max a set says: Epley, weight × (1 + reps / 30), for
+ *  2 to E1RM_MAX_REPS reps; a single is its own, the weight lifted (Epley
+ *  reads 100 kg × 1 as 103.3). 0 for no weight, under a rep, or more than
+ *  E1RM_MAX_REPS (user decision, 2026-11-25). */
+export function epley(weight: number, reps: number): number {
+  if (weight <= 0 || reps < 1 || reps > E1RM_MAX_REPS) return 0;
+  if (reps === 1) return weight;
   return weight * (1 + reps / 30);
 }
 
@@ -744,8 +766,11 @@ export function computePRs(history: ExerciseDataPoint[], workouts: CompletedWork
   // `heaviest` holds it, the pages calling it Least Assistance. It has no
   // volume and no 1RM, so those come out null.
   const assisted = isAssisted(ref);
+  // The exact best (liftBeats), never a best within SAME_KG of another: a new
+  // record has to clear it by that (utils/assisted.ts clearlyBeats), but the
+  // record itself is what was lifted. No help at all (`noHelp`) is a weight.
   const heaviest = history.reduce<{ p: ExerciseDataPoint; reps: number } | null>((acc, p) => {
-    if (p.topWeight <= 0) return acc;
+    if (p.topWeight <= 0 && !p.noHelp) return acc;
     if (!acc || liftBeats(p.topWeight, acc.p.topWeight, assisted)) return { p, reps: p.topReps };
     return acc;
   }, null);
@@ -761,16 +786,22 @@ export function computePRs(history: ExerciseDataPoint[], workouts: CompletedWork
   }, null);
   // The most reps in one set; of those, the heaviest (the most done at the
   // biggest weight, never the first light set that reached the count), or
-  // for an assisted exercise the least help; then the earliest. A hold's
-  // "reps" are seconds: its longest hold.
-  const outweighs = (a: number, b: number) =>
-    assisted ? a > 0 && (b === 0 || a < b) : a > b;
+  // for an assisted exercise the least help (none at all the least, nothing
+  // typed the worst); then the earliest. A hold's "reps" are seconds: its
+  // longest hold.
+  const helpOf = (s: ExerciseSetPoint): number | null => (s.noHelp ? 0 : s.weight > 0 ? s.weight : null);
+  const outweighs = (a: ExerciseSetPoint, b: ExerciseSetPoint): boolean => {
+    if (!assisted) return a.weight > b.weight;
+    const x = helpOf(a);
+    const y = helpOf(b);
+    return x !== null && (y === null || x < y);
+  };
   let most: { p: ExerciseDataPoint; i: number } | null = null;
   for (const p of history) {
     for (let i = 0; i < p.sets.length; i++) {
       const s = p.sets[i];
       const best = most ? most.p.sets[most.i] : null;
-      if (!best || s.reps > best.reps || (s.reps === best.reps && outweighs(s.weight, best.weight))) most = { p, i };
+      if (!best || s.reps > best.reps || (s.reps === best.reps && outweighs(s, best))) most = { p, i };
     }
   }
 
@@ -789,8 +820,9 @@ export function computePRs(history: ExerciseDataPoint[], workouts: CompletedWork
         const wt = parsePositive(s.weight);
         const r = parsePositive(s.reps);
         if (wt === 0 || r === 0) continue;
+        // A set past E1RM_MAX_REPS says nothing of a one-rep max (0).
         const e = epley(wt, r);
-        if (!oneRm || e > oneRm.value) {
+        if (e > 0 && (!oneRm || e > oneRm.value)) {
           oneRm = { value: e, workoutId: w.id, date: w.date, weight: wt, reps: r, completedAt: w.completedAt };
         }
       }

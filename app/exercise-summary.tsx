@@ -6,7 +6,6 @@ import {
   ScrollView,
   useWindowDimensions,
 } from "react-native";
-import { Image } from "expo-image";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
 import { LinearGradient } from "expo-linear-gradient";
@@ -152,25 +151,19 @@ export default function ExerciseSummaryScreen() {
           alignItems: "center",
         }}
       >
-        {/* Hero — animated GIF when bundled, the user's photo for a custom
-            exercise, else the neutral fallback tile (handled by ExerciseImage). */}
-        {!bundled && custom?.imageUri ? (
-          <Image
-            source={{ uri: custom.imageUri }}
-            style={{ width: imgSize, height: imgSize, borderRadius: 20, backgroundColor: t.div }}
-            contentFit="cover"
-            transition={120}
-          />
-        ) : (
-          <ExerciseImage
-            exerciseId={imageId}
-            variant="full"
-            size={imgSize}
-            radius={20}
-            backgroundColor={t.div}
-            fallbackColor={t.ts}
-          />
-        )}
+        {/* Hero: the illustration when bundled, the custom exercise's photo,
+            else the neutral fallback tile. All through ExerciseImage, which
+            finds your own photo on this phone (utils/mediaFiles.ts) and shows
+            the tile for one that isn't on it. */}
+        <ExerciseImage
+          exerciseId={imageId}
+          variant="full"
+          overrideUri={bundled ? undefined : custom?.imageUri}
+          size={imgSize}
+          radius={20}
+          backgroundColor={t.div}
+          fallbackColor={t.ts}
+        />
 
         {/* Name — full header, wraps to 2 lines instead of truncating. */}
         <Text style={[styles.title, { color: t.tp }]} numberOfLines={2}>

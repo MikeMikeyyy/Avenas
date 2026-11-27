@@ -8,7 +8,7 @@ import type { TimeVal } from "../utils/sessionTime";
 // The time maths is pure and lives in utils/sessionTime.ts, so scripts can
 // stamp a session exactly as these sheets do; re-exported for the screens.
 export {
-  computeDurationMins, fmtDurationMins, fmtTimeVal, stampSession, timeValFromDate, toTotalMins,
+  computeDurationMins, fmtDurationMins, fmtTimeVal, sessionTimesWarning, stampSession, timeValFromDate, toTotalMins,
   type TimeVal, type WorkoutTime,
 } from "../utils/sessionTime";
 

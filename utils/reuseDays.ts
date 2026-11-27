@@ -32,6 +32,7 @@ import { normaliseSets, type Exercise, type SavedProgram, type SavedWorkout, typ
 import { dayExercises, dayIdAt, displayWorkoutName, normalizeDayIds, normalizeDayName, parseDayKey, workoutKey } from "./programDays";
 import { sameExercises, sameWorkoutName, withFreshIds } from "./savedWorkouts";
 import { exerciseIdentity } from "./exerciseNames";
+import { normalRpe } from "./setMarks";
 
 /** The longest cycle the builder makes (its CYCLE DAYS stepper). */
 export const MAX_CYCLE_DAYS = 14;
@@ -205,7 +206,7 @@ export function dayFrom(sources: readonly DaySource[], on: ReadonlyMap<string, r
 }
 
 /** Everything about a day's exercises the builder edits, ids aside: each by
- *  identity, its sets with their numbers, hold, rest, notes, and which share a
+ *  identity, its sets with their numbers and marks, hold, rest, notes, and which share a
  *  superset. A number cleared back to nothing reads as never typed. */
 function copiedAs(exercises: readonly Exercise[]): string {
   const groups = new Map<string, number>();
@@ -226,6 +227,10 @@ function copiedAs(exercises: readonly Exercise[]): string {
         text(s.reps),
         text(s.repsMin),
         text(s.repsMax),
+        // Its marks (utils/setMarks.ts): a Target Effort put on since was
+        // taken off by an untick without asking.
+        s.drop === true,
+        normalRpe(s.rpe) ?? null,
       ]),
       ex.isIsometric === true,
       ex.restSeconds ?? null,

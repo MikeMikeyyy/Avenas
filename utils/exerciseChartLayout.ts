@@ -44,15 +44,24 @@ export function chartValue(p: ExerciseDataPoint, metric: ExerciseMetricKey): num
   }
 }
 
+/** Whether a session has a weight to stand on Strength: its top set's, or
+ *  for an assisted exercise done with no help at all that none (`noHelp`,
+ *  topWeight 0: the least help there is, the top of its upside-down chart).
+ *  A session at bodyweight has none. */
+export function hasTopWeight(p: ExerciseDataPoint): boolean {
+  return p.topWeight > 0 || p.noHelp === true;
+}
+
 /**
  * Whether a session draws on a tab. Every session keeps its slot, and its
  * number, on all three, so switching tabs leaves each one where it was; but a
  * session at bodyweight (a pull-up) has no weight for Strength and moves
  * nothing for Volume, and drawn at 0 it would read as a collapse, so its slot
  * stays empty there. A timed hold moves no volume. Sets draws every session.
+ * An assisted pull-up done with no help draws on Strength, at its best.
  */
 export function drawsOn(p: ExerciseDataPoint, metric: ExerciseMetricKey): boolean {
-  return chartValue(p, metric) > 0;
+  return metric === "strength" ? hasTopWeight(p) : chartValue(p, metric) > 0;
 }
 
 /** The chart's sessions slot by slot: nothing in a slot the day came round
@@ -404,16 +413,21 @@ export type SetStack = {
 };
 
 /** A session's hardest set's weight: its heaviest, or for an assisted
- *  exercise the least help (utils/assisted.ts). 0 for none (bodyweight). */
+ *  exercise the least help (utils/assisted.ts). 0 for none (bodyweight), and
+ *  for an assisted session done with no help (`noHelp`): "BW" over its stack,
+ *  which is what no help is. */
 export function hardestSetWeight(p: ExerciseDataPoint): number {
   if (!p.isAssisted) return p.sets.reduce((m, s) => (s.weight > m ? s.weight : m), 0);
+  if (p.noHelp) return 0;
   return p.sets.reduce((m, s) => (s.weight > 0 && (m === 0 || s.weight < m) ? s.weight : m), 0);
 }
 
 /** Whether a set at `weight` was easier than the session's hardest (a back-off
- *  set, drawn paler on Sets): lighter, or for an assisted exercise more help. */
+ *  set, drawn paler on Sets): lighter, or for an assisted exercise more help
+ *  (any help at all, beside a set done with none). */
 export function easierSet(p: ExerciseDataPoint, weight: number, hardest: number): boolean {
-  return p.isAssisted ? hardest > 0 && weight > hardest + 1e-9 : weight < hardest - 1e-9;
+  if (!p.isAssisted) return weight < hardest - 1e-9;
+  return p.noHelp ? weight > 1e-9 : hardest > 0 && weight > hardest + 1e-9;
 }
 
 /** Sets: each session's working sets stacked from the baseline, a block per

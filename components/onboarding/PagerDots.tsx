@@ -19,12 +19,15 @@ function Dot({
 }: { index: number; width: number; scrollX: SharedValue<number>; dark: boolean }) {
   const t = dark ? APP_DARK : APP_LIGHT;
   const active = dark ? BTN_SLATE_DARK : BTN_SLATE;
+  // The page's quiet grey, not t.div: a hairline's colour, the dots all but
+  // vanished on the deck's glow.
+  const idle = t.quietCtrl;
   const style = useAnimatedStyle(() => {
     const page = scrollX.value / width;
     const dist = Math.abs(index - page);
     return {
       width: interpolate(dist, [0, 1], [22, 8], Extrapolation.CLAMP),
-      backgroundColor: interpolateColor(Math.min(dist, 1), [0, 1], [active, t.div]),
+      backgroundColor: interpolateColor(Math.min(dist, 1), [0, 1], [active, idle]),
     };
   });
   return <Reanimated.View style={[styles.dot, style]} />;

@@ -18,7 +18,7 @@ import { clearShifts, marksAfterHold, repairMoves } from "./skippedDates";
 import { cycleIndexForDate, getEffectiveToday, getWorkoutForDate, normalizeDriftDates } from "./workout";
 import { runStartYMD } from "./programHolds";
 import { startsLater } from "./programStart";
-import { endingRun, runsBefore } from "./programRuns";
+import { endingRun, programRunOn, runsBefore } from "./programRuns";
 import { workoutBelongsToProgram } from "./progressStats";
 
 /** The program that was active, when making another one active finished it. */
@@ -564,7 +564,12 @@ function holdsEndedOn(holds: ProgramHold[] | undefined, onYMD: string): ProgramH
  * keep their numbers, and nothing in between reads as missed. From its last
  * session instead, when one was logged after it finished: the days it was
  * trained on are its own (a program kept going past its end before programs
- * finished by themselves, finished by the update). Finished while held
+ * finished by themselves, finished by the update). But not one done while
+ * another program was being run (programRunOn): that was a one-off of its day
+ * (Change Workout Day, the Journal), and the days up to it were never its
+ * own. Counted its own, they came back as its run's, read as missed, and the
+ * session moved on to the occurrence they brought (Upper's 3rd read as its
+ * 5th: found by the solo flows, 2026-11-26). Finished while held
  * (holdKept, a hold through the day it finished), it left off where the hold
  * began, so it carries on from there, the days held and the days since one
  * hold, as resuming it would have been: carried on from the day after it
@@ -578,8 +583,9 @@ function holdsEndedOn(holds: ProgramHold[] | undefined, onYMD: string): ProgramH
  * session instead, those days came back as its own, the session moved on to
  * the occurrence they brought (Push's 3rd became its 4th, the 3rd missed),
  * and carried on the same day, today's next workout read as done by it (found
- * by the solo flows, 2026-11-21). The program active till then is demoted as
- * making another active demotes it.
+ * by the solo flows, 2026-11-21). So anything of it done today past where it
+ * left off (that late session, a one-off) has it pick up tomorrow. The
+ * program active till then is demoted as making another active demotes it.
  *
  * `programs` as they are, `id` as it finished; `edit` is what carrying it on
  * changes (the builder's edit: its new length above all), made here. Where
@@ -604,8 +610,11 @@ export function carryOnProgram(
   const finishedYMD = finishedOn ? toYMD(finishedOn) : null;
   let ended = finishedYMD;
   const runStart = runStartYMD(target);
+  const runOn = programRunOn(programs, history);
   for (const w of history) {
-    if (ended && w.date > ended && w.date <= todayYMD && (!runStart || w.date >= runStart) && workoutBelongsToProgram(w, target)) ended = w.date;
+    if (!ended || w.date <= ended || w.date > todayYMD || (runStart && w.date < runStart) || !workoutBelongsToProgram(w, target)) continue;
+    const running = runOn(w.date);
+    if (running === null || running === id) ended = w.date;
   }
   const heldThrough = ended ? target.holds?.find(h => h.from < h.to && h.from <= ended! && ended! < h.to) : undefined;
   // Its last session done past the plan's last day, nothing of it after.
@@ -616,7 +625,8 @@ export function carryOnProgram(
   const from = heldThrough ? heldThrough.from
     : lateLast ? addDaysYMD(planEndYMD!, 1)
     : ended ? addDaysYMD(ended, 1) : todayYMD;
-  const resumeOn = lateLast && ended! >= todayYMD ? addDaysYMD(ended!, 1) : todayYMD;
+  const doneToday = history.some(w => w.date === todayYMD && w.date >= from && workoutBelongsToProgram(w, target));
+  const resumeOn = doneToday ? addDaysYMD(todayYMD, 1) : todayYMD;
   const holds = heldThrough ? target.holds!.filter(h => h !== heldThrough) : target.holds;
   const reopened: SavedProgram = {
     ...edit(target), status: "active", completedDate: undefined, pausedAt: undefined,

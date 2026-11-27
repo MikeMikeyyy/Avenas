@@ -46,8 +46,13 @@ async function readHistory(): Promise<CompletedWorkout[]> {
  * Redo of the last session (which picks the program back up) redoes the day
  * that was picked; one from another day is never read, so it's left alone. A
  * custom workout's pick stays, as with Mark Complete (dropRunPick).
+ *
+ * `now`: the moment it's judged at, the clock's unless a caller judging by a
+ * moment of its own passes it (fileStaleDraft, which files by its `now`: by
+ * the clock instead, its test began failing the day the real date passed its
+ * program's last day, 2026-11-26).
  */
-export async function completeIfFinished(): Promise<SavedProgram | null> {
+export async function completeIfFinished(now: Date = new Date()): Promise<SavedProgram | null> {
   try {
     const programs = await readPrograms();
     const active = programs.find(p => p.status === "active") ?? null;
@@ -55,7 +60,7 @@ export async function completeIfFinished(): Promise<SavedProgram | null> {
     const history = await readHistory();
     // The day the app is on: before 3am, a last workout from last night can
     // still be done.
-    const today = getEffectiveToday(active, history);
+    const today = getEffectiveToday(active, history, now);
     const { programs: updated, finished } = completeFinishedRun(programs, history, today);
     if (!finished) return null;
     await setJSON(PROGRAMS_KEY, updated);
@@ -75,11 +80,21 @@ export async function completeIfFinished(): Promise<SavedProgram | null> {
  * picked back up, when it's what finished it and the program's last day hasn't
  * gone by (programsAfterDeletedSession). True when one was. Never throws.
  */
-export async function reopenIfUnfinished(deleted: CompletedWorkout): Promise<boolean> {
+export function reopenIfUnfinished(deleted: CompletedWorkout): Promise<boolean> {
+  return reopenIfUnfinishedAfter([deleted]);
+}
+
+/**
+ * reopenIfUnfinished for sessions taken out together (an import's Replace and
+ * its undo): the programs and history read once, not once a session, which
+ * for a few hundred took seconds. Never throws.
+ */
+export async function reopenIfUnfinishedAfter(deleted: readonly CompletedWorkout[]): Promise<boolean> {
+  if (deleted.length === 0) return false;
   try {
     const programs = await readPrograms();
     const history = await readHistory();
-    const updated = programsAfterDeletedSession(programs, deleted, history);
+    const updated = deleted.reduce((ps, w) => programsAfterDeletedSession(ps, w, history), programs);
     const reopened = updated !== programs;
     if (reopened) {
       await setJSON(PROGRAMS_KEY, updated);

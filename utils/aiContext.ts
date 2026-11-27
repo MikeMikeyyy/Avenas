@@ -38,7 +38,8 @@ import { computeMuscleGroupStats } from "./progressStats";
 import { dayExercises, programDays } from "./programDays";
 import { startsLater } from "./programStart";
 import { exerciseIdentity } from "./exerciseNames";
-import { formatWeightForDisplay, prescribedWeight, SAME_KG, toDisplayWeight, trimNumber, unitLabel, unitOf } from "./units";
+import { marksInWords, normalRpe } from "./setMarks";
+import { formatWeightForDisplay, loggedKg, prescribedWeight, SAME_KG, toDisplayWeight, trimNumber, unitLabel, unitOf } from "./units";
 import { getEffectiveToday, resolveWorkoutForDate, type DayOverride } from "./workout";
 
 /** Characters the summary may take. The server takes up to 16,000
@@ -75,24 +76,38 @@ const num = (s: string | undefined): number => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
+/** A set's weight as the comparisons here read it: its weight (0 at
+ *  bodyweight), or for an assisted exercise its help, a 0 typed being none at
+ *  all (the best) and nothing typed null, nothing to go by (utils/assisted.ts,
+ *  utils/units.ts loggedKg). */
+const weightOf = (s: Pick<CompletedSet, "weight">, assisted: boolean): number | null =>
+  (assisted ? loggedKg(s.weight) : num(s.weight));
+
 /** One done working set, as the person would read it: "80 kg x 8",
- *  "x 12" (no weight), "45s" (a hold), "20 kg help x 8" (assisted). */
+ *  "x 12" (no weight), "45s" (a hold), "20 kg help x 8" (assisted), "no help
+ *  x 8" (assisted, a 0 typed). */
 function loggedSet(ex: CompletedExercise, weight: string, reps: string, isKg: boolean): string {
   const r = num(reps);
-  if (ex.isIsometric) return `${trimNumber(r, 0)}s`;
-  const w = num(weight);
+  if (ex.isIsometric) return `${trimNumber(r, 1)}s`;
   const unit = unitLabel(unitOf(isKg));
-  if (!w) return `x ${trimNumber(r, 0)}`;
   const shown = `${formatWeightForDisplay(weight, isKg)} ${unit}`;
-  return isAssisted(ex) ? `${shown} help x ${trimNumber(r, 0)}` : `${shown} x ${trimNumber(r, 0)}`;
+  if (isAssisted(ex)) {
+    const help = loggedKg(weight);
+    if (help === null) return `x ${trimNumber(r, 1)}`;
+    return help === 0 ? `no help x ${trimNumber(r, 1)}` : `${shown} help x ${trimNumber(r, 1)}`;
+  }
+  if (!num(weight)) return `x ${trimNumber(r, 1)}`;
+  return `${shown} x ${trimNumber(r, 1)}`;
 }
 
 /** A program exercise's working sets, collapsed: "4 x 6-8 @ 80 kg",
  *  "3 x 8, 1 x 6", "3 x 30s". Warm-ups counted, not listed. `brief` leaves
  *  out the weights and the warm-ups (a past program's days). */
 function prescription(ex: Exercise, isKg: boolean, brief = false): string {
-  const working = (ex.sets ?? []).filter(s => s.type === "working");
-  const warmups = brief ? 0 : (ex.sets ?? []).length - working.length;
+  // The straight sets; a drop set is counted after them (utils/setMarks.ts).
+  const working = (ex.sets ?? []).filter(s => s.type === "working" && !s.drop);
+  const drops = (ex.sets ?? []).filter(s => s.type === "working" && s.drop).length;
+  const warmups = brief ? 0 : (ex.sets ?? []).filter(s => s.type === "warmup").length;
   const parts: { text: string; count: number }[] = [];
   for (const s of working) {
     const reps = s.repMode === "range" && (s.repsMin || s.repsMax)
@@ -101,12 +116,16 @@ function prescription(ex: Exercise, isKg: boolean, brief = false): string {
     const load = !brief && s.weightKg && num(s.weightKg)
       ? (() => { const w = prescribedWeight(s.weightKg, s.weightUnit, isKg); return ` @ ${w.text} ${unitLabel(w.unit)}`; })()
       : "";
-    const text = ex.isIsometric ? `${reps}s${load}` : `${reps}${load}`;
+    // Its effort target, as RPE (utils/setMarks.ts).
+    const target = normalRpe(s.rpe);
+    const effort = target !== undefined ? ` RPE ${trimNumber(target, 1)}` : "";
+    const text = ex.isIsometric ? `${reps}s${load}${effort}` : `${reps}${load}${effort}`;
     const last = parts[parts.length - 1];
     if (last && last.text === text) last.count += 1;
     else parts.push({ text, count: 1 });
   }
-  const sets = parts.map(p => `${p.count} x ${p.text}`).join(", ") || "no sets";
+  const straight = parts.map(p => `${p.count} x ${p.text}`).join(", ") || "no sets";
+  const sets = drops > 0 ? `${straight}, + ${drops} drop ${drops === 1 ? "set" : "sets"}` : straight;
   return warmups > 0 ? `${sets} (+${warmups} warm-up)` : sets;
 }
 
@@ -155,10 +174,15 @@ function bestSet(sets: readonly CompletedSet[], assisted: boolean, hold: boolean
   for (const s of sets) {
     if (s.type !== "working" || !s.done || !num(s.reps)) continue;
     if (!best) { best = s; continue; }
-    const kg = num(s.weight) - num(best.weight);
+    const a = weightOf(s, assisted);
+    const b = weightOf(best, assisted);
+    // A weight to go by beats none (an assisted set with its help typed, over
+    // one without), then the better weight, then the more reps.
     const better = hold
       ? num(s.reps) > num(best.reps)
-      : Math.abs(kg) >= SAME_KG ? liftBeats(num(s.weight), num(best.weight), assisted) : num(s.reps) > num(best.reps);
+      : (a === null) !== (b === null) ? a !== null
+      : a !== null && b !== null && Math.abs(a - b) >= SAME_KG ? liftBeats(a, b, assisted)
+      : num(s.reps) > num(best.reps);
     if (better) best = s;
   }
   return best;
@@ -167,8 +191,10 @@ function bestSet(sets: readonly CompletedSet[], assisted: boolean, hold: boolean
 /** How a best set compares with an earlier one: "up 2.5 kg", "2 more reps",
  *  "5 kg less help (stronger)", "the same". */
 function versus(now: CompletedSet, before: CompletedSet, assisted: boolean, hold: boolean, isKg: boolean): string {
-  if (!hold) {
-    const kg = num(now.weight) - num(before.weight);
+  const a = weightOf(now, assisted);
+  const b = weightOf(before, assisted);
+  if (!hold && a !== null && b !== null) {
+    const kg = a - b;
     if (Math.abs(kg) >= SAME_KG) {
       const by = `${trimNumber(toDisplayWeight(Math.abs(kg), isKg), 1)} ${unitLabel(unitOf(isKg))}`;
       if (assisted) return kg < 0 ? `${by} less help (stronger)` : `${by} more help (easier)`;
@@ -177,7 +203,7 @@ function versus(now: CompletedSet, before: CompletedSet, assisted: boolean, hold
   }
   const more = num(now.reps) - num(before.reps);
   const what = hold ? "seconds" : "reps";
-  return more > 0 ? `${trimNumber(more, 0)} more ${what}` : more < 0 ? `${trimNumber(-more, 0)} fewer ${what}` : "the same";
+  return more > 0 ? `${trimNumber(more, 1)} more ${what}` : more < 0 ? `${trimNumber(-more, 1)} fewer ${what}` : "the same";
 }
 
 /** Every time a session did one lift, its sets together. */
@@ -401,7 +427,8 @@ function muscleSection(data: TrainingData, today: string): string[] {
   return ["Working sets per muscle group, last 28 days (the 28 days before in brackets):", ...rows];
 }
 
-type Best = { name: string; weight: number; reps: number; date: string; text: string; sessions: number; assisted: boolean; hold: boolean };
+/** `weight` as weightOf reads it: null, an assisted set with no help typed. */
+type Best = { name: string; weight: number | null; reps: number; date: string; text: string; sessions: number; assisted: boolean; hold: boolean };
 
 function bestsSection(data: TrainingData, today: string): string[] {
   const byLift = new Map<string, Best>();
@@ -418,18 +445,21 @@ function bestsSection(data: TrainingData, today: string): string[] {
       let counted = false;
       for (const s of ex.sets) {
         if (s.type !== "working" || !s.done) continue;
-        const weight = num(s.weight);
+        const weight = weightOf(s, assisted);
         const reps = num(s.reps);
         if (!reps) continue;
         if (!counted) {
           counted = true;
           if (best) { best.sessions += 1; best.name = ex.name; }
         }
+        // The better weight (no help at all the best of an assisted lift's),
+        // a weight over bodyweight, a weight to go by over none; then reps.
         const better = !best
           || (hold ? reps > best.reps
             : weight === best.weight ? reps > best.reps
-            : weight > 0 && best.weight > 0 ? liftBeats(weight, best.weight, assisted)
-            : weight > best.weight);
+            : weight !== null && best.weight !== null && (assisted || (weight > 0 && best.weight > 0))
+              ? liftBeats(weight, best.weight, assisted)
+            : weight !== null && (best.weight === null || weight > best.weight));
         if (better) {
           const text = loggedSet(ex, s.weight, s.reps, data.isKg);
           best = { name: ex.name, weight, reps, date: w.date, text, sessions: best?.sessions ?? 1, assisted, hold };
@@ -452,7 +482,13 @@ function sessionLine(w: CompletedWorkout, isKg: boolean): string {
     .map(ex => {
       const sets = ex.sets.filter(s => s.type === "working" && s.done && num(s.reps));
       if (!sets.length) return null;
-      return `${ex.name} ${sets.map(s => loggedSet(ex, s.weight, s.reps, isKg)).join(", ")}`;
+      // Each set's marks in words (utils/setMarks.ts): "80 kg x 8 (RPE 8)",
+      // "60 kg x 12 (drop set)", so a question about effort has the answer.
+      const marked = (s: CompletedSet) => {
+        const words = marksInWords(s);
+        return `${loggedSet(ex, s.weight, s.reps, isKg)}${words ? ` (${words})` : ""}`;
+      };
+      return `${ex.name} ${sets.map(marked).join(", ")}`;
     })
     .filter((x): x is string => !!x);
   return `- ${w.date} ${w.workoutName}${minutes}: ${exercises.join("; ") || "nothing logged"}`;

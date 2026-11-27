@@ -239,6 +239,9 @@ eq(changedDays(cleared, pushA), [], "asks: ...not once they're cleared again");
 eq(changedDays(typed(copied, "0:Push", ex => ex.map((e, i) => (i === 0 ? { ...e, programNotes: "Slow down" } : e))), push), [0], "asks: a note changed");
 const reunit = typed(copied, "0:Push", ex => ex.map((e, i) => (i === 0 ? { ...e, sets: e.sets.map(s => ({ ...s, weightUnit: "lb" as const })) } : e)));
 eq(changedDays(reunit, push), [0], "asks: a weight now in another unit");
+const aimed = typed(copied, "0:Push", ex => ex.map((e, i) => (i === 0 ? { ...e, sets: e.sets.map(s => (s.type === "working" ? { ...s, rpe: 8 } : s)) } : e)));
+eq(dayStillHolds(aimed, 0, push), true, "a Target Effort keeps the day the copy it was...");
+eq(changedDays(aimed, push), [0], "asks: ...but a Target Effort put on since would go, so an untick asks");
 eq(changedDays(withSourceOnDay(twice, openDayFor(twice)!, pushA, "pex_12"), pushA), [], "asks: several copies, none changed");
 eq(changedDays(typed(twice, "3:Push A", ex => ex.map((e, i) => (i === 0 ? { ...e, restSeconds: 90 } : e))), pushA), [],
   "asks: a rest changed makes it the program's own, so an untick leaves it and asks nothing");

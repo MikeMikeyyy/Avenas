@@ -6,7 +6,11 @@
 //   * the client can pick it ("From your trainer") and it keeps its details in
 //     their own program, even after the trainer's program is gone;
 //   * only media that were uploaded travel (a local path means nothing on
-//     another phone), and nothing is stamped twice or onto the wrong row.
+//     another phone), and nothing is stamped twice or onto the wrong row;
+//   * your own photo and video are found on your phone by their file name
+//     (utils/mediaFiles.ts), a full address an older build saved included:
+//     iOS moves the app's folder when a new build is installed, and every
+//     custom photo had turned into a blank grey box (user report, 2026-11-25).
 //
 // The upload itself and the bucket's write rules are covered by
 // scripts/verify-db.ts (0038); this is the logic around them.
@@ -25,6 +29,7 @@ import {
   stampCustomDetails,
   withRemoteMedia,
 } from "../utils/customExerciseDetails";
+import { mediaToSave, mediaUriIn, uploadsByName } from "../utils/mediaFiles";
 import { musclesForExercise } from "../utils/muscleGroups";
 import { computeMuscleGroupStats } from "../utils/progressStats";
 
@@ -59,16 +64,60 @@ const twist: CustomExercise = {
   muted: true,
   steps: ["Brace", "Rotate through the hips"],
 };
-const uploaded = { [twist.imageUri!]: URL("exercise_icon_1.jpg"), [twist.videoUri!]: URL("exercise_video_1.mp4") };
+// What went up, by file name (lib/exerciseMedia.ts uploadExerciseMedia).
+const uploaded = { "exercise_icon_1.jpg": URL("exercise_icon_1.jpg"), "exercise_video_1.mp4": URL("exercise_video_1.mp4") };
 
 eq(withRemoteMedia(twist, uploaded),
   { name: twist.name, muscles: twist.muscles, steps: twist.steps, imageUri: URL("exercise_icon_1.jpg"), videoUri: URL("exercise_video_1.mp4"), muted: true },
   "media: the uploaded copies replace the trainer's local files");
-eq(withRemoteMedia(twist, { [twist.imageUri!]: URL("exercise_icon_1.jpg") }),
+eq(withRemoteMedia(twist, { "exercise_icon_1.jpg": URL("exercise_icon_1.jpg") }),
   { name: twist.name, muscles: twist.muscles, steps: twist.steps, imageUri: URL("exercise_icon_1.jpg") },
   "media: a clip that didn't upload is left out, with its muted flag, never sent as a path");
 eq(withRemoteMedia({ name: "X", muscles: ["Arms"], imageUri: URL("a.jpg") }, {}).imageUri, URL("a.jpg"),
   "media: one that's already a URL stays");
+eq(withRemoteMedia({ ...twist, imageUri: "exercise_icon_1.jpg", videoUri: "exercise_video_1.mp4" }, uploaded),
+  withRemoteMedia(twist, uploaded), "media: one saved by its name finds its upload as one saved by its address does");
+
+// ─── Your own photo, found again ─────────────────────────────────────────────
+// Create Exercise used to save a photo's full address, which has the app's
+// container in it, and iOS moves the app to a new container when a new build
+// is installed: every saved address then named a folder that was gone, and
+// every custom photo drew as a blank grey box (user report, 2026-11-25). A
+// file is saved by its name now and found in this install's folder; an old
+// full address by the name at its end.
+const BEFORE = "file:///var/mobile/Containers/Data/Application/1111-AAAA/Documents/";
+const NOW = "file:///var/mobile/Containers/Data/Application/2222-BBBB/Documents/";
+const oldPhoto = `${BEFORE}exercise_icon_1731000000000.jpg`;
+eq(mediaUriIn(oldPhoto, NOW), `${NOW}exercise_icon_1731000000000.jpg`,
+  "files: a full address saved before a new build's install is found in this install's folder (the reported bug)");
+eq(mediaUriIn("exercise_icon_1731000000000.jpg", NOW), `${NOW}exercise_icon_1731000000000.jpg`,
+  "files: what's saved now, its name, is found there too");
+eq(mediaUriIn(`${NOW}exercise_video_1.mp4`, NOW), `${NOW}exercise_video_1.mp4`, "files: one already in this folder stays where it is");
+eq(mediaUriIn(URL("exercise_icon_1.jpg"), NOW), URL("exercise_icon_1.jpg"), "files: a link (a trainer's photo) is used as it is");
+eq(mediaUriIn(oldPhoto, null), oldPhoto, "files: with no folder, as saved");
+eq(mediaUriIn("exercise_icon_1.jpg", "file:///phone/Documents"), "file:///phone/Documents/exercise_icon_1.jpg",
+  "files: a folder given without its slash");
+eq(mediaToSave(oldPhoto), "exercise_icon_1731000000000.jpg", "save: a file is saved by its name, never its address");
+eq(mediaToSave("exercise_icon_1731000000000.jpg"), "exercise_icon_1731000000000.jpg", "save: a name stays a name");
+eq(mediaToSave(URL("exercise_icon_1.jpg")), URL("exercise_icon_1.jpg"), "save: a link stays a link");
+
+// The uploads a phone remembers were kept by full address. By name, one made
+// before the install is still found, so nothing goes up twice, and another
+// account's never counts.
+const mine = `/exercise-media/${TRAINER}/`;
+const elsewhere = "https://x.supabase.co/storage/v1/object/public/exercise-media/someone-else/exercise_icon_9.jpg";
+eq(uploadsByName({
+  [oldPhoto]: URL("exercise_icon_1731000000000.jpg"),
+  "exercise_video_2.mp4": URL("exercise_video_2.mp4"),
+  [`${BEFORE}exercise_icon_9.jpg`]: elsewhere,
+}, mine), {
+  "exercise_icon_1731000000000.jpg": URL("exercise_icon_1731000000000.jpg"),
+  "exercise_video_2.mp4": URL("exercise_video_2.mp4"),
+}, "uploads: by file name, an older build's full addresses included, never another account's");
+eq(uploadsByName(null, mine), {}, "uploads: nothing remembered reads as none");
+eq(uploadsByName(["exercise_icon_1.jpg"], mine), {}, "uploads: a damaged entry reads as none");
+eq(withRemoteMedia({ name: "Y", muscles: ["Arms"], imageUri: oldPhoto }, uploadsByName({ [oldPhoto]: URL("exercise_icon_1731000000000.jpg") }, mine)).imageUri,
+  URL("exercise_icon_1731000000000.jpg"), "send: a photo uploaded before the install goes with the program, not uploaded again");
 
 // ─── The trainer sends ───────────────────────────────────────────────────────
 const trainerProgram = program("tp", "active", {

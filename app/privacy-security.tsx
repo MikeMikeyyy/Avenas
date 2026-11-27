@@ -20,6 +20,7 @@ import BounceButton from "../components/BounceButton";
 import { APP_DARK, APP_LIGHT, BTN_SLATE, BTN_SLATE_DARK, FontFamily } from "../constants/theme";
 import { changePassword } from "../lib/cloud";
 import { getShareActivity, setShareActivity } from "../lib/connections";
+import { getShareWins, setShareWins } from "../lib/groupWins";
 import AppSwitch from "../components/AppSwitch";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 
@@ -68,6 +69,28 @@ export default function PrivacySecurityScreen() {
       .catch(() => { /* offline / signed out — leave the toggle disabled */ });
     return () => { cancelled = true; };
   }, []);
+  // Share My Wins (profiles.share_wins, 0070; user decision 2026-11-26, on by
+  // default): whether this account's PRs, milestones and finished programs
+  // show in its groups' Recent Wins. As the switch above: disabled till the
+  // server value loads, optimistic with a revert and an alert.
+  const [shareWins, setShareWinsState] = useState(true);
+  const [winsLoaded, setWinsLoaded] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    getShareWins()
+      .then(v => { if (!cancelled) { setShareWinsState(v); setWinsLoaded(true); } })
+      .catch(() => { /* offline, signed out, or a database without 0070: leave it disabled */ });
+    return () => { cancelled = true; };
+  }, []);
+  const onToggleShareWins = (value: boolean) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setShareWinsState(value);
+    setShareWins(value).catch(() => {
+      setShareWinsState(!value);
+      Alert.alert("Couldn't update", "Your Share My Wins setting wasn't saved. Check your connection and try again.");
+    });
+  };
+
   const onToggleShareActivity = (value: boolean) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setShareActivityState(value);
@@ -126,6 +149,19 @@ export default function PrivacySecurityScreen() {
               value={shareActivity}
               onValueChange={onToggleShareActivity}
               disabled={!shareLoaded}
+            />
+          </View>
+          <View style={[styles.toggleRow, { borderTopWidth: 1, borderTopColor: t.div }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.toggleTitle, { color: t.tp }]}>Share My Wins</Text>
+              <Text style={[styles.toggleBody, { color: t.ts }]}>
+                Your PRs, milestones and finished programs show in Recent Wins in your groups. When this is off, none of yours show there, including ones already shared.
+              </Text>
+            </View>
+            <AppSwitch
+              value={shareWins}
+              onValueChange={onToggleShareWins}
+              disabled={!winsLoaded}
             />
           </View>
         </NeuCard>

@@ -6,13 +6,28 @@
 // dates. No achievement cards: these are old sessions, not ones just done, and
 // a hundred-workout milestone for a file would mean nothing.
 //
+// A day chosen Replace takes your sessions on it out (user decision,
+// 2026-11-25): their deletes recorded first (utils/syncLocal.ts noteDeleted),
+// as every delete is, and taken back if the write then fails, or the next
+// merge would delete them anyway. A program's session the file's took the
+// place of leaves no gap in it; the program ends, or picks back up, as with
+// any session saved or deleted (utils/programFinish.ts).
+//
 // What each import added is kept on this phone (IMPORT_LOG_KEY) so it can be
 // undone (user request, 2026-10-23): each session by its day, finish and name,
 // which every restore keeps (one from a backup made before 0057 gave each
 // session a new id). An imported session edited since keeps its place if its
-// finish or name changed. Never synced: a new phone has nothing to undo. An
-// undo's sessions are deletions like any other (utils/syncLocal.ts
-// noteDeleted), so the account's other phone loses them too.
+// finish or name changed. With them, whole, the sessions of yours it replaced,
+// which the undo puts back. Never synced: a new phone has nothing to undo. An
+// undo's sessions are deletions like any other (noteDeleted), so the account's
+// other phone loses them too.
+//
+// One put back is a new copy (broughtBack): a delete is kept for
+// TOMBSTONE_DAYS by the session's id AND by what it is (its day, finish and
+// name, utils/syncMerge.ts naturalKey), so the same session back would be
+// deleted again by the next merge, on this phone or the other. A new id and a
+// finish a millisecond on make it another session to the backup; to the
+// person it's theirs as it was.
 //
 // Read and written in one go, with what was there put back if any write fails,
 // so an import or an undo happens whole or not at all, and fails out loud
@@ -24,14 +39,20 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { IMPORT_LOG_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout } from "../constants/programs";
 import { getJSON } from "./storage";
-import { noteDeleted } from "./syncLocal";
-import type { ImportSource, ParsedImport } from "./workoutImport";
+import { forgetDeleted, noteDeleted } from "./syncLocal";
+import { completeIfFinished, reopenIfUnfinishedAfter } from "./programFinish";
+import type { ImportPlan, ImportSource, ParsedImport } from "./workoutImport";
+
+type SessionKey = { date: string; completedAt: string; workoutName: string };
 
 export type ImportRecord = {
   /** When it was imported (epoch ms): also which one it is. */
   at: number;
   source: ImportSource;
-  workouts: { date: string; completedAt: string; workoutName: string }[];
+  workouts: SessionKey[];
+  /** Your sessions it took out (a day chosen Replace), whole, for its undo
+   *  to put back. Absent when it replaced none. */
+  replaced?: CompletedWorkout[];
 };
 
 /** More history than the phone can hold (an Android limit, see saveImport). */
@@ -46,8 +67,8 @@ export class ImportTooLargeError extends Error {}
  */
 export const ANDROID_HISTORY_LIMIT_CHARS = 1_500_000;
 
-const keyOf = (w: Pick<CompletedWorkout, "date" | "completedAt" | "workoutName">) =>
-  `${w.date}|${w.completedAt}|${w.workoutName}`;
+const keyOf = (w: SessionKey) => `${w.date}|${w.completedAt}|${w.workoutName}`;
+const sessionKey = (w: SessionKey): SessionKey => ({ date: w.date, completedAt: w.completedAt, workoutName: w.workoutName });
 
 /** Every import still on record, newest first. */
 export async function loadImports(): Promise<ImportRecord[]> {
@@ -65,9 +86,11 @@ async function readList<T>(key: string): Promise<{ raw: string | null; list: T[]
   return { raw, list: list as T[] };
 }
 
+type Write = { key: string; value: string; was: string | null };
+
 /** Writes each value in turn; on a failure, puts back what was there and throws. */
-async function writeAll(writes: { key: string; value: string; was: string | null }[]): Promise<void> {
-  const done: typeof writes = [];
+async function writeAll(writes: Write[]): Promise<void> {
+  const done: Write[] = [];
   try {
     for (const w of writes) {
       await AsyncStorage.setItem(w.key, w.value);
@@ -86,47 +109,92 @@ async function writeAll(writes: { key: string; value: string; was: string | null
   }
 }
 
+/** `writes`, which take `gone` out of the history: their deletes recorded
+ *  first, and taken back if a write fails. */
+async function writeWithDeletes(gone: CompletedWorkout[], writes: Write[]): Promise<void> {
+  await noteDeleted("workouts", gone);
+  try {
+    await writeAll(writes);
+  } catch (e) {
+    await forgetDeleted("workouts", gone);
+    throw e;
+  }
+}
+
+/** After a program's sessions come and go: one that ended it and went picks it
+ *  back up, and one that finishes it ends it. */
+async function settlePrograms(gone: CompletedWorkout[], came: CompletedWorkout[]): Promise<void> {
+  // A program's sessions, a legacy one (no programId) included.
+  const programs = gone.filter(w => w.programId !== "");
+  if (programs.length > 0) await reopenIfUnfinishedAfter(programs);
+  if (came.some(w => w.programId)) await completeIfFinished();
+}
+
 /**
- * Adds `workouts` to the history. Any on a day that has a workout by now is
- * left out (the review counted against the history as it was then).
+ * Saves `plan` (utils/workoutImport.ts planImport): its sessions into the
+ * history, the sessions of yours it replaces out. A day goes in only as the
+ * review saw it: one with a session logged on it since (for a day that was
+ * empty, any session) is left out whole, the file's and its Replace alike.
  * `maxHistoryChars` caps the history's saved size: Android's storage can't
  * read back a value much over 2 MB, and a history it can't read back would
  * read as empty.
  */
 export async function saveImport(
-  workouts: CompletedWorkout[],
+  plan: Pick<ImportPlan, "workouts" | "replaced" | "seen">,
   source: ImportSource,
   opts: { maxHistoryChars?: number; now?: number } = {},
-): Promise<{ added: number; skipped: number }> {
+): Promise<{ added: number; skipped: number; replaced: number }> {
   const history = await readList<CompletedWorkout>(WORKOUT_HISTORY_KEY);
-  const taken = new Set(history.list.map(w => w.date));
-  const adding = workouts.filter(w => !taken.has(w.date));
-  if (adding.length === 0) return { added: 0, skipped: workouts.length };
+  const onDay = new Map<string, CompletedWorkout[]>();
+  for (const w of history.list) onDay.set(w.date, [...(onDay.get(w.date) ?? []), w]);
+  const asSeen = (date: string) => {
+    const now = onDay.get(date) ?? [];
+    const seen = plan.seen[date];
+    return seen ? now.every(w => seen.includes(w.id)) : now.length === 0;
+  };
+  const finish = (w: CompletedWorkout) => `${w.date}|${Date.parse(w.completedAt)}`;
+  const there = new Set(history.list.map(finish));
+  const adding = plan.workouts.filter(w => asSeen(w.date) && !there.has(finish(w)));
+  const addingDays = new Set(adding.map(w => w.date));
+  const outIds = new Set(plan.replaced.map(w => w.id));
+  const removing = history.list.filter(w => outIds.has(w.id) && addingDays.has(w.date));
+  const result = { added: adding.length, skipped: plan.workouts.length - adding.length, replaced: removing.length };
+  if (adding.length === 0) return result;
 
-  const nextHistory = JSON.stringify([...history.list, ...adding]);
+  const removingIds = new Set(removing.map(w => w.id));
+  const nextHistory = JSON.stringify([...history.list.filter(w => !removingIds.has(w.id)), ...adding]);
   if (opts.maxHistoryChars !== undefined && nextHistory.length > opts.maxHistoryChars) {
     throw new ImportTooLargeError("history too large");
   }
   const dates = await readList<string>(WORKOUT_DATES_KEY);
-  const nextDates = [...new Set([...dates.list, ...adding.map(w => w.date)])];
+  const nextDates = [...new Set([...dates.list, ...addingDays])];
   const log = await readList<ImportRecord>(IMPORT_LOG_KEY);
   const record: ImportRecord = {
     at: opts.now ?? Date.now(),
     source,
-    workouts: adding.map(w => ({ date: w.date, completedAt: w.completedAt, workoutName: w.workoutName })),
+    workouts: adding.map(sessionKey),
+    ...(removing.length > 0 ? { replaced: removing } : {}),
   };
-  await writeAll([
+  await writeWithDeletes(removing, [
     { key: WORKOUT_HISTORY_KEY, value: nextHistory, was: history.raw },
     { key: WORKOUT_DATES_KEY, value: JSON.stringify(nextDates), was: dates.raw },
     { key: IMPORT_LOG_KEY, value: JSON.stringify([record, ...log.list]), was: log.raw },
   ]);
-  return { added: adding.length, skipped: workouts.length - adding.length };
+  await settlePrograms(removing, adding);
+  return result;
+}
+
+/** A session of yours an undo puts back: a new copy (see the top). */
+export function broughtBack(w: CompletedWorkout, at: number): CompletedWorkout {
+  const ms = Date.parse(w.completedAt);
+  return { ...w, id: `${w.id}_back${at}`, completedAt: Number.isFinite(ms) ? new Date(ms + 1).toISOString() : w.completedAt };
 }
 
 /**
- * Takes out what the import made at `at` added, and its record. A day keeps
- * its place in the workout dates while anything else is logged on it. How many
- * sessions came out.
+ * Takes out what the import made at `at` added, puts back the sessions of
+ * yours it replaced, and drops its record. A day keeps its place in the
+ * workout dates while anything else is logged on it. How many sessions came
+ * out.
  */
 export async function undoImport(at: number): Promise<number> {
   const log = await readList<ImportRecord>(IMPORT_LOG_KEY);
@@ -144,18 +212,28 @@ export async function undoImport(at: number): Promise<number> {
     removed.push(w);
     return false;
   });
+  const replaced = record.replaced ?? [];
+  const back = replaced.map(w => broughtBack(w, at));
+  const nextHistory = [...back, ...kept];
+  // An earlier import's session put back is known to that import's record by
+  // its new finish, so its undo still takes it out.
+  const moved = new Map(replaced.map((w, i) => [keyOf(w), sessionKey(back[i])]));
+  const nextLog = log.list
+    .filter(r => r.at !== at)
+    .map(r => (r.workouts.some(w => moved.has(keyOf(w))) ? { ...r, workouts: r.workouts.map(w => moved.get(keyOf(w)) ?? w) } : r));
+  const dates = await readList<string>(WORKOUT_DATES_KEY);
+  const stillLogged = new Set(nextHistory.map(w => w.date));
+  const freed = new Set(record.workouts.map(w => w.date).filter(d => !stillLogged.has(d)));
+  const nextDates = [...new Set([...dates.list.filter(d => !freed.has(d)), ...back.map(w => w.date)])];
   // Recorded before they go, so the undo reaches the account's other phone and
   // no merge brings them back (utils/syncLocal.ts).
-  await noteDeleted("workouts", removed);
-  const dates = await readList<string>(WORKOUT_DATES_KEY);
-  const stillLogged = new Set(kept.map(w => w.date));
-  const freed = new Set(record.workouts.map(w => w.date).filter(d => !stillLogged.has(d)));
-  await writeAll([
-    { key: WORKOUT_HISTORY_KEY, value: JSON.stringify(kept), was: history.raw },
-    { key: WORKOUT_DATES_KEY, value: JSON.stringify(dates.list.filter(d => !freed.has(d))), was: dates.raw },
-    { key: IMPORT_LOG_KEY, value: JSON.stringify(log.list.filter(r => r.at !== at)), was: log.raw },
+  await writeWithDeletes(removed, [
+    { key: WORKOUT_HISTORY_KEY, value: JSON.stringify(nextHistory), was: history.raw },
+    { key: WORKOUT_DATES_KEY, value: JSON.stringify(nextDates), was: dates.raw },
+    { key: IMPORT_LOG_KEY, value: JSON.stringify(nextLog), was: log.raw },
   ]);
-  return history.list.length - kept.length;
+  await settlePrograms(removed, back);
+  return removed.length;
 }
 
 // ─── The file being reviewed ─────────────────────────────────────────────────

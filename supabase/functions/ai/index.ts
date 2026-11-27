@@ -23,7 +23,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@supabase/supabase-js";
 import { SYSTEMS, trainingBlock } from "./prompts.ts";
 import {
-  costMicros, ERRORS, isOutOfCredit, LIMITS, limitCode, MODELS, parseRequest, PROGRAM_SCHEMA, PROGRAM_SCHEMA_V1, sseLine,
+  costMicros, ERRORS, isOutOfCredit, LIMITS, limitCode, MODELS, parseRequest, PROGRAM_SCHEMA, PROGRAM_SCHEMA_V1, PROGRAM_SCHEMA_V3, sseLine,
   type ErrorCode, type StreamEvent, type Usage,
 } from "./request.ts";
 
@@ -112,7 +112,7 @@ Deno.serve(async (req) => {
 
   // 4. The model, with the prompts the app was made for (request.ts
   // PromptVersion): an older app is never sent a reply it can't read.
-  const schema = ask.version >= 2 ? PROGRAM_SCHEMA : PROGRAM_SCHEMA_V1;
+  const schema = ask.version >= 3 ? PROGRAM_SCHEMA_V3 : ask.version >= 2 ? PROGRAM_SCHEMA : PROGRAM_SCHEMA_V1;
   const params: Anthropic.Beta.MessageCreateParamsNonStreaming = {
     model: setup.model,
     max_tokens: setup.maxTokens,

@@ -1,0 +1,296 @@
+// utils/setMarks.ts
+//
+// A logged set's marks (user request and decisions, 2026-11-26, the "Drop
+// Sets, Failure and Effort" canvas): a drop set, a set taken to failure, and
+// how hard it was (RPE). Hevy and Strong record all three, and an import used
+// to leave them behind. Phase 1 keeps them: an import brings them
+// (utils/workoutImport.ts), the export writes them (utils/workoutExport.ts),
+// and the screens that show a logged session show them. Phase 2 logs them on
+// the Workout tab: + Drop in an exercise's ··· sheet where a drop set fits
+// (dropSetFits), and the effort chips in the row of the set just ticked,
+// each behind its Settings switch (utils/setLoggingStore.ts).
+//
+// A drop set is a working set with a mark, never a kind of its own
+// (CompletedSet.drop): about 30 files ask whether a set is a working set, and
+// a drop set answers yes, so the trophy, volume, charts and Compare count it.
+// Two rules keep it apart: it never earns or sets a rep PR (utils/repPrs.ts;
+// user decision: more reps at a lighter weight straight after a heavy set
+// would earn one most sessions), and a working set's "last time" never reads
+// it (utils/workout.ts formatPrevSets). Failure is a mark on a set, not a kind
+// (user decision). Effort is kept as RPE, 1 to 10 in halves; RIR is 10 less
+// it (which one shows is phase 2's Settings).
+//
+// Pure + RN-free (scripts/verify-set-marks.ts).
+
+import type { CompletedSet, CompletedWorkout, ProgramSet } from "../constants/programs";
+import { trimNumber } from "./units";
+
+type Marked = Pick<CompletedSet, "type" | "drop" | "failure" | "rpe">;
+
+/** An RPE as kept: 1 to 10, to the nearest half. Anything else (none, 0, a
+ *  number a file got wrong) is none. */
+export function normalRpe(n: number | null | undefined): number | undefined {
+  if (n === null || n === undefined || !Number.isFinite(n)) return undefined;
+  const r = Math.round(n * 2) / 2;
+  return r >= 1 && r <= 10 ? r : undefined;
+}
+
+/** A set's marks as stored: a drop only on a working set, an RPE only a good
+ *  one, nothing for none. Spread into a set. */
+export function marksFor(m: { drop?: boolean; failure?: boolean; rpe?: number | null }, type: CompletedSet["type"]):
+  Pick<CompletedSet, "drop" | "failure" | "rpe"> {
+  const rpe = normalRpe(m.rpe);
+  return {
+    ...(m.drop && type === "working" ? { drop: true as const } : {}),
+    ...(m.failure ? { failure: true as const } : {}),
+    ...(rpe !== undefined ? { rpe } : {}),
+  };
+}
+
+/** Whether a set is a drop set (only a working set can be). */
+export function isDropSet(s: Pick<CompletedSet, "type" | "drop">): boolean {
+  return s.type === "working" && s.drop === true;
+}
+
+/**
+ * Each set's label, as every screen shows a session's sets: "W" for a
+ * warm-up, "D" for a drop set, and the working sets numbered among
+ * themselves, a drop set taking no number (1, 2, D, 3).
+ */
+export function setLabels(sets: readonly Pick<CompletedSet, "type" | "drop">[]): string[] {
+  let n = 0;
+  return sets.map(s => (s.type === "warmup" ? "W" : isDropSet(s) ? "D" : String(++n)));
+}
+
+/** Which way effort reads (Settings' Effort As): RPE as kept, or RIR, reps
+ *  left in the tank, 10 less it. Kept as RPE either way. */
+export type EffortScale = "rpe" | "rir";
+
+/** The RPEs the effort chips offer, easiest first (6: plenty left, 10: none). */
+export const EFFORT_RPES: readonly number[] = [6, 7, 7.5, 8, 8.5, 9, 9.5, 10];
+
+/** An RPE as its scale reads it: 8 is "8" as RPE, "2" as RIR. */
+export function effortValueText(rpe: number, scale: EffortScale): string {
+  return trimNumber(scale === "rir" ? 10 - rpe : rpe, 1);
+}
+
+/** A set's effort as its small mark beside the reps: "F" taken to failure,
+ *  "@8" its RPE (or "RIR 2"), null for neither. Failure wins: it's RPE 10
+ *  anyway. */
+export function effortMark(s: Pick<CompletedSet, "failure" | "rpe">, scale: EffortScale = "rpe"): { text: string; failure: boolean } | null {
+  if (s.failure) return { text: "F", failure: true };
+  const rpe = normalRpe(s.rpe);
+  if (rpe === undefined) return null;
+  return { text: scale === "rir" ? `RIR ${effortValueText(rpe, scale)}` : `@${effortValueText(rpe, scale)}`, failure: false };
+}
+
+/** A set's marks in words, for a line of text or a screen reader: "drop set,
+ *  to failure", "RPE 8" (or "RIR 2"). Empty for none. */
+export function marksInWords(s: Marked, scale: EffortScale = "rpe"): string {
+  const rpe = normalRpe(s.rpe);
+  return [
+    isDropSet(s) ? "drop set" : "",
+    s.failure ? "to failure" : "",
+    !s.failure && rpe !== undefined ? `${scale === "rir" ? "RIR" : "RPE"} ${effortValueText(rpe, scale)}` : "",
+  ].filter(Boolean).join(", ");
+}
+
+/** A rating as the chips give it: an RPE, failure, or null for none (Clear). */
+export type EffortPick = { rpe: number } | { failure: true } | null;
+
+/** `s` rated `pick`: its RPE or failure as picked, the other gone; null
+ *  takes both away. Its drop set mark, numbers and tick stay. */
+export function withEffort<S extends Pick<CompletedSet, "rpe" | "failure">>(s: S, pick: EffortPick): S {
+  const { rpe: _rpe, failure: _failure, ...rest } = s;
+  if (!pick) return rest as S;
+  if ("failure" in pick) return { ...rest, failure: true } as S;
+  const rpe = normalRpe(pick.rpe);
+  return (rpe === undefined ? rest : { ...rest, rpe }) as S;
+}
+
+/** The chips' pick a set already has, to show it chosen. */
+export function effortPickOf(s: Pick<CompletedSet, "rpe" | "failure">): EffortPick {
+  if (s.failure) return { failure: true };
+  const rpe = normalRpe(s.rpe);
+  return rpe === undefined ? null : { rpe };
+}
+
+/**
+ * Whether a drop set fits an exercise (user request, 2026-11-26: "it might
+ * not be for every exercise"): only after a working set with a weight to drop
+ * from, typed today, there last time, or in the program. Never on a timed
+ * hold, a bodyweight lift with no weight on it, or cardio. Its equipment can't
+ * say (a treadmill is a "Machine", as a leg press is); its weights can. For an
+ * assisted exercise a weight is its help (utils/assisted.ts), and a 0 typed,
+ * no help at all, is still a weight: its drop set adds help.
+ */
+export function dropSetFits(ex: { hold: boolean; assisted: boolean; weights: readonly (string | undefined)[] }): boolean {
+  if (ex.hold) return false;
+  return ex.weights.some(w => {
+    const n = parseFloat((w ?? "").replace(",", "."));
+    if (!Number.isFinite(n) || n < 0) return false;
+    return n > 0 || (ex.assisted && (w ?? "").trim() !== "");
+  });
+}
+
+/** `s` no longer a drop set: a set moved among the warm-ups (the Workout
+ *  tab's sets have their kind by the list they're in). */
+export function withoutDrop<S extends { drop?: true }>(s: S): S {
+  const { drop: _drop, ...rest } = s;
+  return rest as S;
+}
+
+/** A set switched to `type`: a warm-up is never a drop set, so the mark goes
+ *  with the switch. Its effort stays. */
+export function withSetType<S extends Pick<CompletedSet, "type" | "drop">>(s: S, type: CompletedSet["type"]): S {
+  if (type === "working") return { ...s, type };
+  const { drop: _drop, ...rest } = s;
+  return { ...rest, type } as S;
+}
+
+/** How many sets of these sessions carry each mark: what an import says it
+ *  brings (app/import-review.tsx). */
+export function countMarks(workouts: readonly CompletedWorkout[]): { drop: number; failure: number; rpe: number } {
+  const out = { drop: 0, failure: 0, rpe: 0 };
+  for (const w of workouts) {
+    for (const ex of w.exercises) {
+      for (const s of ex.sets) {
+        if (isDropSet(s)) out.drop += 1;
+        if (s.failure) out.failure += 1;
+        if (normalRpe(s.rpe) !== undefined) out.rpe += 1;
+      }
+    }
+  }
+  return out;
+}
+
+/** What an import brings with its sets, as the review says it: "With 214 drop
+ *  sets, 96 sets to failure and an RPE on 1,402 sets." Null for none. */
+export function marksLine(m: { drop: number; failure: number; rpe: number }): string | null {
+  const n = (k: number) => k.toLocaleString("en-US");
+  const parts = [
+    m.drop > 0 ? `${n(m.drop)} ${m.drop === 1 ? "drop set" : "drop sets"}` : "",
+    m.failure > 0 ? `${n(m.failure)} ${m.failure === 1 ? "set" : "sets"} to failure` : "",
+    m.rpe > 0 ? `an RPE on ${n(m.rpe)} ${m.rpe === 1 ? "set" : "sets"}` : "",
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  return `With ${list}.`;
+}
+
+// ─── Programs prescribing them (phase 3) ─────────────────────────────────────
+// A program's sets carry them as targets (ProgramSet.drop, ProgramSet.rpe): the
+// builder's Target Effort and Drop Set in an exercise's ··· sheet, the AI
+// builder's from prompt version 3. A session started from one begins with its
+// drop sets, shows its targets, and opens the effort chips by itself.
+
+type Prescribed = Pick<ProgramSet, "type" | "drop" | "rpe">;
+
+/** An exercise's effort target, as Target Effort reads it: the RPE its
+ *  straight working sets are to be done at, null for none, "varies" when they
+ *  differ (an AI program written set by set). */
+export function effortTargetOf(sets: readonly Prescribed[]): number | null | "varies" {
+  const rpes = sets.filter(s => s.type === "working" && !s.drop).map(s => normalRpe(s.rpe) ?? null);
+  if (rpes.every(r => r === null)) return null;
+  return rpes.every(r => r === rpes[0]) ? rpes[0] : "varies";
+}
+
+/** `sets` with each straight working set to be done at `rpe` (null: none).
+ *  Warm-ups and drop sets take no target. */
+export function withEffortTarget<S extends Prescribed>(sets: readonly S[], rpe: number | null): S[] {
+  const target = rpe === null ? undefined : normalRpe(rpe);
+  return sets.map(s => {
+    const { rpe: _rpe, ...rest } = s;
+    return (s.type === "working" && !s.drop && target !== undefined ? { ...rest, rpe: target } : rest) as S;
+  });
+}
+
+/** Whether a program's exercise prescribes an effort target on a working set. */
+export function prescribesEffort(sets: readonly Prescribed[]): boolean {
+  return sets.some(s => s.type === "working" && normalRpe(s.rpe) !== undefined);
+}
+
+/** Whether a program's exercise prescribes a drop set. */
+export function prescribesDrop(sets: readonly Prescribed[]): boolean {
+  return sets.some(s => isDropSet(s));
+}
+
+/** `sets` with a drop set after them (on) or none (off): the builder's Drop
+ *  Set. One, after the last set, with the last straight set's reps target; its
+ *  weight is the lifter's to pick. */
+export function withDropSet<S extends ProgramSet>(sets: readonly S[], on: boolean): S[] {
+  const kept = sets.filter(s => !isDropSet(s));
+  if (!on) return kept;
+  const last = [...kept].reverse().find(s => s.type === "working");
+  const reps: Partial<ProgramSet> = {};
+  if (last?.repMode) reps.repMode = last.repMode;
+  if (last?.reps) reps.reps = last.reps;
+  if (last?.repsMin) reps.repsMin = last.repsMin;
+  if (last?.repsMax) reps.repsMax = last.repsMax;
+  return [...kept, { type: "working", drop: true, ...reps } as S];
+}
+
+/** `sets` with a straight set added, the builder's Add Set: a copy of the last
+ *  straight set's targets (its effort target with them, never a warm-up's
+ *  numbers), put before the drop set the exercise ends with, so that stays
+ *  after the sets it drops from. Added after it, the session ran 1, 2, 3, D, 4. */
+export function withStraightSetAdded<S extends ProgramSet>(sets: readonly S[]): S[] {
+  const last = [...sets].reverse().find(s => s.type === "working" && !s.drop);
+  const added = { ...(last ?? {}), type: "working" } as S;
+  let at = sets.length;
+  while (at > 0 && isDropSet(sets[at - 1])) at--;
+  return [...sets.slice(0, at), added, ...sets.slice(at)];
+}
+
+/** A program set's effort target taken off (a warm-up never has one). */
+function withoutTarget<S extends ProgramSet>(s: S): S {
+  const { rpe: _rpe, ...rest } = s;
+  return rest as S;
+}
+
+/**
+ * Set `idx` switched by a tap on its badge in the builder: a warm-up to a
+ * straight set, a straight set to a warm-up, a drop set to a straight set.
+ * The exercise's one target (Target Effort) follows: a set made straight takes
+ * it, and a warm-up keeps none. A warm-up kept its RPE and showed it as its
+ * target, and a set made straight had none, so the card read EFFORT VARIES.
+ */
+export function withBadgeTapped<S extends ProgramSet>(sets: readonly S[], idx: number): S[] {
+  const target = effortTargetOf(sets);
+  const straight = (s: S): S => (typeof target === "number" ? { ...s, rpe: target } : withoutTarget(s));
+  return sets.map((s, i) => {
+    if (i !== idx) return s;
+    if (isDropSet(s)) return straight(withoutDrop(s));
+    if (s.type === "warmup") return straight(withSetType(s, "working"));
+    return withoutTarget(withSetType(s, "warmup"));
+  });
+}
+
+/**
+ * A session's rows lined up with its program's sets by kind: each warm-up
+ * with the program's warm-up of its number, each straight working set with
+ * the straight set of its number, each drop set with the drop set of its
+ * number. So a drop set added in the session never takes the next straight
+ * set's target, nor a straight set a drop set's.
+ */
+export function programSetsForRows<P extends Prescribed>(
+  program: readonly P[],
+  rows: readonly { type: "warmup" | "working"; drop?: boolean }[],
+): (P | undefined)[] {
+  const of = {
+    warmup: program.filter(s => s.type === "warmup"),
+    working: program.filter(s => s.type === "working" && !s.drop),
+    drop: program.filter(s => isDropSet(s)),
+  };
+  const next = { warmup: 0, working: 0, drop: 0 };
+  return rows.map(r => {
+    const kind = r.type === "warmup" ? "warmup" : r.drop ? "drop" : "working";
+    return of[kind][next[kind]++];
+  });
+}
+
+/** A target in words, for a program's set ("RPE 8", "RIR 2"), "" for none. */
+export function effortTargetText(rpe: number | undefined, scale: EffortScale): string {
+  const r = normalRpe(rpe);
+  return r === undefined ? "" : `${scale === "rir" ? "RIR" : "RPE"} ${effortValueText(r, scale)}`;
+}

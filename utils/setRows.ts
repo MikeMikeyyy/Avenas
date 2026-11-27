@@ -12,11 +12,18 @@
 // row stayed in the log as a set you couldn't see or tick.
 //
 // Also what a tick fills into an empty set (prevFillFor), the same however the
-// set is ticked.
+// set is ticked, and which sets a typed number fills down to (fillDownRows),
+// the same on the Workout tab, Log Workout and the builder.
 //
-// Pure, so scripts/verify-rest-timer.ts can play the race out.
+// Pure, so scripts/verify-rest-timer.ts can play the race out (and
+// scripts/verify-data-layer.ts the fill-down).
 
 export type SetType = "warmup" | "working";
+
+/** A row's kind as rows are matched (fill-down, last time): a set's type,
+ *  and a drop set apart from the straight working sets (utils/setMarks.ts).
+ *  A drop set's type is still "working". */
+export type RowKind = SetType | "drop";
 
 /** All a row needs of a set: its id. */
 type Keyed = { id?: string };
@@ -67,9 +74,10 @@ export function flatIndexOf(warmupCount: number, type: SetType, idx: number): nu
 }
 
 /** An exercise's rows by kind, in that same order: what last time's sets are
- *  lined up with (utils/workout.ts prevHintsForRows). */
-export function rowTypesOf(sets: { warmup: readonly unknown[]; working: readonly unknown[] }): SetType[] {
-  return [...sets.warmup.map(() => "warmup" as const), ...sets.working.map(() => "working" as const)];
+ *  lined up with (utils/workout.ts prevHintsForRows), a drop set reading last
+ *  time's drop sets. */
+export function rowTypesOf(sets: { warmup: readonly unknown[]; working: readonly { drop?: boolean }[] }): RowKind[] {
+  return [...sets.warmup.map(() => "warmup" as const), ...sets.working.map(s => (s.drop ? "drop" as const : "working" as const))];
 }
 
 /** What a set holds once it's ticked: each box left empty takes last time's
@@ -95,4 +103,35 @@ export function prevFillFor(set: { weight: string; reps: string }, prevHint: str
   // Nothing an empty box can take: leave the set as it is.
   if (weight === set.weight && reps === set.reps) return null;
   return { weight, reps };
+}
+
+/**
+ * Fill-down (user decision, 2026-11-25): which rows take a number typed into
+ * row `at`. That row, and each row below it of the same kind (a warm-up fills
+ * warm-ups, a working set working sets, a drop set drop sets: RowKind) still empty or still holding what row
+ * `at` held before this keystroke, so "100" typed a digit at a time carries
+ * down whole, and changing it again carries the change to the rows that took
+ * it. A row below with a number of its own is left alone, as is any `keep`
+ * says to (a ticked set on the Workout tab). It used to fill every row below
+ * whatever was in it: a warm-up's 40 typed after the working sets' 100 made
+ * them all 40, and the builder and Log Workout wrote over sets typed by hand.
+ * One rule for the builder, Log Workout and the Workout tab's Auto-fill.
+ */
+export function fillDownRows<T>(
+  rows: readonly T[],
+  at: number,
+  kindOf: (row: T) => RowKind,
+  valueOf: (row: T) => string,
+  keep: (row: T) => boolean = () => false,
+): boolean[] {
+  const edited = rows[at];
+  if (edited === undefined) return rows.map(() => false);
+  const kind = kindOf(edited);
+  const was = valueOf(edited);
+  return rows.map((row, i) => {
+    if (i === at) return true;
+    if (i < at || kindOf(row) !== kind || keep(row)) return false;
+    const v = valueOf(row);
+    return v.trim() === "" || v === was;
+  });
 }

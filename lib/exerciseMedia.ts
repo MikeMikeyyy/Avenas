@@ -6,13 +6,14 @@
 // and the loaders the screens use to look a name up.
 //
 // A custom exercise's photo and video are files in its author's app folder
-// (create-custom-exercise copies them there), so a path to one means nothing on
-// any other phone. They're uploaded to the public exercise-media bucket
-// (migration 0038) at "<uid>/<file name>" the first time a program using them
-// is sent, and only then: nobody's clips are uploaded just for being made.
-// The file name carries its creation time, so a replaced photo is a new file
-// and a new upload, and an unchanged one is never uploaded twice
-// (EXERCISE_MEDIA_UPLOADS_KEY remembers what went up).
+// (create-custom-exercise copies them there and saves their names; found again
+// through lib/mediaFiles.ts), so a path to one means nothing on any other
+// phone. They're uploaded to the public exercise-media bucket (migration 0038)
+// at "<uid>/<file name>" the first time a program using them is sent, and only
+// then: nobody's clips are uploaded just for being made. The file name carries
+// its creation time, so a replaced photo is a new file and a new upload, and an
+// unchanged one is never uploaded twice (EXERCISE_MEDIA_UPLOADS_KEY remembers
+// what went up, by file name).
 //
 // Never throws: a send must not fail because a clip couldn't upload, so the
 // program goes without that clip instead (and a server without 0038 simply
@@ -21,17 +22,18 @@
 import * as FileSystem from "expo-file-system/legacy";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from "./supabase";
 import { getMyUid } from "./shares";
+import { mediaUri } from "./mediaFiles";
 import { getJSON, setJSON } from "../utils/storage";
 import { liveCustoms } from "../utils/customExercises";
 import {
   carriedExercises,
   customIdentity,
   exerciseIdentitiesIn,
-  isRemoteUri,
   knownCustomExercises,
   stampCustomDetails,
   withRemoteMedia,
 } from "../utils/customExerciseDetails";
+import { isRemoteUri, mediaFileName, uploadsByName } from "../utils/mediaFiles";
 import {
   CUSTOM_KEY,
   EXERCISE_MEDIA_UPLOADS_KEY,
@@ -61,18 +63,21 @@ function contentTypeOf(uri: string): string | null {
 }
 
 /**
- * Stream one file to "<uid>/<file name>" and return its public URL, or null
- * when there's nothing to upload (the file isn't on this phone, e.g. after a
- * restore onto a new one, or it isn't a type the bucket takes).
+ * Stream one saved file (its name, or a full address an older build saved) to
+ * "<uid>/<file name>" and return its public URL, or null when there's nothing
+ * to upload (the file isn't on this phone, e.g. after a restore onto a new
+ * one, or it isn't a type the bucket takes).
  *
  * FileSystem.uploadAsync rather than supabase-js's upload(), which would read
  * the whole clip into JS memory first. x-upsert makes a retry after a lost
  * response harmless: same file, same path.
  */
-async function uploadFile(uid: string, localUri: string): Promise<string | null> {
-  const type = contentTypeOf(localUri);
-  const name = localUri.split("/").pop();
+async function uploadFile(uid: string, saved: string): Promise<string | null> {
+  const name = mediaFileName(saved);
+  const type = contentTypeOf(name);
   if (!type || !name) return null;
+  // Where it is in this install's folder, wherever it was when it was saved.
+  const localUri = mediaUri(saved);
   const info = await FileSystem.getInfoAsync(localUri);
   if (!info.exists) return null;
   // A clip saved before the pick-time limit can be over it. The bucket would
@@ -99,30 +104,28 @@ async function uploadFile(uid: string, localUri: string): Promise<string | null>
 
 /**
  * Upload whatever these exercises' photos and videos still need, and return
- * the whole local file → public URL map. A cached URL counts only if it's in
- * this account's folder, so a device that changed hands never sends another
- * account's copy.
+ * the whole file name → public URL map (what withRemoteMedia takes). A cached
+ * URL counts only if it's in this account's folder, so a device that changed
+ * hands never sends another account's copy (uploadsByName).
  */
 export async function uploadExerciseMedia(exercises: CustomExercise[]): Promise<Record<string, string>> {
-  const uploads = await getJSON<Record<string, string>>(EXERCISE_MEDIA_UPLOADS_KEY, {});
+  const remembered = await getJSON<unknown>(EXERCISE_MEDIA_UPLOADS_KEY, {});
   const uid = await getMyUid();
   if (!uid) return {};
-  const mine = `/${BUCKET}/${uid}/`;
-  const out: Record<string, string> = {};
-  for (const [file, url] of Object.entries(uploads)) {
-    if (typeof url === "string" && url.includes(mine)) out[file] = url;
-  }
-  const pending = new Set<string>();
+  const out = uploadsByName(remembered, `/${BUCKET}/${uid}/`);
+  // By file name, each saved as it was: a full address and a name for one
+  // file upload it once.
+  const pending = new Map<string, string>();
   for (const c of exercises) {
-    for (const uri of [c.imageUri, c.videoUri]) {
-      if (uri && !isRemoteUri(uri) && !out[uri]) pending.add(uri);
+    for (const saved of [c.imageUri, c.videoUri]) {
+      if (saved && !isRemoteUri(saved) && !out[mediaFileName(saved)]) pending.set(mediaFileName(saved), saved);
     }
   }
   let added = false;
-  for (const uri of pending) {
+  for (const [name, saved] of pending) {
     try {
-      const url = await uploadFile(uid, uri);
-      if (url) { out[uri] = url; added = true; }
+      const url = await uploadFile(uid, saved);
+      if (url) { out[name] = url; added = true; }
     } catch (e) {
       warn("upload", e);
     }

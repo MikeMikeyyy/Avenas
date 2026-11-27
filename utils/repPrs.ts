@@ -16,7 +16,8 @@
 //   - Only at a weight done before: heavier than ever is the trophy's, and any
 //     other weight new to the exercise is neither.
 //   - Assisted (utils/assisted.ts): more reps at the same help, beating every
-//     set at that help or less. A set with no help typed counts for nothing.
+//     set at that help or less. A set with no help typed counts for nothing;
+//     a 0 typed is no help at all, a weight like any other (2026-11-25).
 //   - A hold (CompletedExercise.isIsometric): a longer hold at the same weight,
 //     its seconds kept apart from the exercise's reps (seconds aren't reps).
 //     Bodyweight is a weight like any other: 12 push-ups after 10 is one.
@@ -26,18 +27,24 @@
 //     more) isn't one, so the medals mark the records the session leaves, as
 //     the trophies do: after 80 × 9 then 82.5 × 9, only the 82.5 (a trophy).
 //   - Weights within SAME_KG (utils/units.ts) are the same weight.
+//   - A drop set (utils/setMarks.ts) is outside them: it never earns one and
+//     never sets what one has to beat (user decision, 2026-11-26: more reps at
+//     a lighter weight right after a heavy set would earn one most sessions).
 //
 // Pure and RN-free (scripts/verify-achievements.ts runs it under tsx).
 
 import type { CompletedSet, CompletedWorkout } from "../constants/programs";
 import { exerciseIdentity } from "./exerciseNames";
-import { isAssistedIdentity, liftBeats } from "./assisted";
-import { SAME_KG } from "./units";
+import { clearlyBeats, isAssistedIdentity, liftBeats } from "./assisted";
+import { loggedKg, SAME_KG } from "./units";
+import { isDropSet } from "./setMarks";
 
 /** A set as the marks read it: its kind, whether it's ticked, its reps as
- *  typed (a hold's seconds), and its weight in kg, 0 for none. The trophy's
- *  own shape (utils/achievements.ts PrSetInput). */
-export type RepSetInput = { type: "warmup" | "working"; done: boolean; reps: string; weightKg: number };
+ *  typed (a hold's seconds), and its weight in kg, null when none was typed
+ *  (utils/units.ts loggedKg: bodyweight, or for an assisted exercise nothing
+ *  to go by, while a 0 typed there is no help at all). The trophy's own shape
+ *  (utils/achievements.ts PrSetInput). */
+export type RepSetInput = { type: "warmup" | "working"; done: boolean; reps: string; weightKg: number | null; drop?: boolean };
 
 /** One exercise's sets in a session, by identity (exerciseIdentity), and
  *  whether it was a hold. */
@@ -67,14 +74,21 @@ function positive(s: string): number {
 /** An exercise's key in RepBests: its identity, its holds apart. */
 const kindKey = (identity: string, hold: boolean) => (hold ? `${identity}\u0000hold` : identity);
 
-/** A saved set as the marks read it. */
-const savedSet = (s: CompletedSet): RepSetInput => ({ type: s.type, done: s.done, reps: s.reps, weightKg: positive(s.weight) });
+/** A saved set as the marks read it: every saved session's sets go through
+ *  this, Exercise History's included, so a drop set is one everywhere. */
+export const savedSet = (s: CompletedSet): RepSetInput =>
+  ({ type: s.type, done: s.done, reps: s.reps, weightKg: loggedKg(s.weight), ...(isDropSet(s) ? { drop: true } : {}) });
 
-/** Whether a set counts, before or now: a working set ticked with its reps in,
- *  for an assisted exercise with its help typed. */
+/** Whether a set counts, before or now: a working set, not a drop set, ticked
+ *  with its reps in, for an assisted exercise with its help typed (0, no help,
+ *  included). */
 function counts(s: RepSetInput, assisted: boolean): boolean {
-  return s.type === "working" && s.done && positive(s.reps) > 0 && (assisted ? s.weightKg > 0 : s.weightKg >= 0);
+  return s.type === "working" && !s.drop && s.done && positive(s.reps) > 0 && (!assisted || s.weightKg !== null);
 }
+
+/** The weight a counted set was done at: bodyweight's 0 when none was typed
+ *  (counts never lets an assisted set through without its help). */
+const kgOf = (s: RepSetInput): number => s.weightKg ?? 0;
 
 /** `w`'s sets added to `into` (only exercise `only`, when given). */
 function noteWorkout(into: Map<string, Map<number, number>>, w: CompletedWorkout, only?: string): void {
@@ -92,7 +106,7 @@ function noteWorkout(into: Map<string, Map<number, number>>, w: CompletedWorkout
         into.set(key, at);
       }
       const reps = positive(s.reps);
-      if (reps > (at.get(s.weightKg) ?? 0)) at.set(s.weightKg, reps);
+      if (reps > (at.get(kgOf(s)) ?? 0)) at.set(kgOf(s), reps);
     }
   }
 }
@@ -121,23 +135,19 @@ function mostFrom(at: ReadonlyMap<number, number>, kg: number, assisted: boolean
 }
 
 /** The exercise's best weight before, of either kind: the trophy's best
- *  (utils/achievements.ts bestLiftsBefore), the heaviest or the least help,
- *  above 0. Undefined for none. */
+ *  (utils/achievements.ts bestLiftsBefore), the heaviest above 0, or the
+ *  least help, none at all (0) included. Undefined for none. */
 function bestWeight(bests: RepBests, identity: string, assisted: boolean): number | undefined {
   let best: number | undefined;
   for (const key of [kindKey(identity, false), kindKey(identity, true)]) {
     const at = bests.get(key);
     if (!at) continue;
     for (const w of at.keys()) {
-      if (w > 0 && (best === undefined || liftBeats(w, best, assisted))) best = w;
+      if ((assisted || w > 0) && (best === undefined || liftBeats(w, best, assisted))) best = w;
     }
   }
   return best;
 }
-
-/** Whether weight `a` is better than `b` by more than SAME_KG: heavier, or for
- *  an assisted exercise less help. */
-const clearlyBetter = (a: number, b: number, assisted: boolean) => Math.abs(a - b) >= SAME_KG && liftBeats(a, b, assisted);
 
 /**
  * Which of a session's sets are rep PRs, and what each beat: by the rules at
@@ -153,14 +163,14 @@ export function repPrHits(exercises: readonly RepExercise[], bests: RepBests): (
     const assisted = isAssistedIdentity(ex.identity);
     const key = kindKey(ex.identity, ex.hold);
     const list = done.get(key) ?? [];
-    for (const s of ex.sets) if (counts(s, assisted)) list.push({ kg: s.weightKg, reps: positive(s.reps) });
+    for (const s of ex.sets) if (counts(s, assisted)) list.push({ kg: kgOf(s), reps: positive(s.reps) });
     done.set(key, list);
   }
   // Beaten by a set of the session: heavier with as many reps or more, or the
   // same weight with more.
   const beatenHere = (key: string, kg: number, reps: number, assisted: boolean) =>
     (done.get(key) ?? []).some(o =>
-      clearlyBetter(o.kg, kg, assisted) ? o.reps >= reps : Math.abs(o.kg - kg) < SAME_KG && o.reps > reps);
+      clearlyBeats(o.kg, kg, assisted) ? o.reps >= reps : Math.abs(o.kg - kg) < SAME_KG && o.reps > reps);
 
   const picked = new Map<string, { i: number; j: number; kg: number; reps: number; hit: RepPrHit }>();
   exercises.forEach((ex, i) => {
@@ -172,11 +182,13 @@ export function repPrHits(exercises: readonly RepExercise[], bests: RepBests): (
     const best = bestWeight(bests, ex.identity, assisted);
     ex.sets.forEach((s, j) => {
       if (!counts(s, assisted)) return;
-      const kg = s.weightKg;
+      const kg = kgOf(s);
       const reps = positive(s.reps);
       // A weight new to it: heavier than ever is the trophy's (a set never
-      // wears both), any other is neither.
-      if (!doneAt(at, kg) || (best !== undefined && kg > 0 && liftBeats(kg, best, assisted))) return;
+      // wears both), any other is neither. Heavier as the trophy reads it, by
+      // a real amount (clearlyBeats): within SAME_KG of the best it's the best
+      // again, where more reps are a rep PR.
+      if (!doneAt(at, kg) || (best !== undefined && clearlyBeats(kg, best, assisted))) return;
       const prevReps = mostFrom(at, kg, assisted);
       if (reps <= prevReps || beatenHere(key, kg, reps, assisted)) return;
       // One per exercise: the heaviest (least help), then the most reps, then
@@ -259,7 +271,7 @@ export function sessionRepPrs(completed: CompletedWorkout, priorHistory: readonl
   const out = new Map<string, RepPr>();
   exercises.forEach((ex, i) => ex.sets.forEach((s, j) => {
     const hit = hits[i][j];
-    if (hit) out.set(ex.identity, { weightKg: s.weightKg, reps: positive(s.reps), prevReps: hit.prevReps, hold: ex.hold });
+    if (hit) out.set(ex.identity, { weightKg: kgOf(s), reps: positive(s.reps), prevReps: hit.prevReps, hold: ex.hold });
   }));
   return out;
 }

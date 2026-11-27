@@ -7,6 +7,10 @@
 // (app/trainer/group-edit.tsx), and the send sheet's people and groups
 // (RecipientPickerSheet), where a group's line takes its photo (`leading`) and
 // its faces under its name (`below`).
+//
+// On a sheet (`onSheet`) the lines sit straight on it, no card, in
+// t.sheetLine, as every pop-up's rows (user request, 2026-11-25): t.div all
+// but vanishes on glass.
 
 import type { ReactNode } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
@@ -26,12 +30,15 @@ export const PERSON_AVATAR = 36;
  *  NOT CONNECTED, TRAINER, the unit they log in. */
 export type RowTag = { label: string; fill: string; ink: string };
 
-export default function PersonRow({ person, leading, first, tags, faded, dimmed, below, end, onPress, accessibilityLabel, accessibilityState }: {
+export default function PersonRow({ person, leading, first, onSheet, tags, faded, dimmed, below, end, onPress, accessibilityLabel, accessibilityState }: {
   person: { id: string; name: string; initials?: string; photoUri?: string };
   /** In place of their face: a group's photo, Send to all's icon. */
   leading?: ReactNode;
   /** The card's first line has no hairline above it. */
   first: boolean;
+  /** Straight on a sheet, not in a card: its line in t.sheetLine and 12pt in,
+   *  so with the list's own 12 the words line up with the sheet's title. */
+  onSheet?: boolean;
   tags: RowTag[];
   /** Greyed: a member ticked to be removed. */
   faded?: boolean;
@@ -55,7 +62,7 @@ export default function PersonRow({ person, leading, first, tags, faded, dimmed,
       accessibilityRole={onPress ? "button" : "text"}
       accessibilityLabel={accessibilityLabel}
       accessibilityState={dimmed ? { ...accessibilityState, disabled: true } : accessibilityState}
-      style={[styles.row, !first && { borderTopWidth: 1, borderTopColor: t.div }]}
+      style={[styles.row, onSheet && styles.sheetRow, !first && { borderTopWidth: 1, borderTopColor: onSheet ? t.sheetLine : t.div }]}
     >
       <View style={[styles.content, dimmed && styles.dimmed]}>
         {leading ?? (
@@ -95,6 +102,7 @@ export function Tick({ on, tone }: { on: boolean; tone: "add" | "remove" }) {
 const styles = StyleSheet.create({
   // The group page's member row, in one card.
   row:        { ...SUMMARY_ROW, paddingVertical: 12 },
+  sheetRow:   { paddingHorizontal: 12 },
   content:    { flex: 1, flexDirection: "row", alignItems: "center", gap: 12 },
   dimmed:     { opacity: 0.45 },
   middle:     { flex: 1, minWidth: 0 },

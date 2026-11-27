@@ -515,6 +515,21 @@ const MON_W4 = "2026-09-28", MON_W5 = "2026-10-05", MON_W6 = "2026-10-12";
 }
 
 // ─── report ──────────────────────────────────────────────────────────────────
+// ─── after a run stopped ─────────────────────────────────────────────────────
+// Stopped on Wed 16 Sep, two Uppers come round (7 and 14 Sep). Mon 21 Sep's is
+// listed as the next one, which never came round: a session done after the
+// stop is late for the last one that did, or done ahead of the next. Late for
+// 21 Sep's, a one-off of its day after a finished program read the 3rd, then
+// the 2nd once it was carried on and the days since held (found by the solo
+// flows, 2026-11-26).
+{
+  const after = (id: string, date: string) =>
+    buildSessionTrack({ program, dayId: "d0", history: [session(id, date)], todayYMD: "2026-10-01", endYMD: "2026-09-16" }).numberById[id];
+  eq(after("late", "2026-09-23"), 2, "after the stop: a Wednesday, later in the cycle than Upper, is late for the last one come round");
+  eq(after("ahead", "2026-09-28"), 3, "after the stop: a Monday is done ahead of the next one, never one past it");
+  eq(after("on", "2026-09-21"), 3, "after the stop: on the next one's own date, it's that one");
+}
+
 if (failures.length > 0) {
   console.error(failures.join("\n"));
   console.error(`\n${passed} passed, ${failures.length} failed`);

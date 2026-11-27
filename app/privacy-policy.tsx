@@ -58,7 +58,8 @@ const SECTIONS: { heading: string; body: string }[] = [
     heading: "6. What Other People Can See",
     body:
       "People you connect with, and members of groups you join, can see your name, profile photo and account type, the messages you send them and any programs you share with them. They can see when you were last active only if Show Activity Status is on.\n\n" +
-      "Trainers you connect with can also see your training data: your programs, workout history, journal entries and custom exercises, so they can follow your progress and coach you. Being in the same group doesn't share it. It stops as soon as either of you removes the connection or blocks the other. Nobody else can see your training data.\n\n" +
+      "Members of groups you join can also see your wins in the group's Recent Wins: your personal records (the exercise and the weight or reps), your workout and streak milestones and the programs you finish, for 30 days, unless you turn off Share My Wins in Privacy & Security.\n\n" +
+      "Trainers you connect with can also see your training data: your programs, workout history, journal entries and custom exercises, so they can follow your progress and coach you. Being in the same group doesn't share it, apart from your wins. It stops as soon as either of you removes the connection or blocks the other. Nobody else can see your training data.\n\n" +
       "Your profile photo is stored so it can be shown in the app, which means anyone who has its web link can view it.",
   },
   {
@@ -75,7 +76,7 @@ const SECTIONS: { heading: string; body: string }[] = [
   },
   {
     heading: "9. Your Choices",
-    body: "You can view and change your training data, name, email, photo and account type in the app at any time. You can turn off Show Activity Status in Privacy & Security, choose which notifications you get in Notifications, mute people and groups from their pages, block people and remove connections. You can delete your account and all of its data with Delete Account in Settings. For a copy of your data or any other privacy request, contact us.",
+    body: "You can view and change your training data, name, email, photo and account type in the app at any time. You can turn off Show Activity Status and Share My Wins in Privacy & Security, choose which notifications you get in Notifications, mute people and groups from their pages, block people and remove connections. You can delete your account and all of its data with Delete Account in Settings. For a copy of your data or any other privacy request, contact us.",
   },
   {
     heading: "10. Security",

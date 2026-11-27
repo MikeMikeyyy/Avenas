@@ -33,6 +33,8 @@ import {
   type SharedProgram,
 } from "./trainerStore";
 import { fetchGroup, fetchGroupMemberStatus, fetchGroupMembers, type GroupMemberStatus } from "../lib/groups";
+import { fetchGroupWins } from "../lib/groupWins";
+import type { SharedWin } from "./groupWins";
 import { getMyUid } from "../lib/chat";
 import type { Group, GroupMember } from "../constants/groups";
 
@@ -72,6 +74,10 @@ export type GroupPageData = {
    *  were last active, absent when they've hidden it. Optional because a copy
    *  saved before it existed has none. */
   memberStatus?: Record<string, GroupMemberStatus>;
+  /** Recent Wins (0070, utils/groupWins.ts): the group's last 30 days,
+   *  newest first. Absent when they couldn't be read, and on a copy saved
+   *  before them: no card then, rather than an empty one. */
+  wins?: SharedWin[];
   myUid: string | null;
 };
 
@@ -138,7 +144,7 @@ export async function loadGroupPage(owner: string, groupId: string): Promise<Gro
     // one read that waits on another. Everything else runs alongside.
     const membersP = fetchGroupMembers(groupId);
     const activeP = membersP.then(ms => loadClientActivePrograms(ms.map(m => m.id)));
-    const [group, members, roster, unread, favGroups, favMembers, groupShares, groupReviews, activeProgramByClient, blocked, memberStatus] =
+    const [group, members, roster, unread, favGroups, favMembers, groupShares, groupReviews, activeProgramByClient, blocked, memberStatus, wins] =
       await Promise.all([
         fetchGroup(uid, groupId),
         membersP,
@@ -151,6 +157,7 @@ export async function loadGroupPage(owner: string, groupId: string): Promise<Gro
         activeP,
         loadBlockedIds(),
         fetchGroupMemberStatus(groupId),
+        fetchGroupWins(groupId),
       ]);
 
     if (!group) {
@@ -171,6 +178,7 @@ export async function loadGroupPage(owner: string, groupId: string): Promise<Gro
       groupReviews,
       blockedMemberIds: members.filter(m => blocked.has(m.id)).map(m => m.id),
       memberStatus,
+      ...(wins ? { wins } : {}),
       myUid: uid,
     };
     saveGroupPage(owner, groupId, data);

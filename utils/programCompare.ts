@@ -32,7 +32,7 @@ import { achievementsForWorkout } from "./achievements";
 import { cycleDrift } from "./cycleDrift";
 import { addDaysYMD, daysBetweenYMD, MONTH_NAMES, parseStoredDate, toYMD } from "./dates";
 import { currentExerciseName, exerciseIdentity, type ExerciseRef } from "./exerciseNames";
-import { chartValue, drawsOn, percentChange } from "./exerciseChartLayout";
+import { chartValue, drawsOn, hasTopWeight, percentChange } from "./exerciseChartLayout";
 import { dayIdAt, workoutKey } from "./programDays";
 import { programAsOf } from "./programHolds";
 import { startsLabel, startsLater } from "./programStart";
@@ -502,9 +502,10 @@ export function missedDates(
   // the run stopped, and the next one after.
   const placedThrough = view.endYMD && view.endYMD < todayYMD ? view.endYMD : todayYMD;
   for (const dayId of dayIds) {
-    const { dates } = placingOccurrences(p, dayId, placedThrough);
+    const occurrences = placingOccurrences(p, dayId, placedThrough);
+    const { dates } = occurrences;
     const sessions = view.sessions.filter(w => w.dayId === dayId);
-    const placed = placeSessions(p, dayId, dates, sessions);
+    const placed = placeSessions(p, dayId, occurrences, sessions);
     dates.forEach((o, i) => {
       if (o < view.startYMD || o > through) return;
       // Done in any session of the day there (a day trained twice in a week
@@ -562,11 +563,12 @@ export function aheadAtSamePoint(
     const g = green[k].point;
     const b = blue[k].point;
     if (!g || !b) continue;
-    if (g.topWeight > 0 && b.topWeight > 0) {
+    // A weight includes no help at all on an assisted exercise (hasTopWeight).
+    if (hasTopWeight(g) && hasTopWeight(b)) {
       const diff = g.isAssisted ? b.topWeight - g.topWeight : g.topWeight - b.topWeight;
       return { session: k + 1, diff, by: "weight" };
     }
-    if (g.topWeight === 0 && b.topWeight === 0 && !g.isHold && !b.isHold) return { session: k + 1, diff: bestReps(g) - bestReps(b), by: "reps" };
+    if (!hasTopWeight(g) && !hasTopWeight(b) && !g.isHold && !b.isHold) return { session: k + 1, diff: bestReps(g) - bestReps(b), by: "reps" };
     return null;
   }
   return null;

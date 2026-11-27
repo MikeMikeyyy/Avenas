@@ -25,6 +25,7 @@ import type { CustomExercise } from "../../constants/exercises";
 import { isDeletedExercise } from "../../utils/customExercises";
 import { liftChange, liftSlots, type CompareLift, type LiftSlot } from "../../utils/programCompare";
 import { missedOnLine } from "../../utils/compareChartLayout";
+import { hasTopWeight } from "../../utils/exerciseChartLayout";
 import { playEntrance } from "./chartEntrance";
 import { useRevealOnScroll } from "./revealOnScroll";
 import { fmtGain } from "./CompareGlanceCard";
@@ -50,24 +51,26 @@ const SELECTED_WASH = 0.12;
 function valuesOf(row: readonly LiftSlot[], weighted: boolean): (number | null)[] {
   return row.map(({ point: p }) => {
     if (!p) return null;
-    return weighted ? (p.topWeight > 0 ? p.topWeight : null) : p.sets.reduce((m, s) => (s.reps > m ? s.reps : m), 0);
+    return weighted ? (hasTopWeight(p) ? p.topWeight : null) : p.sets.reduce((m, s) => (s.reps > m ? s.reps : m), 0);
   });
 }
 
 /** A lift's two lines in a few points, laid out by its places as the chart is.
  *  Green's in a band over blue's, always (user request, 2026-10-14: at the same
  *  weight the two lines met, and blue's read as joined to green's dot), both
- *  bands on one scale, so the higher still sits higher in its own. A missed
- *  session is an empty dotted circle in its place, and the line goes dotted
- *  through it to the next session, or out to it before the first session or
- *  after the last (missedOnLine): a line only ever runs between two marks,
- *  never out to nothing (user requests, the same day). */
+ *  bands on one scale, so the higher still sits higher in its own. Lines, with
+ *  no dot for every session (user request, 2026-11-25: ten weeks of sessions
+ *  made a row of dots crowded together): a missed session is the line going
+ *  dotted through it to the next session, or out to it before the first
+ *  session or after the last (missedOnLine's ends). Only a session no solid
+ *  line reaches (the only one, or one between misses) keeps its dot, blue's a
+ *  ring, or a session done would read as one missed. */
 function MiniChart({ lift, missed, isDark, card, shown, onSeen }: {
   lift: CompareLift;
   missed: { green: string[]; blue: string[] };
   isDark: boolean;
-  /** What it's drawn on, which its hollow marks are filled with: the card, or
-   *  the wash of the row being charted. */
+  /** What it's drawn on, which a lone session's blue ring is filled with: the
+   *  card, or the wash of the row being charted. */
   card: string;
   /** How far the whole list's lines have drawn out, 0 to 1. */
   shown: SharedValue<number>;
@@ -79,7 +82,7 @@ function MiniChart({ lift, missed, isDark, card, shown, onSeen }: {
   const { ref, onLayout } = useRevealOnScroll(onSeen);
   const revealStyle = useAnimatedStyle(() => ({ width: shown.value * W }));
 
-  const weighted = [...lift.green, ...lift.blue].some(p => p.topWeight > 0);
+  const weighted = [...lift.green, ...lift.blue].some(hasTopWeight);
   const gRow = liftSlots(lift.green, missed.green);
   const bRow = liftSlots(lift.blue, missed.blue);
   const g = valuesOf(gRow, weighted);
@@ -93,13 +96,19 @@ function MiniChart({ lift, missed, isDark, card, shown, onSeen }: {
   let hi = Math.max(...all);
   if (!(hi > lo)) { hi += 1; lo -= 1; }
   const x = (i: number) => PAD + (i * (W - 2 * PAD)) / (n - 1);
-  // Every session a full dot (blue's a ring) and every missed one an empty
-  // dotted circle, smaller when the places crowd so they stay apart.
+  // A lone session's dot, smaller when the places crowd so it stays clear of
+  // the lines either side.
   const r = Math.max(1.6, Math.min(3, (W - 2 * PAD) / (n - 1) / 3));
 
+  // An assisted lift's weights are help, less the stronger, so its lines are
+  // drawn the other way up, as its Strength chart is (utils/assisted.ts): up
+  // still means stronger. They climbed as the help went up.
+  const flipped = weighted && [...lift.green, ...lift.blue].some(p => p.isAssisted);
   const lineOf = (vs: (number | null)[], row: readonly LiftSlot[], color: string, side: "green" | "blue") => {
     const top = alone ? ALONE_TOP : LANE_TOP[side];
-    const y = (v: number) => top + LANE_H - ((v - lo) / (hi - lo)) * LANE_H;
+    const y = (v: number) => (flipped
+      ? top + ((v - lo) / (hi - lo)) * LANE_H
+      : top + LANE_H - ((v - lo) / (hi - lo)) * LANE_H);
     const drawn = vs.map((v, i) => ({ v, i })).filter((d): d is { v: number; i: number } => d.v !== null);
     if (drawn.length === 0) return null;
     const runs: { i: number; v: number }[][] = [[drawn[0]]];
@@ -114,51 +123,39 @@ function MiniChart({ lift, missed, isDark, card, shown, onSeen }: {
         runs[runs.length - 1].push(c);
       }
     }
-    const { rings, ends } = missedOnLine(row, drawn.map(d => ({ slot: d.i, v: d.v })));
+    const { ends } = missedOnLine(row, drawn.map(d => ({ slot: d.i, v: d.v })));
     for (const e of ends) dotted.push([x(e.from), y(e.v), x(e.to), y(e.v)]);
-    return {
-      lines: (
-        <>
-          {runs.filter(r => r.length > 1).map((r, k) => (
-            <Polyline
-              key={`${side}-run-${k}`}
-              points={r.map(d => `${x(d.i)},${y(d.v)}`).join(" ")}
-              fill="none"
-              stroke={color}
-              strokeWidth={2}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-          ))}
-          {dotted.map(([x1, y1, x2, y2], k) => (
-            <Line key={`${side}-dot-${k}`} x1={x1} y1={y1} x2={x2} y2={y2} stroke={color} strokeWidth={1.6} strokeDasharray={[2, 3]} strokeLinecap="round" />
-          ))}
-        </>
-      ),
-      mark: (
-        <>
-          {rings.map(m => (
-            <Circle key={`${side}-missed-${m.slot}`} cx={x(m.slot)} cy={y(m.v)} r={r - 0.2} fill={card} stroke={color} strokeWidth={1.3} strokeDasharray={[1.6, 1.4]} />
-          ))}
-          {drawn.map(d => (side === "green"
-            ? <Circle key={`${side}-done-${d.i}`} cx={x(d.i)} cy={y(d.v)} r={r} fill={color} />
-            : <Circle key={`${side}-done-${d.i}`} cx={x(d.i)} cy={y(d.v)} r={r - 0.4} fill={card} stroke={color} strokeWidth={1.6} />
-          ))}
-        </>
-      ),
-    };
+    // Its dot drawn over the dotted lines meeting it, so blue's ring is clear.
+    return (
+      <>
+        {runs.filter(run => run.length > 1).map((run, k) => (
+          <Polyline
+            key={`${side}-run-${k}`}
+            points={run.map(d => `${x(d.i)},${y(d.v)}`).join(" ")}
+            fill="none"
+            stroke={color}
+            strokeWidth={2}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        ))}
+        {dotted.map(([x1, y1, x2, y2], k) => (
+          <Line key={`${side}-dot-${k}`} x1={x1} y1={y1} x2={x2} y2={y2} stroke={color} strokeWidth={1.6} strokeDasharray={[2, 3]} strokeLinecap="round" />
+        ))}
+        {runs.filter(run => run.length === 1).map(([d]) => (side === "green"
+          ? <Circle key={`${side}-lone-${d.i}`} cx={x(d.i)} cy={y(d.v)} r={r} fill={color} />
+          : <Circle key={`${side}-lone-${d.i}`} cx={x(d.i)} cy={y(d.v)} r={r - 0.4} fill={card} stroke={color} strokeWidth={1.6} />
+        ))}
+      </>
+    );
   };
-  const green = lineOf(g, gRow, ACCT, "green");
-  const blue = lineOf(b, bRow, compareBlue(isDark), "blue");
 
   return (
     <View ref={ref} onLayout={onLayout} style={styles.mini}>
       <Reanimated.View style={[styles.miniReveal, revealStyle]}>
         <Svg width={W} height={H} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          {green?.lines}
-          {blue?.lines}
-          {green?.mark}
-          {blue?.mark}
+          {lineOf(g, gRow, ACCT, "green")}
+          {lineOf(b, bRow, compareBlue(isDark), "blue")}
         </Svg>
       </Reanimated.View>
     </View>

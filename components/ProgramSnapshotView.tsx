@@ -21,7 +21,9 @@ import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 
 import NeuCard from "./NeuCard";
-import { accentTextColor, APP_DARK, APP_LIGHT, FontFamily, ACCT, WARMUP_ORANGE } from "../constants/theme";
+import { accentTextColor, APP_DARK, APP_LIGHT, FontFamily, ACCT, DROP_VIOLET, WARMUP_ORANGE, dropTextColor } from "../constants/theme";
+import { effortTargetText, isDropSet, setLabels, type EffortScale } from "../utils/setMarks";
+import { useSetLogging } from "../hooks/useSetLogging";
 import { useUnit } from "../contexts/UnitContext";
 import { prescribedWeight, unitLabel } from "../utils/units";
 import { workoutKey } from "../utils/programDays";
@@ -52,23 +54,25 @@ function repsText(set: ProgramSet, isHold: boolean): string | null {
   return `${reps} ${reps === "1" && !isHold ? "rep" : unit}`;
 }
 
-/** A set's target in words ("60 kg · 8 reps", "8–12 reps", "30 s"), or null
- *  when the builder left its weight and reps blank. */
-function targetText(set: ProgramSet, isHold: boolean, isKg: boolean): string | null {
+/** A set's target in words ("60 kg · 8 reps · RPE 8", "8–12 reps", "30 s"),
+ *  or null when the builder left its weight, reps and effort blank. Its
+ *  effort in the reader's RPE or RIR (utils/setMarks.ts). */
+function targetText(set: ProgramSet, isHold: boolean, isKg: boolean, scale: EffortScale): string | null {
   const weight = set.weightKg?.trim();
   // In the unit it was written in, for everyone.
   const shown = weight ? prescribedWeight(weight, set.weightUnit, isKg) : null;
-  const parts = [shown && `${shown.text} ${unitLabel(shown.unit)}`, repsText(set, isHold)].filter(Boolean);
+  const parts = [shown && `${shown.text} ${unitLabel(shown.unit)}`, repsText(set, isHold), effortTargetText(set.rpe, scale)].filter(Boolean);
   return parts.length ? parts.join(" · ") : null;
 }
 
 /** "2 warm-up · 3 working sets" as one pill, each count after its own dot:
  *  warm-ups in their orange, working sets in the accent, the marks the
  *  timer's up-next card gives them. */
-function SetCountPill({ warmups, working, fill, ink }: { warmups: number; working: number; fill: string; ink: string }) {
+function SetCountPill({ warmups, working, drops = 0, fill, ink }: { warmups: number; working: number; drops?: number; fill: string; ink: string }) {
   const parts = [
     { n: warmups, kind: "warm-up", dot: WARMUP_ORANGE },
     { n: working, kind: "working", dot: ACCT },
+    { n: drops, kind: "drop", dot: DROP_VIOLET },
   ].filter(p => p.n > 0);
   const setWord = (n: number) => (n === 1 ? "set" : "sets");
   const spoken = parts.map(p => `${p.n} ${p.kind} ${setWord(p.n)}`).join(", ");
@@ -99,6 +103,8 @@ export default function ProgramSnapshotView({ snapshot, isDark, afterCycle }: {
   const t = isDark ? APP_DARK : APP_LIGHT;
   const router = useRouter();
   const { isKg } = useUnit();
+  // Which way an effort target reads (Settings' Effort As).
+  const { scale } = useSetLogging();
   const [expandedNotes, setExpandedNotes] = useState<Set<string>>(new Set());
 
   const toggleNote = useCallback((key: string) => {
@@ -185,8 +191,11 @@ export default function ProgramSnapshotView({ snapshot, isDark, afterCycle }: {
                     // warmupSets/workingSets — use normaliseSets so the renderer
                     // never crashes on stale data.
                     const sets = normaliseSets(ex);
-                    const targets = sets.map(s => targetText(s, !!ex.isIsometric, isKg));
+                    const targets = sets.map(s => targetText(s, !!ex.isIsometric, isKg, scale));
                     const warmupCount = sets.filter(s => s.type === "warmup").length;
+                    const dropCount = sets.filter(s => isDropSet(s)).length;
+                    // W, the straight sets numbered, D for a drop set.
+                    const labels = setLabels(sets);
                     // A kind of set gets rows only when one of them has a target:
                     // the count pill already says how many there are, and a set
                     // with nothing typed in it was a row of the badge and the
@@ -195,12 +204,13 @@ export default function ProgramSnapshotView({ snapshot, isDark, afterCycle }: {
                     const listed = (type: ProgramSet["type"]) => sets.some((s, i) => s.type === type && targets[i]);
                     const listWarmups = listed("warmup");
                     const listWorking = listed("working");
-                    let workingNo = 0;
                     const rows = sets.flatMap((set, i) => {
                       const isWarmup = set.type === "warmup";
-                      const label = isWarmup ? "W" : String(++workingNo);
-                      if (isWarmup ? !listWarmups : !listWorking) return [];
-                      return [{ key: i, isWarmup, label, target: targets[i] }];
+                      const isDrop = isDropSet(set);
+                      // A drop set is always listed: it's the shape of the
+                      // exercise, not a number on it.
+                      if (!isDrop && (isWarmup ? !listWarmups : !listWorking)) return [];
+                      return [{ key: i, isWarmup, isDrop, label: labels[i], target: targets[i] }];
                     });
                     return (
                       <Animated.View
@@ -238,7 +248,7 @@ export default function ProgramSnapshotView({ snapshot, isDark, afterCycle }: {
                         </View>
                         <View style={styles.exerciseBody}>
                           <View style={styles.metaPills}>
-                            <SetCountPill warmups={warmupCount} working={sets.length - warmupCount} fill={t.field} ink={t.ts} />
+                            <SetCountPill warmups={warmupCount} working={sets.length - warmupCount - dropCount} drops={dropCount} fill={t.field} ink={t.ts} />
                             {restShown && ex.restSeconds ? (
                               <View style={[styles.metaPill, { backgroundColor: t.field }]}>
                                 <Ionicons name="time-outline" size={11} color={t.ts} />
@@ -274,13 +284,13 @@ export default function ProgramSnapshotView({ snapshot, isDark, afterCycle }: {
                             <View style={styles.setsList}>
                               {rows.map(row => (
                                 <View key={row.key} style={styles.setRow}>
-                                  <View style={[styles.setBadge, { backgroundColor: row.isWarmup ? `${WARMUP_ORANGE}2E` : t.field }]}>
-                                    <Text style={[styles.setBadgeText, { color: row.isWarmup ? WARMUP_ORANGE : t.tp }]}>
+                                  <View style={[styles.setBadge, { backgroundColor: row.isWarmup ? `${WARMUP_ORANGE}2E` : row.isDrop ? `${DROP_VIOLET}2E` : t.field }]}>
+                                    <Text style={[styles.setBadgeText, { color: row.isWarmup ? WARMUP_ORANGE : row.isDrop ? dropTextColor(isDark) : t.tp }]}>
                                       {row.label}
                                     </Text>
                                   </View>
                                   <Text style={[styles.setText, { color: row.target ? t.tp : t.ts }]} numberOfLines={1}>
-                                    {row.target ?? "No target"}
+                                    {row.isDrop ? (row.target ? `Drop set · ${row.target}` : "Drop set") : (row.target ?? "No target")}
                                   </Text>
                                 </View>
                               ))}

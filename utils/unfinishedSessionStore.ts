@@ -201,7 +201,8 @@ async function fileStaleDraftNow(now: Date): Promise<{ stale: boolean; filed: Co
     if (filed && draft.isFreeWorkout && draft.freeWorkoutAddToProgram && active) {
       await addExtraWorkout(active.id, filed.workoutName);
     }
-    if (filed) await completeIfFinished();
+    // Judged at the filing's own moment, as everything above it is.
+    if (filed) await completeIfFinished(now);
     if (filed) filedListeners.forEach(l => l());
     return { stale: true, filed };
   } catch (e) {

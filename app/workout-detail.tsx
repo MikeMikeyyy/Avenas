@@ -40,7 +40,7 @@ import TrashIcon from "../components/TrashIcon";
 import TimeEditSheet from "../components/TimeEditSheet";
 import WorkoutAchievements from "../components/WorkoutAchievements";
 import { stampSession } from "../components/TimeWheelPicker";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, DANGER_BRIGHT } from "../constants/theme";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, DANGER_BRIGHT, accentTextColor, dangerTextColor, dropTextColor } from "../constants/theme";
 import { cardButton, CARD_BUTTON_BORDER, darkGlow, haloGlow, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../constants/buttons";
 import { ABOVE_KEYBOARD_TOOLS, scrollEndPadding } from "../constants/floatingBars";
 import { SessionCueLine, SkippedRow } from "../components/ChangeCue";
@@ -51,6 +51,7 @@ import {
   WORKOUT_DATES_KEY,
   type CompletedWorkout,
   type CompletedExercise,
+  type CompletedSet,
 } from "../constants/programs";
 import { CUSTOM_KEY, type CustomExercise } from "../constants/exercises";
 import { scheduleCloudPush } from "../lib/syncManager";
@@ -58,7 +59,12 @@ import { noteDeleted } from "../utils/syncLocal";
 import { reopenIfUnfinished } from "../utils/programFinish";
 import { useUnit } from "../contexts/UnitContext";
 import { useClientUnit } from "../hooks/useClientUnit";
-import { formatWeightForDisplay, parseWeightToKg, unitLabel, unitOf } from "../utils/units";
+import { formatWeightForDisplay, keepSavedKg, unitLabel, unitOf, typedNumber } from "../utils/units";
+import { dropSetFits, effortMark, effortPickOf, isDropSet, marksInWords, setLabels, withEffort, withoutDrop, withSetType } from "../utils/setMarks";
+import { isAssisted } from "../utils/assisted";
+import SetMarksSheet from "../components/SetMarksSheet";
+import { loggedText } from "../components/ExerciseSheet";
+import { useSetLogging } from "../hooks/useSetLogging";
 import { useTheme } from "../contexts/ThemeContext";
 import { loadCachedClientData } from "../utils/trainerStore";
 import { swapOrigin } from "../utils/workout";
@@ -244,6 +250,8 @@ export default function WorkoutDetailScreen() {
   const readOnly = !!clientId;
   const router = useRouter();
   const { isDark } = useTheme();
+  // Which way a set's effort reads (Settings' Effort As).
+  const setLogging = useSetLogging();
   const { isKg: ownIsKg } = useUnit();
   // A client's workout reads in the unit THEY log in (0036), exactly as on
   // their phone, rather than converted into the trainer's.
@@ -262,8 +270,14 @@ export default function WorkoutDetailScreen() {
   // the read-only view, and display→kg when saving back.
   const exToDisplay = (exs: CompletedExercise[]): CompletedExercise[] =>
     exs.map(ex => ({ ...ex, sets: ex.sets.map(s => ({ ...s, weight: formatWeightForDisplay(s.weight, isKg) })) }));
-  const exToKg = (exs: CompletedExercise[]): CompletedExercise[] =>
-    exs.map(ex => ({ ...ex, sets: ex.sets.map(s => ({ ...s, weight: parseWeightToKg(s.weight, isKg) })) }));
+  // Back to kg, each weight still as it was shown kept exactly as it was
+  // saved (utils/units.ts keepSavedKg): only one whose text changed is worked
+  // out again. Every set used to be, so a save rounded each through what the
+  // screen showed (102.5 kg, read as 226 lbs, came back 102.512).
+  const exToKg = (exs: CompletedExercise[], saved: readonly CompletedExercise[]): CompletedExercise[] => {
+    const toKg = keepSavedKg(saved.flatMap(ex => ex.sets.map(s => s.weight)), isKg);
+    return exs.map(ex => ({ ...ex, sets: ex.sets.map(s => ({ ...s, weight: toKg(s.weight) })) }));
+  };
 
   const [workout, setWorkout]               = useState<CompletedWorkout | null>(null);
   // The whole history this workout was read from: what it earned is measured
@@ -430,7 +444,7 @@ export default function WorkoutDetailScreen() {
       // working sets, and this edit view has no checkbox (sets added here or
       // via Add Set start done:false and would otherwise never count). A set
       // left empty stays not-done and is ignored by stats.
-      exercises: cleanSupersets(exToKg(editedExercises)).map((ex, i) => {
+      exercises: cleanSupersets(exToKg(editedExercises, workout.exercises)).map((ex, i) => {
         // The Hold switch, saved (CompletedExercise.isIsometric): it used to
         // open off and be forgotten on save.
         const { isIsometric: _was, ...rest } = ex;
@@ -537,7 +551,10 @@ export default function WorkoutDetailScreen() {
     setEditedExercises(prev => prev.map((ex, i) => i !== exIdx ? ex : { ...ex, notes: value }));
   };
 
-  const updateSet = (exIdx: number, setIdx: number, field: "weight" | "reps", value: string) => {
+  // Its decimal mark a point, whatever the phone's region types
+  // (utils/units.ts typedNumber).
+  const updateSet = (exIdx: number, setIdx: number, field: "weight" | "reps", typed: string) => {
+    const value = typedNumber(typed);
     setEditedExercises(prev => prev.map((ex, i) => i !== exIdx ? ex : {
       ...ex,
       sets: ex.sets.map((s, j) => j !== setIdx ? s : { ...s, [field]: value }),
@@ -560,12 +577,24 @@ export default function WorkoutDetailScreen() {
     }));
   };
 
+  // A working set's marks, changed after the workout (user request,
+  // 2026-11-26): its button beside the number while editing opens them
+  // (components/SetMarksSheet): a drop set or not, and how hard it was. Saved
+  // with the rest of the edit.
+  const [marksAt, setMarksAt] = useState<{ exIdx: number; setIdx: number } | null>(null);
+  const editSetAt = (exIdx: number, setIdx: number, change: (s: CompletedSet) => CompletedSet) => {
+    setEditedExercises(prev => prev.map((ex, i) => i !== exIdx ? ex : {
+      ...ex,
+      sets: ex.sets.map((s, j) => (j !== setIdx ? s : change(s))),
+    }));
+  };
+
+  // A drop set switched to a warm-up stops being one (utils/setMarks.ts
+  // withSetType): a warm-up is never a drop set.
   const toggleSetType = (exIdx: number, setIdx: number) => {
     setEditedExercises(prev => prev.map((ex, i) => i !== exIdx ? ex : {
       ...ex,
-      sets: ex.sets.map((s, j) => j !== setIdx ? s : {
-        ...s, type: s.type === "warmup" ? "working" : "warmup",
-      }),
+      sets: ex.sets.map((s, j) => j !== setIdx ? s : withSetType(s, s.type === "warmup" ? "working" : "warmup")),
     }));
   };
 
@@ -810,9 +839,9 @@ export default function WorkoutDetailScreen() {
 
             {/* Exercises */}
             {exercises.map((ex, ei) => {
-              let workingCounter = 0;
               const isIsometric = editedIsIsometric[ei] ?? false;
               const cue = changes?.cues[ei] ?? null;
+              const labels = setLabels(ex.sets);
               return (
                 <Fragment key={editedKeys[ei] ?? ei}>
                 {skippedBefore(ei).map(s => <SkippedRow key={s.id} name={s.name} isDark={isDark} style={styles.skippedGap} />)}
@@ -873,12 +902,17 @@ export default function WorkoutDetailScreen() {
                       </View>
                     </View>
 
-                    {/* Set rows */}
+                    {/* Set rows. W, D and the working sets numbered among
+                        themselves, as every screen labels them
+                        (utils/setMarks.ts setLabels). */}
                     <View style={{ paddingTop: 0, paddingBottom: 0 }}>
                       {ex.sets.map((set, j) => {
                         const isWU = set.type === "warmup";
-                        if (!isWU) workingCounter++;
-                        const label = isWU ? "W" : String(workingCounter);
+                        const label = labels[j];
+                        // A drop set's D in violet; a set's effort, "@8" or
+                        // "F", at its reps box's edge (utils/setMarks.ts).
+                        const labelColor = isWU ? WARMUP_ORANGE : isDropSet(set) ? dropTextColor(isDark) : t.tp;
+                        const effort = effortMark(set, setLogging.scale);
                         const isLast = j === ex.sets.length - 1;
                         const isThisCollapsing = collapsingSet?.exIdx === ei && collapsingSet?.setIdx === j;
                         const isThisExpanding = justAddedSet?.exIdx === ei && justAddedSet?.setIdx === j;
@@ -911,21 +945,42 @@ export default function WorkoutDetailScreen() {
                                   activeOpacity={0.6}
                                 >
                                   <View style={[styles.setBadge, { borderColor: isWU ? WARMUP_ORANGE : divider }]}>
-                                    <Text style={[styles.setBadgeText, { color: isWU ? WARMUP_ORANGE : t.tp }]}>{label}</Text>
+                                    <Text style={[styles.setBadgeText, { color: labelColor }]}>{label}</Text>
                                   </View>
                                 </TouchableOpacity>
                               ) : (
                                 // The trophy hangs off the number's own left
                                 // edge (components/PrTrophy.tsx).
                                 <View>
-                                  <Text style={[styles.setText, { color: isWU ? WARMUP_ORANGE : t.tp }]}>{label}</Text>
+                                  <Text style={[styles.setText, { color: labelColor }]}>{label}</Text>
                                   <PrTrophy
                                     mark={prSets?.[ei]?.[j] ? "weight" : repSets?.[ei]?.[j] ? (workout?.exercises[ei]?.isIsometric ? "hold" : "reps") : null}
                                   />
                                 </View>
                               )}
                             </View>
-                            <View style={{ width: 32 }} />
+                            {/* Its marks while editing: a working set's effort, or
+                                a gauge to rate it (components/SetMarksSheet). */}
+                            <View style={styles.marksCol}>
+                              {isEditing && !isWU ? (
+                                <TouchableOpacity
+                                  onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setMarksAt({ exIdx: ei, setIdx: j }); }}
+                                  style={[styles.marksBtn, { borderColor: divider }]}
+                                  activeOpacity={0.7}
+                                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`${isDropSet(set) ? "Drop set" : `Set ${label}`}: ${marksInWords(set, setLogging.scale) || "no effort logged"}. Change`}
+                                >
+                                  {effort ? (
+                                    <Text style={[styles.marksBtnText, { color: effort.failure ? dangerTextColor(isDark) : accentTextColor(isDark) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                                      {effort.text}
+                                    </Text>
+                                  ) : (
+                                    <Ionicons name="speedometer-outline" size={14} color={t.ts} />
+                                  )}
+                                </TouchableOpacity>
+                              ) : null}
+                            </View>
                             <View style={styles.inputCell}>
                               <View style={[styles.inputBox, inputSurface]}>
                                 <TextInput
@@ -953,7 +1008,10 @@ export default function WorkoutDetailScreen() {
                                   style={[styles.inputText, { color: isDark ? "#fff" : t.tp }]}
                                   value={set.reps}
                                   onChangeText={v => updateSet(ei, j, "reps", v)}
-                                  keyboardType="number-pad"
+                                  // Half reps are logged (8.5), as on the
+                                  // Workout tab and Log Workout: a whole-number
+                                  // pad couldn't type one back.
+                                  keyboardType="decimal-pad"
                                   placeholder="—"
                                   placeholderTextColor={t.ts}
                                   editable={isEditing}
@@ -966,6 +1024,14 @@ export default function WorkoutDetailScreen() {
                                     handleInputFocus(next ? () => next!.focus() : null, prev ? () => prev!.focus() : null);
                                   }}
                                 />
+                                {effort ? (
+                                  <Text
+                                    style={[styles.effortMark, { color: effort.failure ? dangerTextColor(isDark) : accentTextColor(isDark) }]}
+                                    accessibilityLabel={marksInWords(set, setLogging.scale)}
+                                  >
+                                    {effort.text}
+                                  </Text>
+                                ) : null}
                               </View>
                             </View>
                             {isEditing && isLast && ex.sets.length > 1 && (
@@ -1152,6 +1218,42 @@ export default function WorkoutDetailScreen() {
         closeOnRemove
         onClose={closeReorder}
       />
+      {/* A working set's marks, while editing (components/SetMarksSheet). */}
+      {(() => {
+        const ex = marksAt ? editedExercises[marksAt.exIdx] : undefined;
+        const set = marksAt ? ex?.sets[marksAt.setIdx] : undefined;
+        const straight = ex ? ex.sets.filter(x => x.type === "working" && !x.drop).length : 0;
+        // Only where a drop set fits, as + Drop on the Workout tab (dropSetFits):
+        // after a straight set with a weight to drop from, never on a hold,
+        // and keeping one straight set.
+        const dropFits = !!ex && !!marksAt && straight > 1
+          && ex.sets.slice(0, marksAt.setIdx).some(x => x.type === "working" && !x.drop)
+          && dropSetFits({
+            hold: editedIsIsometric[marksAt.exIdx] ?? false,
+            assisted: isAssisted(ex),
+            weights: ex.sets.filter(x => x.type === "working" && !x.drop).map(x => x.weight),
+          });
+        const label = ex && marksAt ? setLabels(ex.sets)[marksAt.setIdx] : "";
+        // Which set it is, by what was logged on it: "Bench Press · 100 kg × 8".
+        const logged = set && marksAt ? loggedText(set, editedIsIsometric[marksAt.exIdx] ?? false, unitLabel(unitOf(isKg))) : null;
+        return (
+          <SetMarksSheet
+            visible={!!set}
+            onClose={() => setMarksAt(null)}
+            title={set && isDropSet(set) ? "Drop set" : `Set ${label}`}
+            subtitle={ex ? (logged ? `${ex.name} · ${logged}` : ex.name) : undefined}
+            drop={!!set && isDropSet(set)}
+            dropAllowed={dropFits}
+            onToggleDrop={() => {
+              if (!marksAt || !set) return;
+              editSetAt(marksAt.exIdx, marksAt.setIdx, x => (x.drop ? withoutDrop(x) : { ...x, drop: true }));
+            }}
+            picked={set ? effortPickOf(set) : null}
+            scale={setLogging.scale}
+            onPick={pick => { if (marksAt) editSetAt(marksAt.exIdx, marksAt.setIdx, x => withEffort(x, pick)); }}
+          />
+        );
+      })()}
       {workout && editedCompletedAt !== "" && (
         <TimeEditSheet
           visible={timeSheetOpen}
@@ -1236,6 +1338,12 @@ const styles = StyleSheet.create({
   removeSetBtn: { width: 24, height: 24, borderRadius: 13, backgroundColor: DANGER_BRIGHT, alignItems: "center", justifyContent: "center", shadowColor: DANGER_BRIGHT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.5, shadowRadius: 6 },
 
   inputBox:  { width: 80, height: 40, borderRadius: 10, justifyContent: "center" },
+  // A working set's marks button, in the 32pt column beside its number.
+  marksCol:     { width: 32, alignItems: "center", justifyContent: "center" },
+  marksBtn:     { minWidth: 28, maxWidth: 32, height: 24, borderRadius: 12, borderWidth: 1, paddingHorizontal: 3, alignItems: "center", justifyContent: "center" },
+  marksBtnText: { fontFamily: FontFamily.bold, fontSize: 10 },
+  // A set's effort at its reps box's right edge, in points (CLAUDE.md).
+  effortMark: { position: "absolute", right: 6, top: 3, fontFamily: FontFamily.bold, fontSize: 10 },
   inputText: { fontFamily: FontFamily.bold, fontSize: 15, textAlign: "center", flex: 1, paddingVertical: 0 },
 
   notes:        { fontFamily: FontFamily.regular, fontSize: 13, fontStyle: "italic", paddingTop: 10, marginTop: 8, borderTopWidth: 1 },

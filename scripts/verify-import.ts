@@ -25,16 +25,20 @@
 // Exits non-zero if any assertion fails.
 
 import { connectDb, freshApp, on, stubModule, type Phone } from "./harness/app";
+// Before the app's modules: an import saves sessions, which ends programs.
+import "./harness/inert";
 import { createDb } from "./harness/db";
 import { detectDelimiter, parseCsv, toCsv } from "../utils/csv";
 import {
   DATES_UNREADABLE, NOTHING_TO_IMPORT, NOT_AN_EXPORT,
-  exercisesIn, parseDurationText, parseExportTime, planImport, readWorkoutCsv, type ParsedImport,
+  clashingDays, exercisesIn, parseDurationText, parseExportTime, planImport, readWorkoutCsv, type ExerciseChoice, type ParsedImport,
 } from "../utils/workoutImport";
 import { IMPORT_NAME_TARGETS, matchExerciseName } from "../utils/exerciseMatch";
 import { workoutsToCsv } from "../utils/workoutExport";
 import { supersetRuns } from "../utils/supersets";
-import { ImportTooLargeError, loadImports, saveImport, undoImport } from "../utils/importStore";
+import { changesSummary, sessionChanges } from "../utils/exerciseChanges";
+import { broughtBack, ImportTooLargeError, loadImports, saveImport, undoImport } from "../utils/importStore";
+import { SYNC_DELETED_KEY } from "../utils/syncLocal";
 import { EXERCISES } from "../constants/exerciseData";
 import { IMPORT_LOG_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout } from "../constants/programs";
 import { formatWeightForDisplay } from "../utils/units";
@@ -65,6 +69,23 @@ function read(text: string, label: string, now = new Date(2026, 9, 23, 12)): Par
   passed += 1;
   return r.data;
 }
+/** A program's session on the Hevy file's day (2025-03-28), that morning. */
+const PROGRAM_DAY: CompletedWorkout = {
+  id: "workout_p", date: "2025-03-28", completedAt: "2025-03-28T07:00:00.000Z", workoutName: "Push", durationSeconds: 3000,
+  programId: "prog_1", dayId: "day_a",
+  plan: [{ id: "pe1", name: "Barbell Bench Press" }, { id: "pe2", name: "Overhead Press" }, { id: "pe3", name: "Lateral Raise (Dumbbell)" }],
+  exercises: [
+    { name: "Barbell Bench Press", programExerciseId: "pe1", notes: "", sets: [{ type: "working", weight: "100", reps: "5", done: true }] },
+    { name: "Overhead Press", programExerciseId: "pe2", notes: "", sets: [{ type: "working", weight: "50", reps: "8", done: true }] },
+    { name: "Lateral Raise (Dumbbell)", programExerciseId: "pe3", notes: "", sets: [{ type: "working", weight: "10", reps: "12", done: true }] },
+  ],
+};
+/** A free workout on that day. */
+const AVENAS_FREE: CompletedWorkout = {
+  id: "workout_f", date: "2025-03-28", completedAt: "2025-03-28T07:00:00.000Z", workoutName: "Morning", durationSeconds: 1800,
+  programId: "", exercises: [{ name: "Leg Press", notes: "", sets: [{ type: "working", weight: "100", reps: "10", done: true }] }],
+};
+const BENCH: Record<string, ExerciseChoice> = { "Bench Press (Barbell)": { name: "Barbell Bench Press" } };
 const setsOf = (w: CompletedWorkout) => w.exercises.map(e => [e.name, e.sets.map(s => `${s.type === "warmup" ? "W " : ""}${s.weight}×${s.reps}`)]);
 
 // ─── 1. CSV ──────────────────────────────────────────────────────────────────
@@ -182,8 +203,49 @@ if (lbs) {
     [["Barbell Bench Press", null], ["Lateral Raise (Dumbbell)", null], ["Cable Kickback", "cx1"]],
     "plan: each exercise as chosen, a custom one with its id, the rest under their own names");
 
-  const taken = planImport(lbs, { weightUnit: "lb", choices: {}, history: [{ date: "2025-03-28" }] });
-  eq([taken.workouts.length, taken.skippedDays], [0, 2], "plan: a day already logged in Avenas is left out whole, both its workouts");
+  // A day already logged in Avenas (user decision, 2026-11-25): Skip unless
+  // chosen, Replace into its place, or Keep Both.
+  const day = "2025-03-28";
+  eq(clashingDays(lbs, [PROGRAM_DAY]).map(c => [c.date, c.yours.map(w => w.id), c.theirs.map(w => w.title)]),
+    [[day, ["workout_p"], ["Push, heavy", "Band work"]]], "days: a day both have, yours and the file's, earliest first");
+  const taken = planImport(lbs, { weightUnit: "lb", choices: {}, history: [PROGRAM_DAY] });
+  eq([taken.workouts.length, taken.skippedDays, taken.replaced.length], [0, 2, 0], "days: unchosen, a day already logged is skipped whole, both its workouts");
+  const both = planImport(lbs, { weightUnit: "lb", choices: {}, history: [PROGRAM_DAY], days: { [day]: "both" } });
+  eq([both.workouts.map(w => [w.workoutName, w.programId]), both.replaced.length, both.seen],
+    [[["Band work", ""], ["Push, heavy", ""]], 0, { [day]: ["workout_p"] }], "days: Keep Both adds the file's as free workouts beside yours");
+  const replace = planImport(lbs, { weightUnit: "lb", choices: BENCH, history: [PROGRAM_DAY], days: { [day]: "replace" }, now: 3 });
+  eq(replace.replaced.map(w => w.id), ["workout_p"], "days: Replace takes yours out");
+  const [bandOut, intoPlace] = replace.workouts;
+  eq([intoPlace.workoutName, intoPlace.programId, intoPlace.dayId, intoPlace.plan, intoPlace.completedAt],
+    ["Push", "prog_1", "day_a", PROGRAM_DAY.plan, new Date(2025, 2, 28, 18, 52).toISOString()],
+    "days: the file's first takes yours's place in its program (program, day, plan, name), at its own time");
+  eq(intoPlace.exercises.map(e => [e.name, e.programExerciseId ?? null]),
+    [["Barbell Bench Press", "pe1"], ["Lateral Raise (Dumbbell)", "pe3"], ["Triceps Pushdown", null], ["Plank", null], ["Running", null]],
+    "days: each of its exercises on the plan's place for it, where the plan has it");
+  eq(changesSummary(sessionChanges(intoPlace)), "1 skipped · 3 added", "days: so the Journal reads it against the plan: Overhead Press skipped, three added");
+  eq([bandOut.workoutName, bandOut.programId, bandOut.dayId ?? null], ["Band work", "", null], "days: one more of the file's than yours with a place comes in free");
+  const free = planImport(lbs, { weightUnit: "lb", choices: {}, history: [AVENAS_FREE], days: { [day]: "replace" } });
+  eq(free.workouts.map(w => [w.workoutName, w.programId]), [["Band work", ""], ["Push, heavy", ""]], "days: in place of a free workout, the file's keep their own names");
+  const legacy = planImport(lbs, { weightUnit: "lb", choices: BENCH, history: [{ ...PROGRAM_DAY, programId: undefined, plan: undefined }], days: { [day]: "replace" } });
+  const legacyIn = legacy.workouts[1];
+  eq([legacyIn.workoutName, "programId" in legacyIn, legacyIn.exercises[0].programExerciseId],
+    ["Push", false, "pe1"], "days: in place of a legacy session, read as its program's by name, with its exercises' places");
+  const saved = planImport(lbs, { weightUnit: "lb", choices: {}, history: [{ ...AVENAS_FREE, savedId: "sw1", workoutName: "Arms" }], days: { [day]: "replace" } });
+  eq([saved.workouts[1].workoutName, saved.workouts[1].savedId], ["Arms", "sw1"], "days: in place of a saved workout's session, it's that saved workout's");
+
+  // In Avenas already: never offered, so a file imported twice adds nothing.
+  const once = planImport(lbs, { weightUnit: "lb", choices: {}, history: [] });
+  eq([clashingDays(lbs, once.workouts), planImport(lbs, { weightUnit: "lb", choices: {}, history: once.workouts, days: { [day]: "both" } }).alreadyThere],
+    [[], 2], "days: a file imported twice has no day to choose, and adds nothing even on Keep Both");
+  const bandThere = once.workouts.find(w => w.workoutName === "Band work")!;
+  eq(clashingDays(lbs, [PROGRAM_DAY, bandThere]).map(c => [c.yours.map(w => w.id), c.theirs.map(w => w.title)]), [[["workout_p"], ["Push, heavy"]]],
+    "days: one of the day's already in leaves the rest to choose, against yours alone");
+  const overOwn = planImport(lbs, { weightUnit: "lb", choices: {}, history: [PROGRAM_DAY, bandThere], days: { [day]: "replace" } });
+  eq([overOwn.replaced.map(w => w.id), overOwn.workouts.map(w => w.workoutName), overOwn.alreadyThere], [["workout_p"], ["Push"], 1],
+    "days: Replace never takes out one of the file's own, which would never come back");
+  const onlyOwn = planImport(lbs, { weightUnit: "lb", choices: {}, history: [bandThere] });
+  eq([clashingDays(lbs, [bandThere]), onlyOwn.workouts.map(w => w.workoutName), onlyOwn.skippedDays, onlyOwn.seen],
+    [[], ["Push, heavy"], 0, { [day]: [bandThere.id] }], "days: a day with only the file's own on it takes its new workouts, nothing to choose");
 }
 
 // Strong's older export: commas, no unit, "2h 38m", W for a warm-up, a rest
@@ -269,7 +331,7 @@ for (const isKg of [true, false]) {
   eq(rows[0][9], isKg ? "weight_kg" : "weight_lbs", `export (${unit}): the header names the unit`);
   eq(rows[1].slice(0, 12), ["2026-10-20", "Upper", "Strength", "2026-10-20 18:15", "2026-10-20 19:15", "Barbell Bench Press", "", "1", "warmup",
     isKg ? "40" : "88.2", "10", ""], `export (${unit}): a set's row`);
-  eq(rows[4].slice(5, 13), ["Plank", "", "1", "working", "", "", "60", "yes"], `export (${unit}): a hold's time under seconds`);
+  eq(rows[4].slice(5, 15), ["Plank", "", "1", "working", "", "", "60", "", "", "yes"], `export (${unit}): a hold's time under seconds`);
   const back = read(csv, `export (${unit}) reads back`);
   if (!back) continue;
   eq(back.source, "avenas", `export (${unit}): known as ours`);
@@ -415,15 +477,15 @@ async function storeChecks() {
   if (!lbs) return;
   const plan = planImport(lbs, { weightUnit: "lb", choices: {}, history: [AVENAS_ONE], now: 7 });
   SAM.store = fresh();
-  const first = await on(SAM, () => saveImport(plan.workouts, "hevy", { now: 1000 }));
-  eq(first, { added: 2, skipped: 0 }, "store: an import adds its workouts");
+  const first = await on(SAM, () => saveImport(plan, "hevy", { now: 1000 }));
+  eq(first, { added: 2, skipped: 0, replaced: 0 }, "store: an import adds its workouts");
   const history = JSON.parse(SAM.store.get(WORKOUT_HISTORY_KEY)!) as CompletedWorkout[];
   eq([history.length, history[0].id], [3, "workout_1"], "store: after what was there");
   eq(JSON.parse(SAM.store.get(WORKOUT_DATES_KEY)!), ["2025-03-27", "2025-03-28"], "store: its day joins the workout dates once");
   const log = await on(SAM, () => loadImports());
   eq(log.map(r => [r.at, r.source, r.workouts.length]), [[1000, "hevy", 2]], "store: the import is on record to undo");
 
-  eq(await on(SAM, () => saveImport(plan.workouts, "hevy", { now: 2000 })), { added: 0, skipped: 2 }, "store: the same file again adds nothing");
+  eq(await on(SAM, () => saveImport(plan, "hevy", { now: 2000 })), { added: 0, skipped: 2, replaced: 0 }, "store: the same file again adds nothing");
   eq((await on(SAM, () => loadImports())).length, 1, "store: ...and records nothing");
 
   // Something logged in Avenas since, on another day: the undo leaves it.
@@ -440,20 +502,79 @@ async function storeChecks() {
   SAM.store = fresh();
   const before = new Map(SAM.store);
   let threw: unknown = null;
-  try { await on(SAM, () => saveImport(plan.workouts, "hevy", { maxHistoryChars: 500 })); } catch (e) { threw = e; }
+  try { await on(SAM, () => saveImport(plan, "hevy", { maxHistoryChars: 500 })); } catch (e) { threw = e; }
   ok(threw instanceof ImportTooLargeError, "store: more than the phone can hold is refused");
   eq([...SAM.store], [...before], "store: ...and nothing is written");
 
   SAM.store = new FailingStore(fresh(), WORKOUT_DATES_KEY);
   threw = null;
-  try { await on(SAM, () => saveImport(plan.workouts, "hevy")); } catch (e) { threw = e; }
+  try { await on(SAM, () => saveImport(plan, "hevy")); } catch (e) { threw = e; }
   ok(threw instanceof Error, "store: a write that fails, fails out loud");
   eq([...SAM.store], [...before], "store: ...and what was written is put back");
 
   SAM.store = new Map([[WORKOUT_HISTORY_KEY, "{not json"]]);
   threw = null;
-  try { await on(SAM, () => saveImport(plan.workouts, "hevy")); } catch (e) { threw = e; }
+  try { await on(SAM, () => saveImport(plan, "hevy")); } catch (e) { threw = e; }
   ok(threw instanceof Error && SAM.store.get(WORKOUT_HISTORY_KEY) === "{not json", "store: a history that can't be read is never written over");
+
+  // A day chosen Replace (user decision, 2026-11-25).
+  const day = "2025-03-28";
+  const withProgramDay = () => new Map([
+    [WORKOUT_HISTORY_KEY, JSON.stringify([PROGRAM_DAY])],
+    [WORKOUT_DATES_KEY, JSON.stringify([day])],
+  ]);
+  const deletedIds = () => (JSON.parse(SAM.store.get(SYNC_DELETED_KEY) ?? "[]") as { id: string }[]).map(t => t.id).sort();
+  const replace = planImport(lbs, { weightUnit: "lb", choices: BENCH, history: [PROGRAM_DAY], days: { [day]: "replace" }, now: 9 });
+  SAM.store = withProgramDay();
+  eq(await on(SAM, () => saveImport(replace, "hevy", { now: 3000 })), { added: 2, skipped: 0, replaced: 1 }, "store: Replace adds the file's and takes yours out");
+  const replacedHistory = JSON.parse(SAM.store.get(WORKOUT_HISTORY_KEY)!) as CompletedWorkout[];
+  eq(replacedHistory.map(w => [w.workoutName, w.programId]), [["Band work", ""], ["Push", "prog_1"]], "store: ...the program's day still its own");
+  eq(deletedIds(), ["workout_p"], "store: ...its delete recorded, for the backup");
+  eq((await on(SAM, () => loadImports()))[0].replaced, [PROGRAM_DAY], "store: ...and what it replaced kept whole, to put back");
+
+  eq(await on(SAM, () => undoImport(3000)), 2, "store: an undo takes the file's out");
+  const back = broughtBack(PROGRAM_DAY, 3000);
+  eq(JSON.parse(SAM.store.get(WORKOUT_HISTORY_KEY)!), [back], "store: ...and puts yours back as it was");
+  eq([back.id === PROGRAM_DAY.id, Date.parse(back.completedAt) - Date.parse(PROGRAM_DAY.completedAt)], [false, 1],
+    "store: ...a new copy (a new id, a millisecond on), so no merge takes it for the one deleted");
+  eq(JSON.parse(SAM.store.get(WORKOUT_DATES_KEY)!), [day], "store: ...its day still logged");
+  eq(deletedIds(), [...replace.workouts.map(w => w.id), "workout_p"].sort(), "store: ...and the file's deletes recorded");
+
+  // An earlier import's session that a later one replaced: put back, the
+  // earlier import's undo still takes it out.
+  SAM.store = new Map([[WORKOUT_HISTORY_KEY, "[]"], [WORKOUT_DATES_KEY, "[]"]]);
+  const sample = read(HEVY_LBS.replace(/28 Mar 2025, 19:10/g, "28 Mar 2025, 19:05"), "hevy earlier");
+  if (sample) {
+    const band = planImport(sample, { weightUnit: "lb", choices: {}, history: [], now: 11 });
+    await on(SAM, () => saveImport(band, "hevy", { now: 4000 }));
+    const had = JSON.parse(SAM.store.get(WORKOUT_HISTORY_KEY)!) as CompletedWorkout[];
+    const over = planImport(lbs, { weightUnit: "lb", choices: {}, history: had, days: { [day]: "replace" }, now: 12 });
+    // Only "Band work" differs (its finish): "Push, heavy" is already in, and
+    // never replaced (it was, and then never came back: it's in already).
+    eq([over.alreadyThere, over.replaced.map(w => w.workoutName)], [1, ["Band work"]], "store: a later file over an earlier import's day replaces only what differs");
+    await on(SAM, () => saveImport(over, "hevy", { now: 5000 }));
+    eq((JSON.parse(SAM.store.get(WORKOUT_HISTORY_KEY)!) as CompletedWorkout[]).map(w => [w.workoutName, w.completedAt]).sort(),
+      [["Band work", new Date(2025, 2, 28, 19, 10).toISOString()], ["Push, heavy", new Date(2025, 2, 28, 18, 52).toISOString()]],
+      "store: ...the day then the later file's, both of its workouts");
+    await on(SAM, () => undoImport(5000));
+    eq(await on(SAM, () => undoImport(4000)), 2, "store: ...undone, the earlier import's undo still takes out both of its own");
+    eq(JSON.parse(SAM.store.get(WORKOUT_HISTORY_KEY)!), [], "store: ...leaving nothing");
+  }
+
+  // Logged on since the review: the day is left out whole, yours and the file's.
+  SAM.store = withProgramDay();
+  const since: CompletedWorkout = { ...AVENAS_FREE, id: "workout_since" };
+  SAM.store.set(WORKOUT_HISTORY_KEY, JSON.stringify([since, PROGRAM_DAY]));
+  eq(await on(SAM, () => saveImport(replace, "hevy", { now: 6000 })), { added: 0, skipped: 2, replaced: 0 }, "store: a day logged on since the review is left out");
+  eq(JSON.parse(SAM.store.get(WORKOUT_HISTORY_KEY)!), [since, PROGRAM_DAY], "store: ...yours untouched");
+
+  // A write that fails takes its deletes back too, or the next merge would
+  // delete yours anyway.
+  SAM.store = new FailingStore(withProgramDay(), WORKOUT_DATES_KEY);
+  threw = null;
+  try { await on(SAM, () => saveImport(replace, "hevy")); } catch (e) { threw = e; }
+  ok(threw instanceof Error, "store: a Replace whose write fails, fails out loud");
+  eq([JSON.parse(SAM.store.get(WORKOUT_HISTORY_KEY)!), deletedIds()], [[PROGRAM_DAY], []], "store: ...yours still there, and no delete recorded");
 }
 
 // ─── 7. A restore past 1000 workouts ─────────────────────────────────────────
@@ -540,6 +661,8 @@ function timingChecks() {
   const time = (label: string, fn: () => unknown) => { const s = performance.now(); fn(); timings.push([label, performance.now() - s]); };
   time("read the history back", () => JSON.parse(json));
   time("Previous: numbers", () => buildPrevSetsLookup(history, toYMD(new Date()), { name: "Push" })({ name: "Barbell Bench Press" }));
+  // A new program's first day: none of its own, so every other session is read.
+  time("Previous: from elsewhere", () => buildPrevSetsLookup(history, toYMD(new Date()), { name: "Day One", programId: "new", dayId: "n0" })({ name: "Barbell Bench Press" }));
   time("an exercise's history", () => collectExerciseHistory(history, "Barbell Bench Press"));
   time("muscle groups", () => computeMuscleGroupStats(history, []));
   time("the Journal feed", () => buildJournalFeed({ entries: [], workouts: history, windowDays: 3650 }));

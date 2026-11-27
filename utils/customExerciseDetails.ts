@@ -32,6 +32,7 @@
 import { exerciseByName } from "./exerciseLookup";
 import { exerciseIdentity, type ExerciseRef } from "./exerciseNames";
 import { customFor, liveCustoms } from "./customExercises";
+import { isRemoteUri, mediaFileName } from "./mediaFiles";
 import type { CarriedExercise, CustomExercise } from "../constants/exercises";
 import type { Exercise, SavedProgram, WorkoutMap } from "../constants/programs";
 
@@ -40,19 +41,17 @@ export function customIdentity(c: CustomExercise): string {
   return exerciseIdentity({ name: c.name, customId: c.id });
 }
 
-/** A URL another phone can load, rather than a file on this one. */
-export function isRemoteUri(uri: string | undefined): uri is string {
-  return !!uri && /^https?:\/\//i.test(uri);
-}
-
+/** By the file's name, as the uploads are kept (utils/mediaFiles.ts): a photo
+ *  saved by an older build as a full address is the same file. */
 function remoteCopy(uri: string | undefined, uploads: Record<string, string>): string | undefined {
   if (!uri) return undefined;
-  return isRemoteUri(uri) ? uri : uploads[uri];
+  return isRemoteUri(uri) ? uri : uploads[mediaFileName(uri)];
 }
 
 /**
  * `c` as it can be shown on someone else's phone: each photo or video swapped
- * for its uploaded copy (`uploads`, local file → public URL). Media that exist
+ * for its uploaded copy (`uploads`, file name → public URL, as
+ * lib/exerciseMedia.ts uploadExerciseMedia returns them). Media that exist
  * only on this phone are left out rather than sent as a path nobody else can
  * open; `muted` goes with the video it describes.
  */

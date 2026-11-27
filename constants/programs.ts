@@ -48,16 +48,38 @@ export const DEFAULT_SET_COUNT_KEY = "@avenas/builder_default_sets";
 // not-yet-done sets below it (the program builder and log-workout always fill
 // down). Settings toggle, off by default. Local-only UI preference (never synced).
 export const WORKOUT_AUTOFILL_KEY = "@avenas/workout_autofill";
+// Logging a set's marks on the Workout tab (utils/setLoggingStore.ts): the
+// effort chips and which way they read (RPE or RIR), and + Drop. Settings
+// switches, both off by default. Local-only, never synced.
+export const SET_LOGGING_KEY = "@avenas/set_logging";
 // "0" disables the iOS lock-screen / Dynamic Island Live Activity during a
 // workout. Settings toggle, ON by default (any value other than "0" counts as
 // enabled). Local-only, never synced. No-op in Expo Go / Android / iOS < 17.
 export const LIVE_ACTIVITY_KEY = "@avenas/live_activity";
+// "0" turns off the home and lock screen widgets' line asking for an open on
+// the last day to keep the streak (utils/widgetSnapshot.ts nudge). Settings'
+// Widget Streak Reminder, ON by default. Local-only, never synced.
+export const WIDGET_NUDGE_KEY = "@avenas/widget_streak_nudge";
+// The app-open streak (utils/streak.ts StreakRecord), written by
+// contexts/StreakContext.tsx as the app opens, read by the widgets' snapshot.
+export const STREAK_DATA_KEY = "avenas_streak_data";
 
 export type CompletedSet = {
   type: "warmup" | "working";
   weight: string;
   reps: string;
   done: boolean;
+  /** A drop set (utils/setMarks.ts; user decision, 2026-11-26): a lighter set
+   *  straight after a working set. Only ever on a working set, so it counts
+   *  as one for the trophy, volume and charts; never a rep PR's, and a
+   *  working set's "last time" never reads it. Rides in the exercises jsonb,
+   *  so it syncs with no column. */
+  drop?: true;
+  /** Taken to failure: no more reps would come. */
+  failure?: true;
+  /** How hard it was, as RPE: 1 to 10 in halves (10, nothing left). RIR is
+   *  10 less it. */
+  rpe?: number;
 };
 
 export type CompletedExercise = {
@@ -198,6 +220,16 @@ export type ProgramSet = {
   reps?: string;                // repMode === "target", e.g. "8"
   repsMin?: string;             // repMode === "range", e.g. "8"
   repsMax?: string;             // repMode === "range", e.g. "12"
+  /** A drop set, prescribed (utils/setMarks.ts; user decisions, 2026-11-26):
+   *  only on a working set, after the sets it drops from. The session starts
+   *  with it as a drop set. Rides in the workouts jsonb, so it syncs, sends
+   *  and reviews with no column. */
+  drop?: true;
+  /** The effort it's to be done at, as RPE (1 to 10 in halves; RIR is 10 less
+   *  it): the builder's Target Effort, on a straight working set. Shown as the
+   *  set's target on the Workout tab, and a program with one turns the effort
+   *  chips on for its sessions. */
+  rpe?: number;
 };
 
 export type Exercise = {

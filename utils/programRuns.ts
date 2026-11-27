@@ -281,6 +281,32 @@ export function programRunViews(program: SavedProgram, history: readonly Complet
   return out;
 }
 
+/**
+ * Which program was being run on a day: each run of every program from the
+ * day it began to the day it ended (a finished one's), never past the day
+ * before the next run of any program began, as one runs at a time. A shelved
+ * run kept no record of the day it was shelved, so the next run begun stands
+ * in for it, and with none its last session (programRunViews). Its last
+ * session alone stood in before: a one-off of a shelved program's day long
+ * after (Change Workout Day) stretched its run over days another program had
+ * (found by a code review, 2026-11-26). The id of the one being run, or null.
+ */
+export function programRunOn(
+  programs: readonly SavedProgram[],
+  history: readonly CompletedWorkout[],
+): (ymd: string) => string | null {
+  const views = programs.flatMap(p => programRunViews(p, history).map(v => ({ id: p.id, v })));
+  const starts = views.map(({ v }) => v.startYMD).sort();
+  const spans = views.map(({ id, v }) => {
+    const next = starts.find(s => s > v.startYMD);
+    const cap = next ? addDaysYMD(next, -1) : null;
+    const shelved = !v.finished && v.endYMD !== null;
+    const to = shelved ? cap ?? v.endYMD : cap && (v.endYMD === null || v.endYMD > cap) ? cap : v.endYMD;
+    return { id, from: v.startYMD, to };
+  });
+  return ymd => spans.find(s => s.from <= ymd && (s.to === null || ymd <= s.to))?.id ?? null;
+}
+
 /** The run `ref` names, or null when it's gone (the program deleted, or a run
  *  that no longer has sessions to read). */
 export function findRunView(

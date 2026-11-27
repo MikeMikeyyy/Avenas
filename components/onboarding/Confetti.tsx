@@ -40,13 +40,21 @@ function Piece({ index, w, h }: { index: number; w: number; h: number }) {
   );
 }
 
-export default function Confetti() {
-  const { width, height } = useWindowDimensions();
+/** `height`: how far down the screen it falls (and fades out), the whole
+ *  screen when left out. You're in (app/account-created.tsx) keeps it off its
+ *  three ways to begin. */
+export default function Confetti({ height }: { height?: number } = {}) {
+  const { width, height: screenH } = useWindowDimensions();
+  const h = height ?? screenH;
   return (
-    <Reanimated.View pointerEvents="none" style={StyleSheet.absoluteFill}>
+    <Reanimated.View pointerEvents="none" style={[styles.box, { height: h }]}>
       {Array.from({ length: COUNT }).map((_, i) => (
-        <Piece key={i} index={i} w={width} h={height} />
+        <Piece key={i} index={i} w={width} h={h} />
       ))}
     </Reanimated.View>
   );
 }
+
+const styles = StyleSheet.create({
+  box: { position: "absolute", top: 0, left: 0, right: 0 },
+});

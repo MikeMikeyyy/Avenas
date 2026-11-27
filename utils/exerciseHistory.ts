@@ -14,9 +14,10 @@ import type { CompletedSet, CompletedWorkout, SavedProgram } from "../constants/
 import { CUSTOM_WORKOUTS_NAME, workoutBelongsToProgram } from "./progressStats";
 import { exerciseIdentity } from "./exerciseNames";
 import { bestBeforeEach, prTrophySets } from "./achievements";
-import { NO_REP_BESTS, repBestsBeforeEach, repPrSets } from "./repPrs";
+import { NO_REP_BESTS, repBestsBeforeEach, repPrSets, savedSet } from "./repPrs";
 import { customDayKeyer, displayWorkoutName, indexOfDayId } from "./programDays";
-import { SAME_KG } from "./units";
+import { loggedKg, SAME_KG } from "./units";
+import { isAssistedIdentity, liftBeats } from "./assisted";
 
 /** One thing the page can be filtered to. None picked is everything. */
 export type HistoryPick =
@@ -60,7 +61,8 @@ export type HistoryFilterItem =
 
 /** A session's top set against the one before it on the page. */
 export type TopSetChange =
-  /** A different weight: the difference in kg, up positive. */
+  /** A different weight: the difference in kg, up positive (on an assisted
+   *  exercise, its help: negative is less help, the better). */
   | { kind: "weight"; kg: number }
   /** The same weight, a different number of reps (a hold's seconds). */
   | { kind: "reps"; reps: number }
@@ -83,7 +85,8 @@ export type ExerciseHistoryRow = {
    *  page shows (utils/repPrs.ts repPrSets, likewise one a session). */
   repPrs: boolean[];
   /** The top set's place in `sets`: the heaviest working set with its reps
-   *  in, the most reps at that weight (the chart's Strength dot). -1 when
+   *  in (an assisted exercise's least help), the most reps at that weight (the
+   *  chart's Strength dot). -1 when
    *  there's none (only warmups done). */
   top: number;
   /** The top set against the session before it on this page (in any time
@@ -112,16 +115,28 @@ function positive(s: string): number {
 // Two weights within SAME_KG (utils/units.ts) are the same weight.
 export { SAME_KG };
 
-function topSetOf(sets: CompletedSet[]): number {
+/** The weight a set ranks by for its top set: its weight (0 at bodyweight),
+ *  or for an assisted exercise its help, none at all (0 typed) the least, and
+ *  null with nothing typed, which ranks below any help (utils/assisted.ts). */
+function rankKg(s: CompletedSet, assisted: boolean): number | null {
+  return assisted ? loggedKg(s.weight) : positive(s.weight);
+}
+
+function topSetOf(sets: CompletedSet[], assisted: boolean): number {
   let at = -1;
-  let kg = 0;
+  let kg: number | null = null;
   let reps = 0;
   sets.forEach((s, i) => {
     const r = positive(s.reps);
     if (s.type !== "working" || r === 0) return;
-    const w = positive(s.weight);
-    // As the chart picks its Strength dot (collectExerciseHistory).
-    if (at === -1 || w > kg || (w === kg && r > reps)) {
+    const w = rankKg(s, assisted);
+    // As the chart picks its Strength dot (collectExerciseHistory): the
+    // heaviest, or an assisted exercise's least help; then the most reps.
+    // It took an assisted exercise's most help, and called more help up.
+    const better = at === -1
+      || (w !== null && (kg === null || liftBeats(w, kg, assisted)))
+      || (w === kg && r > reps);
+    if (better) {
       at = i;
       kg = w;
       reps = r;
@@ -130,9 +145,13 @@ function topSetOf(sets: CompletedSet[]): number {
   return at;
 }
 
-function compareTops(now: CompletedSet, before: CompletedSet): TopSetChange {
-  const kg = positive(now.weight) - positive(before.weight);
-  if (Math.abs(kg) >= SAME_KG) return { kind: "weight", kg };
+function compareTops(now: CompletedSet, before: CompletedSet, assisted: boolean): TopSetChange {
+  const a = rankKg(now, assisted);
+  const b = rankKg(before, assisted);
+  // Weights to go by on both: a different one is the change (an assisted
+  // exercise's in help, less the better). Help typed on one side only says
+  // nothing of the weight, so the reps say it.
+  if (a !== null && b !== null && Math.abs(a - b) >= SAME_KG) return { kind: "weight", kg: a - b };
   const reps = positive(now.reps) - positive(before.reps);
   return reps !== 0 ? { kind: "reps", reps } : { kind: "same" };
 }
@@ -194,6 +213,8 @@ export function exerciseHistoryRows(
   },
 ): ExerciseHistoryRow[] {
   const want = exerciseIdentity({ name: exerciseName, customId });
+  // Its weights are help (utils/assisted.ts): the top set is the least.
+  const assisted = isAssistedIdentity(want);
   // Date cutoff for the active range — sessions older than this are dropped.
   const cutoff = new Date(today);
   cutoff.setHours(0, 0, 0, 0);
@@ -232,7 +253,7 @@ export function exerciseHistoryRows(
         programName: sessionProgramName(w, programs),
         sets: doneSets,
         prs: prTrophySets(
-          [{ identity: want, sets: doneSets.map(s => ({ type: s.type, done: s.done, reps: s.reps, weightKg: positive(s.weight) })) }],
+          [{ identity: want, sets: doneSets.map(s => ({ type: s.type, done: s.done, reps: s.reps, weightKg: loggedKg(s.weight) })) }],
           () => best,
         )[0],
         // Each time it was done kept apart, a hold's seconds being seconds;
@@ -241,11 +262,12 @@ export function exerciseHistoryRows(
           mine.map(e => ({
             identity: want,
             hold: e.isIsometric === true,
-            sets: e.sets.filter(s => s.done).map(s => ({ type: s.type, done: s.done, reps: s.reps, weightKg: positive(s.weight) })),
+            // As every saved session is read (a drop set never a rep PR).
+            sets: e.sets.filter(s => s.done).map(savedSet),
           })),
           repBestsBefore.get(w.id) ?? NO_REP_BESTS,
         ).flat(),
-        top: topSetOf(doneSets),
+        top: topSetOf(doneSets, assisted),
         change: null,
         isHold: mine.some(e => e.isIsometric === true),
         notes: notes.join("\n"),
@@ -257,7 +279,7 @@ export function exerciseHistoryRows(
   all.forEach(({ row }, i) => {
     const before = all[i + 1]?.row;
     if (!before || row.top < 0 || before.top < 0 || row.isHold !== before.isHold) return;
-    row.change = compareTops(row.sets[row.top], before.sets[before.top]);
+    row.change = compareTops(row.sets[row.top], before.sets[before.top], assisted);
   });
   return all.filter(x => x.dayMs >= cutoffMs).map(x => x.row);
 }

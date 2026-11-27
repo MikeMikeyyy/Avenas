@@ -8,8 +8,9 @@
 import type { CompletedWorkout } from "../constants/programs";
 import { collectExerciseHistory, computePRs } from "./progressStats";
 import { exerciseIdentity } from "./exerciseNames";
-import { isAssisted, liftBeats } from "./assisted";
+import { clearlyBeats, isAssisted } from "./assisted";
 import { sessionRepPrs } from "./repPrs";
+import { clearlyMore } from "./units";
 
 export type SessionRecordKind = "heaviest" | "oneRepMax" | "bestSetVolume" | "reps";
 
@@ -54,10 +55,13 @@ export const isRepRecord = (r: SessionRecord): r is RepRecord =>
  *
  * Semantics (all inherited from progressStats: working sets with done===true
  * and a parseable weight>0/reps>0 only):
- *   - heaviest       — heaviest single working set
- *   - oneRepMax      — best Epley estimate across all sets
+ *   - heaviest       — heaviest single working set (an assisted exercise's
+ *     least help, a 0 typed, no help at all, the least there is)
+ *   - oneRepMax      — best Epley estimate across sets of 1 to E1RM_MAX_REPS
  *   - bestSetVolume  — max(weight × reps) in a single set
- *   - A record requires strictly beating the prior best (ties don't count).
+ *   - A record requires beating the prior best by a real amount: SAME_KG of
+ *     weight, or SAME_KG's worth of a number worked out from one (ties, and a
+ *     weight a unit switch left a hair over, don't count).
  *   - An exercise logged for the first time ever emits ONE record (heaviest,
  *     prevKg: null) rather than sweeping all three metrics.
  *   - Duplicate exercise entries in the session are folded into one comparison
@@ -109,14 +113,20 @@ export function computeSessionRecords(
       continue;
     }
 
-    if (liftBeats(session.heaviest.value, prior.heaviest.value, assisted)) {
+    // Each by a real amount: a weight within SAME_KG of the best is the same
+    // weight (utils/units.ts clearlyMore), and an estimated 1RM or a set's
+    // kilos worked out from it is the same by that much of it. 220.5 lbs
+    // after 100 kg is 0.017 kg on, and was a new Heaviest Weight.
+    if (clearlyBeats(session.heaviest.value, prior.heaviest.value, assisted)) {
       records.push({ exerciseName: ex.name, kind: "heaviest", valueKg: session.heaviest.value, prevKg: prior.heaviest.value, ...flag });
     }
     records.push(...repRecord);
-    if (session.oneRepMax && prior.oneRepMax && session.oneRepMax.value > prior.oneRepMax.value) {
-      records.push({ exerciseName: ex.name, kind: "oneRepMax", valueKg: session.oneRepMax.value, prevKg: prior.oneRepMax.value });
+    const rm = session.oneRepMax;
+    if (rm && prior.oneRepMax && clearlyMore(rm.value, prior.oneRepMax.value, rm.weight ? rm.value / rm.weight : 1)) {
+      records.push({ exerciseName: ex.name, kind: "oneRepMax", valueKg: rm.value, prevKg: prior.oneRepMax.value });
     }
-    if (session.bestSetVolume && prior.bestSetVolume && session.bestSetVolume.value > prior.bestSetVolume.value) {
+    if (session.bestSetVolume && prior.bestSetVolume
+      && clearlyMore(session.bestSetVolume.value, prior.bestSetVolume.value, session.bestSetVolume.reps ?? 1)) {
       records.push({
         exerciseName: ex.name, kind: "bestSetVolume", valueKg: session.bestSetVolume.value, prevKg: prior.bestSetVolume.value,
         weightKg: session.bestSetVolume.weight, reps: session.bestSetVolume.reps,

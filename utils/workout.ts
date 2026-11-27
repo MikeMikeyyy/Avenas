@@ -10,11 +10,12 @@
 // log-workout.tsx; keeping one copy stops the screens from drifting.
 
 import { parseStoredDate, toYMD, todayYMD } from "./dates";
-import { cycleDrift } from "./cycleDrift";
+import { cycleDrift, realignedFrom } from "./cycleDrift";
 import { heldOn, programAsOf } from "./programHolds";
 import { dayIdAt, indexOfDayId, normalizeDayName, programDays, workoutKey } from "./programDays";
 import { exerciseIdentity, sameExercise, type ExerciseRef } from "./exerciseNames";
-import type { SetType } from "./setRows";
+import type { RowKind } from "./setRows";
+import { isDropSet } from "./setMarks";
 import { programFinishDate, type CompletedSet, type CompletedWorkout, type Exercise, type SavedProgram } from "../constants/programs";
 
 export type ResolvedWorkout = {
@@ -303,8 +304,11 @@ export function resolveWorkoutForDate(
 ): ResolvedWorkout | null {
   if (override && override.date === dateYMD) {
     const name = override.workoutName;
-    if (name === "Rest") return null;
+    // A custom workout's pick before the name: one called "Rest" (from
+    // before names reading as a rest day's were turned away,
+    // utils/programDays.ts readsAsRest) made today a rest day.
     if (override.custom) return { dayIndex: -1, name, exercises: [], custom: true };
+    if (name === "Rest") return null;
     const src =
       override.programId && override.programId !== program?.id
         ? allPrograms?.find(p => p.id === override.programId) ?? null
@@ -360,7 +364,14 @@ export const LATE_NIGHT_GRACE_HOUR = 3;
  * It uses the real calendar date as soon as any of these hold:
  *   - it's at/after the grace cutoff,
  *   - there's no active program, or yesterday was a rest day (nothing to hold), or
- *   - yesterday's workout has already been logged.
+ *   - yesterday's workout has already been logged, or
+ *   - Set Workout Date was used on the calendar day: the user said where they
+ *     are today (utils/programLifecycle.ts setWorkoutDay), and it holds
+ *     whatever is logged since. Without this, yesterday's session taken away
+ *     after it (an import undone, a delete) slid the app back onto yesterday,
+ *     under the re-alignment, and a move made there read as one the
+ *     re-alignment had settled: it couldn't be put back (found by the solo
+ *     flows, 2026-11-26).
  *
  * That last rule is what makes "finished last night → today is a rest day" roll
  * over immediately instead of pinning yesterday's completed workout in place.
@@ -380,6 +391,8 @@ export function getEffectiveToday(
   const yStr = toYMD(yesterday);
   // Nothing to extend if there's no program or yesterday wasn't a training day.
   if (!program || !getWorkoutForDate(program, yStr)) return todayStr;
+  // Today set as a day of the program: today it is.
+  if (realignedFrom(program) >= todayStr) return todayStr;
   // Already trained yesterday → don't keep showing it; roll over now.
   if (history.some(w => w.date === yStr)) return todayStr;
   return yStr;
@@ -485,13 +498,15 @@ export function prevDayScopeFor(
  * include a same-day session. Comparing local date to local date is exact.
  *
  * When `day` is given the walk is restricted to sessions performed on THAT day
- * (see `sessionIsOnDay`) — strictly, with no any-day fallback. An exercise
- * programmed on two days (Lateral Raise on both Push and Arms, or a push
- * movement on both of two days called "Upper") shows the numbers it was last
- * lifted at on the day in front of the user, and shows nothing at all until it
- * has been logged there. Borrowing another day's numbers reads identically to
- * the day's own, which is exactly how the second "Upper" came to display the
- * first one's weights.
+ * (see `sessionIsOnDay`), strictly: an exercise programmed on two days (Lateral
+ * Raise on both Push and Arms, or a push movement on both of two days called
+ * "Upper") reads the numbers it was last lifted at on the day in front of the
+ * user, never the other day's newer ones. A lift the day has never had is
+ * missing here; the cards' lookups (buildPrevSetsLookup, buildPrevNoteLookup)
+ * then read its last time anywhere else and say where it came from
+ * (PrevSource; user request, 2026-11-25: a new program's first week read "—"
+ * on every card). Unlabelled, another day's numbers read like the day's own,
+ * which is how the second "Upper" came to show the first one's weights.
  *
  * Omit `day` for the day-agnostic map (most recent appearance anywhere).
  */
@@ -522,21 +537,24 @@ export function buildPrevNotesByName(
   beforeDate?: string,
   day?: PrevDayScope,
 ): Record<string, string> {
-  const sorted = [...history].sort(
-    (a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime(),
-  );
   const out: Record<string, string> = {};
-  const seen = new Set<string>();
+  for (const [key, note] of noteClaims(hintSessions(history, beforeDate, day))) {
+    if (note) out[key] = note;
+  }
+  return out;
+}
+
+/** Each lift's note from the newest of `sessions` (newest first) to include
+ *  it, "" where that one had none (it still blocks an older note): a session's
+ *  own entries first, then each swap-in standing for the lift it replaced. */
+function noteClaims(sessions: readonly CompletedWorkout[]): Map<string, string> {
+  const out = new Map<string, string>();
   const claim = (ex: ExerciseRef, notes: string | undefined) => {
     const key = ex.name ? exerciseIdentity(ex) : "";
-    if (!key || seen.has(key)) return; // newest session wins, note or no note
-    seen.add(key);
-    const note = (notes ?? "").trim();
-    if (note) out[key] = note;
+    if (!key || out.has(key)) return; // newest session wins, note or no note
+    out.set(key, (notes ?? "").trim());
   };
-  for (const workout of sorted) {
-    if (beforeDate && !(workout.date < beforeDate)) continue;
-    if (day && !sessionIsOnDay(workout, day)) continue;
+  for (const workout of sessions) {
     for (const ex of workout.exercises) claim(ex, ex.notes);
     for (const ex of workout.exercises) {
       const origin = originOf(ex);
@@ -618,10 +636,76 @@ function hintSessions(history: CompletedWorkout[], beforeDate?: string, day?: Pr
     .filter(w => (!beforeDate || w.date < beforeDate) && (!day || sessionIsOnDay(w, day)));
 }
 
-/** Last time's sets of one exercise as hints (formatPrevSets), the warm-ups
- *  and the working sets apart, each in the order they were lifted: a card's
- *  rows are matched to their own kind (prevHintsForRows). */
-export type PrevSets = { warmup: string[]; working: string[] };
+/** Where a card's Previous was read from when its day had none of the lift
+ *  (user request, 2026-11-25): the session, which the card names
+ *  (prevFromName: "Previous from Upper Lower"). Absent when it's the day's own. */
+export type PrevSource = {
+  /** The session's id (CompletedWorkout.id). */
+  id: string;
+  date: string;
+  workoutName: string;
+  /** "" for a workout in no program. */
+  programId: string;
+  dayId?: string;
+  /** The name kept on it once its program was deleted
+   *  (CompletedWorkout.programName). */
+  programName?: string;
+};
+
+function sourceOf(w: CompletedWorkout): PrevSource {
+  return {
+    id: w.id,
+    date: w.date,
+    // Never trusted to be there: an old record without one would throw where
+    // it's named (prevFromName).
+    workoutName: w.workoutName ?? "",
+    programId: w.programId ?? "",
+    ...(w.dayId ? { dayId: w.dayId } : {}),
+    ...(w.programName ? { programName: w.programName } : {}),
+  };
+}
+
+/**
+ * The lift's last time anywhere but `day`, for a card its day has none of
+ * (user request, 2026-11-25: a new program's first week read "—" on every card,
+ * and so did a lift swapped in that the day had never had): the newest session
+ * not on the day that did it, as itself, never as a swap-in standing for it,
+ * the first time it comes in that session. Never the day's own sessions, so a
+ * heavy and a back-off Bench Press on one day still never read each other's.
+ * Built the first time a card asks, so a day with numbers of its own costs
+ * nothing. Without a day there's nowhere else: that walk read everywhere.
+ */
+function elsewhereLookup(
+  history: CompletedWorkout[],
+  beforeDate: string | undefined,
+  day: PrevDayScope | undefined,
+): (ex: ExerciseRef) => { ex: CompletedWorkout["exercises"][number]; from: CompletedWorkout } | undefined {
+  if (!day) return () => undefined;
+  let found: Map<string, { ex: CompletedWorkout["exercises"][number]; from: CompletedWorkout }> | null = null;
+  return ex => {
+    if (!found) {
+      found = new Map();
+      for (const w of hintSessions(history, beforeDate)) {
+        if (sessionIsOnDay(w, day)) continue;
+        for (const x of w.exercises) {
+          const key = x.name ? exerciseIdentity(x) : "";
+          if (key && !found.has(key)) found.set(key, { ex: x, from: w });
+        }
+      }
+    }
+    return ex.name ? found.get(exerciseIdentity(ex)) : undefined;
+  };
+}
+
+/** Last time's sets of one exercise as hints (formatPrevSets), the warm-ups,
+ *  the working sets and the drop sets apart, each in the order they were
+ *  lifted: a card's rows are matched to their own kind (prevHintsForRows).
+ *  `drop` absent: none. `from` when they came from another day (PrevSource). */
+export type PrevSets = { warmup: string[]; working: string[]; drop?: string[]; from?: PrevSource };
+
+/** Last time's note on an exercise (buildPrevNoteLookup), and `from` when it
+ *  came from another day (PrevSource). */
+export type PrevNote = { text: string; from?: PrevSource };
 
 /** One logged exercise's sets as "weight×reps" hints, either side left blank
  *  when it was ("×8" a bodyweight set, "80×" one with no reps), or "—" for an
@@ -631,9 +715,14 @@ export type PrevSets = { warmup: string[]; working: string[] };
  *  converts the part before the ×). */
 function formatPrevSets(ex: CompletedWorkout["exercises"][number]): PrevSets {
   const hint = (s: CompletedSet) => (s.weight || s.reps ? `${s.weight}×${s.reps}` : "—");
+  const drop = ex.sets.filter(s => isDropSet(s)).map(hint);
   return {
     warmup: ex.sets.filter(s => s.type === "warmup").map(hint),
-    working: ex.sets.filter(s => s.type !== "warmup").map(hint),
+    // A drop set is never a working set's last time (utils/setMarks.ts): 3
+    // working sets and a drop set last time, and today's 4th working set read
+    // the lighter drop set as its own. A drop set reads last time's drop sets.
+    working: ex.sets.filter(s => s.type !== "warmup" && !isDropSet(s)).map(hint),
+    ...(drop.length > 0 ? { drop } : {}),
   };
 }
 
@@ -641,7 +730,7 @@ function formatPrevSets(ex: CompletedWorkout["exercises"][number]): PrevSets {
  * Last time's sets lined up with a card's rows: one hint per row, in the order
  * the rows stand, "—" for a row with none. A warm-up row reads last time's
  * warm-ups and a working row its working sets, each by its number among its
- * own kind. They went by position alone, so doing one warm-up fewer moved
+ * own kind (a drop set among last time's drop sets). They went by position alone, so doing one warm-up fewer moved
  * every working set's numbers up a row and lost the last one, usually the top
  * set (user request, 2026-10-28).
  *
@@ -652,13 +741,14 @@ function formatPrevSets(ex: CompletedWorkout["exercises"][number]): PrevSets {
  * working sets down to one, the better (user decision, 2026-10-28). A row
  * beyond last time's sets of its kind reads "—": there was no such set.
  */
-export function prevHintsForRows(prev: PrevSets | undefined, rows: readonly SetType[]): string[] {
+export function prevHintsForRows(prev: PrevSets | undefined, rows: readonly RowKind[]): string[] {
   const kept = {
     warmup: strongest(prev?.warmup ?? [], rows.filter(r => r === "warmup").length),
     working: strongest(prev?.working ?? [], rows.filter(r => r === "working").length),
+    drop: strongest(prev?.drop ?? [], rows.filter(r => r === "drop").length),
   };
-  const next = { warmup: 0, working: 0 };
-  return rows.map(type => kept[type][next[type]++] ?? "—");
+  const next = { warmup: 0, working: 0, drop: 0 };
+  return rows.map(kind => kept[kind][next[kind]++] ?? "—");
 }
 
 /** `hints` down to `n`, the weakest dropped first (the later of two equal
@@ -709,28 +799,44 @@ function hintNumbers(hint: string): [number, number] {
  *
  * A swap-in, or an exercise added during the session, has no place of its own,
  * and looks itself up by name (`buildPrevNotesByName`).
+ *
+ * A card no session of the day answers for reads the note from the lift's
+ * last time anywhere else, as its numbers do (elsewhereLookup), with `from`
+ * saying where (user request, 2026-11-25). One that a session of the day does
+ * answer for with no note reads none: the day's empty note still blocks.
  */
 export function buildPrevNoteLookup(
   history: CompletedWorkout[],
   beforeDate?: string,
   day?: PrevDayScope,
-): (ex: PrevExerciseKey) => string | undefined {
+): (ex: PrevExerciseKey) => PrevNote | undefined {
   const sessions = hintSessions(history, beforeDate, day);
-  const byName = buildPrevNotesByName(history, beforeDate, day);
+  const byName = noteClaims(sessions);
+  const elsewhere = elsewhereLookup(history, beforeDate, day);
+  const noteOf = (notes: string | undefined, from?: CompletedWorkout): PrevNote | undefined => {
+    const text = (notes ?? "").trim();
+    if (!text) return undefined;
+    return from ? { text, from: sourceOf(from) } : { text };
+  };
   return ex => {
-    if (!ex.programExerciseId || ex.swappedFrom) return byName[exerciseIdentity(ex)];
-    const siblings = siblingPlaces(ex, day, sessions);
-    for (const w of sessions) {
-      const placed = w.exercises.some(x => x.programExerciseId);
-      // The lift itself first: within a session, the exercise done under its
-      // own name wins over a swap-in standing for it.
-      const hit = liftIn(w, ex, siblings)
-        ?? (placed
-          ? w.exercises.find(x => x.programExerciseId === ex.programExerciseId && sameExercise(originOf(x), ex))
-          : w.exercises.find(x => sameExercise(originOf(x), ex)));
-      if (hit) return (hit.notes ?? "").trim() || undefined;
+    if (!ex.programExerciseId || ex.swappedFrom) {
+      const key = exerciseIdentity(ex);
+      if (byName.has(key)) return noteOf(byName.get(key));
+    } else {
+      const siblings = siblingPlaces(ex, day, sessions);
+      for (const w of sessions) {
+        const placed = w.exercises.some(x => x.programExerciseId);
+        // The lift itself first: within a session, the exercise done under its
+        // own name wins over a swap-in standing for it.
+        const hit = liftIn(w, ex, siblings)
+          ?? (placed
+            ? w.exercises.find(x => x.programExerciseId === ex.programExerciseId && sameExercise(originOf(x), ex))
+            : w.exercises.find(x => sameExercise(originOf(x), ex)));
+        if (hit) return noteOf(hit.notes);
+      }
     }
-    return undefined;
+    const other = elsewhere(ex);
+    return other ? noteOf(other.ex.notes, other.from) : undefined;
   };
 }
 
@@ -748,7 +854,8 @@ export function buildPrevNoteLookup(
 /** The most recent session of `day` (before `beforeDate` when given): the one
  *  the hints above are read from, and the one the Workout tab's "Last session"
  *  lines describe (utils/exerciseChanges.ts), so the two never point at
- *  different sessions. */
+ *  different sessions. A lift the day has never had reads another day's, and
+ *  its card says whose (PrevSource). */
 export function lastSessionOfDay(
   history: CompletedWorkout[],
   beforeDate: string | undefined,
@@ -824,6 +931,13 @@ export function buildPrevByName(
  * Sessions saved before places were recorded are read by name, as before. A
  * swap-in, or an exercise added during the session, is looked up by name.
  *
+ * A lift the day has never had at all (a new program's first week, one swapped
+ * in or added, one new to the day in the builder) reads its last time anywhere
+ * else (elsewhereLookup), with `from` saying where, so the card can name it
+ * (user request, 2026-11-25: Previous read "—" until the day had been done
+ * with it). Once the day has its own, they win, however much newer another
+ * day's are: the lift done on another day never replaces this day's.
+ *
  * Comes back as the sets were lifted, warm-ups and working sets apart; a
  * screen lines them up with the card's rows as they stand through
  * `prevHintsForRows`.
@@ -835,16 +949,45 @@ export function buildPrevSetsLookup(
 ): (ex: PrevExerciseKey) => PrevSets | undefined {
   const sessions = hintSessions(history, beforeDate, day);
   const byName = buildPrevByName(history, beforeDate, day);
+  const elsewhere = elsewhereLookup(history, beforeDate, day);
   return ex => {
-    const ownName = byName[exerciseIdentity(ex)];
-    if (!ex.programExerciseId || ex.swappedFrom) return ownName;
-    const siblings = siblingPlaces(ex, day, sessions);
-    for (const w of sessions) {
-      const hit = liftIn(w, ex, siblings);
-      if (hit) return formatPrevSets(hit);
+    if (ex.programExerciseId && !ex.swappedFrom) {
+      const siblings = siblingPlaces(ex, day, sessions);
+      for (const w of sessions) {
+        const hit = liftIn(w, ex, siblings);
+        if (hit) return formatPrevSets(hit);
+      }
     }
-    return ownName;
+    const own = byName[exerciseIdentity(ex)];
+    if (own) return own;
+    const other = elsewhere(ex);
+    return other ? { ...formatPrevSets(other.ex), from: sourceOf(other.from) } : undefined;
   };
+}
+
+/**
+ * What a card calls the session a borrowed Previous came from (PrevSource), as
+ * in "Previous from Upper Lower" (user request, 2026-11-25: say it's from
+ * another program or workout): another program by its name now, or the name
+ * kept for it once deleted; another day of the card's own program by the day's
+ * name; a workout in no program by its own name. A day or workout of the card's
+ * own day's name is "another Upper": two days called Upper read alike.
+ */
+export function prevFromName(
+  from: PrevSource,
+  programs: readonly SavedProgram[],
+  current: { programId?: string; name: string },
+): string {
+  const another = (label: string) =>
+    (normalizeDayName(label) === normalizeDayName(current.name) ? `another ${label}` : label);
+  const program = from.programId ? programs.find(p => p.id === from.programId) : undefined;
+  if (program && program.id === current.programId) {
+    const day = from.dayId ? programDays(program).find(d => d.dayId === from.dayId) : undefined;
+    return another(day?.label.trim() || from.workoutName);
+  }
+  if (program) return program.name;
+  if (from.programName) return from.programName;
+  return from.workoutName.trim() ? another(from.workoutName.trim()) : "another workout";
 }
 
 /**
@@ -858,23 +1001,36 @@ export function buildPrevSetsLookup(
  * it, are left out; next time the day comes round, this session is its cards'
  * "Previous", as any other last session is.
  *
- * One list per exercise, index-aligned with `session.exercises`, warm-up rows
- * first as the cards draw them, unformatted ("80×8", "—" for none).
+ * One per exercise, index-aligned with `session.exercises`: its hints, warm-up
+ * rows first as the cards draw them, unformatted ("80×8", "—" for none), and
+ * `from` when they were borrowed from another day, which the card names as it
+ * did while the session ran.
  */
-export function finishedSessionPrevSets(
+export function finishedSessionPrev(
   session: CompletedWorkout,
   history: readonly CompletedWorkout[],
   program?: SavedProgram | null,
-): string[][] {
+): { hints: string[]; from?: PrevSource }[] {
   const finished = Date.parse(session.completedAt);
   const before = history.filter(w => w.id !== session.id && !(Date.parse(w.completedAt) > finished));
   const scope = prevDayScopeFor({ name: session.workoutName, programId: session.programId, dayId: session.dayId, savedId: session.savedId }, program);
   const setsOf = buildPrevSetsLookup(before, undefined, scope);
   return session.exercises.map(ex => {
-    const rows: SetType[] = [
-      ...ex.sets.filter(s => s.type === "warmup").map((): SetType => "warmup"),
-      ...ex.sets.filter(s => s.type !== "warmup").map((): SetType => "working"),
+    const rows: RowKind[] = [
+      ...ex.sets.filter(s => s.type === "warmup").map((): RowKind => "warmup"),
+      ...ex.sets.filter(s => s.type !== "warmup").map((s): RowKind => (isDropSet(s) ? "drop" : "working")),
     ];
-    return prevHintsForRows(setsOf(ex), rows);
+    const prev = setsOf(ex);
+    const hints = prevHintsForRows(prev, rows);
+    return prev?.from ? { hints, from: prev.from } : { hints };
   });
+}
+
+/** finishedSessionPrev's hints alone. */
+export function finishedSessionPrevSets(
+  session: CompletedWorkout,
+  history: readonly CompletedWorkout[],
+  program?: SavedProgram | null,
+): string[][] {
+  return finishedSessionPrev(session, history, program).map(p => p.hints);
 }

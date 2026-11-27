@@ -37,7 +37,7 @@ import { countMedals } from "./repPrs";
 import { EXERCISES } from "../constants/exerciseData";
 import { exerciseIdentity, exerciseKey } from "./exerciseNames";
 import { isAssistedIdentity, liftBeats } from "./assisted";
-import { SAME_KG, trimNumber } from "./units";
+import { loggedKg, SAME_KG, trimNumber } from "./units";
 
 /** How many weeks the bars go back, this week included. */
 export const STRIP_WEEKS = 26;
@@ -123,8 +123,11 @@ function topSetOf(w: CompletedWorkout, identity: string, assisted: boolean): Top
     if (!ex.name || ex.isIsometric || exerciseIdentity(ex) !== identity) continue;
     for (const s of ex.sets) {
       if (s.type !== "working" || !s.done) continue;
-      const set = { kg: positive(s.weight), reps: positive(s.reps) };
-      if (set.kg === 0 || set.reps === 0) continue;
+      // An assisted lift's help as typed, no help at all (0) the best there
+      // is; nothing typed is nothing to go by (utils/assisted.ts).
+      const kg = assisted ? loggedKg(s.weight) : positive(s.weight);
+      const set = { kg: kg ?? 0, reps: positive(s.reps) };
+      if (kg === null || (!assisted && kg === 0) || set.reps === 0) continue;
       if (!top || beats(set, top, assisted)) top = set;
     }
   }

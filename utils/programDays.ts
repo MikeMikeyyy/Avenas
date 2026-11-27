@@ -33,6 +33,32 @@ export function normalizeDayName(name: string): string {
 }
 
 /**
+ * Whether a workout's name reads as a rest day's: "Rest", in any case. The
+ * word marks a rest day in a program's cycle (cyclePattern), so no workout may
+ * be called it (found in review, 2026-11-25): a training day named "Rest"
+ * saved as a rest day and lost its exercises, one named "rest" was a workout
+ * on the Workout tab but left out of Progress's day lists (which skip a name
+ * reading as rest), and a custom workout named "Rest" made today a rest day.
+ * Every place a workout is named asks this: the builder's days, Custom
+ * Workout's name and renames, and the Journal's Name Your Workout.
+ */
+export function readsAsRest(name: string): boolean {
+  return normalizeDayName(name) === "rest";
+}
+
+/** What a name field says when it reads as a rest day's (readsAsRest). */
+export const REST_NAME_TAKEN = "Rest is the name for a rest day. Give this workout another name.";
+
+/** A training day's name as it's saved: as typed, trimmed, and "Workout" for
+ *  none, or for one that reads as a rest day's (readsAsRest), which the
+ *  builder doesn't let past its first step but a save from its leave prompt,
+ *  or a program the AI wrote, could still carry. */
+export function trainingDayName(typed: string): string {
+  const name = typed.trim();
+  return name && !readsAsRest(name) ? name : "Workout";
+}
+
+/**
  * A workout's name as a screen shows it. A custom workout's name field used to
  * open already holding "Custom Workout", and typing could add to it, so
  * sessions were saved as "Custom WorkoutLegs" (user report, 2026-10-22; the

@@ -166,6 +166,19 @@ export function dangerTextColor(isDark: boolean): string {
   return isDark ? DANGER : DANGER_INK;
 }
 
+// ─── Drop sets ────────────────────────────────────────────────────────────────
+// A drop set's D (utils/setMarks.ts; canvas pick, 2026-11-26): a soft violet,
+// apart from the warm-up orange, the accent green and the failure red. The
+// violet as words on a light card is too pale, so DROP_INK there (6.5:1 on
+// white); DROP_VIOLET on a dark one.
+export const DROP_VIOLET = "#B9A6FF";
+export const DROP_INK = "#5B3FD0";
+
+/** A drop set's D, and words about one: DROP_INK on light, DROP_VIOLET on dark. */
+export function dropTextColor(isDark: boolean): string {
+  return isDark ? DROP_VIOLET : DROP_INK;
+}
+
 // ─── Favourites ───────────────────────────────────────────────────────────────
 // The star on a pinned group. A true yellow gold — the old #FFC24B carried
 // enough blue to read dull and muddy next to the brand green. Still distinct
@@ -184,6 +197,10 @@ export const GOLD_DARK = "#FFD35C";
 // seconds (a glint up the bar or block, a sparkle on the dot): white, in both
 // themes, at the strengths the chart gives it.
 export const GOLD_SHINE = "#FFFFFF";
+// The shimmer that passes through the logo on the first welcome page every few
+// seconds (components/onboarding/mockups/WelcomeMockup.tsx): white, in both
+// themes, at the strength the shimmer gives it.
+export const LOGO_SHINE = "#FFFFFF";
 
 // ─── Group roles ──────────────────────────────────────────────────────────────
 // Badges beside a member's name on a group page. The OWNER keeps the brand
@@ -288,6 +305,21 @@ export function avatarColors(
 // the same colour in targets/workout-widget/index.swift). Several screens
 // still keep their own copy of this value.
 export const WARMUP_ORANGE = "#ffbf0f";
+
+// ─── Plates ───────────────────────────────────────────────────────────────────
+// The plate calculator's plates (components/PlateBar.tsx), in the competition
+// colours lifters know (canvas pick, 2026-11-26): red 25, blue 20, yellow 15,
+// green 10, white 5, then the change plates. Pounds take the colours of the
+// kilo plates they stand in for (55 lb ≈ 25 kg). The same in both themes:
+// they're the plates' own colours. Each plate has a t.sheetLine edge, so the
+// white one shows on a light sheet and the dark one on a dark sheet.
+export const PLATE_COLORS: Record<"kg" | "lb", Record<string, string>> = {
+  kg: { "25": "#D9483F", "20": "#2E6BD1", "15": "#E3B23C", "10": "#3E9E5C", "5": "#E6E8EC", "2.5": "#3A3D44", "1.25": "#B7BCC6", "0.5": "#7C828C" },
+  lb: { "55": "#D9483F", "45": "#2E6BD1", "35": "#E3B23C", "25": "#3E9E5C", "10": "#E6E8EC", "5": "#3A3D44", "2.5": "#B7BCC6", "1.25": "#7C828C" },
+};
+/** The bar's steel, top to bottom, and its collars. */
+export const PLATE_BAR_STEEL = ["#D5D9E0", "#8A9099"] as const;
+export const PLATE_COLLAR = "#A3A9B3";
 
 // ─── Paused ───────────────────────────────────────────────────────────────────
 // A program on hold: the "Paused" badge and the Pause action. Deliberately a

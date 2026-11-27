@@ -8,7 +8,8 @@
 //    Reduce Motion on, an illustration holds its first position.
 //
 // Falls back to a neutral DumbbellIcon tile when no image is bundled for the id
-// (e.g. a custom exercise, or one retired from the list).
+// (e.g. a custom exercise, or one retired from the list), and when a custom
+// photo won't load (its file isn't on this phone), never a blank box.
 
 import { useEffect, useState } from "react";
 import { View, StyleSheet, type StyleProp, type ViewStyle } from "react-native";
@@ -19,6 +20,8 @@ import { useReducedMotion } from "react-native-reanimated";
 import DumbbellIcon from "./DumbbellIcon";
 import { EXERCISE_THUMBS, EXERCISE_FRAMES } from "../assets/exerciseImages";
 import { EXERCISE_STUDIO } from "../constants/theme";
+import { mediaUri } from "../lib/mediaFiles";
+import { isRemoteUri } from "../utils/mediaFiles";
 
 /** How long each position shows before the next, and the fade between them. */
 const FRAME_HOLD_MS = 1400;
@@ -29,10 +32,11 @@ interface Props {
   /** "thumb" = small still (lists), "full" = the exercise screen's picture. Default "thumb". */
   variant?: "thumb" | "full";
   /**
-   * A user-supplied photo URI (e.g. a custom exercise's `imageUri`: a local
-   * file for your own, a URL for one a program carries). When set it takes
-   * precedence over the bundled catalogue lookup — custom exercises aren't in
-   * the bundle, so without this they'd always fall back to the dumbbell tile.
+   * A user-supplied photo (a custom exercise's `imageUri` as saved: a file of
+   * your own, found here in this install's folder (utils/mediaFiles.ts), or a
+   * URL for one a program carries). When set it takes precedence over the
+   * bundled catalogue lookup — custom exercises aren't in the bundle, so
+   * without this they'd always fall back to the dumbbell tile.
    */
   overrideUri?: string;
   /** Square side length in px. */
@@ -56,14 +60,21 @@ export default function ExerciseImage({
   fallbackColor,
   style,
 }: Props) {
+  // A photo that wouldn't load, by its address, so it shows the dumbbell. A
+  // recycled list row given another photo tries that one.
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+
   const frames = !overrideUri && variant === "full" ? EXERCISE_FRAMES[exerciseId] : undefined;
   if (frames && frames.length > 0) {
     // Keyed by exercise so a different exercise starts from its first position.
     return <IllustrationFrames key={exerciseId} frames={frames} size={size} radius={radius} style={style} />;
   }
 
-  // A custom photo (overrideUri) wins; otherwise the bundled still.
-  const source = overrideUri ? { uri: overrideUri } : EXERCISE_THUMBS[exerciseId];
+  // A custom photo (overrideUri) wins; otherwise the bundled still. Your own is
+  // a file found by its name in this install's folder: the full address an
+  // older build saved names a folder a new build's install left behind.
+  const photo = overrideUri ? mediaUri(overrideUri) : undefined;
+  const source = photo ? (photo === failedUri ? undefined : { uri: photo }) : EXERCISE_THUMBS[exerciseId];
 
   return (
     <View style={[{ width: size, height: size, borderRadius: radius, backgroundColor, overflow: "hidden" }, styles.center, style]}>
@@ -78,8 +89,12 @@ export default function ExerciseImage({
           // keeps fast-scroll instant. A trainer's photo carried with a program
           // is a URL, so that one is kept on disk too rather than downloaded
           // again every launch.
-          cachePolicy={overrideUri && /^https?:/i.test(overrideUri) ? "memory-disk" : "memory"}
-          transition={0}
+          cachePolicy={photo && isRemoteUri(photo) ? "memory-disk" : "memory"}
+          // The exercise screen's photo fades in; a list's thumbnails don't.
+          transition={photo && variant === "full" ? 120 : 0}
+          // Not on this phone (taken on another one, or gone with a reinstall):
+          // the dumbbell, as for an exercise with no photo.
+          onError={photo ? () => setFailedUri(photo) : undefined}
         />
       ) : (
         <DumbbellIcon size={size * 0.5} color={fallbackColor} />

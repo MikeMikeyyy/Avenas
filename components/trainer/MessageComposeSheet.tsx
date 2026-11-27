@@ -3,21 +3,25 @@
 // toggle + checkmark rows), with a message field. Sending delivers the same
 // text to each chosen contact's own 1:1 thread (not a group), matching the
 // "send a program to multiple people" pattern.
+//
+// Its people are lines straight on the sheet, the send sheet's rows
+// (PersonRow `onSheet`, its green Tick), and they scroll in the sheet's own
+// scroll with the message box pinned as its footer (user request, 2026-11-25:
+// a white card each, in a box of a fixed 160pt, unlike every other pop-up).
 
 import { useEffect, useMemo, useState } from "react";
-import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import MicButton from "../MicButton";
 import { useDictation } from "../../hooks/useDictation";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
 import SimpleSheet from "./SimpleSheet";
-import NeuCard from "../NeuCard";
-import Avatar from "../Avatar";
+import PersonRow, { PERSON_AVATAR, Tick } from "./PersonRow";
 import SendIcon from "../icons/SendIcon";
 import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../constants/theme";
-import { darkGlow, glowOpacity } from "../../constants/buttons";
-import { CARD_SHADOW_ROOM } from "../../constants/cards";
+import { darkGlow } from "../../constants/buttons";
+import { CARD_META } from "../../constants/cards";
 import { useTheme } from "../../contexts/ThemeContext";
 import type { ChatContact } from "../../constants/chat";
 
@@ -127,66 +131,51 @@ export default function MessageComposeSheet({ visible, contacts, onSend, onClose
         <Text style={[styles.title, { color: t.tp }]}>New message</Text>
       </View>
 
-      <View style={styles.allWrap}>
-        <TouchableOpacity activeOpacity={0.85} onPress={toggleAll}>
-          <NeuCard dark={isDark} radius={14}>
-            <View style={styles.row}>
-              <View style={[styles.allIcon, { backgroundColor: isDark ? "rgba(29,236,160,0.12)" : "rgba(29,236,160,0.18)" }]}>
-                <Ionicons name="people-outline" size={18} color={ACCT} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.rowTitle, { color: t.tp }]}>Send to everyone</Text>
-                <Text style={[styles.rowMeta, { color: t.ts }]}>
-                  {contacts.length} {contacts.length === 1 ? "person" : "people"}
-                </Text>
-              </View>
-              <View style={[styles.check, sendToAll
-                ? { backgroundColor: ACCT, borderColor: ACCT, shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: glowOpacity(0.5, isDark), shadowRadius: 6 }
-                : { backgroundColor: "transparent", borderColor: isDark ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.15)" },
-              ]}>
-                {sendToAll && <Ionicons name="checkmark" size={14} color="#fff" />}
-              </View>
+      <View style={[styles.list, styles.firstList]}>
+        <PersonRow
+          person={{ id: "all", name: "Send to everyone" }}
+          leading={(
+            <View style={[styles.allIcon, { backgroundColor: isDark ? `${ACCT}1F` : `${ACCT}2E` }]}>
+              <Ionicons name="people-outline" size={18} color={ACCT} />
             </View>
-          </NeuCard>
-        </TouchableOpacity>
+          )}
+          first
+          onSheet
+          tags={[]}
+          below={<Text style={[styles.rowMeta, { color: t.ts }]}>{contacts.length} {contacts.length === 1 ? "person" : "people"}</Text>}
+          end={<Tick on={sendToAll} tone="add" />}
+          onPress={toggleAll}
+          accessibilityLabel={`Send to all ${contacts.length} ${contacts.length === 1 ? "person" : "people"}`}
+          accessibilityState={{ checked: sendToAll }}
+        />
       </View>
 
       <Text style={[styles.section, { color: t.ts }]}>OR PICK INDIVIDUALLY</Text>
 
-      <ScrollView style={{ maxHeight: 160 }} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <View style={styles.list}>
         {contacts.length === 0 ? (
           <Text style={[styles.empty, { color: t.ts }]}>You haven’t added anyone yet.</Text>
         ) : (
-          contacts.map(c => {
+          contacts.map((c, i) => {
             const checked = !sendToAll && selected.has(c.id);
             return (
-              <TouchableOpacity key={c.id} activeOpacity={0.85} style={{ marginBottom: 10 }} onPress={() => toggleContact(c.id)} disabled={sendToAll}>
-                <NeuCard dark={isDark} radius={14}>
-                  <View style={[styles.row, sendToAll && { opacity: 0.45 }]}>
-                    <Avatar
-                      uri={c.photoUri}
-                      initials={c.initials}
-                      size={40}
-                      colorKey={c.id}
-                      textStyle={styles.avatarText}
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.rowTitle, { color: t.tp }]} numberOfLines={1}>{c.name}</Text>
-                      {c.subtitle ? <Text style={[styles.rowMeta, { color: t.ts }]} numberOfLines={1}>{c.subtitle}</Text> : null}
-                    </View>
-                    <View style={[styles.check, checked
-                      ? { backgroundColor: ACCT, borderColor: ACCT, shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: glowOpacity(0.5, isDark), shadowRadius: 6 }
-                      : { backgroundColor: "transparent", borderColor: isDark ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.15)" },
-                    ]}>
-                      {checked && <Ionicons name="checkmark" size={14} color="#fff" />}
-                    </View>
-                  </View>
-                </NeuCard>
-              </TouchableOpacity>
+              <PersonRow
+                key={c.id}
+                person={c}
+                first={i === 0}
+                onSheet
+                tags={[]}
+                dimmed={sendToAll}
+                below={c.subtitle ? <Text style={[styles.rowMeta, { color: t.ts }]} numberOfLines={1}>{c.subtitle}</Text> : undefined}
+                end={<Tick on={checked} tone="add" />}
+                onPress={() => toggleContact(c.id)}
+                accessibilityLabel={`${checked ? "Deselect" : "Select"} ${c.name}`}
+                accessibilityState={{ checked }}
+              />
             );
           })
         )}
-      </ScrollView>
+      </View>
     </SimpleSheet>
   );
 }
@@ -194,18 +183,14 @@ export default function MessageComposeSheet({ visible, contacts, onSend, onClose
 const styles = StyleSheet.create({
   header:       { paddingHorizontal: 24, paddingBottom: 14 },
   title:        { fontFamily: FontFamily.bold, fontSize: 20 },
-  allWrap:      { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 14 },
-  section:      { fontFamily: FontFamily.semibold, fontSize: 13, letterSpacing: 1.2, textTransform: "uppercase", paddingHorizontal: 24, marginBottom: 10 },
-  // Under the last person's card, the room for all of its shadow (it has 10
-  // of its own below it), which the list's edge cut off in a line.
-  list:         { paddingHorizontal: 20, paddingTop: 4, paddingBottom: CARD_SHADOW_ROOM - 10 },
+  // The send sheet's labels and lists (RecipientPickerSheet): 12pt in, the
+  // rows 12 more, so their words line up with the title, 24pt in.
+  section:      { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 1.2, paddingHorizontal: 24, marginBottom: 8 },
+  list:         { paddingHorizontal: 12, paddingBottom: 12 },
+  firstList:    { paddingTop: 4 },
   empty:        { fontFamily: FontFamily.regular, fontSize: 14, textAlign: "center", paddingVertical: 24 },
-  row:          { flexDirection: "row", alignItems: "center", gap: 12, padding: 14 },
-  rowTitle:     { fontFamily: FontFamily.semibold, fontSize: 15 },
-  rowMeta:      { fontFamily: FontFamily.regular, fontSize: 12, marginTop: 2 },
-  avatarText:   { fontFamily: FontFamily.bold, fontSize: 14 },
-  allIcon:      { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
-  check:        { width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  rowMeta:      { ...CARD_META },
+  allIcon:      { width: PERSON_AVATAR, height: PERSON_AVATAR, borderRadius: PERSON_AVATAR / 2, alignItems: "center", justifyContent: "center" },
   inputBar:     { flexDirection: "row", alignItems: "flex-end", gap: 10, paddingHorizontal: 20, paddingTop: 10 },
   composeBox:   { flex: 1, borderRadius: 22, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 10, minHeight: 48, maxHeight: MSG_INPUT_MAX_H + 20, justifyContent: "center" },
   composeInput: { fontFamily: FontFamily.regular, fontSize: 15, maxHeight: MSG_INPUT_MAX_H },

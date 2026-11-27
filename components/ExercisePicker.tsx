@@ -118,11 +118,14 @@ export default function ExercisePicker({
   const [setCount, setSetCount] = useState(FALLBACK_SET_COUNT);
   const [favourites, setFavourites] = useState<string[]>([]);
   const [favouritesOnly, setFavouritesOnly] = useState(false);
+  // The Custom chip (user request, 2026-11-25): only custom exercises, yours
+  // and those from your trainer. Another axis ANDed with the others, as
+  // Favourites is: Custom + Chest is your chest customs.
+  const [customOnlyPicked, setCustomOnly] = useState(false);
   // What your programs carry, for "From your trainer". Read here rather than
   // passed in, like the favourites: five screens mount this picker.
   const [carried, setCarried] = useState<{ carried: CarriedExercise[]; me: string | null }>({ carried: [], me: null });
   const gold = isDark ? GOLD_DARK : GOLD;
-  const noFilters = selectedMuscles.size === 0 && !favouritesOnly;
   // Height of the keyboard, and of the bottom bar it overlaps. The list needs
   // to scroll past whatever the keyboard hides — see the contentContainerStyle.
   const [kbHeight, setKbHeight] = useState(0);
@@ -237,6 +240,12 @@ export default function ExercisePicker({
     () => sharedExercises(customExercises, carried.carried, carried.me),
     [customExercises, carried],
   );
+  // The Custom chip shows only while there's a custom exercise to filter to,
+  // so one left on after the last went (deleted here or on the other phone)
+  // is off.
+  const hasCustoms = customExercises.length > 0 || shared.length > 0;
+  const customOnly = customOnlyPicked && hasCustoms;
+  const noFilters = selectedMuscles.size === 0 && !favouritesOnly && !customOnly;
   const { listData, layout } = useMemo(() => {
     const query = parseQuery(search);
     const muscleOk = (m: SelectableMuscle) => selectedMuscles.size === 0 || selectedMuscles.has(m);
@@ -262,7 +271,7 @@ export default function ExercisePicker({
       for (const e of shared) {
         if (customMuscleOk(e)) add({ type: "shared", key: `shared:${e.name}`, exercise: e }, rankMatch(query, searchDoc(e.name, [], e.muscles)));
       }
-      for (const e of CATALOGUE) {
+      if (!customOnly) for (const e of CATALOGUE) {
         if (muscleOk(e.primaryMuscle)) add({ type: "exercise", key: `ex:${e.id}`, exercise: e }, rankMatch(query, CATALOGUE_DOCS.get(e.id)!));
       }
       ranked.sort((a, b) => b.score - a.score || b.mine - a.mine || a.name.localeCompare(b.name));
@@ -272,8 +281,8 @@ export default function ExercisePicker({
 
     const customs = customExercises.filter(customMuscleOk);
     const shareds = shared.filter(customMuscleOk);
-    // The catalogue is already alphabetical.
-    const matched = CATALOGUE.filter(e => muscleOk(e.primaryMuscle));
+    // The catalogue is already alphabetical. None of it with Custom on.
+    const matched = customOnly ? [] : CATALOGUE.filter(e => muscleOk(e.primaryMuscle));
 
     const favCustoms = customs.filter(e => isFav(favourites, e.name));
     const favShared = shareds.filter(e => isFav(favourites, e.name));
@@ -286,7 +295,10 @@ export default function ExercisePicker({
 
     const rows: Row[] = [];
 
-    if (favCustoms.length || favShared.length || favMatched.length) {
+    // With Custom on (and not Favourites), a starred custom stays in its own
+    // section rather than hoisted too: a FAVOURITES block over CUSTOM would
+    // list it twice on a page of customs alone.
+    if ((!customOnly || favouritesOnly) && (favCustoms.length || favShared.length || favMatched.length)) {
       // With the filter on, everything below IS a favourite, so the header would
       // just be labelling the whole list.
       if (!favouritesOnly) rows.push({ type: "header", key: "h:fav", label: "FAVOURITES" });
@@ -325,7 +337,7 @@ export default function ExercisePicker({
       return entry;
     });
     return { listData: rows, layout };
-  }, [search, selectedMuscles, customExercises, shared, favourites, favouritesOnly]);
+  }, [search, selectedMuscles, customExercises, shared, favourites, favouritesOnly, customOnly]);
 
   const canAddCustom = customExercises.length < MAX_CUSTOM;
 
@@ -625,7 +637,7 @@ export default function ExercisePicker({
             <FilterChip
               label="All"
               picked={noFilters}
-              onPress={() => { setSelectedMuscles(new Set()); setFavouritesOnly(false); }}
+              onPress={() => { setSelectedMuscles(new Set()); setFavouritesOnly(false); setCustomOnly(false); }}
             />
 
             {/* Favourites — gold rather than the accent green, so the filter
@@ -646,6 +658,17 @@ export default function ExercisePicker({
               // the filter, it isn't a favourite indicator.
               icon={ink => <Ionicons name={favouritesOnly ? "star" : "star-outline"} size={12} color={ink} />}
             />
+
+            {/* Custom: your custom exercises and your trainer's, ANDed with
+                the rest as Favourites is. There only while you have one. */}
+            {hasCustoms ? (
+              <FilterChip
+                label="Custom"
+                picked={customOnly}
+                onPress={() => setCustomOnly(!customOnly)}
+                accessibilityLabel="Filter to custom exercises"
+              />
+            ) : null}
 
             {MUSCLE_GROUPS.filter(g => g !== "All").map(group => {
               const muscle = group as SelectableMuscle;
@@ -687,7 +710,9 @@ export default function ExercisePicker({
               <Text style={[styles.pickerEmpty, { color: t.ts }]}>
                 {favouritesOnly && favourites.length === 0
                   ? "No favourites yet. Tap the star on an exercise to add one."
-                  : "No exercises found"}
+                  : customOnly && search.trim() === ""
+                    ? "No custom exercises match these filters."
+                    : "No exercises found"}
               </Text>
             }
             // The sheet is a fixed height anchored to the screen bottom, so the

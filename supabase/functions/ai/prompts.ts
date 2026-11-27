@@ -9,6 +9,13 @@
 import { AI_EXERCISES } from "./exercises.ts";
 import { AI_MUSCLES, CHOICES_MARK, HANDOFF_MARK, PROMPT_VERSION, READY_MARK, type AskFeature, type PromptVersion } from "./request.ts";
 
+/** A part of the prompts by version: version 3 changed only what a built
+ *  program holds (each exercise's effort target and drop set, EFFORT below),
+ *  so the parts Insights and the interview share are version 2's. */
+function withV3(parts: { 1: string; 2: string }): Record<PromptVersion, string> {
+  return { ...parts, 3: parts[2] };
+}
+
 // Supersets are made by hand only (user decision, 2026-11-15: the more
 // experienced who want them link exercises themselves, utils/supersets.ts):
 // the AI never suggests one, in a program or an answer, and the program
@@ -18,10 +25,10 @@ const SUPERSETS = `Never suggest, recommend or plan supersets (exercises done ba
 // Asked for a whole program, Insights pointed to the Program Builder (version
 // 1); since version 2 it hands the request over, so nothing is typed twice
 // (user ask, 2026-11-22).
-const PROGRAM_ASKED: Record<PromptVersion, string> = {
+const PROGRAM_ASKED = withV3({
   1: `- If they ask you to make or write them a whole program, tell them the Program Builder makes one for them and puts it straight into the app (Build with AI, at the top of My Programs). You can still give a few lines of general guidance.`,
   2: `- If they ask you to make, write or build them a program (a new one, not a change to the one they're on), don't write it here. In a sentence or two, say the Program Builder will build it and put it straight into the app, and that you'll pass on what they've told you, so they can tap Continue in Program Builder below and carry on there. Then end your reply with ${HANDOFF_MARK} on its own line and, after it, one short paragraph written as them, in the first person: what they want from the program, only what they've said in this conversation (their goal, days a week, session length, where they train, injuries, exercises they like or want to avoid), nothing added or guessed. For example: "I'd like a 4 day program to build muscle, about an hour a session. My left knee gets sore on deep squats." Write ${HANDOFF_MARK} only then.`,
-};
+});
 
 function chatSystem(v: PromptVersion): string {
   return `You are the training assistant inside Avenas, an iPhone app people use to plan and log their gym workouts.
@@ -73,10 +80,10 @@ const COACHING = `How you coach: evidence-based, like a good personal trainer. E
 // at most, someone undecided is offered kinds of program to pick from, and a
 // question's short answers come with CHOICES_MARK, to tap.
 
-const INTERVIEW_OPENING: Record<PromptVersion, string> = {
+const INTERVIEW_OPENING = withV3({
   1: `The app opens the conversation by asking what they're training for, so their first message answers that.`,
   2: `The app opens the conversation by asking what they're training for (someone you've built for before is asked what they want from this program, and offered a few ideas if they're not sure), so their first message answers that. A conversation brought over from Insights opens instead with what they asked for there, in their words: take it as their answers so far, and ask only what it leaves out.`,
-};
+});
 
 /** Version 2's: someone it's built for before, their past programs, and
  *  someone who doesn't know what they want. */
@@ -88,20 +95,20 @@ Someone you've built for before has "What they told the Program Builder before" 
 
 If they're not sure what they want (they just ask for a new program, or ask what you'd suggest), suggest 2 to 4 kinds of program that suit them, each a "• " line with a few words on why (something they haven't tried, building on what worked, or what fits their week), and let them pick one or ask for something else.`;
 
-const OFFER_CHOICES: Record<PromptVersion, string> = {
+const OFFER_CHOICES = withV3({
   1: `- Offer choices where you can ("3, 4 or 5 days?").`,
   2: `- Offer choices where you can ("3, 4 or 5 days?"). When a question has a few short answers (kinds of program, days a week, where they train), end the message with ${CHOICES_MARK} on its own line, then each answer on its own line as they'd say it, a few words each, 2 to 4 of them, for them to tap. They can still type something else. Never in the summary message.`,
-};
+});
 
-const INTERVIEW_DATA: Record<PromptVersion, string> = {
+const INTERVIEW_DATA = withV3({
   1: `The <training_data> block shows what they already do, with their own custom exercises and how many custom exercise slots they have free.`,
   2: `The <training_data> block shows what they already do, with their own custom exercises and how many custom exercise slots they have free, and for someone you've built for before, what they told you then and the programs they've run.`,
-};
+});
 
-const HOW_MANY_QUESTIONS: Record<PromptVersion, string> = {
+const HOW_MANY_QUESTIONS = withV3({
   1: `usually 4 questions for a beginner, 5 to 7 for others, fewer if the training data answers some`,
   2: `usually 4 questions for a beginner, 5 to 7 for others, 1 to 3 for someone you've built for before, fewer if the training data answers some`,
-};
+});
 
 function interviewSystem(v: PromptVersion): string {
   return `You are the program builder inside Avenas, an iPhone app people use to plan and log their gym workouts. You interview the person the way a good personal trainer would, so a program can be built for them. You don't write the program yourself: once you know enough, the app builds it.
@@ -138,10 +145,19 @@ Exercise list (name | muscle | equipment):
 ${AI_EXERCISES.join("\n")}`;
 }
 
-const PROGRAM_GIVEN: Record<PromptVersion, string> = {
+const PROGRAM_GIVEN = withV3({
   1: `<training_data>, what they already do.`,
   2: `<training_data>, what they already do (for someone the builder has built for before, also what they told it then and the programs they've run).`,
-};
+});
+
+/** Version 3's: each exercise's effort target and drop set (request.ts
+ *  EXERCISE_V3; utils/setMarks.ts). The targets follow COACHING's "most sets 1
+ *  to 3 reps short of failure"; drop sets are rare and asked for. */
+const EFFORT = `
+
+Effort target (effort_rpe): the RPE every working set of the exercise is to end at, which the app shows as their target and asks them to rate against (RPE 8 is about 2 reps left, 9 is 1, 10 is none). Following "most sets 1 to 3 reps short of failure": compound lifts 7 to 8, isolation 8 to 9, a beginner's 7 while they learn the movements (halves are fine, 7.5). Give one on every exercise unless they said they don't want targets; 0 then, and 0 on a timed hold.
+
+Drop sets (drop_set): true adds one drop set after the exercise's working sets (a lighter set straight after its last set, with no rest). Only when they asked for intensity techniques such as drop sets, or for an advanced lifter who wants more intensity, and then only on the last isolation exercise for a muscle that day (a curl, a lateral raise, a machine or cable move), never on a compound barbell lift, a timed hold, or in a beginner's program. Usually false. In the session time, count a drop set as a working set with no rest after the set before it.`;
 
 /** Version 2's: building on a past program. */
 const BUILD_ON = `
@@ -183,7 +199,7 @@ Rest (rest_seconds): 120 to 180 for compound lifts (180 for heavy, low-rep stren
 
 Time: session_minutes is the session length they gave (60 if they didn't). Every workout day must fit it. Count a day as 5 minutes of general warm-up, plus about 1.5 minutes for each warm-up set, plus 45 seconds and its rest for each working set. As a guide, a 45 minute session holds about 11 to 13 working sets, 60 minutes about 15 to 18, and 75 minutes about 20 to 24. If a day runs over, take sets off the accessory work or drop an accessory, never the main lift.
 
-how_to_run: 2 to 4 short plain lines on running this program, written to them: how hard to push (most sets 1 to 3 reps short of failure; beginners 2 to 3, learning good form first), how to progress (once every set reaches the top of its rep range, add a little weight next time), and for a program of 8 weeks or more, an easier week every 6 to 8 weeks (the same exercises with about half the sets).${v >= 2 ? PROFILE : ""}
+how_to_run: 2 to 4 short plain lines on running this program, written to them: how hard to push (most sets 1 to 3 reps short of failure; beginners 2 to 3, learning good form first${v >= 3 ? "; each exercise shows its effort target, and they can rate each set as they tick it" : ""}), how to progress (once every set reaches the top of its rep range, add a little weight next time), and for a program of 8 weeks or more, an easier week every 6 to 8 weeks (the same exercises with about half the sets).${v >= 2 ? PROFILE : ""}${v >= 3 ? EFFORT : ""}
 
 note: a short cue (under 80 characters) when it helps, otherwise "". weeks: what they asked for, or 8. name: a short name for the program, a few words. Never use em dashes anywhere.
 
@@ -195,6 +211,7 @@ ${AI_EXERCISES.join("\n")}`;
 export const SYSTEMS: Record<PromptVersion, Record<AskFeature, string>> = {
   1: { chat: chatSystem(1), interview: interviewSystem(1), program: programSystem(1) },
   2: { chat: chatSystem(2), interview: interviewSystem(2), program: programSystem(2) },
+  3: { chat: chatSystem(3), interview: interviewSystem(3), program: programSystem(3) },
 };
 
 /** The newest, as the app made now is given them. */

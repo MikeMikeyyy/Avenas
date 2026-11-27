@@ -101,8 +101,10 @@ export type VolumeBucket = {
 
 /** One working set of a session, in the order it was done: a block on the
  *  exercise chart's Sets tab. `weight` is 0 at bodyweight; a timed hold's
- *  `reps` are seconds. */
-export type ExerciseSetPoint = { weight: number; reps: number };
+ *  `reps` are seconds. `noHelp`: an assisted exercise's set done with no help
+ *  at all, a 0 typed, its `weight` 0 the least help there is, where 0 is
+ *  otherwise nothing typed (utils/assisted.ts). */
+export type ExerciseSetPoint = { weight: number; reps: number; noHelp?: true };
 
 // One session on the per-exercise chart. Carries what every tab draws (the
 // tab is chosen at render time via ExerciseMetricKey).
@@ -115,10 +117,12 @@ export type ExerciseDataPoint = {
   bestSetVolume: number; // max(weight × reps) for any single working set in the session
   bestSetWeight: number; // weight of the set that produced bestSetVolume
   bestSetReps: number;   // reps of the set that produced bestSetVolume
-  /** The session's estimated one-rep max: the best Epley estimate, weight ×
-   *  (1 + reps / 30), over its working sets (the "Estimated 1RM" record's
-   *  formula).
-   *  0 for a session with no weight on the bar, and for a hold. */
+  /** The session's estimated one-rep max: the best over its working sets of
+   *  the "Estimated 1RM" record's own formula (utils/progressStats.ts epley:
+   *  weight × (1 + reps / 30), a single its own weight, nothing past
+   *  E1RM_MAX_REPS reps).
+   *  0 for a session with no weight on the bar, none of 1 to 12 reps, and for
+   *  a hold. */
   e1rm: number;
   e1rmWeight: number;    // weight of the set that produced e1rm
   e1rmReps: number;      // reps of the set that produced e1rm
@@ -139,6 +143,11 @@ export type ExerciseDataPoint = {
    *  `topWeight` is the session's LEAST assistance (the best set), and it moves
    *  no volume and has no estimated 1RM. */
   isAssisted?: true;
+  /** An assisted exercise done with no help at all, a 0 typed as its help:
+   *  `topWeight` is that 0, which is a weight here (it draws on Strength and
+   *  can hold Least Assistance; exerciseChartLayout.ts hasTopWeight), where a
+   *  topWeight of 0 is otherwise none. */
+  noHelp?: true;
 };
 
 // Which tab the per-exercise chart is showing.

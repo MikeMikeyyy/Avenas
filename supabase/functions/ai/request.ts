@@ -19,11 +19,14 @@ export type Turn = { role: "user" | "assistant"; text: string };
  *   2  also CHOICES_MARK (the Program Builder's answers to tap), HANDOFF_MARK
  *      (Insights handing a program over to the Program Builder) and a built
  *      program's `profile` (what the builder remembers).
+ *   3  also each exercise's `effort_rpe` (its working sets' effort target, as
+ *      RPE) and `drop_set` (a drop set after them) in a built program
+ *      (utils/setMarks.ts; user decisions, 2026-11-26).
  * A newer app than the function gets the newest the function has: every app
  * reads the replies of every version before its own.
  */
-export type PromptVersion = 1 | 2;
-export const PROMPT_VERSION: PromptVersion = 2;
+export type PromptVersion = 1 | 2 | 3;
+export const PROMPT_VERSION: PromptVersion = 3;
 
 export type AiRequest = {
   /** chat: Insights. interview: the program builder asking its questions.
@@ -145,7 +148,8 @@ export function parseRequest(body: unknown): Parsed {
     return { ok: false, error: "must end with the person's message" };
   }
   // None (build 60 and before) is 1; one newer than this function, its newest.
-  const version: PromptVersion = typeof body.version === "number" && body.version >= 2 ? 2 : 1;
+  const sent = typeof body.version === "number" ? body.version : 1;
+  const version: PromptVersion = sent >= 3 ? 3 : sent >= 2 ? 2 : 1;
   return { ok: true, req: { feature, messages, context, stream: body.stream === true, version } };
 }
 
@@ -279,6 +283,11 @@ export type GeneratedExercise = {
   rest_seconds: number;
   /** A short cue, or "". */
   note: string;
+  /** Its working sets' effort target, as RPE, 0 for none (prompt version 3;
+   *  none from an older function). */
+  effort_rpe?: number;
+  /** A drop set after its working sets (prompt version 3). */
+  drop_set?: boolean;
 };
 
 /** The app's muscle groups, all a custom exercise can be given (constants/exercises.ts
@@ -424,4 +433,37 @@ export const PROGRAM_SCHEMA = {
   ...PROGRAM_SCHEMA_V1,
   required: [...PROGRAM_SCHEMA_V1.required, "profile"],
   properties: { ...PROGRAM_SCHEMA_V1.properties, profile: PROFILE_SCHEMA },
+} as const;
+
+/** A built program's exercise for prompt version 3: version 1's, with its
+ *  working sets' effort target and a drop set after them (utils/setMarks.ts). */
+const V1_DAY = PROGRAM_SCHEMA_V1.properties.days.items;
+const V1_EXERCISE = V1_DAY.properties.exercises.items;
+const EXERCISE_V3 = {
+  ...V1_EXERCISE,
+  required: [...V1_EXERCISE.required, "effort_rpe", "drop_set"],
+  properties: {
+    ...V1_EXERCISE.properties,
+    effort_rpe: { type: "number", description: "The RPE its working sets are to end at (8 is about 2 reps left, 10 none), halves allowed; 0 for no target." },
+    drop_set: { type: "boolean", description: "True to add one drop set after its working sets: a lighter set straight after, no rest. Usually false." },
+  },
+} as const;
+
+/** The JSON a built program must be for prompt version 3: version 2's, its
+ *  exercises with EXERCISE_V3's two fields. */
+export const PROGRAM_SCHEMA_V3 = {
+  ...PROGRAM_SCHEMA,
+  properties: {
+    ...PROGRAM_SCHEMA.properties,
+    days: {
+      ...PROGRAM_SCHEMA_V1.properties.days,
+      items: {
+        ...V1_DAY,
+        properties: {
+          ...V1_DAY.properties,
+          exercises: { ...V1_DAY.properties.exercises, items: EXERCISE_V3 },
+        },
+      },
+    },
+  },
 } as const;

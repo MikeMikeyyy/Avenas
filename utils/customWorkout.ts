@@ -40,8 +40,10 @@ export function withSetsCleared<
   S extends DraftSet & { untickedAt?: number },
   L extends { warmup: S[]; working: S[]; notes: string },
 >(log: Record<string, L>): Record<string, L> {
+  // How hard a set was goes with what was logged on it; a drop set stays one,
+  // part of the workout's shape (utils/setMarks.ts).
   const cleared = (sets: S[]): S[] =>
-    sets.map(s => ({ ...s, weight: "", reps: "", done: false, doneAt: undefined, untickedAt: undefined }));
+    sets.map(s => ({ ...s, weight: "", reps: "", done: false, doneAt: undefined, untickedAt: undefined, rpe: undefined, failure: undefined }));
   const out: Record<string, L> = {};
   for (const [id, exLog] of Object.entries(log)) {
     out[id] = { ...exLog, warmup: cleared(exLog.warmup), working: cleared(exLog.working), notes: "" };

@@ -4,9 +4,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import SheetPill from "./SheetPill";
-import { TimeRow, computeDurationMins, fmtDurationMins, timeValFromDate, type TimeVal } from "./TimeWheelPicker";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT } from "../constants/theme";
+import SessionDurationLine from "./SessionDurationLine";
+import { TimeRow, timeValFromDate, type TimeVal } from "./TimeWheelPicker";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ON_FILL, accentTextColor } from "../constants/theme";
 import { useSheetDrag } from "../hooks/useSheetDrag";
+import { darkGlow } from "../constants/buttons";
 import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "./SheetChrome";
 
 // ─── TimeEditSheet ───────────────────────────────────────────────────────────────
@@ -71,8 +73,9 @@ export default function TimeEditSheet({
   // Held by its handle and dragged down, it closes (hooks/useSheetDrag.ts).
   const drag = useSheetDrag({ slideY, backdrop: backdropOpacity, onClose: () => animateClose(onClose) });
 
-  const durationMins = computeDurationMins(start, end);
-  const divider = isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.07)";
+  // A line between rows on a sheet is the sheet's own (t.sheetLine): t.div
+  // and hand-picked greys vanish on the glass.
+  const divider = t.sheetLine;
 
   return (
     <Modal visible={visible} transparent presentationStyle="overFullScreen" statusBarTranslucent animationType="none" onRequestClose={() => animateClose(onClose)}>
@@ -87,12 +90,14 @@ export default function TimeEditSheet({
 
           <View style={[styles.header, { borderBottomColor: divider }]}>
             {withCheck && (
-              <View style={styles.checkCircle}>
-                <Ionicons name="checkmark" size={20} color="#fff" />
+              <View style={[styles.checkCircle, darkGlow(styles.checkCircle, isDark)]}>
+                <Ionicons name="checkmark" size={20} color={ON_FILL} />
               </View>
             )}
             <Text style={[styles.title, { color: t.tp }]} numberOfLines={1}>{title}</Text>
-            {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+            {/* Green words read in accentTextColor, held to contrast on a
+                light sheet; ACCT itself is for marks. */}
+            {subtitle ? <Text style={[styles.subtitle, { color: accentTextColor(isDark) }]}>{subtitle}</Text> : null}
           </View>
 
           <View style={[styles.body, { borderBottomColor: divider }]}>
@@ -101,7 +106,7 @@ export default function TimeEditSheet({
             <TimeRow label="End" val={end} isDark={isDark} minuteStep={1} onChange={setEnd} />
           </View>
 
-          <Text style={[styles.duration, { color: t.ts }]}>Duration: {fmtDurationMins(durationMins)}</Text>
+          <SessionDurationLine start={start} end={end} isDark={isDark} />
 
           <View style={styles.doneRow}>
             <SheetPill
@@ -127,9 +132,8 @@ const styles = StyleSheet.create({
   header:      { alignItems: "center", paddingHorizontal: 20, paddingBottom: 16, paddingTop: 2, borderBottomWidth: 1, gap: 4 },
   checkCircle: { width: 40, height: 40, borderRadius: 20, backgroundColor: ACCT, alignItems: "center", justifyContent: "center", marginBottom: 6, shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.5, shadowRadius: 8 },
   title:       { fontFamily: FontFamily.bold, fontSize: 20, maxWidth: "85%", textAlign: "center" },
-  subtitle:    { fontFamily: FontFamily.semibold, fontSize: 14, color: ACCT, letterSpacing: 0.5 },
+  subtitle:    { fontFamily: FontFamily.semibold, fontSize: 14, letterSpacing: 0.5 },
   body:        { paddingHorizontal: 20, paddingVertical: 8, borderBottomWidth: 1 },
   rowDivider:  { height: 1, marginVertical: 4 },
-  duration:    { fontFamily: FontFamily.regular, fontSize: 14, textAlign: "center", paddingVertical: 14 },
   doneRow:     { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 4 },
 });

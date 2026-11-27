@@ -1159,6 +1159,7 @@
     "name": "Belt Squat",
     "primaryMuscle": "Legs",
     "equipment": "Machine",
+    "plates": "machine",
     "picture": {
       "library": "belt-squat"
     },
@@ -2096,6 +2097,7 @@
     "name": "Chest-Supported T-Bar Row",
     "primaryMuscle": "Back",
     "equipment": "Machine",
+    "plates": "machine",
     "picture": {
       "library": "chest-supported-t-bar-row"
     },
@@ -3592,6 +3594,7 @@
     "name": "Feet Elevated Inverted Row",
     "primaryMuscle": "Back",
     "equipment": "Barbell",
+    "plates": "none",
     "picture": {
       "library": "feet-elevated-inverted-row"
     },
@@ -3909,6 +3912,7 @@
     "name": "Hack Squat",
     "primaryMuscle": "Legs",
     "equipment": "Machine",
+    "plates": "machine",
     "picture": {
       "library": "hack-squat"
     },
@@ -4262,6 +4266,7 @@
     "name": "Hip Thrust Machine",
     "primaryMuscle": "Legs",
     "equipment": "Machine",
+    "plates": "machine",
     "picture": {
       "library": "hip-thrust-machine"
     },
@@ -4593,6 +4598,7 @@
     "name": "Inverted Row",
     "primaryMuscle": "Back",
     "equipment": "Barbell",
+    "plates": "none",
     "picture": {
       "library": "inverted-row"
     },
@@ -4750,6 +4756,7 @@
     "name": "Kelso Shrug",
     "primaryMuscle": "Back",
     "equipment": "Machine",
+    "plates": "machine",
     "picture": {
       "library": "chest-supported-t-bar-row"
     },
@@ -5172,6 +5179,7 @@
     "name": "Landmine Press",
     "primaryMuscle": "Shoulders",
     "equipment": "Barbell",
+    "plates": "none",
     "picture": {
       "library": "landmine-press"
     },
@@ -5195,6 +5203,7 @@
     "name": "Landmine Romanian Deadlift",
     "primaryMuscle": "Legs",
     "equipment": "Barbell",
+    "plates": "none",
     "picture": {
       "library": "landmine-romanian-deadlift"
     },
@@ -5218,6 +5227,7 @@
     "name": "Landmine Rotation",
     "primaryMuscle": "Core",
     "equipment": "Barbell",
+    "plates": "none",
     "picture": {
       "library": "landmine-rotation"
     },
@@ -5241,6 +5251,7 @@
     "name": "Landmine Row",
     "primaryMuscle": "Back",
     "equipment": "Barbell",
+    "plates": "none",
     "picture": {
       "library": "t-bar-row"
     },
@@ -5266,6 +5277,7 @@
     "name": "Landmine Squat",
     "primaryMuscle": "Legs",
     "equipment": "Barbell",
+    "plates": "none",
     "picture": {
       "library": "landmine-squat"
     },
@@ -5478,6 +5490,7 @@
     "name": "Leg Press",
     "primaryMuscle": "Legs",
     "equipment": "Machine",
+    "plates": "machine",
     "picture": {
       "library": "leg-press"
     },
@@ -5505,6 +5518,7 @@
     "name": "Leg Press Calf Raise",
     "primaryMuscle": "Legs",
     "equipment": "Machine",
+    "plates": "machine",
     "picture": {
       "library": "leg-press-calf-raise"
     },
@@ -5942,6 +5956,7 @@
     "name": "Meadows Row",
     "primaryMuscle": "Back",
     "equipment": "Barbell",
+    "plates": "none",
     "picture": {
       "library": "meadows-row"
     },
@@ -6500,6 +6515,7 @@
     "name": "Pendulum Squat",
     "primaryMuscle": "Legs",
     "equipment": "Machine",
+    "plates": "machine",
     "picture": {
       "library": "pendulum-squat"
     },
@@ -7631,6 +7647,7 @@
     "name": "Seated Calf Raise Machine",
     "primaryMuscle": "Legs",
     "equipment": "Machine",
+    "plates": "machine",
     "picture": {
       "library": "seated-calf-raise-machine"
     },
@@ -8135,6 +8152,7 @@
     "name": "Single Leg Leg Press",
     "primaryMuscle": "Legs",
     "equipment": "Machine",
+    "plates": "machine",
     "picture": {
       "library": "single-leg-leg-press"
     },
@@ -9927,6 +9945,7 @@
     "name": "Trap Bar Deadlift",
     "primaryMuscle": "Back",
     "equipment": "Barbell",
+    "plates": "trap",
     "picture": {
       "library": "trap-bar-deadlift"
     },
@@ -10126,6 +10145,7 @@
     "name": "V-Squat Machine",
     "primaryMuscle": "Legs",
     "equipment": "Machine",
+    "plates": "machine",
     "picture": {
       "library": "v-squat"
     },

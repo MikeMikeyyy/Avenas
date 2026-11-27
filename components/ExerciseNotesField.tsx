@@ -28,6 +28,11 @@
 // The session notes box offers last time's SESSION note the same way, so the
 // chip, the tag and the placeholder are exported for it (ReuseNoteChip,
 // PrevNoteTag, prevNotePlaceholder) rather than drawn a second time.
+//
+// A note borrowed from another day (the exercise never noted on this one;
+// utils/workout.ts buildPrevNoteLookup) says where in the tag, "Previous from
+// Upper Lower:", unless the card's own line already names the same session
+// (user request, 2026-11-25).
 
 import { StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import * as Haptics from "expo-haptics";
@@ -52,16 +57,19 @@ export function prevNotePlaceholder(prevNote: string | undefined, prompt: string
  *  placeholder is last time's note: exactly when it's empty and there is one.
  *  Gone once there's text in the box, reused or typed, because then the grey
  *  words it labelled are gone too. Sits on the heading's baseline, so the
- *  heading row can be `alignItems: "baseline"` at any heading size. */
-export function PrevNoteTag({ value, prevNote, editable = true, isDark }: {
+ *  heading row can be `alignItems: "baseline"` at any heading size. `from`
+ *  names where a borrowed note came from (utils/workout.ts prevFromName); a
+ *  program's name wraps, never cut short. */
+export function PrevNoteTag({ value, prevNote, from, editable = true, isDark }: {
   value: string;
   prevNote?: string;
+  from?: string;
   editable?: boolean;
   isDark: boolean;
 }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   if (!editable || !prevNote || value !== "") return null;
-  return <Text style={[styles.prevTag, { color: t.ts }]}>Previous:</Text>;
+  return <Text style={[styles.prevTag, { color: t.ts }]}>{from ? `Previous from ${from}:` : "Previous:"}</Text>;
 }
 
 /** Reuse while the box is empty, Undo while it holds exactly the reused note,
@@ -120,11 +128,14 @@ export function ReuseNoteChip({ value, onChange, prevNote, editable = true, isDa
   );
 }
 
-export default function ExerciseNotesField({ value, onChange, prevNote, editable = true, onFocus, isDark }: {
+export default function ExerciseNotesField({ value, onChange, prevNote, prevFrom, editable = true, onFocus, isDark }: {
   value: string;
   onChange: (next: string) => void;
   /** Last session's note for this exercise, or undefined when there isn't one. */
   prevNote?: string;
+  /** Where that note came from when it's another day's and the card's line
+   *  doesn't already say (PrevNoteTag). */
+  prevFrom?: string;
   /** False on a finished, locked workout: no chip, and no "Previous" either. */
   editable?: boolean;
   onFocus?: () => void;
@@ -136,7 +147,7 @@ export default function ExerciseNotesField({ value, onChange, prevNote, editable
     <>
       <View style={styles.labelRow}>
         <Text style={[styles.label, { color: t.tp }]}>Notes</Text>
-        <PrevNoteTag value={value} prevNote={prevNote} editable={editable} isDark={isDark} />
+        <PrevNoteTag value={value} prevNote={prevNote} from={prevFrom} editable={editable} isDark={isDark} />
       </View>
       <View style={styles.row}>
         <TextInput
@@ -159,7 +170,7 @@ export default function ExerciseNotesField({ value, onChange, prevNote, editable
 const styles = StyleSheet.create({
   labelRow: { flexDirection: "row", alignItems: "baseline", gap: 6, marginBottom: 6 },
   label: { fontFamily: FontFamily.semibold, fontSize: 13 },
-  prevTag: { fontFamily: FontFamily.regular, fontSize: 12 },
+  prevTag: { flexShrink: 1, fontFamily: FontFamily.regular, fontSize: 12 },
   // The chip sits at the right of the box, pinned to its first line, so a long
   // note wraps beneath the start of the text rather than squeezing the button.
   row:   { flexDirection: "row", alignItems: "flex-start", gap: 10 },

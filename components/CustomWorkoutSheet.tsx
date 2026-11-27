@@ -18,7 +18,6 @@ import Reanimated, { FadeIn } from "react-native-reanimated";
 
 import SimpleSheet from "./trainer/SimpleSheet";
 import SheetPill from "./SheetPill";
-import NeuCard from "./NeuCard";
 import NumberBadge from "./NumberBadge";
 import AppSwitch from "./AppSwitch";
 import SavedWorkoutList from "./SavedWorkoutList";
@@ -28,7 +27,7 @@ import { APP_DARK, APP_LIGHT, DANGER_BRIGHT, FontFamily, accentTextColor, danger
 import { useTheme } from "../contexts/ThemeContext";
 import type { CompletedWorkout, SavedProgram, SavedWorkout } from "../constants/programs";
 import { CUSTOM_WORKOUT_NAME } from "../utils/customWorkout";
-import { displayWorkoutName } from "../utils/programDays";
+import { displayWorkoutName, readsAsRest, REST_NAME_TAKEN } from "../utils/programDays";
 import { SAVED_WORKOUTS_MAX, savedNamed, savedSummary, setsInWords } from "../utils/savedWorkouts";
 import { deleteSavedWorkout, updateSavedWorkout } from "../utils/savedWorkoutStore";
 import { supersetLines } from "../utils/supersets";
@@ -176,15 +175,27 @@ export default function CustomWorkoutSheet({
       {close => {
         const leave = (then: () => void) => { after.current = then; close(); };
         const typed = name.trim() || CUSTOM_WORKOUT_NAME;
+        // No workout may be called Rest: the word marks a rest day, and a
+        // custom workout named it made today one (utils/programDays.ts
+        // readsAsRest). Said under the field, its button dim till it changes.
+        const typedRest = readsAsRest(typed);
+        const restNote = (
+          <Text style={[styles.message, { color: dangerTextColor(isDark) }]}>{REST_NAME_TAKEN}</Text>
+        );
 
         // ── Rename Workout: the custom workout under way ──
         if (isRename) {
-          const save = () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); leave(() => onRename!(typed)); };
+          const save = () => {
+            if (typedRest) return;
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            leave(() => onRename!(typed));
+          };
           return (
             <View style={styles.body}>
               <Text style={[styles.title, { color: t.tp }]}>Rename Workout</Text>
               {nameField(name, setName, save, nameRef, true)}
-              <SheetPill label="Save Name" variant="primary" onPress={save} />
+              {typedRest ? restNote : null}
+              <SheetPill label="Save Name" variant="primary" onPress={save} disabled={typedRest} />
             </View>
           );
         }
@@ -200,22 +211,20 @@ export default function CustomWorkoutSheet({
             <Reanimated.View entering={FadeIn.duration(160)} style={styles.body}>
               {stepHeader(current.name, () => setStep({ kind: "start" }), savedSummary(current, history, today))}
               {current.exercises.length > 0 ? (
-                <NeuCard dark={isDark} radius={20}>
-                  <View style={styles.exList}>
-                    {current.exercises.map((ex, i) => (
-                      <View key={ex.id} style={[styles.exRow, i > 0 && { borderTopWidth: 1, borderTopColor: t.div }]}>
-                        <NumberBadge n={i + 1} isDark={isDark} size={28} wash />
-                        <View style={styles.exText}>
-                          <Text style={[styles.exName, { color: t.tp }]}>{ex.name}</Text>
-                          {lines.get(ex.id) ? (
-                            <Text style={[styles.exSuperset, { color: accentTextColor(isDark) }]}>{lines.get(ex.id)}</Text>
-                          ) : null}
-                        </View>
-                        <Text style={[styles.exSets, { color: t.ts }]}>{setsInWords(ex)}</Text>
+                <View style={styles.exList}>
+                  {current.exercises.map((ex, i) => (
+                    <View key={ex.id} style={[styles.exRow, i > 0 && { borderTopWidth: 1, borderTopColor: t.sheetLine }]}>
+                      <NumberBadge n={i + 1} isDark={isDark} size={28} wash />
+                      <View style={styles.exText}>
+                        <Text style={[styles.exName, { color: t.tp }]}>{ex.name}</Text>
+                        {lines.get(ex.id) ? (
+                          <Text style={[styles.exSuperset, { color: accentTextColor(isDark) }]}>{lines.get(ex.id)}</Text>
+                        ) : null}
                       </View>
-                    ))}
-                  </View>
-                </NeuCard>
+                      <Text style={[styles.exSets, { color: t.ts }]}>{setsInWords(ex)}</Text>
+                    </View>
+                  ))}
+                </View>
               ) : (
                 <Text style={[styles.message, { color: t.ts }]}>No exercises in it yet: add them as you go.</Text>
               )}
@@ -238,8 +247,10 @@ export default function CustomWorkoutSheet({
 
         // ── Renaming a saved workout ──
         if (step.kind === "rename" && current) {
+          const next = displayWorkoutName(newName).trim() || CUSTOM_WORKOUT_NAME;
+          const nextRest = readsAsRest(next);
           const save = () => {
-            const next = displayWorkoutName(newName).trim() || CUSTOM_WORKOUT_NAME;
+            if (nextRest) return;
             // One of each name (utils/savedWorkouts.ts).
             if (savedNamed(saved, next, current.id)) { setNameTaken(true); return; }
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -256,8 +267,8 @@ export default function CustomWorkoutSheet({
                 <Text style={[styles.message, { color: dangerTextColor(isDark) }]}>
                   {`You already have a saved workout called ${displayWorkoutName(newName).trim()}.`}
                 </Text>
-              ) : null}
-              <SheetPill label="Save Name" variant="primary" onPress={save} />
+              ) : nextRest ? restNote : null}
+              <SheetPill label="Save Name" variant="primary" onPress={save} disabled={nextRest} />
             </Reanimated.View>
           );
         }
@@ -289,6 +300,7 @@ export default function CustomWorkoutSheet({
 
         // ── The first step: the saved ones, then a new one ──
         const startNew = () => {
+          if (typedRest) return;
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
           leave(() => onStart({ name: typed, addToProgram }));
         };
@@ -306,8 +318,9 @@ export default function CustomWorkoutSheet({
               </>
             ) : null}
             {nameField(name, setName, startNew, nameRef, false)}
+            {typedRest ? restNote : null}
             {addRow}
-            <SheetPill label={saved.length > 0 ? "Start New Workout" : "Start Workout"} variant="primary" onPress={startNew} />
+            <SheetPill label={saved.length > 0 ? "Start New Workout" : "Start Workout"} variant="primary" onPress={startNew} disabled={typedRest} />
           </View>
         );
       }}
@@ -334,7 +347,9 @@ const styles = StyleSheet.create({
   stepHeader:   { flexDirection: "row", alignItems: "flex-start" },
   stepBack:     { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   stepTitles:   { flex: 1, alignItems: "center", paddingTop: 4 },
-  exList:       { paddingHorizontal: 16 },
+  // Straight on the sheet, a t.sheetLine between rows, as every pop-up's
+  // (user request, 2026-11-25: they were in a white card).
+  exList:       { paddingHorizontal: 4 },
   exRow:        { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 10 },
   exText:       { flex: 1 },
   exName:       { fontFamily: FontFamily.semibold, fontSize: 15 },

@@ -31,6 +31,8 @@ import {
   bucketMetricByMonth,
   collectExerciseHistory,
   computePRs,
+  epley,
+  E1RM_MAX_REPS,
   programIncludes,
   workoutBelongsToProgram,
   programIdsWithSessions,
@@ -53,7 +55,7 @@ import {
   axisLoadStep, barAxis, barGlintD, barsPathD, blockGlintD, blocksPathD, changeFromPrevious, chartChange, dateAxisLabels, dotY, drawsOn,
   exerciseChartAxis, exerciseChartGeometry, fmtChange, isExerciseMetric, linePathD, loadStep, percentChange, setStacks,
   setsTotal, slotX, sparkleD, strengthDots, strengthLabel, strengthLabelInkWidth, visibleSlots, volumeBars,
-  chartValue, flippedAxis,
+  chartValue, flippedAxis, hasTopWeight,
   type ExerciseChartAxis, type StrengthDot,
 } from "../utils/exerciseChartLayout";
 import {
@@ -587,12 +589,34 @@ if (observesDST) {
   eq([prs.mostReps?.workoutId, prs.mostReps?.weight, prs.mostReps?.setIndex], ["b", 77, 1], "PR most reps: a tie goes to the heaviest, then the earliest");
 }
 {
-  // Lighter-but-higher-rep set can take the 1RM crown.
+  // A single is its own one-rep max (user decision, 2026-11-25): 200 × 1 is
+  // 200, not Epley's 206.67, level with 150 × 10's 200, so the first holds it.
   const hist = [workout({ id: "r", exercises: [ex("DL", [set("200", "1"), set("150", "10")])] })];
   const pts = collectExerciseHistory(hist, "DL");
   const prs = computePRs(pts, hist, "DL");
-  // epley(200,1)=206.67 vs epley(150,10)=200 -> heavy single wins here
-  approx(prs.oneRepMax!.value, 200 * (1 + 1 / 30), "PR 1RM: heavy single beats high-rep when Epley says so");
+  approx(prs.oneRepMax!.value, 200, "PR 1RM: a single is the weight lifted");
+  eq([prs.oneRepMax?.weight, prs.oneRepMax?.reps], [200, 1], "PR 1RM: level with a 10-rep set's, the single (first) holds it");
+}
+{
+  // Lighter-but-higher-rep set can take the 1RM crown.
+  const hist = [workout({ id: "r", exercises: [ex("DL", [set("180", "1"), set("150", "10")])] })];
+  const prs = computePRs(collectExerciseHistory(hist, "DL"), hist, "DL");
+  approx(prs.oneRepMax!.value, 200, "PR 1RM: 150 × 10 (200) beats a 180 single");
+}
+{
+  // Nothing past E1RM_MAX_REPS (12) is an estimate: 60 × 25 read as 110 kg,
+  // a better "1RM" than a real 100 × 3 (110).
+  approx(epley(100, 3), 110, "epley: 100 × 3 is 110");
+  eq(epley(100, 1), 100, "epley: a single is its own weight");
+  approx(epley(100, E1RM_MAX_REPS), 140, "epley: 12 reps still counts");
+  eq(epley(60, 13), 0, "epley: 13 reps says nothing");
+  eq(epley(60, 0.5), 0, "epley: half a rep says nothing");
+  const hist = [workout({ id: "h", exercises: [ex("Sq", [set("100", "3"), set("60", "25")])] })];
+  const prs = computePRs(collectExerciseHistory(hist, "Sq"), hist, "Sq");
+  eq([prs.oneRepMax?.weight, prs.oneRepMax?.reps], [100, 3], "PR 1RM: a burnout set of 25 never takes it");
+  const burnout = [workout({ id: "b", exercises: [ex("Sq", [set("60", "15"), set("60", "20")])] })];
+  eq(computePRs(collectExerciseHistory(burnout, "Sq"), burnout, "Sq").oneRepMax, null, "PR 1RM: only sets past 12 reps, none (never a 0 kg record)");
+  eq(collectExerciseHistory(burnout, "Sq")[0].e1rm, 0, "chart point: no estimate from sets past 12 reps");
 }
 {
   // No qualifying sets -> all PRs null (no crash).
@@ -1552,6 +1576,64 @@ eq([isExerciseMetric("strength"), isExerciseMetric("topWeight")], [true, false],
   const stack = setStacks(hist, exerciseChartGeometry(hist.length, 390), barAxis([18]))[0];
   eq(stack.heaviest, 35, "assisted sets: the weight over the stack is its least help");
   eq(stack.blocks.map(b => b.lighter), [true, false], "assisted sets: the set with more help is the paler one");
+}
+
+// ── assisted with no help at all: a 0 typed (user request, 2026-11-25) ───────
+// "if we log 0kg for a pull up (assisted rep as well), I want to ensure that
+// actually logs correctly". A 0 typed is no help at all, the best an assisted
+// lift can be; nothing typed is nothing to go by. It read the two the same,
+// so the day the help came off altogether nothing counted it.
+{
+  const ap = (id: string, date: string, sets: CompletedSet[]) =>
+    workout({ id, date, completedAt: `${date}T10:00:00.000Z`, exercises: [ex("Assisted Pull-Up", sets)] });
+  const sessions = [
+    ap("n1", "2026-06-01", [set("20", "8")]),
+    ap("n2", "2026-06-08", [set("10", "8"), set("0", "5")]),
+    ap("n3", "2026-06-15", [set("", "6")]),
+  ];
+  const hist = collectExerciseHistory(sessions, "Assisted Pull-Up");
+  eq(hist.map(p => [p.topWeight, p.topReps, p.noHelp === true]), [[20, 8, false], [0, 5, true], [0, 0, false]],
+    "no help: the session's least help is none (0, noHelp); one with nothing typed has no top set");
+  eq(hist[1].sets, [{ weight: 10, reps: 8 }, { weight: 0, reps: 5, noHelp: true }], "no help: its set is marked as none");
+  eq(hist.map(p => drawsOn(p, "strength")), [true, true, false], "no help: draws on Strength (at the top); nothing typed doesn't");
+  eq(hist.map(hasTopWeight), [true, true, false], "no help: a weight to stand on Strength");
+  const prs = computePRs(hist, sessions, "Assisted Pull-Up");
+  eq([prs.heaviest?.value, prs.heaviest?.workoutId], [0, "n2"], "no help: Least Assistance is none at all");
+  eq([prs.mostReps?.value, prs.mostReps?.workoutId], [8, "n2"], "no help: Most reps still the most reps (of 8 each, the one with less help)");
+  const tie = [ap("m1", "2026-06-01", [set("10", "8")]), ap("m2", "2026-06-08", [set("0", "8")]), ap("m3", "2026-06-15", [set("", "8")])];
+  eq(computePRs(collectExerciseHistory(tie, "Assisted Pull-Up"), tie, "Assisted Pull-Up").mostReps?.workoutId, "m2",
+    "no help: of equal reps, none at all wins, and nothing typed never");
+  const stack = setStacks(hist, exerciseChartGeometry(hist.length, 390), barAxis([13]))[1];
+  eq(stack.heaviest, 0, "no help: the weight over the stack is none (BW)");
+  eq(stack.blocks.map(b => b.lighter), [true, false], "no help: the set with help is the paler one");
+  approx(changeFromPrevious(hist, 1, "strength") ?? NaN, 100, "no help: 20 kg of help to none reads as up 100%");
+  const axis = windowAxis(hist, "strength", 0, 1);
+  if (axis) check(dotY(0, axis) < dotY(20, axis), "no help: sits above 20 kg of help on the flipped chart");
+  const only = [ap("o1", "2026-06-01", [set("0", "6")]), ap("o2", "2026-06-08", [set("0", "7")])];
+  const onlyAxis = windowAxis(collectExerciseHistory(only, "Assisted Pull-Up"), "strength", 0, 1);
+  check(!!onlyAxis && Number.isFinite(dotY(0, onlyAxis)), "no help: a chart of none at all still draws");
+
+  // Exercise History: a session's top set is its least help, and less help
+  // is up. It took the most help, and called more help up.
+  const rows = exerciseHistoryRows(
+    [ap("h1", "2026-06-01", [set("30", "8"), set("20", "6")]), ap("h2", "2026-06-08", [set("25", "8"), set("15", "6")])],
+    [], { exerciseName: "Assisted Pull-Up", days: 3650, today: new Date(2026, 5, 20) },
+  );
+  eq(rows.map(r => r.top), [1, 1], "history: the top set is the least help");
+  eq(rows[0].change, { kind: "weight", kg: -5 }, "history: 20 kg to 15 kg of help is 5 kg less");
+  const noneRows = exerciseHistoryRows(
+    [ap("h3", "2026-06-01", [set("10", "8")]), ap("h4", "2026-06-08", [set("0", "6"), set("", "9")])],
+    [], { exerciseName: "Assisted Pull-Up", days: 3650, today: new Date(2026, 5, 20) },
+  );
+  eq(noneRows[0].top, 0, "history: no help at all is the top set, over a set with nothing typed");
+  eq(noneRows[0].change, { kind: "weight", kg: -10 }, "history: 10 kg of help to none is 10 kg less");
+  // A lift that isn't assisted is as it was.
+  const bench = exerciseHistoryRows(
+    [workout({ id: "b1", date: "2026-06-01", completedAt: "2026-06-01T10:00:00.000Z", exercises: [ex("Bench", [set("100", "5")])] }),
+     workout({ id: "b2", date: "2026-06-08", completedAt: "2026-06-08T10:00:00.000Z", exercises: [ex("Bench", [set("90", "8"), set("102.5", "3")])] })],
+    [], { exerciseName: "Bench", days: 3650, today: new Date(2026, 5, 20) },
+  );
+  eq([bench[0].top, bench[0].change], [1, { kind: "weight", kg: 2.5 }], "history: a normal lift's top set is still its heaviest");
 }
 
 // ── report ────────────────────────────────────────────────────────────────────

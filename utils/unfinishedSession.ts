@@ -28,10 +28,12 @@ import { FORGOTTEN_AFTER_MS, stillGoing } from "./heldSession";
 import { stampSession, timeValFromDate } from "./sessionTime";
 import { parseWeightToKg } from "./units";
 import { supersetIdsOf } from "./supersets";
+import { marksFor } from "./setMarks";
 
 /** A set as the Workout tab logs it: the numbers as typed, in the unit the
- *  session is in. `doneAt` is when it was ticked (epoch ms). */
-export type DraftSet = { weight: string; reps: string; done: boolean; doneAt?: number };
+ *  session is in. `doneAt` is when it was ticked (epoch ms). Its marks as a
+ *  saved set has them (CompletedSet: drop, failure, rpe; utils/setMarks.ts). */
+export type DraftSet = { weight: string; reps: string; done: boolean; doneAt?: number; drop?: true; failure?: true; rpe?: number };
 export type DraftExerciseLog = { warmup: DraftSet[]; working: DraftSet[]; notes: string };
 /** An exercise in the session: the program's, or one added during it. */
 export type DraftExercise = Exercise & {
@@ -92,9 +94,10 @@ export function completedExercises(
       // Which custom exercise it was, so its history stays its own
       // (utils/exerciseNames.ts exerciseIdentity).
       ...(ex.customId ? { customId: ex.customId } : {}),
+      // Each with its marks, a drop set's only on a working set (marksFor).
       sets: [
-        ...(exLog?.warmup  ?? []).map(s => ({ type: "warmup"  as const, weight: parseWeightToKg(s.weight, isKg), reps: s.reps, done: s.done })),
-        ...(exLog?.working ?? []).map(s => ({ type: "working" as const, weight: parseWeightToKg(s.weight, isKg), reps: s.reps, done: s.done })),
+        ...(exLog?.warmup  ?? []).map(s => ({ type: "warmup"  as const, weight: parseWeightToKg(s.weight, isKg), reps: s.reps, done: s.done, ...marksFor(s, "warmup") })),
+        ...(exLog?.working ?? []).map(s => ({ type: "working" as const, weight: parseWeightToKg(s.weight, isKg), reps: s.reps, done: s.done, ...marksFor(s, "working") })),
       ],
       notes: exLog?.notes ?? "",
       ...(ex.swappedFrom ? { swappedFrom: ex.swappedFrom } : {}),

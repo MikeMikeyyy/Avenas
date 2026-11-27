@@ -7,8 +7,8 @@
 //            share sheet: Files, AirDrop, Mail, Numbers.
 //   Import   a CSV picked from Files and read here (utils/workoutImport.ts),
 //            then looked over on app/import-review.tsx before anything's saved.
-//   Undo     the last import taken back out (utils/importStore.ts), for a file
-//            that came in wrong.
+//   Undo     the last import taken back out and what it replaced put back
+//            (utils/importStore.ts), for a file that came in wrong.
 
 import { useCallback, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert } from "react-native";
@@ -130,9 +130,12 @@ export default function ImportExportScreen() {
   const onUndo = () => {
     if (!last || undoing) return;
     const count = last.workouts.length;
+    const back = last.replaced?.length ?? 0;
     Alert.alert(
       "Undo Import?",
-      `This takes out the ${count} workout${count === 1 ? "" : "s"} imported from ${SOURCE_NAMES[last.source]}. Workouts you've logged in Avenas stay.`,
+      back > 0
+        ? `This takes out the ${count} workout${count === 1 ? "" : "s"} imported from ${SOURCE_NAMES[last.source]} and puts back the ${back} of yours ${back === 1 ? "it" : "they"} replaced.`
+        : `This takes out the ${count} workout${count === 1 ? "" : "s"} imported from ${SOURCE_NAMES[last.source]}. Workouts you've logged in Avenas stay.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -208,7 +211,7 @@ export default function ImportExportScreen() {
                 </Text>
               ))}
               <Text style={[styles.step, { color: t.ts }]}>
-                {"Save the file to Files, then choose it here. Days you've already logged in Avenas are skipped."}
+                {"Save the file to Files, then choose it here. For days you've already logged in Avenas, you choose which to keep."}
               </Text>
             </View>
             <BounceButton onPress={onChooseFile} accessibilityLabel="Choose a CSV file to import" accessibilityRole="button">

@@ -35,8 +35,8 @@ import {
 } from "../constants/achievements";
 import { computeSessionRecords, isRepRecord } from "./workoutSummary";
 import { exerciseIdentity } from "./exerciseNames";
-import { isAssistedIdentity, liftBeats } from "./assisted";
-import { toDisplayWeight, trimNumber } from "./units";
+import { clearlyBeats, isAssistedIdentity, liftBeats } from "./assisted";
+import { loggedKg, toDisplayWeight, trimNumber } from "./units";
 
 const DAY_MS = 86400000;
 
@@ -46,12 +46,19 @@ function positive(s: string): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-/** Of two weights an exercise has been done at, the better: the heavier, or
- *  for an assisted exercise the less help (utils/assisted.ts). 0 is none. */
-function betterOf(a: number, b: number, assisted: boolean): number {
-  if (a <= 0) return b;
-  if (b <= 0) return a;
-  return liftBeats(a, b, assisted) ? a : b;
+/** The weight a set counts at towards its exercise's best, in kg: for an
+ *  assisted exercise its help as typed, 0 (no help) the best there is
+ *  (utils/assisted.ts); for any other, its weight, with none at bodyweight.
+ *  Null: none (nothing typed, or bodyweight). */
+function liftKg(weightKg: number | null, assisted: boolean): number | null {
+  if (weightKg === null) return null;
+  return assisted || weightKg > 0 ? weightKg : null;
+}
+
+/** Of a weight and the best so far (undefined for none yet), the better: the
+ *  heavier, or for an assisted exercise the less help (utils/assisted.ts). */
+function betterOf(a: number, b: number | undefined, assisted: boolean): number {
+  return b === undefined || liftBeats(a, b, assisted) ? a : b;
 }
 
 /**
@@ -76,27 +83,29 @@ function addBestLifts(best: Map<string, number>, w: CompletedWorkout): void {
     const assisted = isAssistedIdentity(key);
     for (const s of ex.sets) {
       if (s.type !== "working" || !s.done || positive(s.reps) === 0) continue;
-      const kg = positive(s.weight);
-      const next = betterOf(kg, best.get(key) ?? 0, assisted);
-      if (next > 0) best.set(key, next);
+      const kg = liftKg(loggedKg(s.weight), assisted);
+      if (kg !== null) best.set(key, betterOf(kg, best.get(key), assisted));
     }
   }
 }
 
 /** A set as the PR trophy reads it: its kind, whether it's ticked, its reps
- *  as typed, and its weight in kg. */
-export type PrSetInput = { type: "warmup" | "working"; done: boolean; reps: string; weightKg: number };
+ *  as typed, and its weight in kg, null when none was typed (utils/units.ts
+ *  loggedKg: 0 is a weight, an assisted exercise's no help at all). */
+export type PrSetInput = { type: "warmup" | "working"; done: boolean; reps: string; weightKg: number | null };
 
 /**
  * Whether one set beats its exercise's best from before this workout
  * (`bestKg`, bestLiftsBefore): a working set, ticked, with its reps in, at a
- * weight better than it: heavier, or for an `assisted` exercise less help. No
- * best, none at all. Which of these wears the trophy is prTrophySets': one
- * per exercise.
+ * weight better than it by a real amount (clearlyBeats: within SAME_KG it's
+ * the same weight): heavier, or for an `assisted` exercise less help, no help
+ * at all included. No best, none at all. Which of these wears the trophy is
+ * prTrophySets': one per exercise.
  */
 export function isPrSet(set: PrSetInput, bestKg: number | undefined, assisted = false): boolean {
-  return bestKg !== undefined && set.type === "working" && set.done && positive(set.reps) > 0
-    && set.weightKg > 0 && liftBeats(set.weightKg, bestKg, assisted);
+  if (bestKg === undefined || set.type !== "working" || !set.done || positive(set.reps) === 0) return false;
+  const kg = liftKg(set.weightKg, assisted);
+  return kg !== null && clearlyBeats(kg, bestKg, assisted);
 }
 
 /**
@@ -122,7 +131,7 @@ export function prTrophySets(
   for (const ex of exercises) {
     const assisted = isAssistedIdentity(ex.identity);
     for (const s of ex.sets) {
-      if (prOf(ex.identity, s)) top.set(ex.identity, betterOf(s.weightKg, top.get(ex.identity) ?? 0, assisted));
+      if (s.weightKg !== null && prOf(ex.identity, s)) top.set(ex.identity, betterOf(s.weightKg, top.get(ex.identity), assisted));
     }
   }
   const worn = new Set<string>();
@@ -152,7 +161,7 @@ export function prSetsOfWorkout(workout: CompletedWorkout, history: readonly Com
 function trophyInputs(workout: CompletedWorkout): { identity: string; sets: PrSetInput[] }[] {
   return workout.exercises.map(ex => ({
     identity: ex.name ? exerciseIdentity(ex) : "",
-    sets: ex.sets.map(s => ({ type: s.type, done: s.done, reps: s.reps, weightKg: positive(s.weight) })),
+    sets: ex.sets.map(s => ({ type: s.type, done: s.done, reps: s.reps, weightKg: loggedKg(s.weight) })),
   }));
 }
 
@@ -197,12 +206,14 @@ export function countTrophies(history: readonly CompletedWorkout[]): number {
 export function bestBeforeEach(history: readonly CompletedWorkout[], identity: string): Map<string, number | undefined> {
   // The heaviest, or for an assisted exercise the least help (bestLiftsBefore).
   const assisted = isAssistedIdentity(identity);
-  const ownBest = (w: CompletedWorkout): number => {
-    let kg = 0;
+  const ownBest = (w: CompletedWorkout): number | undefined => {
+    let kg: number | undefined;
     for (const ex of w.exercises) {
       if (!ex.name || exerciseIdentity(ex) !== identity) continue;
       for (const s of ex.sets) {
-        if (s.type === "working" && s.done && positive(s.reps) > 0) kg = betterOf(positive(s.weight), kg, assisted);
+        if (s.type !== "working" || !s.done || positive(s.reps) === 0) continue;
+        const at = liftKg(loggedKg(s.weight), assisted);
+        if (at !== null) kg = betterOf(at, kg, assisted);
       }
     }
     return kg;
@@ -212,12 +223,15 @@ export function bestBeforeEach(history: readonly CompletedWorkout[], identity: s
     .filter(x => Number.isFinite(x.at))
     .sort((a, b) => a.at - b.at);
   const out = new Map<string, number | undefined>();
-  let best = 0;
+  let best: number | undefined;
   for (let i = 0; i < timed.length;) {
     let j = i;
     while (j < timed.length && timed[j].at === timed[i].at) j++;
-    for (let k = i; k < j; k++) out.set(timed[k].w.id, best > 0 ? best : undefined);
-    for (let k = i; k < j; k++) best = betterOf(ownBest(timed[k].w), best, assisted);
+    for (let k = i; k < j; k++) out.set(timed[k].w.id, best);
+    for (let k = i; k < j; k++) {
+      const own = ownBest(timed[k].w);
+      if (own !== undefined) best = betterOf(own, best, assisted);
+    }
     i = j;
   }
   return out;
@@ -238,7 +252,8 @@ export function detectWorkoutAchievements(
   const earnedAt = now.toISOString();
   const out: Achievement[] = [];
 
-  // computeSessionRecords already requires STRICTLY beating the prior best and
+  // computeSessionRecords already requires beating the prior best (by a real
+  // amount, SAME_KG: the trophy's own rule, isPrSet) and
   // marks a first-ever log with prevKg null; this keeps just the heaviest-weight
   // records against a real previous best.
   const records = computeSessionRecords(completed, priorHistory);
@@ -423,12 +438,13 @@ export function formatWeight(kg: number, isKg: boolean): string {
 
 /** One line per PR, for an expanded card: "100 kg, up from 97.5 kg". An
  *  assisted exercise's record is LESS than the one it beat (utils/assisted.ts),
- *  and that's how one is told: "20 kg assistance, down from 25 kg". The card
- *  stores only the two weights, and a PR is never a tie, so they always say. */
+ *  and that's how one is told: "20 kg assistance, down from 25 kg", and the
+ *  help off altogether "No assistance, down from 5 kg". The card stores only
+ *  the two weights, and a PR is never a tie, so they always say. */
 export function formatPRLine(pr: { valueKg: number; prevKg: number }, isKg: boolean): string {
-  return pr.valueKg < pr.prevKg
-    ? `${formatWeight(pr.valueKg, isKg)} assistance, down from ${formatWeight(pr.prevKg, isKg)}`
-    : `${formatWeight(pr.valueKg, isKg)}, up from ${formatWeight(pr.prevKg, isKg)}`;
+  if (pr.valueKg >= pr.prevKg) return `${formatWeight(pr.valueKg, isKg)}, up from ${formatWeight(pr.prevKg, isKg)}`;
+  const now = pr.valueKg > 0 ? `${formatWeight(pr.valueKg, isKg)} assistance` : "No assistance";
+  return `${now}, down from ${formatWeight(pr.prevKg, isKg)}`;
 }
 
 /** A count of reps or seconds as typed: "9", "8.5". */
@@ -436,14 +452,16 @@ const count = (n: number) => trimNumber(n, 1);
 
 /** One rep PR's line, for its card: "9 reps at 80 kg, up from 8"; at
  *  bodyweight "12 reps, up from 10"; assisted "9 reps with 20 kg assistance,
- *  up from 8"; a hold "60 s at 20 kg, up from 45 s" ("60 s, up from 45 s"). */
+ *  up from 8" ("with no assistance" at none); a hold "60 s at 20 kg, up from
+ *  45 s" ("60 s, up from 45 s"). */
 export function formatRepPRLine(
   r: Pick<RepPRDetail, "weightKg" | "reps" | "prevReps" | "hold" | "assisted">,
   isKg: boolean,
 ): string {
   const done = r.hold ? `${count(r.reps)} s` : `${count(r.reps)} ${r.reps === 1 ? "rep" : "reps"}`;
-  const at = r.weightKg <= 0 ? ""
-    : r.assisted ? ` with ${formatWeight(r.weightKg, isKg)} assistance` : ` at ${formatWeight(r.weightKg, isKg)}`;
+  const at = r.assisted
+    ? (r.weightKg > 0 ? ` with ${formatWeight(r.weightKg, isKg)} assistance` : " with no assistance")
+    : r.weightKg > 0 ? ` at ${formatWeight(r.weightKg, isKg)}` : "";
   return `${done}${at}, up from ${r.hold ? `${count(r.prevReps)} s` : count(r.prevReps)}`;
 }
 

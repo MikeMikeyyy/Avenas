@@ -8,6 +8,13 @@
 // Compare all go by the least assistance. Assistance isn't weight lifted, so
 // these count no volume and no estimated 1RM, as a hold counts none.
 //
+// No help at all is a 0 typed as the weight (utils/units.ts loggedKg; user
+// request, 2026-11-25): the best an assisted lift can be, so it's the Least
+// Assistance record, the trophy's weight, a rep PR's, a dot at the top of the
+// Strength chart. Nothing typed is no weight, and counts for none of those.
+// It read the two the same, so the day the help came off altogether nothing
+// counted it.
+//
 // What makes one assisted is the exercise, never a session: the catalogue's
 // own flag (scripts/exercise-library.json "assisted"), or a custom exercise's
 // Assisted switch (CustomExercise.assisted). Nothing is stamped on what's
@@ -27,6 +34,7 @@
 import { EXERCISES } from "../constants/exerciseData";
 import type { CustomExercise } from "../constants/exercises";
 import { exerciseIdentity, exerciseKey, type ExerciseRef } from "./exerciseNames";
+import { clearlyMore } from "./units";
 
 /** The catalogue's assisted exercises, by name key (exerciseKey). */
 const LIBRARY = new Set(EXERCISES.filter(e => e.assisted).map(e => exerciseKey(e.name)));
@@ -70,4 +78,13 @@ export function isAssistedIdentity(id: string): boolean {
  *  exercise less help. Equal never is (a tie isn't a record). */
 export function liftBeats(a: number, b: number, assisted: boolean): boolean {
   return assisted ? a < b : a > b;
+}
+
+/** liftBeats by a real amount, SAME_KG or more (utils/units.ts clearlyMore):
+ *  what a new record has to do, the PR trophy's and the post-workout
+ *  summary's, since two weights closer than that are the same weight. Picking
+ *  the best of a history stays liftBeats, the exact best, so a run of weights
+ *  each a hair over the last can't creep the record away from what it is. */
+export function clearlyBeats(a: number, b: number, assisted: boolean): boolean {
+  return assisted ? clearlyMore(b, a) : clearlyMore(a, b);
 }

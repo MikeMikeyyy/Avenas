@@ -13,6 +13,10 @@
 // tab's FINISHED session reads like the Journal (user decision, 2026-10-14),
 // and so does a card moved, swapped or added in the session still under way,
 // in place of its "Last session" line (user request, 2026-10-22).
+//
+// A card whose Previous came from another day says where, under that line
+// (user request, 2026-11-25), on the Workout tab and Log Workout:
+//     "Previous from Upper Lower" · "Previous from Push A" · "Previous from another Upper"
 
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -21,29 +25,38 @@ import { APP_DARK, APP_LIGHT, CUE_INK, CUE_INK_DARK, FontFamily, replacedTextCol
 import type { LastTimeCue, SessionCue } from "../utils/exerciseChanges";
 import { ordinal } from "../utils/workoutSummary";
 
-type Kind = "moved" | "swapped" | "added" | "skipped";
+type Kind = "moved" | "swapped" | "added" | "skipped" | "borrowed";
 
 const GLYPH: Record<Kind, keyof typeof Ionicons.glyphMap> = {
   moved: "swap-vertical",
   swapped: "swap-horizontal",
   added: "add-circle-outline",
   skipped: "remove-circle-outline",
+  borrowed: "time-outline",
 };
 
-function CueLine({ kind, lead, fact, isDark, style }: {
+const GLYPH_SIZE = 13;
+/** The text's line height, which a wrapping line's glyph is centred on the
+ *  first line of. */
+const LINE_HEIGHT = 18;
+
+function CueLine({ kind, lead, fact, wrap = false, isDark, style }: {
   kind: Kind;
   /** Plain words before the fact ("Last session: "). */
   lead?: string;
   fact: string;
+  /** Wraps rather than ending in "…": for a program's name, which is never
+   *  cut short. Its glyph stays by the first line. */
+  wrap?: boolean;
   isDark: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const ink = isDark ? CUE_INK_DARK : CUE_INK;
   const factInk = kind === "swapped" ? replacedTextColor(isDark) : ink;
   return (
-    <View style={[styles.row, style]}>
-      <Ionicons name={GLYPH[kind]} size={13} color={factInk} />
-      <Text style={[styles.text, { color: ink }]} numberOfLines={1}>
+    <View style={[styles.row, wrap && styles.wrapRow, style]}>
+      <Ionicons name={GLYPH[kind]} size={GLYPH_SIZE} color={factInk} style={wrap ? styles.wrapGlyph : undefined} />
+      <Text style={[styles.text, { color: ink }]} numberOfLines={wrap ? undefined : 1}>
         {lead}
         <Text style={[styles.fact, { color: factInk }]}>{fact}</Text>
       </Text>
@@ -63,6 +76,16 @@ export function LastTimeCueLine({ cue, isDark, style }: {
     : cue.kind === "swapped" ? `${cue.to} instead`
     : "skipped";
   return <CueLine kind={cue.kind} lead="Last session: " fact={fact} isDark={isDark} style={style} />;
+}
+
+/** A card's line when its Previous came from another day: the program,
+ *  day or workout it was lifted in (utils/workout.ts prevFromName). */
+export function PrevFromLine({ from, isDark, style }: {
+  from: string;
+  isDark: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return <CueLine kind="borrowed" lead="Previous from " fact={from} wrap isDark={isDark} style={style} />;
 }
 
 /** The Journal's line about what a session did with one of its exercises. */
@@ -131,7 +154,9 @@ export function ChangesSummaryLine({ summary, isDark, style }: {
 
 const styles = StyleSheet.create({
   row:     { flexDirection: "row", alignItems: "center", gap: 5 },
-  text:    { flexShrink: 1, fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18 },
+  wrapRow: { alignItems: "flex-start" },
+  wrapGlyph: { marginTop: (LINE_HEIGHT - GLYPH_SIZE) / 2 },
+  text:    { flexShrink: 1, fontFamily: FontFamily.regular, fontSize: 13, lineHeight: LINE_HEIGHT },
   fact:    { fontFamily: FontFamily.semibold },
   summary: { flexShrink: 1, fontFamily: FontFamily.semibold, fontSize: 12, lineHeight: 16 },
   // The cards' radius and side padding, so the slot is a card's width and its

@@ -32,6 +32,7 @@ enum AvenasSharedKeys {
   static let actions = "avenas.liveactivity.actions" // JSON [QueuedAction]
   static let restEnd = "avenas.liveactivity.restEndMs" // Double; 0 = no rest running
   static let restAlerts = "avenas.liveactivity.restAlerts" // Bool; the app's Rest timer alerts setting
+  static let widget = "avenas.widget.snapshot" // JSON; the home and lock screen widgets (utils/widgetSnapshot.ts)
 }
 
 // ─── Activity attributes ─────────────────────────────────────────────────────

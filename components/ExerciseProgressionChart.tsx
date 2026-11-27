@@ -220,7 +220,8 @@ export default function ExerciseProgressionChart({
     });
   }
   if (prs.oneRepMax) {
-    // Worked out from a set, weight × (1 + reps / 30), and called what it is:
+    // Worked out from a set (utils/progressStats.ts epley: a single is its own
+    // weight, 2 to 12 reps weight × (1 + reps / 30)), and called what it is:
     // never "Best 1RM" (user request, 2026-10-08).
     rows.push({
       key: "e1rm",

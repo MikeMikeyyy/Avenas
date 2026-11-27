@@ -28,6 +28,14 @@ import { APP_LIGHT, APP_DARK, FontFamily, Colors, BUBBLE_LIGHT } from "../consta
 import AppSwitch from "../components/AppSwitch";
 import { alertMessage } from "../utils/errors";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
+import PlateCalculatorSheet from "../components/PlateCalculatorSheet";
+import PlatesIcon from "../components/icons/PlatesIcon";
+import SegmentedControl, { type SegmentOption } from "../components/SegmentedControl";
+import { DEFAULT_SET_LOGGING, loadSetLogging, saveSetLogging, type SetLogging } from "../utils/setLoggingStore";
+import type { EffortScale } from "../utils/setMarks";
+import { DEFAULT_PLATE_SETUP, type PlateSetup } from "../utils/plates";
+import { loadPlateCalcOn, loadPlateSetup, savePlateCalcOn, savePlateSetup } from "../utils/plateStore";
+import { loadWidgetNudge, saveWidgetNudge } from "../utils/widgetStore";
 
 // ─── Settings item types ──────────────────────────────────────────────────────
 type BaseItem     = { icon: string; label: string; renderIcon?: (c: string) => React.ReactNode };
@@ -37,7 +45,25 @@ type UnitItem     = BaseItem & { unitToggle: true };
 type ViewModeItem = BaseItem & { viewToggle: true };
 type AutofillItem = BaseItem & { autofillToggle: true };
 type LiveActivityItem = BaseItem & { liveActivityToggle: true };
-type SettingsItem = NavigateItem | ToggleItem | UnitItem | ViewModeItem | AutofillItem | LiveActivityItem;
+/** The widgets' line asking for an open on the last day to keep the streak
+ *  (utils/widgetSnapshot.ts). iOS only. */
+type WidgetNudgeItem = BaseItem & { widgetNudgeToggle: true };
+type PlateCalcItem = BaseItem & { plateCalcToggle: true };
+/** Your Plates: the Plate Calculator sheet on its second step alone. */
+type YourPlatesItem = BaseItem & { yourPlates: true };
+/** Set logging (utils/setLoggingStore.ts): Log Effort, which way it reads
+ *  (shown only while it's on), and Drop Sets. */
+type EffortItem = BaseItem & { effortToggle: true };
+type EffortScaleItem = BaseItem & { effortScale: true };
+type DropsItem = BaseItem & { dropsToggle: true };
+type SettingsItem = NavigateItem | ToggleItem | UnitItem | ViewModeItem | AutofillItem | LiveActivityItem | WidgetNudgeItem | PlateCalcItem | YourPlatesItem
+  | EffortItem | EffortScaleItem | DropsItem;
+
+/** Effort As: RPE as kept, or RIR (utils/setMarks.ts). */
+const SCALE_OPTIONS: readonly SegmentOption<EffortScale>[] = [
+  { key: "rpe", label: "RPE" },
+  { key: "rir", label: "RIR" },
+];
 
 // "Rate Avenas" opens the App Store on Avenas' Write a Review sheet. It used to
 // call StoreReview.requestReview(), but that prompt is iOS's to show or not:
@@ -78,9 +104,24 @@ const SECTIONS: { title: string; items: SettingsItem[] }[] = [
       { icon: "moon-outline",           label: "Dark Mode", toggle: true },
       { icon: "eye-outline",            label: "Workout Focus Mode", viewToggle: true },
       { icon: "arrow-down-circle-outline", label: "Auto-Fill Sets", autofillToggle: true },
+      // The plates key on the keyboard tools and the plates line under the set
+      // up next (utils/plates.ts; user request, 2026-11-26). On by default.
+      { icon: "", label: "Plate Calculator", plateCalcToggle: true, renderIcon: (c: string) => <PlatesIcon size={21} color={c} /> },
+      { icon: "options-outline", label: "Your Plates", yourPlates: true },
+      // Logging a set's marks on the Workout tab (utils/setMarks.ts; user
+      // decisions, 2026-11-26): the effort chips as a set is ticked, and + Drop
+      // in an exercise's ··· sheet. Both off by default.
+      { icon: "speedometer-outline", label: "Log Effort", effortToggle: true },
+      { icon: "", label: "Effort As", effortScale: true, renderIcon: () => <View style={{ width: 20 }} /> },
+      { icon: "trending-down-outline", label: "Drop Sets", dropsToggle: true },
       // iOS-only: the lock-screen / Dynamic Island workout card (Live Activity).
       ...(Platform.OS === "ios"
         ? [{ icon: "phone-portrait-outline", label: "Lock Screen Workout", liveActivityToggle: true } as SettingsItem]
+        : []),
+      // iOS-only: the home and lock screen widgets' "Open Avenas today to keep
+      // your streak" (user decision, 2026-11-26). On by default.
+      ...(Platform.OS === "ios"
+        ? [{ icon: "flame-outline", label: "Widget Streak Reminder", widgetNudgeToggle: true } as SettingsItem]
         : []),
       { icon: "", label: "Units", unitToggle: true, renderIcon: (c: string) => (
         <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
@@ -179,6 +220,51 @@ export default function SettingsScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setLiveActivity(next);
     AsyncStorage.setItem(LIVE_ACTIVITY_KEY, next ? "1" : "0").catch(() => {});
+  };
+
+  // The widgets' streak reminder (utils/widgetStore.ts), on by default. The
+  // widget takes it the next time the app is left.
+  const [widgetNudge, setWidgetNudge] = useState(true);
+  useEffect(() => {
+    loadWidgetNudge().then(setWidgetNudge).catch(() => {});
+  }, []);
+  const toggleWidgetNudge = (next: boolean) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setWidgetNudge(next);
+    void saveWidgetNudge(next);
+  };
+
+  // Set logging (utils/setLoggingStore.ts): Log Effort and which way it reads,
+  // and Drop Sets. Read here as the page opens; the Workout tab reads it as it
+  // comes into view.
+  const [setLogging, setSetLogging] = useState<SetLogging>(DEFAULT_SET_LOGGING);
+  useEffect(() => {
+    loadSetLogging().then(setSetLogging).catch(() => {});
+  }, []);
+  const changeSetLogging = (patch: Partial<SetLogging>) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const next = { ...setLogging, ...patch };
+    setSetLogging(next);
+    saveSetLogging(next).catch(() => {});
+  };
+
+  // The plate calculator (utils/plateStore.ts): its switch, and Your Plates,
+  // the sheet on its second step. Your Plates shows only while it's on.
+  const [plateCalcOn, setPlateCalcOn] = useState(true);
+  const [plateSetup, setPlateSetup] = useState<PlateSetup>(DEFAULT_PLATE_SETUP);
+  const [platesOpen, setPlatesOpen] = useState(false);
+  useEffect(() => {
+    loadPlateCalcOn().then(setPlateCalcOn).catch(() => {});
+    loadPlateSetup().then(setPlateSetup).catch(() => {});
+  }, []);
+  const togglePlateCalc = (next: boolean) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setPlateCalcOn(next);
+    savePlateCalcOn(next).catch(() => {});
+  };
+  const changePlateSetup = (next: PlateSetup) => {
+    setPlateSetup(next);
+    savePlateSetup(next).catch(() => {});
   };
 
   // Dev-only: wipe the local profile + onboarding/terms flags and replay the
@@ -317,7 +403,9 @@ export default function SettingsScreen() {
           <View key={section.title} style={styles.section}>
             <Text style={[styles.sectionLabel, { color: t.ts }]}>{section.title}</Text>
             <NeuCard dark={isDark} style={styles.sectionCard}>
-              {section.items.map((item, i) => (
+              {/* Effort As stays with Log Effort off: a program's targets read
+                  in it too (utils/setMarks.ts effortTargetText). */}
+              {section.items.filter(item => plateCalcOn || !("yourPlates" in item)).map((item, i) => (
                 <View key={item.label}>
                   {i > 0 && <View style={[styles.divider, { backgroundColor: t.div }]} />}
                   {"unitToggle" in item ? (
@@ -387,6 +475,55 @@ export default function SettingsScreen() {
                         onValueChange={toggleAutofillSets}
                       />
                     </View>
+                  ) : "effortToggle" in item ? (
+                    <View style={styles.row}>
+                      <View style={styles.rowLeft}>
+                        <Ionicons name={item.icon as any} size={20} color={t.icon} />
+                        <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
+                      </View>
+                      <AppSwitch
+                        value={setLogging.effort}
+                        onValueChange={v => changeSetLogging({ effort: v })}
+                      />
+                    </View>
+                  ) : "effortScale" in item ? (
+                    <View style={styles.row}>
+                      <View style={styles.rowLeft}>
+                        {item.renderIcon?.(t.icon)}
+                        <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
+                      </View>
+                      <SegmentedControl
+                        options={SCALE_OPTIONS}
+                        value={setLogging.scale}
+                        onChange={k => changeSetLogging({ scale: k })}
+                        segmentLabel={label => `Effort as ${label}`}
+                        style={styles.scaleSwitch}
+                      />
+                    </View>
+                  ) : "dropsToggle" in item ? (
+                    <View style={styles.row}>
+                      <View style={styles.rowLeft}>
+                        <Ionicons name={item.icon as any} size={20} color={t.icon} />
+                        <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
+                      </View>
+                      <AppSwitch
+                        value={setLogging.drops}
+                        onValueChange={v => changeSetLogging({ drops: v })}
+                      />
+                    </View>
+                  ) : "plateCalcToggle" in item ? (
+                    <View style={styles.row}>
+                      <View style={styles.rowLeft}>
+                        {item.renderIcon
+                          ? item.renderIcon(t.icon)
+                          : <Ionicons name={item.icon as any} size={20} color={t.icon} />}
+                        <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
+                      </View>
+                      <AppSwitch
+                        value={plateCalcOn}
+                        onValueChange={togglePlateCalc}
+                      />
+                    </View>
                   ) : "liveActivityToggle" in item ? (
                     <View style={styles.row}>
                       <View style={styles.rowLeft}>
@@ -398,6 +535,17 @@ export default function SettingsScreen() {
                       <AppSwitch
                         value={liveActivity}
                         onValueChange={toggleLiveActivity}
+                      />
+                    </View>
+                  ) : "widgetNudgeToggle" in item ? (
+                    <View style={styles.row}>
+                      <View style={styles.rowLeft}>
+                        <Ionicons name={item.icon as any} size={20} color={t.icon} />
+                        <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
+                      </View>
+                      <AppSwitch
+                        value={widgetNudge}
+                        onValueChange={toggleWidgetNudge}
                       />
                     </View>
                   ) : "toggle" in item ? (
@@ -429,6 +577,9 @@ export default function SettingsScreen() {
                         } else if (onPress) {
                           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                           onPress();
+                        } else if ("yourPlates" in item) {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                          setPlatesOpen(true);
                         }
                       }}
                     >
@@ -479,6 +630,15 @@ export default function SettingsScreen() {
           </NeuCard>
         )}
       </ScrollView>
+
+      {/* Your Plates: the Plate Calculator's second step alone. */}
+      <PlateCalculatorSheet
+        visible={platesOpen}
+        onClose={() => setPlatesOpen(false)}
+        unit={isKg ? "kg" : "lb"}
+        setup={plateSetup}
+        onSetupChange={changePlateSetup}
+      />
     </View>
   );
 }
@@ -503,6 +663,8 @@ const styles = StyleSheet.create({
   row:               { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 16 },
   rowLeft:           { flexDirection: "row", alignItems: "center", gap: 12 },
   rowLabel:          { fontFamily: FontFamily.regular, fontSize: 16, color: TP },
+  // Effort As: RPE or RIR, the width of the unit switch beside it.
+  scaleSwitch:       { width: 132 },
   signOutCard:       { borderRadius: 18, marginBottom: 12 },
   unitToggle: { flexDirection: "row", borderRadius: 20, padding: 3 },
   unitPill:   { position: "absolute", top: 3, left: 3, bottom: 3, borderRadius: 17, shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowRadius: 4, elevation: 3 },

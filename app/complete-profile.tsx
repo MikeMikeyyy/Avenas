@@ -16,26 +16,59 @@ import { useAccountType, type AccountType } from "../contexts/AccountTypeContext
 import { useUserProfile, initialsFromName } from "../contexts/UserProfileContext";
 import { useAuth } from "../contexts/AuthContext";
 import NeuCard from "../components/NeuCard";
-import BounceButton from "../components/BounceButton";
+import AuroraBackdrop from "../components/AuroraBackdrop";
+import DumbbellIcon from "../components/DumbbellIcon";
+import PrimaryButton from "../components/PrimaryButton";
+import SegmentedControl from "../components/SegmentedControl";
+import StepProgress from "../components/onboarding/StepProgress";
+import { Tick } from "../components/trainer/PersonRow";
 import KeyboardDismissButton from "../components/KeyboardDismissButton";
 import { ABOVE_KEYBOARD_TOOLS } from "../constants/floatingBars";
-import { APP_DARK, APP_LIGHT, ACCT, BTN_SLATE, BTN_SLATE_DARK, FontFamily } from "../constants/theme";
-import { glowOpacity, pill, PILL_H } from "../constants/buttons";
+import { APP_DARK, APP_LIGHT, ACCT, FontFamily, ROLE_TRAINER, accentTextColor, roleTextColor } from "../constants/theme";
 import { pullProfile, pushProfile } from "../lib/cloud";
 import { signOut } from "../lib/auth";
 import { alertMessage } from "../utils/errors";
+import { defaultIsKg } from "../utils/units";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 
-function Choice({ label, selected, onPress, dark }: { label: string; selected: boolean; onPress: () => void; dark: boolean }) {
+const UNIT_OPTIONS = [
+  { key: "kg", label: "Kilograms (kg)" },
+  { key: "lb", label: "Pounds (lbs)" },
+] as const;
+
+/** One way to use the app, as a card saying what it gets you (user pick,
+ *  2026-11-27, the Onboarding Redesign canvas): "Gym User or Trainer?" used to
+ *  be asked cold, two chips, with nothing before it saying what a trainer was. */
+function RoleCard({ title, detail, icon, wash, selected, onPress, dark }: {
+  title: string;
+  detail: string;
+  icon: React.ReactNode;
+  /** The icon's circle. */
+  wash: string;
+  selected: boolean;
+  onPress: () => void;
+  dark: boolean;
+}) {
   const t = dark ? APP_DARK : APP_LIGHT;
   return (
-    <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.85} onPress={onPress} accessibilityRole="button" accessibilityState={{ selected }}>
-      <View style={[styles.choice, selected
-        ? { backgroundColor: ACCT, shadowColor: ACCT, shadowOffset: { width: 0, height: 2 }, shadowOpacity: glowOpacity(0.5, dark), shadowRadius: 6 }
-        : { backgroundColor: dark ? "rgba(255,255,255,0.08)" : t.div },
-      ]}>
-        <Text style={[styles.choiceText, { color: selected ? "#fff" : t.tp }]}>{label}</Text>
-      </View>
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onPress(); }}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      accessibilityLabel={`${title}. ${detail}`}
+    >
+      <NeuCard dark={dark} radius={18} style={styles.roleCard}>
+        <View style={styles.roleInner}>
+          <View style={[styles.roleIcon, { backgroundColor: wash }]}>{icon}</View>
+          <View style={styles.roleText}>
+            <Text style={[styles.roleTitle, { color: t.tp }]}>{title}</Text>
+            <Text style={[styles.roleDetail, { color: t.ts }]}>{detail}</Text>
+          </View>
+          <Tick on={selected} tone="add" />
+        </View>
+      </NeuCard>
+      {selected && <View pointerEvents="none" style={[styles.roleRing, { borderColor: ACCT }]} />}
     </TouchableOpacity>
   );
 }
@@ -46,8 +79,6 @@ export default function CompleteProfileScreen() {
   const { from } = useLocalSearchParams<{ from?: string }>();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
-  const btnBg = isDark ? BTN_SLATE_DARK : BTN_SLATE;
-  const btnContent = isDark ? APP_DARK.bg : "#fff";
 
   const { session } = useAuth();
   const { setProfile, completeOnboarding } = useUserProfile();
@@ -60,7 +91,8 @@ export default function CompleteProfileScreen() {
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
   const [role, setRole] = useState<AccountType>("gym_user");
-  const [kg, setKg] = useState(true);
+  // Pounds where the phone's region weighs in them, kilos anywhere else.
+  const [kg, setKg] = useState(defaultIsKg);
   const [busy, setBusy] = useState(false);
 
   // On mount: returning account → load profile + go straight to Home.
@@ -141,20 +173,22 @@ export default function CompleteProfileScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
+      <AuroraBackdrop dark={isDark} tint="home" height={460} />
       <BackButton onPress={onBack} />
+      <StepProgress step={1} of={2} isDark={isDark} />
 
       <KeyboardAwareScrollView
         bottomOffset={ABOVE_KEYBOARD_TOOLS}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + BACK_TOP + BACK_SIZE + 4, paddingBottom: insets.bottom + 32 }]}
+        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + BACK_TOP + BACK_SIZE + 20, paddingBottom: insets.bottom + 32 }]}
       >
         <View style={styles.avatarSection}>
-          <NeuCard dark={isDark} radius={44} style={styles.avatar}>
+          <NeuCard dark={isDark} radius={32} style={styles.avatar}>
             <View style={styles.avatarInner}>
               {initials
                 ? <Text style={[styles.avatarText, { color: t.icon }]}>{initials}</Text>
-                : <Ionicons name="person-outline" size={34} color={t.ts} />}
+                : <Ionicons name="person-outline" size={26} color={t.ts} />}
             </View>
           </NeuCard>
         </View>
@@ -177,25 +211,41 @@ export default function CompleteProfileScreen() {
           />
         </NeuCard>
 
-        <Text style={[styles.label, { color: t.ts }]}>I AM A</Text>
-        <View style={styles.row}>
-          <Choice label="Gym User" selected={role === "gym_user"} onPress={() => setRole("gym_user")} dark={isDark} />
-          <Choice label="Trainer" selected={role === "pt"} onPress={() => setRole("pt")} dark={isDark} />
+        <Text style={[styles.label, { color: t.ts }]}>{"HOW YOU'LL USE AVENAS"}</Text>
+        <View style={styles.roles}>
+          <RoleCard
+            title="Gym User"
+            detail="Log your training and follow programs. Connect with a trainer any time."
+            icon={<DumbbellIcon size={20} color={accentTextColor(isDark)} />}
+            wash={`${ACCT}29`}
+            selected={role === "gym_user"}
+            onPress={() => setRole("gym_user")}
+            dark={isDark}
+          />
+          <RoleCard
+            title="Trainer"
+            detail="Coach clients and groups. Send programs, review theirs and chat."
+            icon={<Ionicons name="people-outline" size={20} color={roleTextColor("trainer", isDark)} />}
+            wash={`${ROLE_TRAINER}2E`}
+            selected={role === "pt"}
+            onPress={() => setRole("pt")}
+            dark={isDark}
+          />
         </View>
+        {/* True: Profile's account type switch (change_account_type). */}
+        <Text style={[styles.hint, { color: t.ts }]}>You can switch this later in Profile.</Text>
 
         <Text style={[styles.label, { color: t.ts }]}>UNITS</Text>
-        <View style={styles.row}>
-          <Choice label="Kilograms (kg)" selected={kg} onPress={() => setKg(true)} dark={isDark} />
-          <Choice label="Pounds (lbs)" selected={!kg} onPress={() => setKg(false)} dark={isDark} />
-        </View>
+        <SegmentedControl
+          options={UNIT_OPTIONS}
+          value={kg ? "kg" : "lb"}
+          onChange={k => setKg(k === "kg")}
+          segmentLabel={label => `Use ${label}`}
+        />
 
-        <BounceButton style={{ marginTop: 32 }} onPress={onContinue} accessibilityRole="button" accessibilityLabel="Continue">
-          <View style={[styles.ctaWrap, { backgroundColor: btnBg }, (!name.trim() || busy) && styles.ctaDisabled]}>
-            <View style={[styles.cta, { backgroundColor: btnBg }]}>
-              <Text style={[styles.ctaText, { color: btnContent }]}>{busy ? "Saving…" : "Continue"}</Text>
-            </View>
-          </View>
-        </BounceButton>
+        <View style={styles.cta}>
+          <PrimaryButton label={busy ? "Saving…" : "Continue"} dark={isDark} disabled={!name.trim() || busy} onPress={onContinue} />
+        </View>
       </KeyboardAwareScrollView>
 
       <KeyboardDismissButton />
@@ -207,20 +257,24 @@ const styles = StyleSheet.create({
   root:          { flex: 1 },
   center:        { alignItems: "center", justifyContent: "center" },
   scroll:        { paddingHorizontal: 28 },
-  avatarSection: { alignItems: "center", marginBottom: 24 },
-  avatar:        { width: 88, height: 88, borderRadius: 44 },
-  avatarInner:   { width: 88, height: 88, alignItems: "center", justifyContent: "center" },
-  avatarText:    { fontFamily: FontFamily.bold, fontSize: 30 },
-  title:         { fontFamily: FontFamily.bold, fontSize: 26, textAlign: "center" },
-  subtitle:      { fontFamily: FontFamily.regular, fontSize: 15, textAlign: "center", marginTop: 8, marginBottom: 8 },
-  label:         { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 1.2, marginBottom: 8, marginLeft: 4, marginTop: 18 },
+  avatarSection: { alignItems: "center", marginBottom: 14 },
+  avatar:        { width: 64, height: 64, borderRadius: 32 },
+  avatarInner:   { width: 64, height: 64, alignItems: "center", justifyContent: "center" },
+  avatarText:    { fontFamily: FontFamily.bold, fontSize: 22 },
+  title:         { fontFamily: FontFamily.bold, fontSize: 28, textAlign: "center" },
+  subtitle:      { fontFamily: FontFamily.regular, fontSize: 15, lineHeight: 21, textAlign: "center", marginTop: 8 },
+  label:         { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 1.2, marginBottom: 8, marginLeft: 4, marginTop: 16 },
   field:         { borderRadius: 16 },
-  input:         { fontFamily: FontFamily.regular, fontSize: 16, paddingVertical: 16, paddingHorizontal: 18 },
-  row:           { flexDirection: "row", gap: 10 },
-  choice:        { borderRadius: 15, paddingVertical: 14, alignItems: "center", justifyContent: "center" },
-  choiceText:    { fontFamily: FontFamily.semibold, fontSize: 14 },
-  ctaWrap:       { borderRadius: 28, shadowOffset: { width: 4, height: 4 }, shadowOpacity: 0.4, shadowRadius: 8 },
-  ctaDisabled:   { opacity: 0.4 },
-  cta:           { ...pill(PILL_H) },
-  ctaText:       { fontFamily: FontFamily.bold, fontSize: 17, letterSpacing: 0.3 },
+  input:         { fontFamily: FontFamily.regular, fontSize: 16, paddingVertical: 15, paddingHorizontal: 18 },
+  roles:         { gap: 10 },
+  roleCard:      { borderRadius: 18 },
+  roleInner:     { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, paddingHorizontal: 14 },
+  roleIcon:      { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  roleText:      { flex: 1, gap: 1 },
+  roleTitle:     { fontFamily: FontFamily.bold, fontSize: 16 },
+  roleDetail:    { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18 },
+  // The picked card's green edge, over it in points.
+  roleRing:      { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, borderRadius: 18, borderWidth: 2 },
+  hint:          { fontFamily: FontFamily.semibold, fontSize: 13, marginTop: 8, marginLeft: 4 },
+  cta:           { marginTop: 32 },
 });

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, memo } from "react";
+import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, memo, createContext, useContext } from "react";
 import Reanimated, { useSharedValue, useAnimatedStyle, withSpring } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import {
@@ -30,7 +30,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Path } from "react-native-svg";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_DARK, NEU_BG, NEU_BG_DARK, PAUSED_ORANGE, WARMUP_ORANGE, accentTextColor, tipFill } from "../constants/theme";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_DARK, NEU_BG, NEU_BG_DARK, PAUSED_ORANGE, WARMUP_ORANGE, accentTextColor, dangerTextColor, dropTextColor, tipFill } from "../constants/theme";
 import { cardButton, CARD_BUTTON_BORDER, darkGlow, glowOpacity, pill, pillGlow, PILL_H_CHIP, PILL_H_SM, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../constants/buttons";
 import { CUSTOM_KEY, type CarriedExercise, type CustomExercise } from "../constants/exercises";
 import { PROGRAMS_KEY, CYCLE_COACHMARK_KEY, WORKOUTS_COACHMARK_KEY, WARMUP_TIP_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_HISTORY_KEY, NEW_PROGRAM_DRAFT_KEY, type CompletedWorkout, type SavedProgram, type Exercise, type ProgramSet, type WorkoutMap, getCurrentWeek, normaliseSets, programFinishDate } from "../constants/programs";
@@ -75,20 +75,31 @@ import { UnitLens, useUnit } from "../contexts/UnitContext";
 import { useWorkoutActions } from "../contexts/WorkoutTimerContext";
 import { customWorkoutGoes } from "../utils/customWorkout";
 import { loadHeldCustomWorkout } from "../utils/unfinishedSessionStore";
-import { formatWeightForDisplay, parseWeightToKg, stampWeightUnits, unitLabel, unitOf, type WeightUnit } from "../utils/units";
+import { formatWeightForDisplay, parseWeightToKg, stampWeightUnits, typedNumber, unitLabel, unitOf, type WeightUnit } from "../utils/units";
 import { fetchPeopleUnits } from "../lib/clientTraining";
 import { formatStoredDate, todayYMD } from "../utils/dates";
 import { exerciseIdByName } from "../utils/exerciseLookup";
 import { musclesForExercise } from "../utils/muscleGroups";
 import { carriedIn, customIdentity, exerciseSummaryParams, knownCustomExercises, stampCustomDetails } from "../utils/customExerciseDetails";
 import { loadCarriedExercises } from "../lib/exerciseMedia";
-import { arrangeTrainingDays, canonicalizeWorkouts, dayLabel, forkChangedDayIds, normalizeDayIds, parseDayKey, reorderCycleSlots, trainingDayKeys, type CycleSlots } from "../utils/programDays";
+import { arrangeTrainingDays, canonicalizeWorkouts, dayLabel, forkChangedDayIds, normalizeDayIds, parseDayKey, readsAsRest, reorderCycleSlots, REST_NAME_TAKEN, trainingDayKeys, trainingDayName, type CycleSlots } from "../utils/programDays";
+import { fillDownRows } from "../utils/setRows";
+import {
+  effortTargetOf, effortTargetText, isDropSet, prescribesDrop, setLabels, withBadgeTapped, withDropSet, withEffortTarget, withStraightSetAdded,
+  type EffortScale,
+} from "../utils/setMarks";
+import { useSetLogging } from "../hooks/useSetLogging";
+
 import { cleanSupersets, joinSuperset, leaveSuperset, moveKeepingSupersets, runOf, supersetChoicesFor, supersetLines, supersetPlaces } from "../utils/supersets";
 import { alertMessage } from "../utils/errors";
 import { exerciseIdentity, sameExercise } from "../utils/exerciseNames";
 import { liveIndexOf, withCurrentCustomNames, withoutCustomExercise } from "../utils/customExercises";
 import { deleteCustomExercise as deleteCustomEverywhere } from "../utils/customExerciseStore";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
+
+/** Which way an effort target reads on the builder's cards (Settings' Effort
+ *  As), given once by the screen rather than through every memoised card. */
+const EffortScaleContext = createContext<EffortScale>("rpe");
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -349,7 +360,10 @@ function WeightSetInput({
       ref={inputRef}
       style={style}
       value={text}
-      onChangeText={v => {
+      onChangeText={typed => {
+        // Its decimal mark a point, whatever the phone's region types
+        // (utils/units.ts typedNumber).
+        const v = typedNumber(typed);
         setText(v);
         onCommitKg(parseWeightToKg(v, isKg));
       }}
@@ -434,21 +448,29 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
   const repsRefs    = useRef<Array<TextInputInstance | null>>([]);
   const repsMaxRefs = useRef<Array<TextInputInstance | null>>([]);
 
-  // Pre-compute set labels (W for warmup, 1/2/3 for working)
-  let wc = 0;
-  const setLabels = sets.map(s => s.type === "warmup" ? "W" : String(++wc));
+  // Set labels: W, the straight sets numbered, D for a drop set
+  // (utils/setMarks.ts).
+  const labels = setLabels(sets);
+  // Its Target Effort, on a line of its own under the name. Beside its rest
+  // above the name, "EXERCISE 3 OF 8 · REST 2m 30s · RPE 8" needed 233pt of a
+  // 375pt phone's 195, so the target was the part cut to "…".
+  const effortScale = useContext(EffortScaleContext);
+  const target = effortTargetOf(sets);
+  const targetLine = target === null ? "" : target === "varies" ? "EFFORT VARIES" : `TARGET ${effortTargetText(target, effortScale).toUpperCase()}`;
 
-  const patchSet = useCallback((idx: number, patch: Partial<ProgramSet>) => {
-    onUpdateSets(sets.map((s, i) => i === idx ? { ...s, ...patch } : s));
-  }, [sets, onUpdateSets]);
-
-  // Hevy-style "fill down": typing a value into a set applies it to that set and
-  // every set BELOW it (any type — warmup and working alike), leaving sets above
-  // untouched. Lets the user enter one value instead of repeating it per set.
+  // "Fill down" (utils/setRows.ts fillDownRows): typing a value into a set
+  // applies it to that set and the sets BELOW it of its kind (a warm-up's to
+  // warm-ups, a working set's to working sets) that are empty or still hold
+  // what this one held, leaving sets above, and any with a number of their
+  // own, untouched. Lets the user enter one value instead of repeating it per
+  // set; a warm-up's weight typed after the working sets' used to make them
+  // all the warm-up's. `field` is the one being typed, `patch` what it writes.
   // Used for the numeric fields (weight/reps/range), NOT the type toggle — that
   // stays a single-set edit via patchSet.
-  const fillDown = useCallback((idx: number, patch: Partial<ProgramSet>) => {
-    onUpdateSets(sets.map((s, i) => i >= idx ? { ...s, ...patch } : s));
+  const fillDown = useCallback((idx: number, field: "weightKg" | "reps" | "repsMin" | "repsMax", patch: Partial<ProgramSet>) => {
+    // A drop set fills drop sets, never the straight sets (utils/setRows.ts RowKind).
+    const fill = fillDownRows(sets, idx, s => (s.drop ? "drop" : s.type), s => s[field] ?? "");
+    onUpdateSets(sets.map((s, i) => (fill[i] ? { ...s, ...patch } : s)));
   }, [sets, onUpdateSets]);
 
   // Rep mode is a single per-exercise choice: the header toggle, or Rep Range
@@ -527,6 +549,11 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
           >
             {exercise.name}
           </Text>
+          {targetLine ? (
+            <Text style={[styles.exNumLabel, { color: t.ts }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+              {targetLine}
+            </Text>
+          ) : null}
         </TouchableOpacity>
         {/* As the Workout tab card's ···. */}
         <TouchableOpacity
@@ -585,7 +612,8 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
       {/* Set rows */}
       {sets.map((set, idx) => {
         const isWarmup = set.type === "warmup";
-        const label = setLabels[idx];
+        const isDrop = isDropSet(set);
+        const label = labels[idx];
         const repMode = set.repMode ?? currentRepMode;
         return (
           <CollapsibleCard
@@ -604,14 +632,20 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
               <TouchableOpacity
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  patchSet(idx, { type: isWarmup ? "working" : "warmup" });
+                  // W to a working set, a working set to W, and a drop set (D)
+                  // to a straight working set: a warm-up is never a drop set,
+                  // and the exercise's effort target goes with the switch
+                  // (utils/setMarks.ts withBadgeTapped).
+                  onUpdateSets(withBadgeTapped(sets, idx));
                   // Switching a set is what the warm-up tip teaches, so it's done with.
                   onWarmupTipDone();
                 }}
-                style={[styles.exSetBadge, { borderColor: isWarmup ? WARMUP_ORANGE : divider }]}
+                style={[styles.exSetBadge, { borderColor: isWarmup ? WARMUP_ORANGE : isDrop ? dropTextColor(isDark) : divider }]}
                 activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={isWarmup ? "Warm-up set, make it a working set" : isDrop ? "Drop set, make it a straight set" : `Set ${label}, make it a warm-up`}
               >
-                <Text style={[styles.exSetBadgeText, { color: isWarmup ? WARMUP_ORANGE : t.tp }]}>{label}</Text>
+                <Text style={[styles.exSetBadgeText, { color: isWarmup ? WARMUP_ORANGE : isDrop ? dropTextColor(isDark) : t.tp }]}>{label}</Text>
               </TouchableOpacity>
             </View>
 
@@ -626,7 +660,7 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
                   isKg={isKg}
                   // With the unit it was typed in, so it reads as typed for
                   // whoever sees the program (fill-down carries it too).
-                  onCommitKg={kg => fillDown(idx, { weightKg: kg, weightUnit: unitOf(isKg) })}
+                  onCommitKg={kg => fillDown(idx, "weightKg", { weightKg: kg, weightUnit: unitOf(isKg) })}
                   onFocus={() => {
                     const next = () => repsRefs.current[idx]?.focus();
                     const prev = idx > 0
@@ -647,7 +681,11 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
                   ref={r => { repsRefs.current[idx] = r; }}
                   style={[styles.exSetInputText, { color: t.tp }]}
                   value={repMode === "target" ? (set.reps ?? "") : (set.repsMin ?? "")}
-                  onChangeText={v => fillDown(idx, repMode === "target" ? { reps: v } : { repsMin: v })}
+                  onChangeText={typed => {
+                    const v = typedNumber(typed);
+                    if (repMode === "target") fillDown(idx, "reps", { reps: v });
+                    else fillDown(idx, "repsMin", { repsMin: v });
+                  }}
                   placeholder="—"
                   placeholderTextColor={t.ts}
                   keyboardType={exercise.isIsometric ? "number-pad" : "decimal-pad"}
@@ -669,7 +707,7 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
                       ref={r => { repsMaxRefs.current[idx] = r; }}
                       style={[styles.exSetInputText, { color: t.tp }]}
                       value={set.repsMax ?? ""}
-                      onChangeText={v => fillDown(idx, { repsMax: v })}
+                      onChangeText={typed => fillDown(idx, "repsMax", { repsMax: typedNumber(typed) })}
                       placeholder="—"
                       placeholderTextColor={t.ts}
                       keyboardType="number-pad"
@@ -705,10 +743,11 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
         <BounceButton
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            // Duplicate the last working set's targets so a typed value carries
-            // into new sets. Warmup values are never copied into a working set.
-            const lastWorking = [...sets].reverse().find(s => s.type === "working");
-            onUpdateSets([...sets, { ...(lastWorking ?? {}), type: "working" }]);
+            // Duplicate the last straight set's targets so a typed value
+            // carries into new sets (never a warm-up's or a drop set's), put
+            // before the drop set the exercise ends with (utils/setMarks.ts
+            // withStraightSetAdded).
+            onUpdateSets(withStraightSetAdded(sets));
           }}
           style={{ flex: 1, marginLeft: 6 }}
         >
@@ -1088,6 +1127,17 @@ function Step1({
           })}
         </View>
       </NeuCard>
+      {/* A training day called Rest (in any case) would save as a rest day
+          (utils/programDays.ts readsAsRest): why Next stays dim. Under the
+          card, not in a row, whose height the add-a-day animation measures. */}
+      {(() => {
+        const at = cyclePattern.findIndex((n, i) => isTrainingDay[i] && readsAsRest(n));
+        return at >= 0 ? (
+          <Text style={[styles.restNameNote, { color: dangerTextColor(isDark) }]}>
+            {`Day ${at + 1}: ${REST_NAME_TAKEN}`}
+          </Text>
+        ) : null;
+      })()}
 
       {/* No "Next" button down here any more — it's a floating pill at the
           bottom of the screen, matching Step 2's Create Program. */}
@@ -1699,6 +1749,9 @@ function Step2({
 
 export default function NewProgramScreen() {
   const insets = useSafeAreaInsets();
+  // Which way an effort target reads (Settings' Effort As): its sheet's
+  // Target Effort and its cards' line.
+  const setLogging = useSetLogging();
   // How far up the workout bar reaches, so the page scrolls clear of it.
   const barsReach = useFloatingBarsReach();
   // Next, Create Program and Summary stand on the workout bar while it shows.
@@ -2025,7 +2078,11 @@ export default function NewProgramScreen() {
     AsyncStorage.getItem(CUSTOM_KEY).then(v => {
       if (!v) return;
       const parsed: unknown = JSON.parse(v);
-      if (Array.isArray(parsed) && parsed.length > 0 && typeof parsed[0] !== "string") {
+      // An empty list is taken too (every custom exercise gone, by a restore or
+      // the other phone), or the picker kept the ones held here, and its
+      // Custom chip with them. Only the old string[] form is left to the mount
+      // read's migration.
+      if (Array.isArray(parsed) && (parsed.length === 0 || typeof parsed[0] !== "string")) {
         const list = parsed as CustomExercise[];
         setCustomExercises(list);
         // A rename made from the picker reaches the days held here too, or the
@@ -2312,11 +2369,11 @@ export default function NewProgramScreen() {
               // Review mode has no auto-save draft — persist edits to the
               // SentProgram snapshot before navigating away.
               const programName = name.trim() || "My Program";
-              const savedCyclePattern = cyclePattern.map((n, i) => isTrainingDay[i] ? (n.trim() || "Workout") : "Rest");
+              const savedCyclePattern = cyclePattern.map((n, i) => isTrainingDay[i] ? trainingDayName(n) : "Rest");
               const savedDayIds = normalizeDayIds(dayIds, savedCyclePattern.length);
               // Same re-key as handleFinish — this path can fire from Step 1,
               // where a typed rename hasn't been folded into the keys yet.
-              const savedWorkouts = stampForSave(canonicalizeWorkouts(workouts, cyclePattern, isTrainingDay));
+              const savedWorkouts = stampForSave(canonicalizeWorkouts(workouts, savedCyclePattern, isTrainingDay));
               const trainingDays = isTrainingDay.filter(Boolean).length;
               try {
                 const target = await loadReviewEntry();
@@ -2733,7 +2790,7 @@ export default function NewProgramScreen() {
 
   const handleFinish = useCallback(() => {
     const programName = name.trim() || "My Program";
-    const savedCyclePattern = cyclePattern.map((n, i) => isTrainingDay[i] ? (n.trim() || "Workout") : "Rest");
+    const savedCyclePattern = cyclePattern.map((n, i) => isTrainingDay[i] ? trainingDayName(n) : "Rest");
     const trainingDays = isTrainingDay.filter(Boolean).length;
     const startDate = formatStoredDate(new Date());
     // Re-key onto the names being saved. Step 2 already produces this form, but
@@ -2742,7 +2799,7 @@ export default function NewProgramScreen() {
     // old label, which reads to every other screen as an empty day. Weights
     // from before units were recorded are stamped with the unit they were being
     // read in, so they read the same on the other end.
-    const savedWorkouts = stampForSave(canonicalizeWorkouts(workouts, cyclePattern, isTrainingDay));
+    const savedWorkouts = stampForSave(canonicalizeWorkouts(workouts, savedCyclePattern, isTrainingDay));
     // A day that was BOTH renamed and re-stocked is a different workout now, so
     // it gets a new id and its logged sessions stay with the old one — which the
     // Progress page then shows as a historical day beside the new one. Renaming
@@ -3080,10 +3137,12 @@ export default function NewProgramScreen() {
 
   const handleBack = () => { if (step === 2) setStep(1); else router.back(); };
 
+  // A training day can't be called Rest, in any case: the word marks a rest
+  // day (utils/programDays.ts readsAsRest), and Step 1 says so under the days.
   const canProceed =
     name.trim().length > 0 &&
     isTrainingDay.some(Boolean) &&
-    isTrainingDay.every((isTraining, i) => !isTraining || cyclePattern[i].trim().length > 0);
+    isTrainingDay.every((isTraining, i) => !isTraining || (cyclePattern[i].trim().length > 0 && !readsAsRest(cyclePattern[i])));
 
   // ── Sticky day header (Step 2) ──────────────────────────────────────────────
   // A scroll-linked filmstrip of the day names, pinned at the top next to the back
@@ -3484,6 +3543,7 @@ export default function NewProgramScreen() {
             );
           })()}
           <UnitLens isKg={builderIsKg}>
+          <EffortScaleContext.Provider value={setLogging.scale}>
           <Step2
             workouts={workouts}
             onOpenPicker={openPickerForDay}
@@ -3502,6 +3562,7 @@ export default function NewProgramScreen() {
             onWarmupTipDone={doneWithWarmupTip}
             cameFrom={cameFrom}
           />
+          </EffortScaleContext.Provider>
           </UnitLens>
           </>
         )}
@@ -3679,7 +3740,19 @@ export default function NewProgramScreen() {
         onToggleRange={() => {
           if (optionsEx && optionsDay) updateExerciseSets(optionsDay, optionsEx.id, withRepMode(optionsSets, optionsIsRange ? "target" : "range"));
         }}
-        onToggleHold={() => { if (optionsEx && optionsDay) updateExercise(optionsDay, optionsEx.id, "isIsometric", !optionsEx.isIsometric); }}
+        onToggleHold={() => {
+          if (!optionsEx || !optionsDay) return;
+          updateExercise(optionsDay, optionsEx.id, "isIsometric", !optionsEx.isIsometric);
+          // A timed hold has no drop set and no effort target (utils/setMarks.ts).
+          if (!optionsEx.isIsometric && (prescribesDrop(optionsSets) || effortTargetOf(optionsSets) !== null)) {
+            updateExerciseSets(optionsDay, optionsEx.id, withEffortTarget(withDropSet(optionsSets, false), null));
+          }
+        }}
+        effortTarget={effortTargetOf(optionsSets)}
+        effortScale={setLogging.scale}
+        onSetEffortTarget={rpe => { if (optionsEx && optionsDay) updateExerciseSets(optionsDay, optionsEx.id, withEffortTarget(optionsSets, rpe)); }}
+        hasDrop={prescribesDrop(optionsSets)}
+        onToggleDrop={() => { if (optionsEx && optionsDay) updateExerciseSets(optionsDay, optionsEx.id, withDropSet(optionsSets, !prescribesDrop(optionsSets))); }}
         onApplyRestToAll={secs => setTimeout(() => applyRestToAll(secs), 0)}
         onMove={() => { if (optionsDay) openReorderForDay(optionsDay); }}
         onChange={() => { if (optionsEx && optionsDay) editExerciseInPicker(optionsDay, optionsEx.id); }}
@@ -3846,6 +3919,8 @@ const styles = StyleSheet.create({
 
   // Cycle pattern
   cycleCard:        { marginBottom: 28, borderRadius: 16 },
+  // Under the cycle card, which keeps its own 28 below: the note sits up in it.
+  restNameNote:     { fontFamily: FontFamily.semibold, fontSize: 13, lineHeight: 18, marginTop: -18, marginBottom: 24, paddingHorizontal: 4 },
   cycleCardInner:   { paddingVertical: 4 },
   dayRow:           { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, height: 54, gap: 12 },
   dayLabel:         { fontFamily: FontFamily.semibold, fontSize: 13, width: 44 },

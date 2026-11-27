@@ -94,6 +94,19 @@ export async function noteDeleted<K extends Exclude<SyncKind, "custom">>(kind: K
   }));
 }
 
+/**
+ * Take back noteDeleted's record of `items` when their delete didn't happen
+ * (the write after it failed, and what was there was put back): left, the
+ * next merge would delete them anyway. Only for items still in storage.
+ */
+export function forgetDeleted<K extends Exclude<SyncKind, "custom">>(kind: K, items: ItemOf<K>[]): Promise<void> {
+  if (items.length === 0) return Promise.resolve();
+  const ids = new Set(items.map(item => itemId(kind, item)));
+  return serial(async () => {
+    await setJSON(SYNC_DELETED_KEY, (await readTombstones()).filter(t => !(t.k === kind && ids.has(t.id))));
+  });
+}
+
 // ─── The base ───────────────────────────────────────────────────────────────
 
 export async function readSyncState(uid: string): Promise<SyncState | null> {

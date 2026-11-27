@@ -815,6 +815,9 @@ struct IslandMinimal: View {
 struct AvenasWidgets: WidgetBundle {
   var body: some Widget {
     WorkoutLiveActivity()
+    // The home and lock screen widgets (HomeWidget.swift).
+    HomeWidget()
+    WeekRingWidget()
   }
 }
 

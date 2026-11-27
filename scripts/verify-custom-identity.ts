@@ -215,7 +215,7 @@ eq(prevSets({ ...asB, programExerciseId: "e3" }), undefined, "again: no \"Previo
 eq(prevSets(asB), undefined, "again: ...nor when added mid-session");
 eq(prevNote({ ...asB, programExerciseId: "e3" }), undefined, "again: no \"last time\" note from it either");
 eq(prevSets({ ...asA, programExerciseId: "e2" })?.working, ["25×8", "25×8"], "again: (the deleted one's own numbers are still there for it)");
-eq(prevNote({ ...asA, programExerciseId: "e2" }), "lean into it", "again: (and its note)");
+eq(prevNote({ ...asA, programExerciseId: "e2" })?.text, "lean into it", "again: (and its note)");
 
 const firstB = session("w4", "2026-09-08", [
   bench("87.5"),
@@ -293,8 +293,12 @@ byRequest["@react-native-async-storage/async-storage"] = {
   },
 };
 const deletedFiles: string[] = [];
+// This install's folder, not the one A's files were saved in: a new build's
+// install moves the app's folder (utils/mediaFiles.ts).
+const FOLDER_NOW = "file:///phone/after-update/Documents/";
 byRequest["expo-file-system/legacy"] = {
   __esModule: true,
+  documentDirectory: FOLDER_NOW,
   deleteAsync: async (uri: string) => { deletedFiles.push(uri); },
 };
 let pushes = 0;
@@ -327,7 +331,8 @@ async function storeChecks() {
   const draft = read<{ name: string; step: number; workouts: WorkoutMap }>(K.draft);
   eq([draft.name, draft.step, draft.workouts["0:Push"].map(e => e.id)], ["Draft", 2, ["d2"]], "store delete: out of the builder's draft, the rest kept");
   eq(read<string[]>(K.favourites), ["Barbell Bench Press"], "store delete: its star goes, so a new one of its name starts unstarred");
-  eq(deletedFiles, [A.imageUri, A.videoUri], "store delete: its photo and video are deleted from the phone");
+  eq(deletedFiles, [`${FOLDER_NOW}exercise_icon_1.jpg`, `${FOLDER_NOW}exercise_video_1.mp4`],
+    "store delete: its photo and video are deleted from the phone, where they are now (saved as a full address before the install)");
   eq(pushes, 1, "store delete: backed up");
 
   const again = await store.deleteCustomExercise("Landmine Twist");

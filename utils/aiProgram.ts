@@ -18,7 +18,8 @@ import { liveCustoms } from "./customExercises";
 import { matchExerciseName } from "./exerciseMatch";
 import { exerciseKey } from "./exerciseNames";
 import { musclesForExercise } from "./muscleGroups";
-import { normalizeDayIds, workoutKey } from "./programDays";
+import { normalizeDayIds, trainingDayName, workoutKey } from "./programDays";
+import { normalRpe } from "./setMarks";
 
 /** The builder's draft of a new program (app/new-program.tsx ProgramDraft). */
 export type BuilderDraft = {
@@ -133,7 +134,11 @@ const TRIM_FLOOR = 2;
 export function sessionMinutes(exercises: readonly Exercise[]): number {
   let minutes = GENERAL_WARMUP_MIN;
   for (const e of exercises) {
-    for (const s of e.sets) minutes += s.type === "warmup" ? WARMUP_SET_MIN : (WORK_SECONDS + (e.restSeconds ?? 90)) / 60;
+    e.sets.forEach((s, i) => {
+      // No rest before a drop set: straight on to it (utils/setMarks.ts).
+      const rest = e.sets[i + 1]?.drop ? 0 : e.restSeconds ?? 90;
+      minutes += s.type === "warmup" ? WARMUP_SET_MIN : (WORK_SECONDS + rest) / 60;
+    });
   }
   return minutes;
 }
@@ -148,7 +153,9 @@ function capWarmups(sets: ProgramSet[], max: number): ProgramSet[] {
 
 /** One working set fewer (its last). */
 function dropWorkingSet(sets: ProgramSet[]): ProgramSet[] {
-  const at = sets.map(s => s.type).lastIndexOf("working");
+  // A drop set comes off first: it's the extra, the straight sets the work.
+  const drop = sets.map(s => !!s.drop).lastIndexOf(true);
+  const at = drop >= 0 ? drop : sets.map(s => s.type).lastIndexOf("working");
   return at < 0 ? sets : [...sets.slice(0, at), ...sets.slice(at + 1)];
 }
 
@@ -199,7 +206,9 @@ export function draftFromGenerated(
 
   days.forEach((day, i) => {
     const rest = day?.rest === true || !Array.isArray(day?.exercises) || day.exercises.length === 0;
-    const label = rest ? "" : text(day.name) || "Workout";
+    // Never "Rest" for a day with exercises: that word marks a rest day
+    // (utils/programDays.ts trainingDayName).
+    const label = rest ? "" : trainingDayName(text(day.name));
     cyclePattern.push(label);
     isTrainingDay.push(!rest);
     if (rest) return;
@@ -215,9 +224,14 @@ export function draftFromGenerated(
       if (match.kind === "check" && !swapped.some(s => s.said === said)) swapped.push({ said, used: match.name });
       const hold = ex.hold === true;
       const set = repsOf(text(ex.reps));
+      // Prompt version 3: its working sets' effort target and a drop set after
+      // them (utils/setMarks.ts). Neither on a timed hold; none from an older
+      // function, or a 0.
+      const effort = hold ? undefined : normalRpe(typeof ex.effort_rpe === "number" ? ex.effort_rpe : undefined);
       const sets: ProgramSet[] = [
         ...Array.from({ length: clamp(num(ex.warmup_sets, 0), 0, FIRST_WARMUPS) }, (): ProgramSet => ({ type: "warmup" })),
-        ...Array.from({ length: clamp(num(ex.sets, 3), 1, WORKING_MAX) }, (): ProgramSet => ({ type: "working", ...set })),
+        ...Array.from({ length: clamp(num(ex.sets, 3), 1, WORKING_MAX) }, (): ProgramSet => ({ type: "working", ...set, ...(effort !== undefined ? { rpe: effort } : {}) })),
+        ...(ex.drop_set === true && !hold ? [{ type: "working", drop: true, ...set } as ProgramSet] : []),
       ];
       const note = text(ex.note).slice(0, 120);
       exercises.push({

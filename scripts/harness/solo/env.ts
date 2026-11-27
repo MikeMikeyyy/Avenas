@@ -10,10 +10,11 @@
 //   prompts   react-native's Alert presses whichever button the step chose
 //             (answerPrompts), so Make Rest Day, Move to Tomorrow and Resume run
 //             through the app's own prompts, options and all.
-//   the rest  the backup scheduler and the reminders do nothing: neither
-//             decides anything the flows check.
+//   the rest  the backup scheduler and the reminders do nothing
+//             (../inert.ts): neither decides anything the flows check.
 
 import { stubModule } from "../app";
+import "../inert";
 
 declare const process: { env: Record<string, string | undefined> };
 process.env.TZ = "Australia/Sydney";
@@ -91,17 +92,4 @@ stubModule({ request: "react-native" }, {
     },
   },
   Platform: { OS: "ios", select: (o: Record<string, unknown>) => o.ios ?? o.default },
-});
-
-// ─── Inert ───────────────────────────────────────────────────────────────────
-
-stubModule({ file: "lib/syncManager.ts" }, {
-  scheduleCloudPush: () => {},
-  flushCloudPush: () => {},
-  pushOwedBackup: async () => {},
-});
-stubModule({ file: "utils/notificationScheduler.ts" }, {
-  resyncScheduledNotifications: () => {},
-  // A program ending by itself earns its achievement (utils/programFinish.ts).
-  notifyAchievement: () => {},
 });

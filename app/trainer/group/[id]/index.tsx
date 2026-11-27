@@ -69,6 +69,7 @@ import {
   chatOrchidText,
   compareBlue,
   compareBlueText,
+  accentTextColor,
   dangerTextColor,
   replacedTextColor,
   roleColor,
@@ -82,6 +83,9 @@ import { useNotificationMutes } from "../../../../hooks/useNotificationMutes";
 import { useTheme } from "../../../../contexts/ThemeContext";
 import { useAccountType } from "../../../../contexts/AccountTypeContext";
 import { useAuth } from "../../../../contexts/AuthContext";
+import { useUnit } from "../../../../contexts/UnitContext";
+import WinRow from "../../../../components/trainer/WinRow";
+import { WINS_ON_CARD, shownWins } from "../../../../utils/groupWins";
 import {
   fetchGroupMemberStatus, fetchGroupMembers, isNotTrainerAccountError, leaveGroup, setGroupMemberRole, setGroupMembers, subscribeToGroup,
 } from "../../../../lib/groups";
@@ -162,9 +166,18 @@ export default function GroupPageScreen() {
     groupReviews,
     blockedMemberIds,
     memberStatus,
+    wins,
     myUid,
   } = page ?? EMPTY_GROUP_PAGE;
   const blockedMembers = useMemo(() => new Set(blockedMemberIds ?? []), [blockedMemberIds]);
+  const { isKg } = useUnit();
+  // Recent Wins (utils/groupWins.ts; canvas pick A): only people still in the
+  // group, never anyone I've blocked. Undefined till they've been read.
+  const recentWins = useMemo(() => {
+    if (!wins) return null;
+    return shownWins(wins, new Set(members.filter(m => m.accepted).map(m => m.id)), blockedMembers);
+  }, [wins, members, blockedMembers]);
+  const membersById = useMemo(() => new Map(members.map(m => [m.id, m])), [members]);
   /** Starred PEOPLE, oldest star first — the order they're pinned in. */
   const favouriteMembers = useMemo(() => new Set(favouriteMemberIds), [favouriteMemberIds]);
   /** What I've muted (the server's, kept on the phone; 0068): this group, and
@@ -332,6 +345,11 @@ export default function GroupPageScreen() {
   const openPrograms = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     router.navigate({ pathname: "/trainer/group/[id]/programs", params: { id: groupId, name: displayName } });
+  }, [router, groupId, displayName]);
+
+  const openWins = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    router.navigate({ pathname: "/trainer/group/[id]/wins", params: { id: groupId, name: displayName } });
   }, [router, groupId, displayName]);
 
   const openManage = useCallback(() => {
@@ -742,6 +760,48 @@ export default function GroupPageScreen() {
             </View>
           </BounceButton>
 
+          {/* Recent Wins (utils/groupWins.ts; user request and canvas pick A,
+              2026-11-26): the group's PRs, milestones and finished programs,
+              newest first, See all for the last 30 days. A feed, never a
+              notification. No card till they've been read (a database
+              without 0070, or a first visit offline). */}
+          {recentWins ? (
+            <>
+              <View style={styles.sectionRow}>
+                <View style={styles.sectionTitle}>
+                  <Text style={[styles.sectionHeading, { color: t.tp }]}>Recent Wins</Text>
+                </View>
+                {recentWins.length > 0 ? (
+                  <TouchableOpacity
+                    onPress={openWins}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="See all of the group's wins"
+                  >
+                    <Text style={[styles.seeAll, { color: accentTextColor(isDark) }]}>See all</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              <NeuCard dark={isDark} radius={16}>
+                {recentWins.length === 0 ? (
+                  <View style={styles.winsEmpty}>
+                    <Text style={[styles.rowTitle, { color: t.tp, textAlign: "center" }]}>No wins yet</Text>
+                    <Text style={[styles.rowMeta, { color: t.ts, textAlign: "center" }]}>
+                      When someone here sets a PR, finishes a program or hits a milestone, it shows here.
+                    </Text>
+                  </View>
+                ) : (
+                  recentWins.slice(0, WINS_ON_CARD).map((w, i) => {
+                    const member = membersById.get(w.userId);
+                    return member ? (
+                      <WinRow key={`${w.userId}:${w.id}`} win={w} member={member} isMe={w.userId === myUid} isKg={isKg} isDark={isDark} now={new Date()} first={i === 0} />
+                    ) : null;
+                  })
+                )}
+              </NeuCard>
+            </>
+          ) : null}
+
           <View style={styles.sectionRow}>
             <View style={styles.sectionTitle}>
               <Text style={[styles.sectionHeading, { color: t.tp }]}>Members</Text>
@@ -940,6 +1000,8 @@ const styles = StyleSheet.create({
   sectionTitle: { flex: 1, flexDirection: "row", alignItems: "baseline", gap: 8 },
   sectionHeading: { fontFamily: FontFamily.bold, fontSize: 18 },
   sectionCount: { fontFamily: FontFamily.bold, fontSize: 15 },
+  seeAll: { fontFamily: FontFamily.bold, fontSize: 14 },
+  winsEmpty: { paddingHorizontal: 20, paddingVertical: 18, gap: 4 },
   searchRow: { marginBottom: 12 },
   noMatch: { fontFamily: FontFamily.regular, fontSize: 14, textAlign: "center", paddingVertical: 24 },
 

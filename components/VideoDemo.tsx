@@ -7,10 +7,13 @@
 
 import { View, StyleSheet } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
+import { mediaUri } from "../lib/mediaFiles";
+import { isRemoteUri } from "../utils/mediaFiles";
 
 interface Props {
-  /** The demo clip: a local file for your own custom exercise, a URL for one a
-   *  program carries (a trainer's, uploaded by lib/exerciseMedia.ts). */
+  /** The demo clip as saved: a file for your own custom exercise, found here
+   *  in this install's folder (utils/mediaFiles.ts), a URL for one a program
+   *  carries (a trainer's, uploaded by lib/exerciseMedia.ts). */
   uri: string;
   /** Square side length in px (matches the hero photo above it). */
   size: number;
@@ -25,7 +28,7 @@ export default function VideoDemo({ uri, size, radius = 16, muted = false }: Pro
   // user taps play (expo-video does not autoplay). A clip from a URL is kept in
   // the player's cache, so a client watching their trainer's demo before every
   // set doesn't download it every time.
-  const player = useVideoPlayer(/^https?:/i.test(uri) ? { uri, useCaching: true } : uri, p => {
+  const player = useVideoPlayer(isRemoteUri(uri) ? { uri, useCaching: true } : mediaUri(uri), p => {
     p.loop = false;
     p.muted = muted;
   });

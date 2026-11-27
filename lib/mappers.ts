@@ -25,6 +25,7 @@ import type {
 } from "../constants/programs";
 import type { JournalEntry } from "../constants/journal";
 import type { CustomExercise } from "../constants/exercises";
+import { isPlateKind } from "../utils/plates";
 import type {
   CustomExerciseInsert,
   CustomExerciseRow,
@@ -321,6 +322,8 @@ export function customToRow(c: CustomExercise, userId: string): CustomExerciseIn
     muted: c.muted ?? false,
     // Its Assisted switch (migration 0058).
     assisted: c.assisted ?? false,
+    // Its Loaded with Plates switch and bar (migration 0069).
+    plates: c.plates ?? null,
     deleted_at: c.deletedAt ?? null,
   };
 }
@@ -337,6 +340,8 @@ export function customFromRow(r: CustomExerciseRow): CustomExercise {
     muted: r.muted ? true : undefined,
     // Absent from a server before 0058: not assisted.
     ...(r.assisted ? { assisted: true } : {}),
+    // Absent from a server before 0069, or not one this app knows: none.
+    ...(isPlateKind(r.plates) ? { plates: r.plates } : {}),
     ...(r.deleted_at ? { deletedAt: r.deleted_at.slice(0, 10) } : {}),
   };
 }

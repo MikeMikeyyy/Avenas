@@ -47,7 +47,7 @@ import { useTheme } from "../../contexts/ThemeContext";
 import type { ExerciseDataPoint, ExerciseMetricKey } from "../../constants/progress";
 import {
   CHART_HEIGHT, CHART_TOTAL_H, DOT_R, LABEL_H, LINE_STROKE, PLOT_TOP, SESSION_SPACING, Y_AXIS_LABEL_WIDTH,
-  dotsPathD, drawsOn, easierSet, exerciseChartAxis, exerciseChartGeometry, hardestSetWeight, setsTotal, slotX, valueY, visibleSlots,
+  dotsPathD, drawsOn, easierSet, exerciseChartAxis, exerciseChartGeometry, hardestSetWeight, hasTopWeight, setsTotal, slotX, valueY, visibleSlots,
   type ExerciseChartGeometry,
 } from "../../utils/exerciseChartLayout";
 import {
@@ -306,7 +306,9 @@ function PlotBody({
       if (!p) return "Not done yet";
       if (metric === "strength") {
         if (p.isHold) return p.topWeight > 0 ? `${fmtW(p.topWeight)} ${unit} for ${p.topReps}s` : `${bestReps(p)}s held`;
-        return p.topWeight > 0 ? `${fmtW(p.topWeight)} ${unit} × ${p.topReps}` : `Bodyweight × ${bestReps(p)}`;
+        // An assisted lift's weight is its help, and none at all is a set
+        // (hasTopWeight): "0 kg × 8".
+        return hasTopWeight(p) ? `${fmtW(p.topWeight)} ${unit} × ${p.topReps}` : `Bodyweight × ${bestReps(p)}`;
       }
       if (metric === "sets") return `${p.sets.length} ${p.sets.length === 1 ? "set" : "sets"} · ${setsTotal(p)}${p.isHold ? "s" : " reps"}`;
       return p.sessionVolume > 0 ? `${fmtTotal(p.sessionVolume)} ${unit}` : "No volume";
@@ -324,9 +326,12 @@ function PlotBody({
     }
     const y = tops.length ? Math.min(...tops) : base;
     // "3rd session · 2.5 kg ahead": Strength only, when both lifted a weight.
+    // On an assisted lift less help is ahead (utils/assisted.ts), as Compare's
+    // own count has it (utils/programCompare.ts aheadAtSamePoint): the
+    // tooltip called more help ahead.
     let title = `${ordinal(focus + 1)} session`;
-    if (metric === "strength" && gp && bp && gp.topWeight > 0 && bp.topWeight > 0 && !gp.isHold && !bp.isHold) {
-      const diff = gp.topWeight - bp.topWeight;
+    if (metric === "strength" && gp && bp && hasTopWeight(gp) && hasTopWeight(bp) && !gp.isHold && !bp.isHold) {
+      const diff = gp.isAssisted ? bp.topWeight - gp.topWeight : gp.topWeight - bp.topWeight;
       title += Math.abs(diff) < 1e-6 ? " · level" : ` · ${fmtW(Math.abs(diff))} ${unit} ${diff > 0 ? "ahead" : "behind"}`;
     }
     const cardH = 18 + 16 + 2 * 21;

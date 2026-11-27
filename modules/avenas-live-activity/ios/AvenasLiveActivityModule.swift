@@ -6,6 +6,7 @@
 
 import ActivityKit
 import ExpoModulesCore
+import WidgetKit
 
 struct PendingSetRecord: Record {
   @Field var exId: String = ""
@@ -53,6 +54,13 @@ public class AvenasLiveActivityModule: Module {
     // launch and on every change of its notification settings.
     Function("setRestAlerts") { (on: Bool) in
       UserDefaults(suiteName: avenasAppGroupId)?.set(on, forKey: AvenasSharedKeys.restAlerts)
+    }
+
+    // The home and lock screen widgets' snapshot (utils/widgetSnapshot.ts),
+    // kept where the widget reads it, and every widget drawn again from it.
+    Function("setWidgetSnapshot") { (json: String) in
+      UserDefaults(suiteName: avenasAppGroupId)?.set(json, forKey: AvenasSharedKeys.widget)
+      WidgetCenter.shared.reloadAllTimelines()
     }
 
     // The lock screen's "Rest complete", cancelled: the app is scheduling its

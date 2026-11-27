@@ -27,7 +27,6 @@ import { programIdsWithSessions } from "../utils/progressStats";
 import { programProgressParams } from "../utils/progressSession";
 import { useHoldProgressReturn } from "../hooks/useProgressReturn";
 import { useSheetDrag } from "../hooks/useSheetDrag";
-import { CARD_SHADOW_ROOM } from "../constants/cards";
 import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
 import GlassButton from "../components/GlassButton";
@@ -222,7 +221,7 @@ function SetWorkoutPicker({ visible, program, isDark, onConfirm, onClose }: SetW
             })}
           </ScrollView>
           {/* Confirm button */}
-          <View style={[styles.swFooter, { paddingBottom: sheetFootGap(insets.bottom) + 12, borderTopColor: t.div }]}>
+          <View style={[styles.swFooter, { paddingBottom: sheetFootGap(insets.bottom) + 12, borderTopColor: t.sheetLine }]}>
             <BounceButton onPress={selected !== null ? handleConfirm : undefined}>
               <View style={[styles.swConfirmWrap, darkGlow(styles.swConfirmWrap, isDark), { opacity: selected === null ? 0.45 : 1 }]}>
                 <View style={styles.swConfirmBtn}>
@@ -707,8 +706,7 @@ function ProgramActionsSheet({ visible, program, actions, isDark, onClose, sendT
             <Reanimated.View key="send" entering={fadeIn}>
             <ScrollView
               style={[styles.paScroll, { maxHeight: bodyMax }]}
-              // Room under the last card for its shadow, which the scroll's
-              // edge cut off in a line (CARD_SHADOW_ROOM).
+              // Room under the last row before the sheet's foot.
               contentContainerStyle={styles.paScrollBody}
               alwaysBounceVertical={false}
               showsVerticalScrollIndicator={false}
@@ -723,19 +721,18 @@ function ProgramActionsSheet({ visible, program, actions, isDark, onClose, sendT
                 <>
                   <Text style={[styles.sendSection, { color: t.ts }]}>YOUR TRAINERS</Text>
                   <View style={[styles.sendCard, offline && styles.sendOffline]}>
-                    <NeuCard dark={isDark} radius={16}>
-                      {sendTargets.trainers.map((tr, i) => (
-                        <PersonRow
-                          key={tr.id}
-                          person={tr}
-                          first={i === 0}
-                          tags={[]}
-                          end={<Ionicons name="chevron-forward" size={16} color={t.ts} />}
-                          onPress={() => pick({ kind: "trainer", trainer: tr })}
-                          accessibilityLabel={`Send ${program.name} to ${tr.name} for review`}
-                        />
-                      ))}
-                    </NeuCard>
+                    {sendTargets.trainers.map((tr, i) => (
+                      <PersonRow
+                        key={tr.id}
+                        person={tr}
+                        first={i === 0}
+                        onSheet
+                        tags={[]}
+                        end={<Ionicons name="chevron-forward" size={16} color={t.ts} />}
+                        onPress={() => pick({ kind: "trainer", trainer: tr })}
+                        accessibilityLabel={`Send ${program.name} to ${tr.name} for review`}
+                      />
+                    ))}
                   </View>
                 </>
               ) : null}
@@ -744,20 +741,19 @@ function ProgramActionsSheet({ visible, program, actions, isDark, onClose, sendT
                   <Text style={[styles.sendSection, { color: t.ts }]}>GROUPS</Text>
                   <Text style={[styles.sendSectionHint, { color: t.ts }]}>{"Its trainers pick it up, and it shows on the group's Programs page."}</Text>
                   <View style={[styles.sendCard, offline && styles.sendOffline]}>
-                    <NeuCard dark={isDark} radius={16}>
-                      {sendTargets.groups.map((g, i) => (
-                        <PersonRow
-                          key={g.id}
-                          person={{ id: g.id, name: g.name }}
-                          leading={<GroupAvatar uri={g.photoUri} size={PERSON_AVATAR} isDark={isDark} colorKey={g.id} />}
-                          first={i === 0}
-                          tags={[]}
-                          end={<Ionicons name="chevron-forward" size={16} color={t.ts} />}
-                          onPress={() => pick({ kind: "group", group: g })}
-                          accessibilityLabel={`Send ${program.name} to the trainers in ${g.name} for review`}
-                        />
-                      ))}
-                    </NeuCard>
+                    {sendTargets.groups.map((g, i) => (
+                      <PersonRow
+                        key={g.id}
+                        person={{ id: g.id, name: g.name }}
+                        leading={<GroupAvatar uri={g.photoUri} size={PERSON_AVATAR} isDark={isDark} colorKey={g.id} />}
+                        first={i === 0}
+                        onSheet
+                        tags={[]}
+                        end={<Ionicons name="chevron-forward" size={16} color={t.ts} />}
+                        onPress={() => pick({ kind: "group", group: g })}
+                        accessibilityLabel={`Send ${program.name} to the trainers in ${g.name} for review`}
+                      />
+                    ))}
                   </View>
                 </>
               ) : null}
@@ -1545,12 +1541,14 @@ const styles = StyleSheet.create({
   // Send for Review's and Program Summary's steps: as tall as what's in them
   // until the sheet reaches the top (StepBody's `bodyMax`), then they scroll.
   paScroll:           { flexGrow: 0 },
-  paScrollBody:       { paddingBottom: CARD_SHADOW_ROOM },
+  paScrollBody:       { paddingBottom: 12 },
   sendHint:           { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18, paddingHorizontal: 24, paddingTop: 14 },
-  // The recipient picker's labels over its cards (RecipientPickerSheet).
+  // The recipient picker's labels over its lists (RecipientPickerSheet).
   sendSection:        { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 1.2, paddingHorizontal: 24, marginTop: 18, marginBottom: 8 },
   sendSectionHint:    { fontFamily: FontFamily.regular, fontSize: 12, lineHeight: 17, paddingHorizontal: 24, marginTop: -4, marginBottom: 8 },
-  sendCard:           { paddingHorizontal: 20 },
+  // Its rows straight on the sheet, as the recipient picker's (user request,
+  // 2026-11-25: they were in a white card): 12pt in, the rows 12 more.
+  sendCard:           { paddingHorizontal: 12 },
   // Offline: the lines fade as a needsConnection button's do; a tap says why.
   sendOffline:        { opacity: 0.4 },
 

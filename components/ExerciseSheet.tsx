@@ -14,17 +14,26 @@
 // beside the tick the numbers were cut short). A pair too long for the row
 // wraps between the weight and the reps rather than ending in "...".
 //
+// A drop set (utils/setMarks.ts; user decisions, 2026-11-26): + Drop Set under
+// + Warm-up and + Working (beside them, a third of the sheet each cut all three
+// labels short), only with Settings' Drop Sets on and where one fits
+// (dropSetFits: after a working set with a weight), added after the set done
+// last; its row reads D and Drop Set in place of the switch, and goes by its
+// delete. With Log Effort on, each working set's effort under its numbers
+// ("@8", "F", or Rate), opening the Effort step: the chips the card shows as a
+// set is ticked, to rate it or change it. An exercise keeps one straight set.
+//
 // The screen binds the exercise into the handlers, so the sheet knows nothing
 // of where the exercise is kept: Log Workout and the Journal's workout page
 // can open it too.
 
 import { memo, useCallback, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import * as Haptics from "expo-haptics";
 import Reanimated, { FadeIn } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 
 import SimpleSheet from "./trainer/SimpleSheet";
-import NeuCard from "./NeuCard";
 import CollapsibleCard from "./CollapsibleCard";
 import SheetPill, { SheetToggle } from "./SheetPill";
 import SupersetPickStep, { namesList, type SupersetChoice } from "./SupersetPickStep";
@@ -32,14 +41,20 @@ import SegmentedControl, { type SegmentOption } from "./SegmentedControl";
 import DeleteCircleButton from "./DeleteCircleButton";
 import TrashIcon from "./TrashIcon";
 import HistoryIcon from "./HistoryIcon";
-import { accentTextColor, APP_DARK, APP_LIGHT, ACCT, DANGER_BRIGHT, FontFamily, WARMUP_ORANGE } from "../constants/theme";
+import { accentTextColor, APP_DARK, APP_LIGHT, ACCT, DANGER, DANGER_BRIGHT, FontFamily, WARMUP_ORANGE, dangerTextColor, dropTextColor } from "../constants/theme";
+import FilterChip from "./FilterChip";
+import {
+  EFFORT_RPES, effortMark, effortPickOf, effortValueText, isDropSet, setLabels,
+  type EffortPick, type EffortScale,
+} from "../utils/setMarks";
 import { useTheme } from "../contexts/ThemeContext";
 import { useUnit } from "../contexts/UnitContext";
 import { unitLabel, unitOf } from "../utils/units";
 import { firstRows, nextRows, rowsChanged, setRowKey, type SetType } from "../utils/setRows";
 
-/** What the sheet reads of a set: its row key and what's logged on it. */
-export type SheetSet = { id?: string; weight: string; reps: string };
+/** What the sheet reads of a set: its row key, what's logged on it, and its
+ *  marks (utils/setMarks.ts). */
+export type SheetSet = { id?: string; weight: string; reps: string; drop?: true; rpe?: number; failure?: true };
 
 const TYPE_OPTIONS: readonly SegmentOption<SetType>[] = [
   { key: "warmup", label: "Warm-up" },
@@ -51,7 +66,7 @@ const LAST_WORKING: readonly SetType[] = ["warmup"];
 /** What's logged on a set in words ("60 kg × 8", "45 s"), null for nothing.
  *  Non-breaking inside the weight and inside the reps, so a pair too long for
  *  its row wraps between the two. */
-function loggedText(set: SheetSet, isHold: boolean, unit: string): string | null {
+export function loggedText(set: SheetSet, isHold: boolean, unit: string): string | null {
   const weight = set.weight.trim();
   const reps = set.reps.trim();
   const repsAlone = isHold ? `${reps} s` : `${reps} ${reps === "1" ? "rep" : "reps"}`;
@@ -73,8 +88,17 @@ interface Props {
   isHold: boolean;
   /** Flips a set between warm-up and working; `type` is what it is now. */
   onToggleSetType: (type: SetType, localIdx: number) => void;
-  /** A warm-up set goes after the warm-ups, a working set after the working sets. */
-  onAddSet: (type: SetType) => void;
+  /** A warm-up set goes after the warm-ups, a working set after the working
+   *  sets, and a drop set after them too (it's a working set). */
+  onAddSet: (type: SetType | "drop") => void;
+  /** Whether + Drop shows: Settings' Drop Sets on, and a drop set fits the
+   *  exercise (utils/setMarks.ts dropSetFits). */
+  canAddDrop?: boolean;
+  /** Settings' Log Effort: each working set's effort, and its Effort step. */
+  effortOn?: boolean;
+  effortScale?: EffortScale;
+  /** A set rated in the Effort step, or its rating cleared (null). */
+  onRateSet?: (type: SetType, localIdx: number, pick: EffortPick) => void;
   /** The set by its row key (utils/setRows.ts setRowKey), once its row has closed. */
   onRemoveSet: (rowKey: string) => void;
   onToggleHold: () => void;
@@ -101,6 +125,7 @@ function ExerciseSheet({
   visible, onClose, name, position, warmup, working, isHold,
   onToggleSetType, onAddSet, onRemoveSet, onToggleHold, onMove, onChange, onHistory, onRemove,
   supersetChoices, supersetWith, onSuperset, onLeaveSuperset,
+  canAddDrop = false, effortOn = false, effortScale = "rpe", onRateSet,
 }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -109,7 +134,9 @@ function ExerciseSheet({
 
   // Remove asks first, as the sheet's next step rather than an alert over it.
   // Superset With picks what to pair it with, as another step.
-  const [step, setStep] = useState<"sets" | "remove" | "superset">("sets");
+  const [step, setStep] = useState<"sets" | "remove" | "superset" | "effort">("sets");
+  // The set the Effort step rates.
+  const [ratingAt, setRatingAt] = useState<{ type: SetType; localIdx: number } | null>(null);
 
   // What runs once the sheet has slid away (`leave` below): after its close,
   // in the same update.
@@ -125,6 +152,14 @@ function ExerciseSheet({
     ...warmup.map((set, localIdx) => ({ set, type: "warmup" as const, localIdx })),
     ...working.map((set, localIdx) => ({ set, type: "working" as const, localIdx })),
   ];
+  // W, the straight sets numbered, D for a drop set (utils/setMarks.ts).
+  const labels = setLabels(rows.map(r => ({ type: r.type, drop: r.set.drop })));
+  const straightCount = working.filter(s => !s.drop).length;
+  const spokenOf = (i: number) => {
+    const r = rows[i];
+    if (!r) return "this set";
+    return r.type === "warmup" ? "the warm-up" : isDropSet({ type: r.type, drop: r.set.drop }) ? "the drop set" : `set ${labels[i]}`;
+  };
 
   // Rows by their set's own key, as on the card (utils/setRows.ts): a row
   // opens when its set is added, and closes before its set is removed, one at
@@ -138,7 +173,7 @@ function ExerciseSheet({
   if (visible !== shownFor) {
     setShownFor(visible);
     setDrawn(firstRows(rowKeys));
-    if (!visible) { setStep("sets"); setClosingKey(null); }
+    if (!visible) { setStep("sets"); setClosingKey(null); setRatingAt(null); }
   } else if (rowsChanged(drawn, rowKeys)) {
     setDrawn(nextRows(drawn, rowKeys));
   }
@@ -156,6 +191,39 @@ function ExerciseSheet({
               onPick={key => { onSuperset(key); close(); }}
               onCancel={() => setStep("sets")}
             />
+          );
+        }
+
+        // A set's effort, rated or changed: the chips the card shows as a set
+        // is ticked (components/EffortChips), as a step of this sheet.
+        if (step === "effort" && ratingAt) {
+          const i = rows.findIndex(r => r.type === ratingAt.type && r.localIdx === ratingAt.localIdx);
+          const set = rows[i]?.set;
+          const picked = set ? effortPickOf(set) : null;
+          const failed = !!picked && "failure" in picked;
+          const word = effortScale === "rir" ? "RIR" : "RPE";
+          const rate = (pick: EffortPick) => { onRateSet?.(ratingAt.type, ratingAt.localIdx, pick); setStep("sets"); };
+          return (
+            <Reanimated.View entering={FadeIn.duration(160)} style={styles.body}>
+              <Text style={[styles.title, { color: t.tp }]}>{`How hard was ${spokenOf(i)}?`}</Text>
+              <Text style={[styles.message, { color: t.ts }]}>
+                {effortScale === "rir" ? "Reps left in the tank (RIR): 0 is none left." : "RPE: 10 is nothing left, 6 is plenty in the tank."}
+              </Text>
+              <View style={styles.effortChips}>
+                {EFFORT_RPES.map(rpe => (
+                  <FilterChip
+                    key={rpe}
+                    label={effortValueText(rpe, effortScale)}
+                    picked={!!picked && "rpe" in picked && picked.rpe === rpe}
+                    onPress={() => rate({ rpe })}
+                    accessibilityLabel={`${word} ${effortValueText(rpe, effortScale)}`}
+                  />
+                ))}
+                <FilterChip label="Failure" color={DANGER} picked={failed} onPress={() => rate({ failure: true })} accessibilityLabel="To failure" />
+              </View>
+              {picked ? <SheetPill label="Clear Rating" onPress={() => rate(null)} /> : null}
+              <SheetPill label="Cancel" variant="cancel" onPress={() => setStep("sets")} />
+            </Reanimated.View>
           );
         }
 
@@ -185,36 +253,68 @@ function ExerciseSheet({
             </View>
 
             <Text style={[styles.section, { color: t.ts }]}>SETS</Text>
-            <NeuCard dark={isDark} radius={16}>
-              <View style={styles.sets}>
-                {rows.map((row, i) => {
-                  const key = rowKeys[i];
-                  const warm = row.type === "warmup";
-                  const text = loggedText(row.set, isHold, unit);
-                  const lastWorking = !warm && working.length <= 1;
-                  const isNew = !!drawn.added?.has(key) && rowHeight > 0;
-                  const isClosing = key === closingKey;
-                  const spoken = `${warm ? "Warm-up set" : "Set"} ${row.localIdx + 1}`;
-                  return (
-                    <CollapsibleCard
-                      key={key}
-                      isCollapsing={isClosing}
-                      onCollapsed={() => { setClosingKey(null); onRemoveSet(key); }}
-                      expanding={isNew}
-                      naturalHeight={isNew ? rowHeight : undefined}
+            <View style={styles.sets}>
+              {rows.map((row, i) => {
+                const key = rowKeys[i];
+                const warm = row.type === "warmup";
+                const drop = isDropSet({ type: row.type, drop: row.set.drop });
+                const text = loggedText(row.set, isHold, unit);
+                // An exercise keeps one straight set: a drop set isn't one.
+                const lastWorking = !warm && !drop && straightCount <= 1;
+                const isNew = !!drawn.added?.has(key) && rowHeight > 0;
+                const isClosing = key === closingKey;
+                const spoken = warm ? `Warm-up set ${row.localIdx + 1}` : drop ? "Drop set" : `Set ${labels[i]}`;
+                const mark = effortMark(row.set, effortScale);
+                const markColor = mark?.failure ? dangerTextColor(isDark) : accentTextColor(isDark);
+                const labelColor = warm ? WARMUP_ORANGE : drop ? dropTextColor(isDark) : t.tp;
+                return (
+                  <CollapsibleCard
+                    key={key}
+                    isCollapsing={isClosing}
+                    onCollapsed={() => { setClosingKey(null); onRemoveSet(key); }}
+                    expanding={isNew}
+                    naturalHeight={isNew ? rowHeight : undefined}
+                  >
+                    <View
+                      style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.sheetLine }]}
+                      onLayout={!isNew && !isClosing ? e => { const h = e.nativeEvent.layout.height; if (h > 0) setRowHeight(h); } : undefined}
                     >
-                      <View
-                        style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.div }]}
-                        onLayout={!isNew && !isClosing ? e => { const h = e.nativeEvent.layout.height; if (h > 0) setRowHeight(h); } : undefined}
-                      >
-                        <View style={[styles.badge, { backgroundColor: warm ? `${WARMUP_ORANGE}2E` : t.field }]}>
-                          <Text style={[styles.badgeText, { color: warm ? WARMUP_ORANGE : t.tp }]}>
-                            {warm ? "W" : row.localIdx + 1}
-                          </Text>
-                        </View>
+                      <View style={[styles.badge, { backgroundColor: warm || drop ? `${labelColor}2E` : t.field }]}>
+                        <Text style={[styles.badgeText, { color: labelColor }]}>
+                          {labels[i]}
+                        </Text>
+                      </View>
+                      <View style={styles.loggedCol}>
                         <Text style={[styles.logged, { color: text ? t.tp : t.ts }]} numberOfLines={2}>
                           {text ?? "Empty"}
                         </Text>
+                        {/* Its effort: with Log Effort on, a button to rate it or
+                            change it (the Effort step); off, just what's there. */}
+                        {effortOn && !warm ? (
+                          <TouchableOpacity
+                            onPress={() => {
+                              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                              setRatingAt({ type: row.type, localIdx: row.localIdx });
+                              setStep("effort");
+                            }}
+                            activeOpacity={0.7}
+                            style={[styles.effortPill, { borderColor: t.sheetLine }]}
+                            accessibilityRole="button"
+                            accessibilityLabel={mark ? `${spoken}, effort ${mark.text}. Change` : `Rate ${spoken.toLowerCase()}`}
+                            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                          >
+                            <Text style={[styles.effortPillText, { color: mark ? markColor : t.ts }]}>{mark ? mark.text : "Rate"}</Text>
+                          </TouchableOpacity>
+                        ) : mark ? (
+                          <Text style={[styles.effortPillText, { color: markColor }]}>{mark.text}</Text>
+                        ) : null}
+                      </View>
+                      {drop ? (
+                        // A drop set stays one: it goes by its delete.
+                        <View style={[styles.typeSwitch, styles.dropTag, { backgroundColor: `${labelColor}24` }]}>
+                          <Text style={[styles.dropTagText, { color: labelColor }]}>Drop Set</Text>
+                        </View>
+                      ) : (
                         <SegmentedControl
                           options={TYPE_OPTIONS}
                           value={row.type}
@@ -223,18 +323,18 @@ function ExerciseSheet({
                           segmentLabel={label => `${spoken}, ${label}`}
                           style={styles.typeSwitch}
                         />
-                        <DeleteCircleButton
-                          minus
-                          onPress={() => { if (closingKey === null) setClosingKey(key); }}
-                          disabled={rows.length <= 1 || lastWorking}
-                          accessibilityLabel={`Remove ${spoken.toLowerCase()}`}
-                        />
-                      </View>
-                    </CollapsibleCard>
-                  );
-                })}
-              </View>
-            </NeuCard>
+                      )}
+                      <DeleteCircleButton
+                        minus
+                        onPress={() => { if (closingKey === null) setClosingKey(key); }}
+                        disabled={rows.length <= 1 || lastWorking}
+                        accessibilityLabel={`Remove ${spoken.toLowerCase()}`}
+                      />
+                    </View>
+                  </CollapsibleCard>
+                );
+              })}
+            </View>
             <View style={styles.addRow}>
               <SheetPill
                 label="Warm-up"
@@ -251,6 +351,16 @@ function ExerciseSheet({
                 style={styles.addPill}
               />
             </View>
+            {/* On a row of its own: a third of the sheet beside the other two
+                cut every label short ("+ W…", "+ W…", "+ D…") on every phone. */}
+            {canAddDrop ? (
+              <SheetPill
+                label="Drop Set"
+                icon={() => <Ionicons name="add" size={20} color={dropTextColor(isDark)} />}
+                onPress={() => onAddSet("drop")}
+                accessibilityLabel="Add a drop set"
+              />
+            ) : null}
 
             <Text style={[styles.section, styles.sectionAfter, { color: t.ts }]}>EXERCISE</Text>
             <SheetPill
@@ -319,12 +429,20 @@ const styles = StyleSheet.create({
   message:      { fontFamily: FontFamily.regular, fontSize: 15, lineHeight: 21, textAlign: "center", paddingHorizontal: 8, paddingBottom: 4 },
   section:      { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 1, paddingHorizontal: 4, marginBottom: -4 },
   sectionAfter: { marginTop: 8 },
-  sets:         { paddingHorizontal: 12 },
+  // Straight on the sheet, a t.sheetLine between rows, as every pop-up's
+  // (user request, 2026-11-25: they were in a white card).
+  sets:         { paddingHorizontal: 4 },
   row:          { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 56, paddingVertical: 8 },
   badge:        { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center" },
   badgeText:    { fontFamily: FontFamily.bold, fontSize: 12 },
   // Wraps to a second line rather than ending in "..." (see the top).
-  logged:       { flex: 1, fontFamily: FontFamily.semibold, fontSize: 14, lineHeight: 18 },
+  loggedCol:    { flex: 1, gap: 4, alignItems: "flex-start" },
+  logged:       { fontFamily: FontFamily.semibold, fontSize: 14, lineHeight: 18 },
+  effortPill:   { height: 22, paddingHorizontal: 9, borderRadius: 11, borderWidth: 1, justifyContent: "center" },
+  effortPillText: { fontFamily: FontFamily.bold, fontSize: 12 },
+  dropTag:      { height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  dropTagText:  { fontFamily: FontFamily.bold, fontSize: 13 },
+  effortChips:  { flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center", paddingVertical: 4 },
   typeSwitch:   { width: 144 },
   addRow:       { flexDirection: "row", gap: 12 },
   addPill:      { flex: 1 },

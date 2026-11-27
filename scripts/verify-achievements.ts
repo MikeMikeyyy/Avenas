@@ -29,6 +29,7 @@ import { NO_REP_BESTS, repBestsBefore, repBestsBeforeEach, repPrSets, repPrSetsO
 import { computeSessionRecords } from "../utils/workoutSummary";
 import { exerciseIdentity } from "../utils/exerciseNames";
 import { isAssisted, isAssistedIdentity, noteAssistedCustoms } from "../utils/assisted";
+import { parseWeightToKg } from "../utils/units";
 
 let passed = 0;
 const failures: string[] = [];
@@ -344,11 +345,15 @@ const categories = (list: Achievement[]) => list.map(a => a.category);
   const best = bestLiftsBefore(prior);
   eq(best.get(ap), 35, "assisted best: the least help, not the most");
 
-  const lift = (weightKg: number, extra: Partial<PrSetInput> = {}): PrSetInput => ({ type: "working", done: true, reps: "5", weightKg, ...extra });
+  const lift = (weightKg: number | null, extra: Partial<PrSetInput> = {}): PrSetInput => ({ type: "working", done: true, reps: "5", weightKg, ...extra });
   eq(isPrSet(lift(30), 35, true), true, "assisted trophy: less help than the best");
   eq(isPrSet(lift(40), 35, true), false, "assisted trophy: more help is never a PR (the bug: a heavier set got it)");
   eq(isPrSet(lift(35), 35, true), false, "assisted trophy: a tie isn't");
-  eq(isPrSet(lift(0), 35, true), false, "assisted trophy: no weight typed isn't a PR");
+  eq(isPrSet(lift(null), 35, true), false, "assisted trophy: no help typed isn't a PR");
+  // A 0 typed is no help at all, the best there is (user request, 2026-11-25).
+  eq(isPrSet(lift(0), 35, true), true, "assisted trophy: a 0 typed (no help at all) beats 35 kg of help");
+  eq(isPrSet(lift(0), 0, true), false, "assisted trophy: no help after no help is a tie");
+  eq(isPrSet(lift(0), 35, false), false, "trophy: 0 on a lift that isn't assisted is bodyweight, never a PR");
   const worn = (sets: PrSetInput[]) => prTrophySets([{ identity: ap, sets }], id => best.get(id));
   eq(worn([lift(30), lift(25)]), [[false, true]], "assisted trophy: the least help that session wears it");
   eq(worn([lift(25), lift(30)]), [[true, false]], "assisted trophy: more help after the record doesn't take it");
@@ -369,6 +374,35 @@ const categories = (list: Achievement[]) => list.map(a => a.category);
   const each = bestBeforeEach([first, better, heavier], ap);
   eq([each.get("a1"), each.get("a2")], [undefined, 35], "assisted each: the history page's best before is the least help");
 
+  // No help at all: a 0 typed, logged as it was (user request, 2026-11-25:
+  // "if we log 0kg for a pull up (assisted rep as well), I want to ensure that
+  // actually logs correctly"). It read as nothing typed, so it counted for none.
+  const none = on("a4", "2026-09-15T10:00:00.000Z", "Assisted Pull-Up", [set("0", "6")]);
+  const blank = on("a5", "2026-09-15T10:00:00.000Z", "Assisted Pull-Up", [set("", "6")]);
+  const noneCard = detectWorkoutAchievements(none, prior, EMPTY_ACHIEVEMENTS, NOW);
+  eq(categories(noneCard), ["pr"], "assisted no help: off the machine altogether is a PR");
+  if (noneCard[0]?.category === "pr") {
+    eq(noneCard[0].prs, [{ exerciseName: "Assisted Pull-Up", valueKg: 0, prevKg: 35 }], "assisted no help: records 0 against the help beaten");
+    eq(describeAchievement(noneCard[0], true).detail, "No assistance, down from 35 kg", "assisted no help: reads as none at all");
+  }
+  eq(prSetsOfWorkout(none, [first, none]), [[true]], "assisted no help: the set wears the trophy");
+  eq(categories(detectWorkoutAchievements(blank, prior, EMPTY_ACHIEVEMENTS, NOW)), [], "assisted no help typed: nothing to go by, no PR");
+  eq(prSetsOfWorkout(blank, [first, blank]), [[false]], "assisted no help typed: no trophy");
+  eq(bestLiftsBefore([first, none]).get(ap), 0, "assisted best: no help at all is the best there is");
+  eq(bestLiftsBefore([first, blank]).get(ap), 35, "assisted best: nothing typed doesn't count");
+  // Rep PRs at no help: more reps at none, beating every set at none.
+  const none2 = on("a6", "2026-09-22T10:00:00.000Z", "Assisted Pull-Up", [set("0", "8")]);
+  eq(bestBeforeEach([first, none, none2], ap).get("a6"), 0, "assisted each: a session after one at no help has 0 to beat");
+  eq(repPrSetsOfWorkout(none2, [first, none, none2]), [[true]], "assisted no help: more reps at no help is a rep PR");
+  eq(prSetsOfWorkout(none2, [first, none, none2]), [[false]], "assisted no help: and no trophy (a tie on help)");
+  const noneRep = detectWorkoutAchievements(none2, [first, none], EMPTY_ACHIEVEMENTS, NOW);
+  eq(categories(noneRep), ["reps"], "assisted no help: its card is a rep PR's");
+  if (noneRep[0]?.category === "reps") {
+    eq(describeAchievement(noneRep[0], true).detail, "8 reps with no assistance, up from 6", "assisted no help: the rep PR's line");
+  }
+  const blank2 = on("a7", "2026-09-22T10:00:00.000Z", "Assisted Pull-Up", [set("", "9")]);
+  eq(repPrSetsOfWorkout(blank2, [first, blank, blank2]), [[false]], "assisted no help typed: never a rep PR");
+
   // A custom exercise with its Assisted switch on, and then off again: all its
   // sessions read the new way, never half of them.
   const custom = { id: "cx_gravitron", name: "Gravitron", muscles: ["Back" as const], assisted: true };
@@ -386,6 +420,31 @@ const categories = (list: Achievement[]) => list.map(a => a.category);
   noteAssistedCustoms("carried", []);
   // Back to normal for the bench press: nothing above changed its direction.
   eq(isPrSet(lift(110), 100), true, "normal: heavier is still a PR");
+}
+
+// ─── A weight within SAME_KG is the same weight (utils/units.ts clearlyMore) ──
+{
+  // 100 kg typed in kilos, then 220.5 lbs typed in pounds: 100.017 kg, the same
+  // weight, which got the trophy and a new Heaviest Weight (found in review,
+  // 2026-11-25). 100.025 kg on is a weight PR.
+  const bp = exerciseIdentity({ name: "Bench Press" });
+  const at = (id: string, completedAt: string, weight: string, reps = "5"): CompletedWorkout =>
+    ({ ...workout([ex("Bench Press", [set(weight, reps)])], id), completedAt });
+  const kilos = at("k1", "2026-10-01T10:00:00.000Z", "100");
+  const pounds = at("k2", "2026-10-08T10:00:00.000Z", parseWeightToKg("220.5", false));
+  eq(pounds.exercises[0].sets[0].weight, "100.017", "same weight: 220.5 lbs is stored as 100.017 kg");
+  eq(prSetsOfWorkout(pounds, [kilos, pounds]), [[false]], "same weight: no trophy for the same weight in pounds");
+  eq(categories(detectWorkoutAchievements(pounds, [kilos], EMPTY_ACHIEVEMENTS, NOW)), [], "same weight: no PR card");
+  eq(computeSessionRecords(pounds, [kilos]).filter(r => r.kind === "heaviest").length, 0, "same weight: no Heaviest Weight on the summary");
+  eq(computeSessionRecords(at("k3", "2026-10-08T10:00:00.000Z", "100.017", "8"), [at("k0", "2026-10-01T10:00:00.000Z", "100", "8")])
+    .filter(r => r.kind === "oneRepMax" || r.kind === "bestSetVolume").length, 0, "same weight: no Estimated 1RM or Best Set from it either");
+  const heavier = at("k4", "2026-10-08T10:00:00.000Z", "100.025");
+  eq(prSetsOfWorkout(heavier, [kilos, heavier]), [[true]], "same weight: SAME_KG on is a PR");
+  // More reps at the same weight in pounds: the best again, so a rep PR.
+  const more = at("k5", "2026-10-15T10:00:00.000Z", parseWeightToKg("220.5", false), "6");
+  eq(repPrSetsOfWorkout(more, [kilos, more]), [[true]], "same weight: more reps at it in pounds is a rep PR");
+  eq(isPrSet({ type: "working", done: true, reps: "5", weightKg: 100.02 }, 100), false, "isPrSet: 0.02 kg on isn't heavier");
+  eq(bestLiftsBefore([kilos, pounds]).get(bp), 100.017, "the best stays the weight lifted (exact)");
 }
 
 // ─── Rep PRs (utils/repPrs.ts; user request, 2026-11-14) ────────────────────

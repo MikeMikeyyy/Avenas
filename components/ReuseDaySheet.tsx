@@ -10,6 +10,10 @@
 // No deletes in here (user decision, 2026-11-22: a bin beside a ticked row read
 // as "take it off this program"): a saved workout is deleted from its own step
 // in Custom Workout, or on Make Room.
+//
+// Its lists sit straight on the sheet, a t.sheetLine between rows, as on the
+// program picker and Reorder Exercises (user request, 2026-11-25: they were in
+// a white card, unlike every other pop-up).
 
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -19,12 +23,11 @@ import Reanimated, { FadeIn } from "react-native-reanimated";
 
 import SimpleSheet from "./trainer/SimpleSheet";
 import SheetPill from "./SheetPill";
-import NeuCard from "./NeuCard";
 import BounceButton from "./BounceButton";
 import { Tick } from "./trainer/PersonRow";
 import { DELETE_CIRCLE_SIZE } from "./DeleteCircleButton";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily, accentTextColor } from "../constants/theme";
-import { PILL_RADIUS, cardButton } from "../constants/buttons";
+import { PILL_RADIUS, PILL_SHADOW } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import { SAVED_WORKOUTS_MAX } from "../utils/savedWorkouts";
 import { daysInWords, type DaySource } from "../utils/reuseDays";
@@ -71,7 +74,7 @@ export default function ReuseDaySheet({ opensOn, onClose, saved, programs, daysO
     const days = daysOf.get(s.key) ?? [];
     const on = days.length > 0;
     return (
-      <View key={s.key} style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.div }]}>
+      <View key={s.key} style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.sheetLine }]}>
         <Pressable
           onPress={() => onToggle(s)}
           style={styles.tap}
@@ -99,7 +102,7 @@ export default function ReuseDaySheet({ opensOn, onClose, saved, programs, daysO
             accessibilityRole="button"
             accessibilityLabel={`Put ${s.name} on another day too`}
           >
-            <View style={[styles.again, cardButton(t)]}>
+            <View style={[styles.again, { backgroundColor: t.ctrl }, PILL_SHADOW]}>
               <Ionicons name="add" size={18} color={t.tp} />
             </View>
           </BounceButton>
@@ -129,9 +132,7 @@ export default function ReuseDaySheet({ opensOn, onClose, saved, programs, daysO
         <Reanimated.View entering={FadeIn.duration(160)} style={styles.body}>
           {heading("Saved Workouts", "Tick one to put it on the next open day. Its + puts it on another day too.")}
           <Text style={[styles.section, { color: t.ts }]}>{`${saved.length} OF ${SAVED_WORKOUTS_MAX} SAVED`}</Text>
-          <NeuCard dark={isDark} radius={20}>
-            <View style={styles.list}>{saved.map((s, i) => row(s, exercisesIn(s), i))}</View>
-          </NeuCard>
+          <View style={styles.list}>{saved.map((s, i) => row(s, exercisesIn(s), i))}</View>
         </Reanimated.View>
       ) : showing === "program" && current ? (
         <Reanimated.View entering={FadeIn.duration(160)} style={styles.body}>
@@ -151,41 +152,37 @@ export default function ReuseDaySheet({ opensOn, onClose, saved, programs, daysO
           </View>
           <Text style={[styles.help, { color: t.ts }]}>Tick a day to copy it onto the next open day. Its sets, reps and weights come with it.</Text>
           <Text style={[styles.section, { color: t.ts }]}>ITS WORKOUT DAYS</Text>
-          <NeuCard dark={isDark} radius={20}>
-            <View style={styles.list}>
-              {current.days.map((d, i) => row(d, `Its day ${d.from.kind === "program" ? d.from.index + 1 : i + 1} · ${exercisesIn(d)}`, i))}
-            </View>
-          </NeuCard>
+          <View style={styles.list}>
+            {current.days.map((d, i) => row(d, `Its day ${d.from.kind === "program" ? d.from.index + 1 : i + 1} · ${exercisesIn(d)}`, i))}
+          </View>
         </Reanimated.View>
       ) : (
         <Reanimated.View entering={FadeIn.duration(160)} style={styles.body}>
           {heading("Other Programs", "Pick a program to copy its days from.")}
           <Text style={[styles.section, { color: t.ts }]}>YOUR PROGRAMS</Text>
-          <NeuCard dark={isDark} radius={20}>
-            <View style={styles.list}>
-              {programs.map((p, i) => {
-                const here = p.days.filter(d => daysOf.has(d.key)).length;
-                const n = p.days.length;
-                const line = `${n} workout day${n === 1 ? "" : "s"}${here > 0 ? ` · ${here} on this program` : ""}`;
-                return (
-                  <BounceButton
-                    key={p.id}
-                    onPress={() => setStep({ kind: "program", id: p.id })}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${p.name}, ${line}`}
-                  >
-                    <View style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.div }]}>
-                      <View style={styles.text}>
-                        <Text style={[styles.name, { color: t.tp }]}>{p.name}</Text>
-                        <Text style={[styles.sub, { color: t.ts }]}>{line}</Text>
-                      </View>
-                      <Ionicons name="chevron-forward" size={18} color={t.ts} />
+          <View style={styles.list}>
+            {programs.map((p, i) => {
+              const here = p.days.filter(d => daysOf.has(d.key)).length;
+              const n = p.days.length;
+              const line = `${n} workout day${n === 1 ? "" : "s"}${here > 0 ? ` · ${here} on this program` : ""}`;
+              return (
+                <BounceButton
+                  key={p.id}
+                  onPress={() => setStep({ kind: "program", id: p.id })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${p.name}, ${line}`}
+                >
+                  <View style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.sheetLine }]}>
+                    <View style={styles.text}>
+                      <Text style={[styles.name, { color: t.tp }]}>{p.name}</Text>
+                      <Text style={[styles.sub, { color: t.ts }]}>{line}</Text>
                     </View>
-                  </BounceButton>
-                );
-              })}
-            </View>
-          </NeuCard>
+                    <Ionicons name="chevron-forward" size={18} color={t.ts} />
+                  </View>
+                </BounceButton>
+              );
+            })}
+          </View>
         </Reanimated.View>
       )}
     </SimpleSheet>
@@ -200,8 +197,8 @@ const styles = StyleSheet.create({
   stepHeader: { flexDirection: "row", alignItems: "flex-start" },
   stepBack:   { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   stepTitle:  { flex: 1, paddingTop: 4 },
-  list:       { paddingHorizontal: 16 },
-  row:        { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 62, paddingVertical: 8 },
+  list:       {},
+  row:        { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 62, paddingVertical: 8, paddingHorizontal: 4 },
   tap:        { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "stretch" },
   text:       { flex: 1, gap: 1 },
   name:       { fontFamily: FontFamily.bold, fontSize: 16 },

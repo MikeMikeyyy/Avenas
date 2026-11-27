@@ -23,9 +23,9 @@ import type {
 } from "../modules/avenas-live-activity";
 import { pendingSetsInOrder } from "./nextSet";
 import { flatIndexOf, prevFillFor } from "./setRows";
-import { runOf } from "./supersets";
+import { restAfterSet } from "./supersets";
 
-type LiveSet = { weight: string; reps: string; done: boolean; doneAt?: number; untickedAt?: number };
+type LiveSet = { weight: string; reps: string; done: boolean; doneAt?: number; untickedAt?: number; drop?: boolean };
 type LiveExerciseLog = { warmup: LiveSet[]; working: LiveSet[] };
 export type LiveActivityExercise = { id: string; name: string; restSeconds?: number; isHold?: boolean; supersetId?: string };
 
@@ -73,10 +73,16 @@ export function buildLiveActivityQueue(
     warmupsDone.set(ex.id, exLog.warmup.map(s => s.done));
   }
 
-  // A superset's sets come in rounds, and only a round's last set rests
-  // (utils/supersets.ts): the card's tick walks the queue in order, so a set's
-  // round partners still undone, with everything ahead of it ticked, mean no
-  // rest after it (a set the card queues with no rest starts none).
+  // A superset's sets come in rounds, and only a round's last set rests,
+  // and a set with a drop set after it rests none (utils/supersets.ts
+  // restAfterSet, the card's own rule): the card's tick walks the queue in
+  // order, so each set's rest is read with everything ahead of it ticked (a
+  // set the card queues with no rest starts none).
+  const dropsOf = new Map(exercises.map(ex => [ex.id, (log[ex.id]?.working ?? []).map(s => s.drop === true)]));
+  const asItStands = () => Object.fromEntries(exercises.map(ex => [ex.id, {
+    warmup: (warmupsDone.get(ex.id) ?? []).map(done => ({ done })),
+    working: (workingDone.get(ex.id) ?? []).map((done, k) => ({ done, drop: dropsOf.get(ex.id)?.[k] })),
+  }]));
   const supersetIds = exercises.map(e => e.supersetId);
   const queue: LiveActivityPendingSet[] = pendingSetsInOrder(exercises.map(e => e.id), log, supersetIds).flatMap(p => {
     const ex = exercises[p.exIndex];
@@ -90,8 +96,11 @@ export function buildLiveActivityQueue(
     const warmupDone = [...warmed];
     if (p.setType === "working") done[p.setIdx] = true;
     else warmed[p.setIdx] = true;
-    const partnerWaiting = p.setType === "working" && (runOf(exercises, p.exIndex) ?? [])
-      .some(k => k !== p.exIndex && workingDone.get(exercises[k].id)?.[p.setIdx] === false);
+    const restSeconds = restAfterSet(exercises, asItStands(), p.exId, p.setType, p.setIdx);
+    // A drop set says so; the straight sets are counted among themselves.
+    const drops = dropsOf.get(p.exId) ?? [];
+    const straightCount = exLog.working.filter((_, k) => !drops[k]).length;
+    const straightNumber = exLog.working.slice(0, p.setIdx + 1).filter((_, k) => !drops[k]).length;
     return [{
       exId: p.exId,
       setType: p.setType,
@@ -100,10 +109,12 @@ export function buildLiveActivityQueue(
       setLabel:
         p.setType === "warmup"
           ? `Warmup ${p.setIdx + 1}`
-          : `Set ${p.setIdx + 1} of ${exLog.working.length}`,
+          : drops[p.setIdx]
+            ? "Drop set"
+            : `Set ${straightNumber} of ${straightCount}`,
       weight,
       reps,
-      restSeconds: partnerWaiting ? 0 : ex.restSeconds ?? 0,
+      restSeconds,
       isFinal: false, // patched below once the full queue is known
       isHold: !!ex.isHold,
       setDone,

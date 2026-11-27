@@ -5,9 +5,9 @@ import { toYMD } from "../utils/dates";
 import { getJSON } from "../utils/storage";
 import { awardStreakAchievement } from "../utils/achievementStore";
 import { isStreakRecord, streakOnOpen, type StreakRecord } from "../utils/streak";
-import { PROGRAMS_KEY, type SavedProgram } from "../constants/programs";
+import { PROGRAMS_KEY, STREAK_DATA_KEY, type SavedProgram } from "../constants/programs";
 
-const STORAGE_KEY = "avenas_streak_data";
+const STORAGE_KEY = STREAK_DATA_KEY;
 
 interface StreakContextValue {
   streakDays: number;

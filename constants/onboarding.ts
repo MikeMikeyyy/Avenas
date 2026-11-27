@@ -1,8 +1,13 @@
 // Copy for the first-launch onboarding deck (app/onboarding.tsx).
 // Slide visuals live in components/onboarding/mockups/*; this file only holds
 // the words so headlines can be tweaked without touching layout code.
+//
+// Five pages since 2026-11-27 (user picks, the Onboarding Redesign canvas):
+// the welcome page, then four drawn as the app draws them, the last a gym
+// user's Trainer tab that says you can be the trainer instead. The streak, a
+// page of its own before, is on Progress's.
 
-export type FeatureSlideId = "workout" | "program" | "progress" | "streak";
+export type FeatureSlideId = "workout" | "program" | "progress" | "trainer";
 
 export interface FeatureSlideCopy {
   id: FeatureSlideId;
@@ -23,27 +28,30 @@ export const WELCOME = {
 /** `Record<accountId, AgreementRecord>`. It was one number for the whole phone
  *  (`@avenas/terms_accepted`), which nothing read; that's no longer written. */
 export const TERMS_BY_ACCOUNT_KEY = "@avenas/terms_by_account";
-export const TERMS_VERSION = 1;
+// 2 (2026-11-26): the Privacy Policy's section 6, a group's members see
+// your wins (Recent Wins, migration 0070). Sign-ups from then on record 2;
+// accounts from before keep the 1 they agreed to.
+export const TERMS_VERSION = 2;
 
 export const FEATURE_SLIDES: FeatureSlideCopy[] = [
   {
     id: "workout",
-    title: "Log every set",
-    subtitle: "Capture reps, weight and notes the moment you lift. Your whole session in one tap-friendly view.",
+    title: "Every set, with last time beside it",
+    subtitle: "Tick sets off as you lift. Last time sits next to each one, and a trophy marks a new best.",
   },
   {
     id: "program",
-    title: "Build your program",
-    subtitle: "Design periodized cycles like Push, Pull, Legs and Rest, and Avenas lines up today's workout for you.",
+    title: "A program that lines up today",
+    subtitle: "Build your own, or tell the Program Builder your goal and your week and it writes one. Each day, the right workout is waiting.",
   },
   {
     id: "progress",
-    title: "Watch your strength climb",
-    subtitle: "Per-exercise charts and weight trends turn every session into proof you're getting stronger.",
+    title: "Proof you're getting stronger",
+    subtitle: "Every lift gets its own chart and every record its trophy. Keep showing up and your streak grows.",
   },
   {
-    id: "streak",
-    title: "Keep the streak alive",
-    subtitle: "Show up day after day, build your streak, and unlock new flames as the days stack up.",
+    id: "trainer",
+    title: "Train with a trainer, or be one",
+    subtitle: "Your trainer sends your programs, reviews the ones you build and messages you. Coaching? Pick Trainer when you sign up.",
   },
 ];

@@ -12,7 +12,7 @@ import BounceButton from "../components/BounceButton";
 import GoogleIcon from "../components/icons/GoogleIcon";
 import KeyboardDismissButton from "../components/KeyboardDismissButton";
 import { ABOVE_KEYBOARD_TOOLS } from "../constants/floatingBars";
-import { APP_DARK, APP_LIGHT, ACCT, BTN_SLATE, BTN_SLATE_DARK, FontFamily } from "../constants/theme";
+import { APP_DARK, APP_LIGHT, BTN_SLATE, BTN_SLATE_DARK, FontFamily, accentTextColor } from "../constants/theme";
 import { pill, PILL_H, PILL_SHADOW } from "../constants/buttons";
 import { AppleSignInCancelled, isAppleSignInAvailable, oauthOnlyProvidersForEmail, signInWithApple, signInWithEmail, signInWithProvider, signOut } from "../lib/auth";
 import { supabase } from "../lib/supabase";
@@ -262,7 +262,7 @@ export default function LoginScreen() {
 
           <TouchableOpacity onPress={() => router.replace("/signup")} style={styles.switchRow} accessibilityRole="button">
             <Text style={[styles.switchText, { color: t.ts }]}>
-              Don&apos;t have an account? <Text style={{ color: ACCT, fontFamily: FontFamily.bold }}>Sign up</Text>
+              Don&apos;t have an account? <Text style={{ color: accentTextColor(isDark), fontFamily: FontFamily.bold }}>Sign up</Text>
             </Text>
           </TouchableOpacity>
         </View>

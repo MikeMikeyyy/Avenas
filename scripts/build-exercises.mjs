@@ -14,6 +14,10 @@
 // "assisted": true marks one whose weight is help, not load (an assisted
 // pull-up machine's counterweight): less is harder, so less is its record
 // (utils/assisted.ts).
+// "plates" says what it is loaded on where its equipment says wrong, for the
+// plate calculator (utils/plates.ts catalogueKind): "machine" (a plate-loaded
+// machine: plates, no bar), "trap", or "none" (a bar it can't count: a
+// landmine, loaded at one end, an inverted row).
 //
 // Renaming an exercise: change its "name" and add the old name to its
 // "formerNames" (keep every earlier one too). Anything logged under the old
@@ -44,6 +48,7 @@ const OUT_IMAGES = path.join(ROOT, "assets/exercises");
 const OUT_IMAGE_MAP = path.join(ROOT, "assets/exerciseImages.ts");
 const OUT_DATA = path.join(ROOT, "constants/exerciseData.ts");
 
+const PLATE_TAGS = new Set(["barbell", "ez", "smith", "trap", "machine", "none"]);
 const GROUPS = new Set(["Chest", "Back", "Shoulders", "Legs", "Arms", "Core"]);
 // Frames for the exercise screen: sharp on a phone, small in the bundle (the
 // dark studio backgrounds compress well). Thumbnails for lists are their own
@@ -74,6 +79,7 @@ async function main() {
     names.set(norm(e.name), e);
     if (!GROUPS.has(e.primaryMuscle)) fail(`"${e.name}": unknown primaryMuscle "${e.primaryMuscle}"`);
     if (/—/.test([e.name, e.equipment, ...(e.instructions || [])].join(" "))) fail(`"${e.name}": em dash in its text`);
+    if (e.plates !== undefined && !PLATE_TAGS.has(e.plates)) fail(`"${e.name}": unknown plates "${e.plates}"`);
     if (e.hidden) continue;
     if (!e.picture) fail(`"${e.name}": no picture`);
     if (!e.instructions || !e.instructions.length) fail(`"${e.name}": no steps`);
@@ -135,6 +141,7 @@ async function main() {
       ...(e.searchTerms?.length ? { searchTerms: e.searchTerms } : {}),
       ...(e.common ? { common: true } : {}),
       ...(e.assisted ? { assisted: true } : {}),
+      ...(e.plates ? { plates: e.plates } : {}),
       secondaryMuscles: e.secondaryMuscles || [],
       instructions: e.instructions || [],
     });

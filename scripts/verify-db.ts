@@ -44,6 +44,12 @@
 //  15. REPORTS FROM THE APP (0065, appReports below): errors, bug reports and
 //      feature requests go in only through send_app_report(), signed in, so
 //      many a day; nobody reads them through the API; they go with the account.
+//  17. RECENT WINS (0070, groupWins below): a win is written by its owner
+//      alone and read straight only by them; a group's members read the
+//      group's through get_group_wins: only joined members', the last 30
+//      days, never someone with Share My Wins off (but to themselves), never
+//      across a block either way, never to someone outside the group or only
+//      invited, never signed out; and they go with the account.
 //  16. SAVED WORKOUTS (0066, in twoPhones below): every field comes back from a
 //      backup, a backup that sends none of them (an app from before them)
 //      leaves them be, an empty list empties them, only the owner reads them
@@ -154,7 +160,13 @@ const fullProgram: Required<SavedProgram> = {
   workouts: {
     "0:Push": [{
       id: "e1", name: "Bench Press", isIsometric: false, restSeconds: 120, programNotes: "Pause on the chest",
-      sets: [{ type: "warmup", weightKg: "40", reps: "10" }, { type: "working", weightKg: "80", weightUnit: "lb", repMode: "range", repsMin: "6", repsMax: "8" }],
+      // Its effort target and drop set (utils/setMarks.ts) ride in the
+      // workouts jsonb: they must come back as they went.
+      sets: [
+        { type: "warmup", weightKg: "40", reps: "10" },
+        { type: "working", weightKg: "80", weightUnit: "lb", repMode: "range", repsMin: "6", repsMax: "8", rpe: 8.5 },
+        { type: "working", drop: true, repMode: "range", repsMin: "6", repsMax: "8" },
+      ],
     }],
     "1:Pull": [
       // A superset, Row then the twist in rounds (utils/supersets.ts): its id
@@ -205,7 +217,13 @@ const fullWorkout: Required<CompletedWorkout> = {
   exercises: [{
     name: "Bench Press",
     notes: "Felt strong",
-    sets: [{ type: "warmup", weight: "40", reps: "10", done: true }, { type: "working", weight: "82.5", reps: "6", done: false }],
+    // A set's marks (drop, failure, RPE; utils/setMarks.ts) ride in the
+    // exercises jsonb: they must come back as they went.
+    sets: [
+      { type: "warmup", weight: "40", reps: "10", done: true },
+      { type: "working", weight: "82.5", reps: "6", done: false, failure: true, rpe: 9.5 },
+      { type: "working", weight: "60", reps: "10", done: true, drop: true },
+    ],
     programExerciseId: "e1",
   }, {
     // Swapped in for the program's exercise: the record of what it replaced
@@ -279,6 +297,8 @@ const fullCustom: Required<CustomExercise> = {
   description: "Old single-paragraph description",
   // Its Assisted switch (0058): must come back on.
   assisted: true,
+  // Its Loaded with Plates switch (0069): must come back on, on its bar.
+  plates: "ez",
   deletedAt: "2026-10-15",
 };
 /** A new exercise later given the deleted one's name: another exercise, with
@@ -1819,8 +1839,79 @@ async function main() {
   await aiLimits(db, as);
   await appReports(db, as);
   await notificationMutes(db, as);
+  await groupWins(db, as);
 
   return finish(db);
+}
+
+/** Recent Wins (0070): who writes a win, and who reads a group's. */
+async function groupWins(db: PGlite, as: (uid: string | null) => Promise<unknown>) {
+  const W_OWNER = "a7a7a7a7-0000-4000-8000-000000000001";   // owns the group, shares
+  const W_ME = "a7a7a7a7-0000-4000-8000-000000000002";      // a member reading the page
+  const W_HIDER = "a7a7a7a7-0000-4000-8000-000000000003";   // Share My Wins off
+  const W_BLOCKER = "a7a7a7a7-0000-4000-8000-000000000004"; // blocked W_ME
+  const W_BLOCKED = "a7a7a7a7-0000-4000-8000-000000000005"; // W_ME blocked them
+  const W_INVITEE = "a7a7a7a7-0000-4000-8000-000000000006"; // invited, not yet in
+  const W_OUTSIDER = "a7a7a7a7-0000-4000-8000-000000000007"; // in no group
+  for (const id of [W_OWNER, W_ME, W_HIDER, W_BLOCKER, W_BLOCKED, W_INVITEE, W_OUTSIDER]) {
+    await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [id, `${id}@example.com`]);
+  }
+  await db.query(`update public.profiles set account_type = 'pt' where id = $1`, [W_OWNER]);
+  const group = (await db.query<{ id: string }>(`insert into public.groups (owner_id, name) values ($1, 'Wins') returning id`, [W_OWNER])).rows[0].id;
+  for (const [uid, joined] of [[W_OWNER, true], [W_ME, true], [W_HIDER, true], [W_BLOCKER, true], [W_BLOCKED, true], [W_INVITEE, false]] as const) {
+    await db.query(
+      `insert into public.group_members (group_id, user_id, role, accepted_at) values ($1, $2, 'member', ${joined ? "now()" : "null"})`,
+      [group, uid]);
+  }
+  await db.query(`insert into public.blocks (blocker_id, blocked_id, name) values ($1, $2, 'Them'), ($3, $4, 'Them')`, [W_BLOCKER, W_ME, W_ME, W_BLOCKED]);
+
+  /** As an API role: the rows, how many changed, or the error. */
+  const run = async (role: "authenticated" | "anon", uid: string | null, sql: string, params: unknown[] = []) => {
+    await as(uid);
+    await db.exec(`set role ${role}`);
+    try {
+      const r = await db.query<Record<string, unknown>>(sql, params);
+      return { rows: r.rows, changed: r.affectedRows ?? 0, error: null as string | null };
+    } catch (e) {
+      return { rows: [] as Record<string, unknown>[], changed: 0, error: (e as Error).message };
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  const share = (uid: string, id: string, kind = "pr", payload: unknown = { prs: [{ exerciseName: "Bench Press", valueKg: 100, prevKg: 97.5 }] }, daysAgo = 0, owner = uid) =>
+    run("authenticated", uid,
+      `insert into public.shared_wins (user_id, id, kind, payload, workout_id, earned_at) values ($1, $2, $3, $4::jsonb, 'w1', now() - make_interval(days => $5))`,
+      [owner, id, kind, JSON.stringify(payload), daysAgo]);
+  const seenBy = async (uid: string | null, role: "authenticated" | "anon" = "authenticated") => {
+    const r = await run(role, uid, `select user_id, id from public.get_group_wins($1) order by user_id, id`, [group]);
+    return r.error ? r.error : r.rows.map(x => `${String(x.user_id).slice(-1)}:${x.id}`);
+  };
+
+  for (const uid of [W_OWNER, W_ME, W_HIDER, W_BLOCKER, W_BLOCKED, W_INVITEE, W_OUTSIDER]) {
+    eq((await share(uid, "pr:1")).error, null, `wins: ${uid.slice(-1)} shares their own`);
+  }
+  eq((await share(W_OWNER, "streak:old", "streak", { days: 30 }, 40)).error, null, "wins: an old one is shared too");
+  eq(/row-level security/.test(String((await share(W_ME, "pr:forged", "pr", { prs: [] }, 0, W_OWNER)).error)), true,
+    "wins: nobody shares one as someone else");
+  eq((await share(W_ME, "x:1", "hack", {})).error !== null, true, "wins: only the kinds there are");
+  eq((await share(W_ME, "x:2", "pr", { prs: "x".repeat(10000) })).error !== null, true, "wins: nothing too big to be a card");
+  await db.query(`update public.profiles set share_wins = false where id = $1`, [W_HIDER]);
+
+  eq(await seenBy(W_ME), ["1:pr:1", "2:pr:1"],
+    "wins: a member sees the group's joined members' and their own, the last 30 days; never Share My Wins off, a block either way, or someone only invited");
+  eq(await seenBy(W_HIDER), ["1:pr:1", "2:pr:1", "3:pr:1", "4:pr:1", "5:pr:1"],
+    "wins: with Share My Wins off, they still see the group's, and their own");
+  eq(await seenBy(W_OUTSIDER), [], "wins: someone outside the group sees none");
+  eq(await seenBy(W_INVITEE), [], "wins: nor does someone only invited");
+  eq(/permission denied/.test(String(await seenBy(null, "anon"))), true, "wins: nor anyone signed out");
+  const straight = await run("authenticated", W_ME, `select user_id from public.shared_wins`);
+  eq([...new Set(straight.rows.map(r => r.user_id))], [W_ME], "wins: read straight from the table, only your own");
+  eq((await run("authenticated", W_ME, `delete from public.shared_wins where user_id = $1`, [W_OWNER])).changed, 0, "wins: nobody takes back someone else's");
+  eq((await run("authenticated", W_ME, `delete from public.shared_wins where user_id = $1 and workout_id = 'w1'`, [W_ME])).changed, 1,
+    "wins: their own, taken back by its session");
+  await db.query(`delete from auth.users where id = $1`, [W_OWNER]);
+  eq((await db.query(`select 1 from public.shared_wins where user_id = $1`, [W_OWNER])).rows.length, 0, "wins: they go with the account");
+  await as(null);
 }
 
 /**

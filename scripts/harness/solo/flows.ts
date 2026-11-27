@@ -30,7 +30,7 @@ import { loadSavedWorkouts, updateSavedWorkout } from "../../../utils/savedWorko
 import { SYNC_DELETED_KEY } from "../../../utils/syncLocal";
 import type { Tombstone } from "../../../utils/syncMerge";
 import { addDaysYMD, formatStoredDate, parseStoredDate, toYMD } from "../../../utils/dates";
-import { getEffectiveToday, getWorkoutForDate, normalizeDriftDates, resolveWorkoutForDate, type DayOverride } from "../../../utils/workout";
+import { buildPrevSetsLookup, getEffectiveToday, getWorkoutForDate, normalizeDriftDates, resolveWorkoutForDate, type DayOverride } from "../../../utils/workout";
 import { applyRestDay, clearRestDay, type RestDayOutcome } from "../../../utils/restDay";
 import { AUTO_PAUSE_AFTER_DAYS, idleDays, pauseProgram, resumeWithPrompt, settleActiveProgram } from "../../../utils/programPause";
 import {
@@ -48,10 +48,12 @@ import { buildSessionTracks, occurrencesOfDay } from "../../../utils/sessionTrac
 import { isDateSkipped, marksAfterEdit } from "../../../utils/skippedDates";
 import { canonicalizeWorkouts, customDayKeyer, dayExercises, dayIdAt, displayWorkoutName, normalizeDayIds, programDays } from "../../../utils/programDays";
 import { customWorkoutDays, isCustomSession } from "../../../utils/progressStats";
-import { planImport, readWorkoutCsv, type ExerciseChoice } from "../../../utils/workoutImport";
+import { clashingDays, planImport, readWorkoutCsv, type DayChoice, type ExerciseChoice, type ImportPlan } from "../../../utils/workoutImport";
 import { matchExerciseName } from "../../../utils/exerciseMatch";
-import { loadImports, saveImport, undoImport, type ImportRecord } from "../../../utils/importStore";
-import { joinSuperset, supersetRuns } from "../../../utils/supersets";
+import { broughtBack, loadImports, saveImport, undoImport, type ImportRecord } from "../../../utils/importStore";
+import { joinSuperset, restAfterSet, supersetRuns } from "../../../utils/supersets";
+import { effortTargetOf, prescribesDrop, withDropSet, withEffort, withEffortTarget } from "../../../utils/setMarks";
+import { repPrSetsOfWorkout } from "../../../utils/repPrs";
 import { nextSetOf } from "../../../utils/nextSet";
 import { completedExercises, hasEnteredSets, type DraftSet, type WorkoutDraft } from "../../../utils/unfinishedSession";
 import { logExercisesFor, loggedExercises } from "../../../utils/logWorkout";
@@ -60,6 +62,7 @@ import { calendarWeeks, homeMonthCells, pastPlanFrom, type CalendarDayState, typ
 import { runStartYMD } from "../../../utils/programHolds";
 import { programAsRun } from "../../../utils/programRuns";
 import { isStreakRiskDay } from "../../../utils/streak";
+import { widgetEntryAt } from "../../../utils/widgetSnapshot";
 
 const SAM: Phone = { uid: "sam", name: "Sam", store: new Map(), offline: false };
 const A = "prog_strength";
@@ -707,6 +710,69 @@ const workoutSteps: Step[] = [
       const program = after.programs.find(p => p.id === programId);
       if (program && Object.values(program.workouts).some(list => list.some(e => e.supersetId))) {
         issues.push("a superset made on the Workout tab got into the program");
+      }
+      return issues;
+    },
+  },
+  {
+    // A set's marks logged on the Workout tab (utils/setMarks.ts; user
+    // decisions, 2026-11-26): + Drop on today's first exercise after its two
+    // sets, the effort chips rating the first set RPE 8 as it's ticked and
+    // the second to failure; done the way the session walks them, each tick
+    // starting the rest the card would. The drop set comes straight after its
+    // set with no rest, every mark is saved, it never wears a rep PR's medal,
+    // and next time it reads last time's drop set.
+    label: "Workout tab: a drop set and two sets rated, and log it",
+    enabled: s => { const w = workoutTab(s); return !w.completed && !!w.shows && !onCustom(s) && todaysExercises(s).length >= 1; },
+    changes: { history: true },
+    run: async s => {
+      const exercises = todaysExercises(s).map(e => ({ ...e, restSeconds: e.restSeconds ?? 90 }));
+      const first = exercises[0];
+      const log: Record<string, { warmup: DraftSet[]; working: DraftSet[]; notes: string }> = Object.fromEntries(exercises.map((e, i) => [e.id, {
+        warmup: [] as DraftSet[],
+        working: i === 0
+          ? [
+              { weight: "100", reps: "8", done: false },
+              { weight: "100", reps: "7", done: false },
+              // + Drop: a working set with the mark, after the sets done last.
+              { weight: "70", reps: "10", done: false, drop: true as const },
+            ]
+          : [{ weight: "60", reps: "8", done: false }],
+        notes: "",
+      }]));
+      const walked: string[] = [];
+      const rests: number[] = [];
+      for (let at = 1; at < 30; at++) {
+        const next = nextSetOf(exercises.map(e => e.id), log, exercises.map(e => e.supersetId));
+        if (!next) break;
+        // The rest the card starts as it's ticked, read with the log as it stood.
+        if (next.exId === first.id) rests.push(restAfterSet(exercises, log, next.exId, next.setType, next.setIdx));
+        let set: DraftSet = { ...log[next.exId][next.setType][next.setIdx], done: true, doneAt: at };
+        // The chips, in the row of the set just ticked.
+        if (next.exId === first.id && next.setIdx === 0) set = withEffort(set, { rpe: 8 });
+        if (next.exId === first.id && next.setIdx === 1) set = withEffort(set, { failure: true });
+        log[next.exId][next.setType][next.setIdx] = set;
+        walked.push(`${next.exIndex}:${next.setIdx}`);
+      }
+      const w = await finishWorkout(s, workoutTab(s).shows!, completedExercises(exercises, log, true, new Set()));
+      await completeIfFinished();
+      return { w, walked, rests, firstName: first.name };
+    },
+    check: (_b, after, result) => {
+      const { w, walked, rests, firstName } = result as { w: CompletedWorkout; walked: string[]; rests: number[]; firstName: string };
+      const issues = [...sessionLandsOnToday(after, w), ...endedWhenFinished(after)];
+      if (walked.slice(0, 3).join(" ") !== "0:0 0:1 0:2") issues.push(`the first exercise's sets came up ${walked.slice(0, 3).join(" ")}, the drop set not straight after its set`);
+      if (rests[1] !== 0 || !(rests[2] > 0)) issues.push(`the rests after its sets were ${rests.join(", ")}: one before the drop set, or none after it`);
+      const saved = after.history.find(x => x.id === w.id);
+      const sets = saved?.exercises[0]?.sets ?? [];
+      const marks = sets.map(x => [x.drop ?? false, x.failure ?? false, x.rpe ?? null]);
+      if (JSON.stringify(marks) !== JSON.stringify([[false, false, 8], [false, true, null], [true, false, null]])) {
+        issues.push(`the session saved its marks as ${JSON.stringify(marks)}`);
+      }
+      if (saved && repPrSetsOfWorkout(saved, after.history)[0]?.[2]) issues.push("the drop set wore a rep PR's medal");
+      const prev = buildPrevSetsLookup(after.history)({ name: firstName });
+      if (JSON.stringify(prev?.drop) !== JSON.stringify(["70×10"]) || prev?.working.length !== 2) {
+        issues.push(`next time ${firstName} reads last time as ${JSON.stringify(prev)}: its drop set among its working sets, or missing`);
       }
       return issues;
     },
@@ -1504,6 +1570,42 @@ const programSteps: Step[] = [
       await writePrograms((await readPrograms()).map(p => (p.id === active.id ? marksAfterEdit(p, edited) : p)));
     },
   },
+  {
+    // Target Effort and Drop Set in an exercise's ··· sheet (utils/setMarks.ts;
+    // user decisions, 2026-11-26, phase 3): RPE 8 on the active program's first
+    // exercise and a drop set after its sets, saved as doUpdate saves an edit.
+    // The program keeps its days and dates, the day's exercise reads both
+    // back, and a session logged from it in the Journal keeps the drop set as
+    // one (utils/logWorkout.ts).
+    label: "Program builder: an effort target and a drop set on the active program's first exercise",
+    enabled: s => !!offered(s) && Object.values(activeOf(s)?.workouts ?? {}).some(list => list.some(e => !e.isIsometric)),
+    run: async s => {
+      const active = activeOf(s)!;
+      const [key, list] = Object.entries(active.workouts).find(([, l]) => l.some(e => !e.isIsometric))!;
+      const at = list.findIndex(e => !e.isIsometric);
+      const target = list[at];
+      const sets = withDropSet(withEffortTarget(normaliseSets(target), 8), true);
+      const edited: SavedProgram = { ...active, workouts: { ...active.workouts, [key]: list.map((e, i) => (i === at ? { ...e, sets } : e)) } };
+      await writePrograms((await readPrograms()).map(x => (x.id === active.id ? marksAfterEdit(x, edited) : x)));
+      return { programId: active.id, key, exerciseId: target.id };
+    },
+    check: (before, after, result) => {
+      const { programId, key, exerciseId } = result as { programId: string; key: string; exerciseId: string };
+      const issues: string[] = [];
+      const was = before.programs.find(x => x.id === programId);
+      const now = after.programs.find(x => x.id === programId);
+      if (!now) return ["the program edited is gone"];
+      const sets = normaliseSets(now.workouts[key]?.find(e => e.id === exerciseId) ?? { id: "", name: "", sets: [] });
+      if (effortTargetOf(sets) !== 8 || !prescribesDrop(sets)) issues.push(`its exercise saved as ${JSON.stringify(sets)}`);
+      if (was && (was.startDate !== now.startDate || JSON.stringify(was.cyclePattern) !== JSON.stringify(now.cyclePattern))) {
+        issues.push("setting an effort target and a drop set moved the program's days");
+      }
+      const logged = loggedExercises(logExercisesFor(now.workouts[key] ?? []), true);
+      const loggedSets = logged.find(e => (now.workouts[key] ?? []).find(x => x.id === exerciseId)?.name === e.name)?.sets ?? [];
+      if (!loggedSets.some(x => x.drop)) issues.push("a session logged from it in the Journal lost its drop set");
+      return issues;
+    },
+  },
   // The builder's TOTAL WEEKS on the program being run (user request,
   // 2026-11-05: extend or shorten it mid-run or at its end): saved as doUpdate
   // saves it, never shorter than the week it's in (withTotalWeeks).
@@ -1830,8 +1932,9 @@ function hevyExport(dates: string[]): string {
 }
 
 /** Import & Export's Choose CSV File, the review's matches as they come, and
- *  Import (app/import-export.tsx, app/import-review.tsx): what the import added. */
-async function importFromHevy(s: Snap, dates: string[]): Promise<CompletedWorkout[]> {
+ *  Import (app/import-export.tsx, app/import-review.tsx): what the import added.
+ *  `every` is what each day already logged gets (All Days), Skip unless said. */
+async function importFromHevy(s: Snap, dates: string[], every: DayChoice = "skip"): Promise<ImportPlan> {
   const read = readWorkoutCsv(hevyExport(dates));
   if (!read.ok) throw new Error(`harness: the Hevy file didn't read: ${read.error}`);
   const choices: Record<string, ExerciseChoice> = {};
@@ -1841,9 +1944,37 @@ async function importFromHevy(s: Snap, dates: string[]): Promise<CompletedWorkou
       choices[e.name] = m.kind === "none" ? null : { name: m.name };
     }
   }
-  const plan = planImport(read.data, { weightUnit: "kg", choices, history: s.history });
-  await saveImport(plan.workouts, "hevy");
-  return plan.workouts;
+  const days = Object.fromEntries(clashingDays(read.data, s.history).map(c => [c.date, every]));
+  const plan = planImport(read.data, { weightUnit: "kg", choices, history: s.history, days });
+  await saveImport(plan, "hevy");
+  return plan;
+}
+
+/** An import with every day already logged chosen Replace took yours out of
+ *  those days, put the file's in their places (a program's day still that
+ *  program's), left every other day as it was, and keeps yours to put back. */
+function afterReplacing(before: Snap, after: Snap, plan: ImportPlan): string[] {
+  const issues: string[] = [];
+  const gone = new Set(plan.replaced.map(w => w.id));
+  for (const w of before.history) {
+    const there = after.history.some(x => x.id === w.id);
+    if (gone.has(w.id) && there) issues.push(`Replace left ${w.workoutName} on ${w.date} in`);
+    if (!gone.has(w.id) && !there) issues.push(`the import took out ${w.workoutName} on ${w.date}, a day not chosen Replace`);
+  }
+  for (const w of plan.replaced) {
+    if (!w.programId) continue;
+    const into = after.history.find(x => x.date === w.date && x.programId === w.programId && x.dayId === w.dayId && !before.history.some(b => b.id === x.id));
+    if (!into) issues.push(`replacing ${w.workoutName} on ${w.date} left its program day empty`);
+    else if (into.workoutName !== w.workoutName) issues.push(`the session in ${w.workoutName}'s place on ${w.date} is called ${into.workoutName}`);
+  }
+  if (after.history.length !== before.history.length - plan.replaced.length + plan.workouts.length) {
+    issues.push(`the history went from ${before.history.length} to ${after.history.length} sessions replacing ${plan.replaced.length} with ${plan.workouts.length}`);
+  }
+  const ids = (list: CompletedWorkout[]) => JSON.stringify(list.map(w => w.id).sort());
+  if (plan.workouts.length > 0 && ids(after.imports[0]?.replaced ?? []) !== ids(plan.replaced)) {
+    issues.push("the sessions it replaced aren't kept to put back");
+  }
+  return issues;
 }
 
 /** Days off Hevy for an import: today, yesterday and ten days ago. */
@@ -1875,13 +2006,21 @@ const importSteps: Step[] = [
     label: "Import & Export: import a Hevy file (today, yesterday, ten days ago)",
     enabled: () => true,
     changes: { history: true },
-    run: s => importFromHevy(s, importDays(s)),
+    run: async s => (await importFromHevy(s, importDays(s))).workouts,
     check: (b, a, added) => afterImporting(b, a, added as CompletedWorkout[]),
+  },
+  {
+    // A day already logged chosen Replace (user decision, 2026-11-25).
+    label: "Import & Export: import a Hevy file over the days logged (All Days: Replace)",
+    enabled: s => importDays(s).some(d => s.history.some(w => w.date === d)),
+    changes: { history: true, otherPrograms: true },
+    run: s => importFromHevy(s, importDays(s), "replace"),
+    check: (b, a, plan) => afterReplacing(b, a, plan as ImportPlan),
   },
   {
     label: "Import & Export: undo the last import",
     enabled: s => s.imports.length > 0,
-    changes: { history: true },
+    changes: { history: true, otherPrograms: true },
     run: async s => {
       await undoImport(s.imports[0].at);
       return s.imports[0];
@@ -1892,7 +2031,9 @@ const importSteps: Step[] = [
       const key = (w: { date: string; completedAt: string; workoutName: string }) => `${w.date}|${w.completedAt}|${w.workoutName}`;
       const imported = new Set(r.workouts.map(key));
       const kept = before.history.filter(w => !imported.has(key(w)));
-      if (JSON.stringify(after.history) !== JSON.stringify(kept)) issues.push("undoing the import didn't take out exactly what it added");
+      // What it replaced back, each a new copy of itself (utils/importStore.ts).
+      const back = (r.replaced ?? []).map(w => broughtBack(w, r.at));
+      if (JSON.stringify(after.history) !== JSON.stringify([...back, ...kept])) issues.push("undoing the import didn't take out exactly what it added and put back what it replaced");
       if (after.imports.some(x => x.at === r.at)) issues.push("the undone import is still on record");
       return issues;
     },
@@ -2019,6 +2160,12 @@ export const STORIES: string[][] = [
   // same file again adds nothing.
   ["Workout tab: log today's workout", "Import & Export: import a Hevy file (today, yesterday, ten days ago)",
     "Import & Export: import a Hevy file (today, yesterday, ten days ago)", "Import & Export: undo the last import"],
+  // Replace over a program day logged (user decision, 2026-11-25): today's
+  // program session out and the file's in its place, still the program's
+  // day; the same file again offers nothing; the undo puts today's back.
+  ["Workout tab: log today's workout", "Import & Export: import a Hevy file over the days logged (All Days: Replace)",
+    "Import & Export: import a Hevy file (today, yesterday, ten days ago)", "Import & Export: undo the last import",
+    "Workout tab: Delete & Redo today's workout"],
   // A program's length and its end (user request, 2026-11-05). Strength made
   // a week long (it's in week 1) ends on Saturday 3 October, its Upper the
   // last workout: it ends once that's done, Delete & Redo picks it back up,
@@ -2120,6 +2267,21 @@ export const STORIES: string[][] = [
   ["Workout tab: begin a custom workout and leave it", "My Programs: Set Workout Date, today is day 1",
     "Workout tab: log today's workout"],
   ["Workout tab: begin a custom workout and leave it", "Workout tab: change today to Rest, Make Rest Day"],
+  // At 1am, last night's session imported, so it's the new day, and "today is
+  // Upper" set on it: the import undone, the app stays on that day
+  // (getEffectiveToday). It slid back onto last night, under the re-alignment,
+  // and a move made there couldn't be put back (found by the solo flows,
+  // 2026-11-26).
+  ["past midnight: 1am, still up", "Import & Export: import a Hevy file (today, yesterday, ten days ago)",
+    "My Programs: Set Workout Date, today is day 1", "Import & Export: undo the last import",
+    "Home: tap today's row, Move to the next day, then put it back"],
+  // A finished program's day done as a one-off while another program runs,
+  // then the finished one carried on: the days since it ended are held, not
+  // its own, and the one-off keeps its number (carryOnProgram, placeSessions:
+  // it read as the 5th, two missed, found by the solo flows, 2026-11-26).
+  ["My Programs: mark the active program complete", "a week goes by without opening the app", "My Programs: make Push Pull active",
+    "the next day comes (app opened at 10am)", "the next day comes (app opened at 10am)", "Workout tab: change today to Strength's day 1",
+    "Workout tab: log today's workout", "Program builder: a finished program two weeks longer, carried on"],
 ];
 
 // ─── Always true ─────────────────────────────────────────────────────────────
@@ -2172,6 +2334,15 @@ export function alwaysTrue(s: Snap): string[] {
     const card = homeCard(s);
     if (!sameDay(card, tab.shows)) issues.push(`today (${s.today}) Home's card shows ${say(card)}, the Workout tab ${tab.shows || activeOf(s) ? say(tab.shows) : "No Active Program"}`);
   }
+  // And the home screen widget with them (utils/widgetSnapshot.ts): it shows
+  // the session done today, else the Workout tab's workout, else no workout.
+  const widget = widgetEntryAt({
+    programs: s.programs, history: s.history, override: s.override, streak: null, flamePick: null,
+    draft: s.draft, clock: { startMs: null, pausedMs: null }, isDark: false, nudge: true, scale: "rpe", now: new Date(),
+  }, new Date());
+  const widgetWants = tab.completed ? "done" : tab.shows ? displayWorkoutName(tab.shows.name) : "no workout";
+  const widgetShows = widget.kind === "done" ? "done" : widget.kind === "workout" ? widget.title : "no workout";
+  if (widgetShows !== widgetWants) issues.push(`today (${s.today}) the widget shows ${widgetShows} (${widget.kind}), the Workout tab ${widgetWants}`);
   if (activeOf(s)) {
     const row = homeStrip(s).days.find(d => d.isToday);
     const wantName = tab.completed ? tab.completed.workoutName : tab.shows?.name ?? "Rest";

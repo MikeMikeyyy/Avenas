@@ -22,6 +22,9 @@ export type ProfileRow = {
   /** Whether connections may see last_active_at (migration 0009). When false,
    *  get_my_connections returns this account's last_active_at as NULL. */
   share_activity: boolean;
+  /** Whether this account's wins (shared_wins) show in its groups' Recent
+   *  Wins (migration 0070). When false, get_group_wins returns none of them. */
+  share_wins: boolean;
   flame_preference: string | null;
   streak: Record<string, unknown>;
   onboarding_complete: boolean;
@@ -278,6 +281,9 @@ export type CustomExerciseRow = {
   /** Its weight is help, not load (migration 0058): CustomExercise.assisted.
    *  Absent from a server before 0058, which the mapper reads as not assisted. */
   assisted: boolean;
+  /** What it's loaded with plates on (migration 0069): CustomExercise.plates,
+   *  null for not loaded with plates. Absent from a server before 0069. */
+  plates?: string | null;
   /** "YYYY-MM-DD" it was deleted (migration 0048): kept, hidden, for the
    *  sessions logged with it. Null while it's live. See CustomExercise.deletedAt. */
   deleted_at: string | null;

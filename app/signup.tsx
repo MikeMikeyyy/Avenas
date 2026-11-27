@@ -8,11 +8,12 @@ import * as Haptics from "expo-haptics";
 
 import { useTheme } from "../contexts/ThemeContext";
 import NeuCard from "../components/NeuCard";
+import AuroraBackdrop from "../components/AuroraBackdrop";
 import BounceButton from "../components/BounceButton";
 import GoogleIcon from "../components/icons/GoogleIcon";
 import KeyboardDismissButton from "../components/KeyboardDismissButton";
 import { ABOVE_KEYBOARD_TOOLS } from "../constants/floatingBars";
-import { APP_DARK, APP_LIGHT, ACCT, BTN_SLATE, BTN_SLATE_DARK, FontFamily } from "../constants/theme";
+import { APP_DARK, APP_LIGHT, ACCT, BTN_SLATE, BTN_SLATE_DARK, FontFamily, ON_FILL, accentTextColor } from "../constants/theme";
 import { pill, PILL_H, PILL_SHADOW } from "../constants/buttons";
 import { AppleSignInCancelled, isAppleSignInAvailable, oauthOnlyProvidersForEmail, signInWithApple, signInWithEmail, signInWithProvider, signUpWithEmail } from "../lib/auth";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
@@ -42,7 +43,7 @@ export default function SignupScreen() {
   const t = isDark ? APP_DARK : APP_LIGHT;
 
   const btnBg = isDark ? BTN_SLATE_DARK : BTN_SLATE;
-  const btnContent = isDark ? APP_DARK.bg : "#fff";
+  const btnContent = isDark ? APP_DARK.bg : ON_FILL;
   const btnShadow = isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.45)";
 
   const [email, setEmail] = useState("");
@@ -150,23 +151,49 @@ export default function SignupScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
+      <AuroraBackdrop dark={isDark} tint="home" height={460} />
       <BackButton />
 
       <KeyboardAwareScrollView
         bottomOffset={ABOVE_KEYBOARD_TOOLS}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + BACK_TOP + BACK_SIZE + 38, paddingBottom: insets.bottom + 32 }]}
+        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + BACK_TOP + BACK_SIZE + 24, paddingBottom: insets.bottom + 32 }]}
       >
         <Text style={[styles.title, { color: t.tp }]}>Create your account</Text>
-        <Text style={[styles.subtitle, { color: t.ts }]}>Sign up to sync your training across devices.</Text>
+        <Text style={[styles.subtitle, { color: t.ts }]}>Your training, backed up and on any phone you sign in on.</Text>
 
         <View style={[styles.freeBadge, { backgroundColor: ACCT + "1A" }]}>
           <Ionicons name="sparkles" size={14} color={ACCT} />
           <Text style={[styles.freeBadgeText, { color: t.tp }]}>Free to use. No paywall after sign up.</Text>
         </View>
 
-        <Text style={[styles.label, { color: t.ts }]}>EMAIL</Text>
+        {/* One tap first, no password to make up (user pick, 2026-11-27, the
+            Onboarding Redesign canvas); email under them. */}
+        <View style={styles.socialSection}>
+          {appleAvailable && (
+            <SocialButton
+              icon={<Ionicons name="logo-apple" size={20} color={t.tp} style={styles.appleIcon} />}
+              label="Continue with Apple"
+              dark={isDark}
+              onPress={onApple}
+            />
+          )}
+          <SocialButton
+            icon={<GoogleIcon size={18} />}
+            label="Continue with Google"
+            dark={isDark}
+            onPress={onGoogle}
+          />
+        </View>
+
+        <View style={styles.orRow}>
+          <View style={[styles.orLine, { backgroundColor: t.div }]} />
+          <Text style={[styles.orText, { color: t.ts }]}>or with email</Text>
+          <View style={[styles.orLine, { backgroundColor: t.div }]} />
+        </View>
+
+        <Text style={[styles.label, styles.firstLabel, { color: t.ts }]}>EMAIL</Text>
         <NeuCard dark={isDark} radius={16} style={styles.field}>
           <TextInput
             style={[styles.input, { color: t.tp }]}
@@ -218,30 +245,9 @@ export default function SignupScreen() {
             </View>
           </BounceButton>
 
-          <View style={styles.orRow}>
-            <View style={[styles.orLine, { backgroundColor: t.div }]} />
-            <Text style={[styles.orText, { color: t.ts }]}>or continue with</Text>
-            <View style={[styles.orLine, { backgroundColor: t.div }]} />
-          </View>
-
-          {appleAvailable && (
-            <SocialButton
-              icon={<Ionicons name="logo-apple" size={20} color={t.tp} style={styles.appleIcon} />}
-              label="Continue with Apple"
-              dark={isDark}
-              onPress={onApple}
-            />
-          )}
-          <SocialButton
-            icon={<GoogleIcon size={18} />}
-            label="Continue with Google"
-            dark={isDark}
-            onPress={onGoogle}
-          />
-
           <TouchableOpacity onPress={() => router.navigate("/login")} style={styles.switchRow} accessibilityRole="button">
             <Text style={[styles.switchText, { color: t.ts }]}>
-              Already have an account? <Text style={{ color: ACCT, fontFamily: FontFamily.bold }}>Log in</Text>
+              Already have an account? <Text style={{ color: accentTextColor(isDark), fontFamily: FontFamily.bold }}>Log in</Text>
             </Text>
           </TouchableOpacity>
         </View>
@@ -255,22 +261,24 @@ export default function SignupScreen() {
 const styles = StyleSheet.create({
   root:          { flex: 1 },
   scroll:        { paddingHorizontal: 28 },
-  title:         { fontFamily: FontFamily.bold, fontSize: 26, textAlign: "center" },
-  subtitle:      { fontFamily: FontFamily.regular, fontSize: 15, textAlign: "center", marginTop: 8, marginBottom: 16 },
+  title:         { fontFamily: FontFamily.bold, fontSize: 28, textAlign: "center" },
+  subtitle:      { fontFamily: FontFamily.regular, fontSize: 15, lineHeight: 21, textAlign: "center", marginTop: 8, marginBottom: 14 },
   freeBadge:     { flexDirection: "row", alignItems: "center", alignSelf: "center", gap: 7, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 14 },
   freeBadgeText: { fontFamily: FontFamily.semibold, fontSize: 13 },
+  socialSection: { marginTop: 26, gap: 12 },
   label:         { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 1.2, marginBottom: 8, marginLeft: 4, marginTop: 18 },
+  firstLabel:    { marginTop: 16 },
   field:         { borderRadius: 16 },
   input:         { fontFamily: FontFamily.regular, fontSize: 16, paddingVertical: 16, paddingHorizontal: 18 },
   passwordRow:   { flexDirection: "row", alignItems: "center" },
   passwordInput: { flex: 1, paddingRight: 8 },
   eyeBtn:        { paddingHorizontal: 16, paddingVertical: 16, alignItems: "center", justifyContent: "center" },
-  ctaSection:    { marginTop: 28, gap: 16 },
+  ctaSection:    { marginTop: 22, gap: 16 },
   ctaWrap:       { borderRadius: 28, shadowOffset: { width: 4, height: 4 }, shadowOpacity: 0.5, shadowRadius: 8 },
   ctaDisabled:   { opacity: 0.4 },
   cta:           { ...pill(PILL_H) },
   ctaText:       { fontFamily: FontFamily.bold, fontSize: 17, letterSpacing: 0.3 },
-  orRow:         { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 4 },
+  orRow:         { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 22 },
   orLine:        { flex: 1, height: 1 },
   orText:        { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 0.3 },
   social:        { ...pill(PILL_H), gap: 10, ...PILL_SHADOW },
