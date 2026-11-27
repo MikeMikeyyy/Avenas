@@ -94,8 +94,7 @@ import { DEFAULT_SET_LOGGING, type SetLogging } from "../utils/setLoggingStore";
 import { cleanSupersets, joinSuperset, leaveSuperset, moveKeepingSupersets, runOf, supersetChoicesFor, supersetLines, supersetPlaces } from "../utils/supersets";
 import { alertMessage } from "../utils/errors";
 import { exerciseIdentity, sameExercise } from "../utils/exerciseNames";
-import { liveIndexOf, withCurrentCustomNames, withoutCustomExercise } from "../utils/customExercises";
-import { deleteCustomExercise as deleteCustomEverywhere } from "../utils/customExerciseStore";
+import { newlyDeleted, withCurrentCustomNames, withoutCustomExercise } from "../utils/customExercises";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 
 /** Settings' set logging on the builder's cards, given once by the screen
@@ -2083,6 +2082,11 @@ export default function NewProgramScreen() {
     return () => { show.remove(); hide.remove(); };
   }, []);
 
+  // The custom exercises held here, so the next focus can tell which were
+  // deleted while away (utils/customExercises.ts newlyDeleted).
+  const heldCustoms = useRef<CustomExercise[]>([]);
+  useLayoutEffect(() => { heldCustoms.current = customExercises; }, [customExercises]);
+
   // Reload custom exercises and re-open picker when returning from create-custom-exercise
   useFocusEffect(useCallback(() => {
     AsyncStorage.getItem(CUSTOM_KEY).then(v => {
@@ -2094,14 +2098,18 @@ export default function NewProgramScreen() {
       // read's migration.
       if (Array.isArray(parsed) && (parsed.length === 0 || typeof parsed[0] !== "string")) {
         const list = parsed as CustomExercise[];
+        // A rename or a delete made on an exercise's page (Edit in the
+        // picker; its Delete is at the page's foot) reaches the days held
+        // here too, or the next save would put the old name, or the deleted
+        // exercise, back. Your own program's saved copy has them already
+        // (utils/customExerciseStore.ts), so the edit's baseline takes them
+        // as well: they aren't unsaved changes.
+        const gone = newlyDeleted(heldCustoms.current, list);
+        const current = (w: typeof workouts) => gone.reduce((acc, c) => withoutCustomExercise(acc, c), withCurrentCustomNames(w, list));
         setCustomExercises(list);
-        // A rename made from the picker reaches the days held here too, or the
-        // next save would put the old name back. In your own program the
-        // rename has already reached the saved copy, so the edit's baseline
-        // takes it as well: it isn't an unsaved change.
-        setWorkouts(prev => withCurrentCustomNames(prev, list));
+        setWorkouts(prev => current(prev));
         if (isEditMode) {
-          setOriginalEdit(prev => prev ? { ...prev, workouts: withCurrentCustomNames(prev.workouts, list) } : prev);
+          setOriginalEdit(prev => prev ? { ...prev, workouts: current(prev.workouts) } : prev);
         }
       }
     }).catch((e) => warnStorage("getItem", CUSTOM_KEY, e));
@@ -2795,18 +2803,6 @@ export default function NewProgramScreen() {
   const arrangeCycleDays = useCallback((slots: number[]) => {
     applyCycle(arrangeTrainingDays(slots, { cyclePattern, isTrainingDay, dayIds, workouts }));
   }, [cyclePattern, isTrainingDay, dayIds, workouts, applyCycle]);
-
-  // Deleted everywhere it's used, its logged sessions kept
-  // (utils/customExerciseStore.ts): out of every saved program, and out of the
-  // one being built here.
-  const deleteCustomExercise = useCallback((exName: string) => {
-    const i = liveIndexOf(customExercises, exName);
-    const target = i >= 0 ? customExercises[i] : null;
-    if (target) setWorkouts(prev => withoutCustomExercise(prev, target));
-    deleteCustomEverywhere(exName)
-      .then(setCustomExercises)
-      .catch((e) => warnStorage("deleteCustomExercise", CUSTOM_KEY, e));
-  }, [customExercises]);
 
   const handleFinish = useCallback(() => {
     const programName = name.trim() || "My Program";
@@ -3833,7 +3829,6 @@ export default function NewProgramScreen() {
             setPickerState(null);
             router.navigate({ pathname: "/create-custom-exercise", params: { edit: name } });
           }}
-          onDeleteCustom={deleteCustomExercise}
           onClose={() => setPickerState(null)}
           isDark={isDark}
         />

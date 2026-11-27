@@ -14,10 +14,10 @@
 // beside the tick the numbers were cut short). A pair too long for the row
 // wraps between the weight and the reps rather than ending in "...".
 //
-// A drop set (utils/setMarks.ts; user decisions, 2026-11-26): Add Drop Set on
-// a row of its own under + Warm-up and + Working (beside them, a third of the
-// sheet each cut all three labels short), the drop set's own pill as the
-// builder's, not a third + of the pair (user request, 2026-11-27). Only with
+// A drop set (utils/setMarks.ts; user decisions, 2026-11-26): + Drop Set
+// beside + Warm-up, + Working the full width under them, since a working set
+// is what's added most (user request, 2026-11-27; three to a row cut all
+// three labels short). Only with
 // Settings' Drop Sets on and where one fits (dropSetFits: after a working set
 // with a weight); each tap adds one after the working sets, so a program day
 // that has none takes as many as wanted. Its row reads D and Drop Set in place
@@ -338,6 +338,11 @@ function ExerciseSheet({
                 );
               })}
             </View>
+            {/* + Warm-up and + Drop Set share a row, + Working the full width
+                under them: a working set is what's added nine times in ten
+                (user request, 2026-11-27). Three to a row cut every label
+                short ("+ W…", "+ W…", "+ D…") on every phone; two fit. With
+                no drop set to add, + Warm-up has the row. */}
             <View style={styles.addRow}>
               <SheetPill
                 label="Warm-up"
@@ -346,26 +351,22 @@ function ExerciseSheet({
                 accessibilityLabel="Add a warm-up set"
                 style={styles.addPill}
               />
-              <SheetPill
-                label="Working"
-                icon={() => <Ionicons name="add" size={20} color={ACCT} />}
-                onPress={() => onAddSet("working")}
-                accessibilityLabel="Add a working set"
-                style={styles.addPill}
-              />
+              {canAddDrop ? (
+                <SheetPill
+                  label="Drop Set"
+                  icon={() => <Ionicons name="add" size={20} color={dropTextColor(isDark)} />}
+                  onPress={() => onAddSet("drop")}
+                  accessibilityLabel="Add a drop set"
+                  style={styles.addPill}
+                />
+              ) : null}
             </View>
-            {/* On a row of its own: a third of the sheet beside the other two
-                cut every label short ("+ W…", "+ W…", "+ D…") on every phone.
-                The drop set's own pill, as the builder's, rather than a third
-                + of the pair. */}
-            {canAddDrop ? (
-              <SheetPill
-                label="Add Drop Set"
-                icon={() => <Ionicons name="trending-down-outline" size={18} color={dropTextColor(isDark)} />}
-                onPress={() => onAddSet("drop")}
-                accessibilityLabel="Add a drop set"
-              />
-            ) : null}
+            <SheetPill
+              label="Working"
+              icon={() => <Ionicons name="add" size={20} color={ACCT} />}
+              onPress={() => onAddSet("working")}
+              accessibilityLabel="Add a working set"
+            />
 
             <Text style={[styles.section, styles.sectionAfter, { color: t.ts }]}>EXERCISE</Text>
             <SheetPill

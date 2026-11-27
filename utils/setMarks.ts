@@ -120,6 +120,41 @@ export function effortPickOf(s: Pick<CompletedSet, "rpe" | "failure">): EffortPi
 }
 
 /**
+ * A Workout tab set whose effort chips are open (`toRate`, in the draft only;
+ * Finish copies none of it): a working set as it's ticked, on the page, the
+ * timer screen or the lock screen, while its exercise logs effort. They go at
+ * a pick, Skip or an untick. With Settings' Rate Every Set on (by default)
+ * that's all, so a set ticked on the lock screen, where there are no chips,
+ * is there to rate when the app is opened (user request, 2026-11-27); off,
+ * the next tick shuts them too, rated or not (`withoutRatingsAsked`).
+ */
+export type Rated = { done: boolean; toRate?: true };
+
+/** Whether `s`'s chips are open: ticked, a working set, still to rate. */
+export function ratingAsked(s: Rated, type: CompletedSet["type"]): boolean {
+  return s.done && type === "working" && s.toRate === true;
+}
+
+/** `s` with its chips open (ask) or put away. */
+export function withRatingAsked<S extends Rated>(s: S, ask: boolean): S {
+  if (ask) return s.toRate ? s : { ...s, toRate: true };
+  if (!s.toRate) return s;
+  const { toRate: _toRate, ...rest } = s;
+  return rest as S;
+}
+
+/** A log with every set's chips put away (the same log when none were open,
+ *  so nothing redraws). */
+export function withoutRatingsAsked<S extends Rated, X extends { warmup: S[]; working: S[] }>(log: Record<string, X>): Record<string, X> {
+  let next = log;
+  for (const [exId, exLog] of Object.entries(log)) {
+    if (!exLog.warmup.some(s => s.toRate) && !exLog.working.some(s => s.toRate)) continue;
+    next = { ...next, [exId]: { ...exLog, warmup: exLog.warmup.map(s => withRatingAsked(s, false)), working: exLog.working.map(s => withRatingAsked(s, false)) } };
+  }
+  return next;
+}
+
+/**
  * Whether a drop set fits an exercise (user request, 2026-11-26: "it might
  * not be for every exercise"): only after a working set with a weight to drop
  * from, typed today, there last time, or in the program. Never on a timed
@@ -144,12 +179,21 @@ export function withoutDrop<S extends { drop?: true }>(s: S): S {
   return rest as S;
 }
 
-/** A set switched to `type`: a warm-up is never a drop set, so the mark goes
- *  with the switch. Its effort stays. */
-export function withSetType<S extends Pick<CompletedSet, "type" | "drop">>(s: S, type: CompletedSet["type"]): S {
+/** A set made a warm-up: never a drop set and never rated, so both marks go.
+ *  Nobody rates a warm-up, so nowhere offers to change one's effort, and an
+ *  RPE the switch kept sat on it for good (user report, 2026-11-27: "if we
+ *  switch to warmup remove the rpe"). A drop set keeps its effort: it's rated
+ *  as any working set is. */
+export function asWarmUp<S extends { drop?: true; rpe?: number; failure?: true }>(s: S): S {
+  const { drop: _drop, rpe: _rpe, failure: _failure, ...rest } = s;
+  return rest as S;
+}
+
+/** A set switched to `type`: a warm-up loses its drop set mark and its
+ *  effort (asWarmUp); a working set keeps both. */
+export function withSetType<S extends Pick<CompletedSet, "type" | "drop" | "rpe" | "failure">>(s: S, type: CompletedSet["type"]): S {
   if (type === "working") return { ...s, type };
-  const { drop: _drop, ...rest } = s;
-  return { ...rest, type } as S;
+  return { ...asWarmUp(s), type } as S;
 }
 
 /** A set's kind: a warm-up, a straight working set, or a drop set. */
@@ -184,10 +228,10 @@ export function kindInWords(kind: RowKind): string {
   return kind === "warmup" ? "a warm-up" : kind === "drop" ? "a drop set" : "a working set";
 }
 
-/** `s` made `kind`, its numbers and effort kept: a warm-up or a straight set
- *  without the drop set mark (a warm-up is never one), a drop set a working
- *  set with it. */
-export function withKind<S extends Pick<CompletedSet, "type" | "drop">>(s: S, kind: RowKind): S {
+/** `s` made `kind`, its numbers kept: a warm-up without the drop set mark or
+ *  its effort (asWarmUp), a straight set without the mark and a drop set with
+ *  it, both keeping their effort. */
+export function withKind<S extends Pick<CompletedSet, "type" | "drop" | "rpe" | "failure">>(s: S, kind: RowKind): S {
   if (kind === "drop") return { ...s, type: "working", drop: true } as S;
   if (kind === "warmup") return withSetType(s, "warmup");
   const { drop: _drop, ...rest } = s;

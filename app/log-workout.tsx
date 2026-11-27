@@ -51,7 +51,6 @@ import { programsAfterPastLog } from "../utils/programLifecycle";
 import { completeIfFinished } from "../utils/programFinish";
 import { buildPrevSetsLookup, buildPrevNoteLookup, buildPrevSessionNote, prevDayScopeFor, prevFromName, prevHintsForRows, swapOrigin, type PrevExerciseKey, type PrevNote, type PrevSets, type PrevSource } from "../utils/workout";
 import { PrevFromLine } from "../components/ChangeCue";
-import { deleteCustomExercise as deleteCustomEverywhere } from "../utils/customExerciseStore";
 import { indexOfDayId, workoutKey } from "../utils/programDays";
 import { parseWeightToKg, formatPrevHint, loggedKg, reinterpretWeightUnit, prescribedPlaceholder, typedNumber } from "../utils/units";
 import { fillDownRows } from "../utils/setRows";
@@ -1197,12 +1196,6 @@ export default function LogWorkoutScreen() {
     setExercises(prev => prev.map(ex => ex.id === exId ? { ...ex, notes: exNotes } : ex));
   }, []);
 
-  // Deleted everywhere it's used, its logged sessions kept
-  // (utils/customExerciseStore.ts).
-  const deleteCustomExercise = useCallback((name: string) => {
-    deleteCustomEverywhere(name).then(setCustomExercises).catch(() => {});
-  }, []);
-
   // Each card's place in its superset (the line joining them), each member's
   // line in the reorder sheet, and the open Superset With's choices.
   const supersetPlaceAt = useMemo(() => supersetPlaces(exercises), [exercises]);
@@ -1624,8 +1617,6 @@ export default function LogWorkoutScreen() {
         subtitle={workoutName ?? "WORKOUT"}
         customExercises={customExercises}
         onSelectMultiple={(names, _sets, customIds) => { names.forEach((n, i) => addExercise(n, customIds[i])); setAddExVisible(false); }}
-        onDeleteCustom={deleteCustomExercise}
-        onEditCustom={() => {}}
         onCreateCustom={() => {}}
         onClose={() => setAddExVisible(false)}
         isDark={isDark}
@@ -1641,8 +1632,6 @@ export default function LogWorkoutScreen() {
           if (names.length > 0 && changingExId) changeExercise(changingExId, names[0], customIds[0]);
           setChangingExId(null);
         }}
-        onDeleteCustom={deleteCustomExercise}
-        onEditCustom={() => {}}
         onCreateCustom={() => {}}
         onClose={() => setChangingExId(null)}
         isDark={isDark}

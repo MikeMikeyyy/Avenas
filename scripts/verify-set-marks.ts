@@ -16,15 +16,15 @@ import type { CompletedSet, CompletedWorkout, ProgramSet, SavedProgram } from ".
 import {
   countMarks, dropSetCount, dropSetFits, effortMark, effortPickOf, effortTargetOf, effortTargetText, effortValueText, isDropSet,
   kindAfterTap, kindInWords, kindOf, marksFor, marksInWords, marksLine, normalRpe, prescribesDrop, prescribesEffort,
-  programSetsForRows, setLabels, withBadgeTapped, withDropSetAdded, withEffort, withEffortTarget, withKind, withoutDrop,
-  withoutDropSets, withSetType, withStraightSetAdded,
+  asWarmUp, programSetsForRows, ratingAsked, setLabels, withBadgeTapped, withDropSetAdded, withEffort, withEffortTarget, withKind, withoutDrop,
+  withoutDropSets, withoutRatingsAsked, withRatingAsked, withSetType, withStraightSetAdded,
 } from "../utils/setMarks";
 import { setsText } from "../utils/widgetSnapshot";
 import { blocksOf, restAfterSet, setsInSessionOrder, workingRounds } from "../utils/supersets";
 import { nextSetOf, pendingSetsInOrder } from "../utils/nextSet";
 import { fillDownRows, rowTypesOf } from "../utils/setRows";
 import { completedExercises } from "../utils/unfinishedSession";
-import { buildLiveActivityQueue } from "../utils/liveActivity";
+import { buildLiveActivityQueue, logWithLockScreenTicks } from "../utils/liveActivity";
 import { withSetsCleared } from "../utils/customWorkout";
 import { setLoggingOf } from "../utils/setLoggingStore";
 import { savedExercises } from "../utils/savedWorkouts";
@@ -59,8 +59,22 @@ eq([effortMark(work("1", "1", { rpe: 8 })), effortMark(work("1", "1", { rpe: 9.5
   [{ text: "@8", failure: false }, { text: "F", failure: true }, null], "the effort mark: @RPE, or F (failure wins)");
 eq([marksInWords(work("1", "1", { drop: true, rpe: 7.5 })), marksInWords(work("1", "1", { failure: true, rpe: 10 })), marksInWords(work("1", "1"))],
   ["drop set, RPE 7.5", "to failure", ""], "marks in words");
-eq(withSetType(work("70", "10", { drop: true, rpe: 8 }), "warmup"), { type: "warmup", weight: "70", reps: "10", done: true, rpe: 8 },
-  "switched to a warm-up: no longer a drop set, its effort kept");
+eq(withSetType(work("70", "10", { drop: true, rpe: 8 }), "warmup"), { type: "warmup", weight: "70", reps: "10", done: true },
+  "switched to a warm-up: no longer a drop set, and its effort goes (nowhere rates a warm-up, so it couldn't be changed)");
+eq(withSetType(work("70", "10", { failure: true }), "warmup"), { type: "warmup", weight: "70", reps: "10", done: true },
+  "switched to a warm-up: to failure goes too");
+eq(withSetType(work("70", "10", { drop: true, rpe: 8 }), "working"), { type: "working", weight: "70", reps: "10", done: true, drop: true, rpe: 8 },
+  "a working set stays as it was: a drop set keeps its effort");
+eq(asWarmUp({ weight: "70", reps: "10", done: true, drop: true as const, rpe: 8, failure: true as const }), { weight: "70", reps: "10", done: true },
+  "the Workout tab's switch to a warm-up: the mark and the effort go, the numbers stay");
+// A drop set is rated as any working set: re-rated, cleared, and its mark kept.
+{
+  const d = work("60", "10", { drop: true, rpe: 8 });
+  eq([withEffort(d, { rpe: 9.5 }), withEffort(d, { failure: true }), withEffort(d, null)],
+    [{ ...work("60", "10", { drop: true }), rpe: 9.5 }, { ...work("60", "10", { drop: true }), failure: true }, work("60", "10", { drop: true })],
+    "a drop set's effort changes, goes to failure and clears, still a drop set");
+  eq(effortPickOf(d), { rpe: 8 }, "a drop set's effort shows picked where it's changed");
+}
 eq(marksLine({ drop: 214, failure: 96, rpe: 1402 }), "With 214 drop sets, 96 sets to failure and an RPE on 1,402 sets.", "the review's line");
 eq([marksLine({ drop: 1, failure: 0, rpe: 0 }), marksLine({ drop: 0, failure: 0, rpe: 0 })], ["With 1 drop set.", null], "the review's line: one, or none");
 
@@ -400,10 +414,46 @@ eq([binned.e1.working[0].drop, binned.e1.working[0].rpe, binned.e1.working[0].fa
   "the bin: a drop set stays one (the workout's shape), its rating goes with its numbers");
 
 // ── Phase 2: Settings ──
-eq(setLoggingOf(null), { effort: false, scale: "rpe", drops: true }, "nothing stored: Log Effort off, RPE, Drop Sets on (on for everyone)");
-eq(setLoggingOf({ effort: true, scale: "rir", drops: "yes" }), { effort: true, scale: "rir", drops: true }, "a stored value: effort on only when on, drop sets on unless off");
+eq(setLoggingOf(null), { effort: false, scale: "rpe", drops: true, every: true }, "nothing stored: Log Effort off, RPE, Drop Sets and Rate Every Set on (on for everyone)");
+eq(setLoggingOf({ effort: true, scale: "rir", drops: "yes" }), { effort: true, scale: "rir", drops: true, every: true }, "a stored value: effort on only when on, drop sets and Rate Every Set on unless off");
+eq(setLoggingOf({ effort: true, scale: "rpe", drops: true, every: false }).every, false, "Rate Every Set turned off: stays off");
 eq(setLoggingOf({ effort: true, scale: "rpe" }).drops, true, "a stored value with no Drop Sets in it: on");
 eq(setLoggingOf({ effort: false, scale: "rpe", drops: false }).drops, false, "turned off: stays off");
+
+// ── Rate Every Set: a set's chips stay open till it's rated or skipped ──
+{
+  const open = { weight: "80", reps: "8", done: true, toRate: true as const };
+  eq(ratingAsked(open, "working"), true, "rate every set: a ticked working set still to rate has its chips open");
+  eq(ratingAsked({ ...open, done: false }, "working"), false, "rate every set: an unticked set never shows them");
+  eq(ratingAsked(open, "warmup"), false, "rate every set: a warm-up never shows them");
+  eq("toRate" in withRatingAsked(open, false), false, "rate every set: put away, the mark goes");
+  eq(withRatingAsked(open, true), open, "rate every set: asked again, the same set");
+  const log = { a: { warmup: [], working: [open, { weight: "", reps: "", done: false }] }, b: { warmup: [], working: [{ weight: "", reps: "", done: false }] } };
+  const shut = withoutRatingsAsked(log);
+  eq([ratingAsked(shut.a.working[0], "working"), shut.b === log.b], [false, true], "rate every set off: a tick shuts the others, nothing else redrawn");
+  const none = { b: log.b };
+  eq(withoutRatingsAsked(none) === none, true, "rate every set off: none open, the same log");
+  // The lock screen: a working set ticked there comes back still to rate, a
+  // warm-up and an exercise that rates nothing don't.
+  const locked = {
+    bench: { warmup: [{ weight: "", reps: "", done: false }], working: [{ weight: "", reps: "", done: false }, { weight: "", reps: "", done: false }] },
+    curl:  { warmup: [], working: [{ weight: "", reps: "", done: false }] },
+  };
+  const ticked = logWithLockScreenTicks(locked, [
+    { exId: "bench", setType: "warmup", setIdx: 0, ts: 1 },
+    { exId: "bench", setType: "working", setIdx: 0, ts: 2 },
+    { exId: "bench", setType: "working", setIdx: 1, ts: 3 },
+    { exId: "curl", setType: "working", setIdx: 0, ts: 4 },
+  ], () => ["40×10", "80×8", "80×8"], exId => exId === "bench");
+  eq([ticked.bench.warmup[0], ...ticked.bench.working, ...ticked.curl.working].map((s, i) => ratingAsked(s, i === 0 ? "warmup" : "working")),
+    [false, true, true, false], "lock screen: both working sets come back to rate, not the warm-up or a lift rating nothing");
+  eq([ticked.bench.working[0].weight, ticked.bench.working[0].reps], ["80", "8"], "lock screen: filled from last time and still to rate");
+  eq(ratingAsked(logWithLockScreenTicks(locked, [{ exId: "bench", setType: "working", setIdx: 0, ts: 2 }], () => []).bench.working[0], "working"), false,
+    "lock screen with Rate Every Set off: none come back to rate");
+  // Finish keeps no mark of it.
+  const saved = completedExercises([{ id: "bench", name: "Bench Press", sets: [] }], { bench: { warmup: [], working: [{ ...open, rpe: undefined }], notes: "" } }, true, new Set());
+  eq("toRate" in saved[0].sets[0], false, "Finish: a set still to rate saves without the mark, unrated");
+}
 
 // ── Phase 3: a program prescribes them ──
 const plan: ProgramSet[] = [
@@ -473,7 +523,18 @@ const loggedRows = [work("100", "8"), { ...warm("80", "8"), rpe: 9 }];
 const tappedLogged = withKind(loggedRows[1], kindAfterTap(loggedRows, 1, on));
 eq(tappedLogged, { type: "working", weight: "80", reps: "8", done: true, rpe: 9, drop: true }, "a logged warm-up made a drop set keeps what was logged");
 eq(withKind(tappedLogged, "working"), { type: "working", weight: "80", reps: "8", done: true, rpe: 9 }, "made straight: the mark goes, the rest stays");
-eq(withKind(tappedLogged, "warmup"), { type: "warmup", weight: "80", reps: "8", done: true, rpe: 9 }, "a warm-up is never a drop set");
+eq(withKind(tappedLogged, "warmup"), { type: "warmup", weight: "80", reps: "8", done: true }, "a warm-up is never a drop set and never rated");
+eq(withKind(tappedLogged, "drop"), tappedLogged, "a drop set made a drop set again: its effort stays");
+// Round the taps on a rated set: 1 @8 → W (the effort goes) → D → rated → 1, keeping it.
+{
+  const rows = [work("100", "8"), work("90", "8", { rpe: 8 })];
+  const w = withKind(rows[1], kindAfterTap(rows, 1, on));
+  const d = withKind(w, kindAfterTap([rows[0], w], 1, on));
+  const rated = withEffort(d, { rpe: 9 });
+  const back = withKind(rated, kindAfterTap([rows[0], rated], 1, on));
+  eq([kindOf(w), w.rpe ?? null, kindOf(d), kindOf(rated), rated.rpe, kindOf(back), back.rpe], ["warmup", null, "drop", "drop", 9, "working", 9],
+    "1 @8 taps to W with no effort, then D, rated there, then back to 1 keeping it");
+}
 
 const lined = programSetsForRows(dropped, [
   { type: "warmup" }, { type: "working" }, { type: "working", drop: true }, { type: "working" }, { type: "working" },

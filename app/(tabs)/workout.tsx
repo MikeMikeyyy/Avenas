@@ -70,7 +70,6 @@ import { getJSON, removeKey, setJSON } from "../../utils/storage";
 import { completedExercises, draftIsOver, hasEnteredSets, lastActivityAt, sessionSpan, type WorkoutDraft } from "../../utils/unfinishedSession";
 import { addExtraWorkout, fileStaleDraft, linkSessionToSaved, loadSavedClock, saveSessionToHistory } from "../../utils/unfinishedSessionStore";
 import { completeIfFinished, reopenIfUnfinished } from "../../utils/programFinish";
-import { deleteCustomExercise as deleteCustomEverywhere } from "../../utils/customExerciseStore";
 import { resumeWithPrompt } from "../../utils/programPause";
 import { exercisePageParams, exerciseSummaryParams } from "../../utils/customExerciseDetails";
 import { applyRestDay, clearRestDay, isDateSkipped } from "../../utils/restDay";
@@ -90,7 +89,7 @@ import { askWeightCheck, askWeightChecks } from "../../utils/weightCheckPrompt";
 import EffortChips from "../../components/EffortChips";
 import {
   dropSetFits, effortMark, effortPickOf, isDropSet, marksFor, marksInWords, prescribesEffort, programSetsForRows, setLabels,
-  withEffort, withoutDrop, type EffortPick, type EffortScale,
+  asWarmUp, ratingAsked, withEffort, withoutRatingsAsked, withRatingAsked, type EffortPick, type EffortScale,
 } from "../../utils/setMarks";
 import { useSetLogging } from "../../hooks/useSetLogging";
 import PrTrophy, { type PrMark } from "../../components/PrTrophy";
@@ -174,8 +173,10 @@ const SUPERSET_LINE_X = 32;
 // so it isn't asked about again; a different weight typed since asks again.
 // A set's marks ride in it as a saved set has them, and Finish keeps them
 // (utils/setMarks.ts): `drop` (only a working set: Add Drop Set in the sheet),
-// `failure` and `rpe` (the effort chips).
-type SetLog = { id?: string; weight: string; reps: string; done: boolean; doneAt?: number; untickedAt?: number; fillKey: number; originWorkingIdx?: number; okKg?: number; drop?: true; failure?: true; rpe?: number };
+// `failure` and `rpe` (the effort chips). `toRate` is a set whose chips are
+// open (utils/setMarks.ts ratingAsked): in the draft, so a set ticked on the
+// lock screen is still to rate when the app's opened again; Finish copies none.
+type SetLog = { id?: string; weight: string; reps: string; done: boolean; doneAt?: number; untickedAt?: number; fillKey: number; originWorkingIdx?: number; okKg?: number; drop?: true; failure?: true; rpe?: number; toRate?: true };
 type ExerciseLog = { warmup: SetLog[]; working: SetLog[]; notes: string };
 type WorkoutLog = Record<string, ExerciseLog>;
 
@@ -821,17 +822,17 @@ interface ExerciseCardProps {
   onOpenPlates?: (exId: string, flatIdx: number) => void;
   /** Which way a set's effort reads, RPE or RIR (Settings; utils/setMarks.ts). */
   effortScale?: EffortScale;
-  /** The row (its key, utils/setRows.ts setRowKey) whose effort chips are
-   *  open: the set just ticked, with Log Effort on (components/EffortChips).
-   *  Absent or null: none on this card. */
-  ratingRowKey?: string | null;
-  /** A chip picked: the set's effort, and the chips close. */
+  /** Whether this exercise logs effort (Log Effort, or its program's target):
+   *  a set's effort chips (components/EffortChips) are open while it's
+   *  ticked and still to rate (utils/setMarks.ts ratingAsked). */
+  effortOn?: boolean;
+  /** A chip picked: the set's effort, and its chips close. */
   onRate?: (exId: string, type: "warmup" | "working", idx: number, pick: EffortPick) => void;
-  /** Skip, or Done: the chips close, the set as it is. */
-  onCloseRating?: () => void;
+  /** Skip, or Done: its chips close, the set as it is. */
+  onCloseRating?: (exId: string, type: "warmup" | "working", idx: number) => void;
 }
 
-function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpdateSet, onToggleDone, onCheckTick, onUpdateNotes, exNotes, onOpenOptions, isIsometric, onInputFocus, activeSetFlatIdx, isLocked = false, prevSets, prevNote, prevFrom, prevNoteFrom, hideIndexLabel = false, numberBadge, changeCue, sessionCue, prRow, repRow, prMarks, plateLine, onOpenPlates, effortScale = "rpe", ratingRowKey = null, onRate, onCloseRating }: ExerciseCardProps) {
+function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpdateSet, onToggleDone, onCheckTick, onUpdateNotes, exNotes, onOpenOptions, isIsometric, onInputFocus, activeSetFlatIdx, isLocked = false, prevSets, prevNote, prevFrom, prevNoteFrom, hideIndexLabel = false, numberBadge, changeCue, sessionCue, prRow, repRow, prMarks, plateLine, onOpenPlates, effortScale = "rpe", effortOn = false, onRate, onCloseRating }: ExerciseCardProps) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   const { isKg } = useUnit();
   // Taken from the hook rather than passed in: a prop would be a new value on
@@ -957,8 +958,9 @@ function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpda
         {allSets.map((set, flatIdx) => {
           const setLabel = labels[flatIdx];
           const isDrop = isDropSet(set);
-          // The set just ticked, rated in its own row (components/EffortChips).
-          const rating = !isLocked && set.rowKey === ratingRowKey;
+          // A set ticked and still to rate, rated in its own row
+          // (components/EffortChips; utils/setMarks.ts ratingAsked).
+          const rating = !isLocked && effortOn && ratingAsked(set, set.type);
           const effort = effortMark(set, effortScale);
           // The program's target until the set is rated (utils/setMarks.ts).
           const targetMark = effort ? null : effortMark({ rpe: set.programSet?.rpe }, effortScale);
@@ -1006,7 +1008,7 @@ function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpda
                   picked={effortPickOf(set)}
                   isDark={isDark}
                   onPick={pick => onRate?.(exercise.id, set.type, set.localIdx, pick)}
-                  onSkip={() => onCloseRating?.()}
+                  onSkip={() => onCloseRating?.(exercise.id, set.type, set.localIdx)}
                 />
               ) : (
               <>
@@ -2070,10 +2072,13 @@ function WorkoutScreen() {
   }, [wouldCompleteWorkout, dismissRestTimer, startRestTimer, workoutInfo]);
 
   // The effort chips (components/EffortChips; canvas pick 5B, 2026-11-26):
-  // open in the row of a set as it's ticked, with Log Effort on, and gone at
-  // the next tick, rated or not. By the set's row key, so a row added or
-  // removed elsewhere never moves them.
-  const [rating, setRating] = useState<{ exId: string; rowKey: string } | null>(null);
+  // open in the row of a working set as it's ticked, with Log Effort on, and
+  // put away by a pick, Skip or an untick. They ride on the set itself
+  // (`toRate`, utils/setMarks.ts), so a row added or removed elsewhere never
+  // moves them. With Rate Every Set on (by default; user request, 2026-11-27)
+  // that's all, every set still to rate keeping its own; off, the next tick
+  // shuts them too, rated or not.
+  const rateEvery = setLogging.every;
   // Whether an exercise logs effort: Settings' Log Effort, or its program
   // prescribes a target on it (utils/setMarks.ts; user decision, 2026-11-26:
   // a program turns them on for its own sessions, no switch).
@@ -2085,26 +2090,25 @@ function WorkoutScreen() {
   const toggleDone = useCallback((exId: string, type: "warmup" | "working", idx: number) => {
     const was = logRef.current[exId]?.[type]?.[idx];
     const becomingDone = !was?.done;
-    setLog(prev => {
+    setLog(current => {
+      const done = !current[exId]?.[type][idx]?.done;
+      // Rate Every Set off: a tick shuts any others, rated or not.
+      const prev = done && !rateEvery ? withoutRatingsAsked(current) : current;
       const exLog = prev[exId];
-      if (!exLog) return prev;
+      if (!exLog?.[type][idx]) return current;
       const sets = [...exLog[type]];
-      const done = !sets[idx].done;
       const now = Date.now();
-      sets[idx] = { ...sets[idx], done, doneAt: done ? now : undefined, untickedAt: done ? undefined : now };
+      // A tick opens its chips, a working set's: nobody rates a warm-up. An
+      // untick puts them away.
+      sets[idx] = withRatingAsked(
+        { ...sets[idx], done, doneAt: done ? now : undefined, untickedAt: done ? undefined : now },
+        done && type === "working" && effortOnFor(exId),
+      );
       return { ...prev, [exId]: { ...exLog, [type]: sets } };
     });
     startTimer();
-    if (was) {
-      const rowKey = setRowKey(was, type, idx);
-      // A tick opens them on its set (and so shuts any others), a working
-      // set's: nobody rates a warm-up. An untick of the set they're open on
-      // puts them away.
-      if (becomingDone) setRating(effortOnFor(exId) && type === "working" ? { exId, rowKey } : null);
-      else setRating(r => (r && r.exId === exId && r.rowKey === rowKey ? null : r));
-    }
     if (becomingDone) startRestAfterSet(exId, type, idx);
-  }, [startTimer, startRestAfterSet, effortOnFor]);
+  }, [startTimer, startRestAfterSet, effortOnFor, rateEvery]);
 
   // A set rated: by the chips, or its Effort in the sheet. Its RPE or failure
   // as picked (utils/setMarks.ts withEffort), and the chips close.
@@ -2113,12 +2117,21 @@ function WorkoutScreen() {
       const exLog = prev[exId];
       if (!exLog?.[type][idx]) return prev;
       const sets = [...exLog[type]];
-      sets[idx] = withEffort(sets[idx], pick);
+      sets[idx] = withRatingAsked(withEffort(sets[idx], pick), false);
       return { ...prev, [exId]: { ...exLog, [type]: sets } };
     });
-    setRating(null);
   }, []);
-  const closeRating = useCallback(() => setRating(null), []);
+  // Skip (or Done): the set's chips close, the set as it is.
+  const closeRating = useCallback((exId: string, type: "warmup" | "working", idx: number) => {
+    setLog(prev => {
+      const exLog = prev[exId];
+      const set = exLog?.[type][idx];
+      if (!set?.toRate) return prev;
+      const sets = [...exLog[type]];
+      sets[idx] = withRatingAsked(set, false);
+      return { ...prev, [exId]: { ...exLog, [type]: sets } };
+    });
+  }, []);
 
   // A warm-up set goes after the warm-ups and a working set after the working
   // sets: each lands where it belongs, with nothing to switch over after. A
@@ -2155,13 +2168,14 @@ function WorkoutScreen() {
       } else {
         // Working → warmup: store original position, append to end of warmup.
         // An exercise keeps one straight working set; a warm-up is never a
-        // drop set (utils/setMarks.ts withoutDrop).
+        // drop set and never rated, so its mark, its effort and any chips
+        // open on it go (utils/setMarks.ts asWarmUp).
         const set = exLog.working[localIdx];
         if (!set || (!set.drop && exLog.working.filter(w => !w.drop).length <= 1)) return prev;
         return { ...prev, [exId]: {
           ...exLog,
           working: exLog.working.filter((_, i) => i !== localIdx),
-          warmup: [...exLog.warmup, { ...withoutDrop(set), originWorkingIdx: localIdx }],
+          warmup: [...exLog.warmup, { ...withRatingAsked(asWarmUp(set), false), originWorkingIdx: localIdx }],
         }};
       }
     });
@@ -2798,14 +2812,6 @@ function WorkoutScreen() {
     );
   };
 
-  // Deleted everywhere it's used, its logged sessions kept
-  // (utils/customExerciseStore.ts).
-  const deleteCustomExercise = (exName: string) => {
-    deleteCustomEverywhere(exName)
-      .then(setCustomExercises)
-      .catch((e) => warnStorage("deleteCustomExercise", CUSTOM_KEY, e));
-  };
-
   // Previous-set suggestions derive from history + the CURRENT day, so an
   // exercise programmed on two days (e.g. Lateral Raise on Push and on Arms)
   // suggests that day's last numbers, never the other day's newer ones. The
@@ -3220,14 +3226,19 @@ function WorkoutScreen() {
   const applyLockScreenTicks = useCallback((actions: LiveActivityTickAction[]) => {
     // Each tick does what the card's checkbox does, last time's numbers filling
     // an empty set (utils/liveActivity.ts).
-    setLog(prev => logWithLockScreenTicks(prev, actions, exId => prevHintsById[exId]));
-    // A tick there is the next tick: effort chips left open shut, unrated
-    // (they never open from the lock screen itself).
-    if (actions.length > 0) setRating(null);
+    // With Rate Every Set on, each working set ticked there comes back still
+    // to rate, its chips open (the lock screen has none; user request,
+    // 2026-11-27). Off, a tick there is the next tick: chips left open shut,
+    // unrated, and none open.
+    setLog(prev => {
+      if (actions.length === 0) return prev;
+      if (rateEvery) return logWithLockScreenTicks(prev, actions, exId => prevHintsById[exId], effortOnFor);
+      return logWithLockScreenTicks(withoutRatingsAsked(prev), actions, exId => prevHintsById[exId]);
+    });
     // In-app ticks start the workout timer; anchor to when the first
     // lock-screen tick actually happened, not to this reconciliation moment.
     if (actions.length > 0 && !isRunning && !isPaused) startTimerAt(actions[0].ts);
-  }, [isRunning, isPaused, startTimerAt, prevHintsById]);
+  }, [isRunning, isPaused, startTimerAt, prevHintsById, rateEvery, effortOnFor]);
 
   const applyLockScreenRest = useCallback((endMs: number) => {
     if (endMs > Date.now() + 1000) {
@@ -4023,7 +4034,7 @@ function WorkoutScreen() {
                   onToggleDone={toggleDone}
                   onCheckTick={checkTick}
                   effortScale={setLogging.scale}
-                  ratingRowKey={rating?.exId === exercise.id && effortOnFor(exercise.id) ? rating.rowKey : null}
+                  effortOn={effortOnFor(exercise.id)}
                   onRate={rateSet}
                   onCloseRating={closeRating}
                   plateLine={plateCalcOn && plateKindById[exercise.id] ? plateLineById[exercise.id] ?? null : undefined}
@@ -4335,7 +4346,6 @@ function WorkoutScreen() {
           changing={workoutInfo?.exercises.find(e => e.id === changingExId)?.name ?? ""}
           customExercises={customExercises}
           onSelectMultiple={(names, _sets, customIds) => { changeExercise(changingExId, names[0], customIds[0]); setChangingExId(null); }}
-          onDeleteCustom={deleteCustomExercise}
           onCreateCustom={query => {
             pendingChangingExId.current = changingExId;
             setChangingExId(null);
@@ -4363,7 +4373,6 @@ function WorkoutScreen() {
             names.forEach((name, i) => addExercise(name, i, customIds[i]));
             setAddingExercise(false);
           }}
-          onDeleteCustom={deleteCustomExercise}
           onCreateCustom={query => {
             setAddingExercise(false);
             router.navigate({ pathname: "/create-custom-exercise", params: { name: query } });

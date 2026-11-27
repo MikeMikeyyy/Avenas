@@ -51,13 +51,14 @@ type WidgetNudgeItem = BaseItem & { widgetNudgeToggle: true };
 type PlateCalcItem = BaseItem & { plateCalcToggle: true };
 /** Your Plates: the Plate Calculator sheet on its second step alone. */
 type YourPlatesItem = BaseItem & { yourPlates: true };
-/** Set logging (utils/setLoggingStore.ts): Log Effort, which way it reads
- *  (shown only while it's on), and Drop Sets. */
+/** Set logging (utils/setLoggingStore.ts): Log Effort, which way it reads,
+ *  Rate Every Set, and Drop Sets. */
 type EffortItem = BaseItem & { effortToggle: true };
 type EffortScaleItem = BaseItem & { effortScale: true };
+type RateEveryItem = BaseItem & { rateEveryToggle: true };
 type DropsItem = BaseItem & { dropsToggle: true };
 type SettingsItem = NavigateItem | ToggleItem | UnitItem | ViewModeItem | AutofillItem | LiveActivityItem | WidgetNudgeItem | PlateCalcItem | YourPlatesItem
-  | EffortItem | EffortScaleItem | DropsItem;
+  | EffortItem | EffortScaleItem | RateEveryItem | DropsItem;
 
 /** Effort As: RPE as kept, or RIR (utils/setMarks.ts). */
 const SCALE_OPTIONS: readonly SegmentOption<EffortScale>[] = [
@@ -114,6 +115,9 @@ const SECTIONS: { title: string; items: SettingsItem[] }[] = [
       // to), on by default (user decision, 2026-11-27).
       { icon: "speedometer-outline", label: "Log Effort", effortToggle: true },
       { icon: "", label: "Effort As", effortScale: true, renderIcon: () => <View style={{ width: 20 }} /> },
+      // Every ticked set waits for its rating, the lock screen's too (user
+      // request, 2026-11-27). On by default.
+      { icon: "", label: "Rate Every Set", rateEveryToggle: true, renderIcon: () => <View style={{ width: 20 }} /> },
       { icon: "trending-down-outline", label: "Drop Sets", dropsToggle: true },
       // iOS-only: the lock-screen / Dynamic Island workout card (Live Activity).
       ...(Platform.OS === "ios"
@@ -235,8 +239,8 @@ export default function SettingsScreen() {
     void saveWidgetNudge(next);
   };
 
-  // Set logging (utils/setLoggingStore.ts): Log Effort and which way it reads,
-  // and Drop Sets. Read here as the page opens; the Workout tab reads it as it
+  // Set logging (utils/setLoggingStore.ts): Log Effort, which way it reads,
+  // Rate Every Set, and Drop Sets. Read here as the page opens; the Workout tab reads it as it
   // comes into view.
   const [setLogging, setSetLogging] = useState<SetLogging>(DEFAULT_SET_LOGGING);
   useEffect(() => {
@@ -404,8 +408,9 @@ export default function SettingsScreen() {
           <View key={section.title} style={styles.section}>
             <Text style={[styles.sectionLabel, { color: t.ts }]}>{section.title}</Text>
             <NeuCard dark={isDark} style={styles.sectionCard}>
-              {/* Effort As stays with Log Effort off: a program's targets read
-                  in it too (utils/setMarks.ts effortTargetText). */}
+              {/* Effort As and Rate Every Set stay with Log Effort off: a
+                  program's targets read in it too and open the chips
+                  (utils/setMarks.ts effortTargetText, prescribesEffort). */}
               {section.items.filter(item => plateCalcOn || !("yourPlates" in item)).map((item, i) => (
                 <View key={item.label}>
                   {i > 0 && <View style={[styles.divider, { backgroundColor: t.div }]} />}
@@ -499,6 +504,17 @@ export default function SettingsScreen() {
                         onChange={k => changeSetLogging({ scale: k })}
                         segmentLabel={label => `Effort as ${label}`}
                         style={styles.scaleSwitch}
+                      />
+                    </View>
+                  ) : "rateEveryToggle" in item ? (
+                    <View style={styles.row}>
+                      <View style={styles.rowLeft}>
+                        {item.renderIcon?.(t.icon)}
+                        <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
+                      </View>
+                      <AppSwitch
+                        value={setLogging.every}
+                        onValueChange={v => changeSetLogging({ every: v })}
                       />
                     </View>
                   ) : "dropsToggle" in item ? (

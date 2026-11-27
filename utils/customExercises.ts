@@ -144,6 +144,27 @@ export function withCurrentCustomNames(workouts: WorkoutMap, customs: CustomExer
   return changed ? next : workouts;
 }
 
+/**
+ * Your exercises live in `before` and deleted in `after`: deleted while a
+ * screen was away (its page's Delete, app/create-custom-exercise.tsx; user
+ * request, 2026-11-27, it was beside Edit in the picker). A screen holding
+ * days in memory takes each out of them (withoutCustomExercise) as it comes
+ * back, or its next save would put it back in the program. Matched by id, one
+ * made before ids by its name; one gone from the list altogether (a restore)
+ * wasn't deleted, and nothing else is touched.
+ */
+export function newlyDeleted(before: CustomExercise[], after: CustomExercise[]): CustomExercise[] {
+  return before.filter(b => {
+    if (!isLive(b)) return false;
+    if (b.id) {
+      const now = after.find(a => a.id === b.id);
+      return !!now && !isLive(now);
+    }
+    const named = after.filter(a => !a.id && sameName(a.name, b.name));
+    return named.length > 0 && !named.some(isLive);
+  });
+}
+
 /** What's kept of a deleted exercise: what its sessions are read with (name,
  *  muscles, steps). Its photo and video are deleted with it. */
 export function tombstoneOf(c: CustomExercise, today: string): CustomExercise {

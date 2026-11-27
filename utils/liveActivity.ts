@@ -25,7 +25,7 @@ import { pendingSetsInOrder } from "./nextSet";
 import { flatIndexOf, prevFillFor } from "./setRows";
 import { restAfterSet } from "./supersets";
 
-type LiveSet = { weight: string; reps: string; done: boolean; doneAt?: number; untickedAt?: number; drop?: boolean };
+type LiveSet = { weight: string; reps: string; done: boolean; doneAt?: number; untickedAt?: number; drop?: boolean; toRate?: true };
 type LiveExerciseLog = { warmup: LiveSet[]; working: LiveSet[] };
 export type LiveActivityExercise = { id: string; name: string; restSeconds?: number; isHold?: boolean; supersetId?: string };
 
@@ -139,7 +139,9 @@ export type LockScreenTick = { exId: string; setType: "warmup" | "working"; setI
  * stamped with when it was ticked there so the set ticked last stays right
  * (and an untick it had is cleared, as a tick in the app clears it). A set
  * already ticked, or no longer there, is left alone. It used to come back
- * ticked but empty (user report, 2026-10-05).
+ * ticked but empty (user report, 2026-10-05). A working set of an exercise
+ * `asksRating` says is rated comes back with its effort chips open, to rate
+ * in the app (Settings' Rate Every Set, utils/setMarks.ts ratingAsked).
  */
 export function logWithLockScreenTicks<
   S extends LiveSet,
@@ -148,6 +150,7 @@ export function logWithLockScreenTicks<
   log: Record<string, X>,
   ticks: readonly LockScreenTick[],
   prevHintsFor: (exerciseId: string) => readonly string[] | undefined,
+  asksRating: (exerciseId: string) => boolean = () => false,
 ): Record<string, X> {
   let next = log;
   for (const t of ticks) {
@@ -157,7 +160,8 @@ export function logWithLockScreenTicks<
     if (!exLog || !sets || !set || set.done) continue;
     const updated = [...sets];
     const prevHint = prevHintsFor(t.exId)?.[flatIndexOf(exLog.warmup.length, t.setType, t.setIdx)];
-    updated[t.setIdx] = { ...set, ...prevFillFor(set, prevHint), done: true, doneAt: t.ts, untickedAt: undefined };
+    const rate = t.setType === "working" && asksRating(t.exId);
+    updated[t.setIdx] = { ...set, ...prevFillFor(set, prevHint), done: true, doneAt: t.ts, untickedAt: undefined, ...(rate ? { toRate: true as const } : {}) };
     next = { ...next, [t.exId]: { ...exLog, [t.setType]: updated } };
   }
   return next;

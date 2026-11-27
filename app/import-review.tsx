@@ -49,7 +49,6 @@ import {
 import { matchExerciseName, type ExerciseMatch } from "../utils/exerciseMatch";
 import { ANDROID_HISTORY_LIMIT_CHARS, ImportTooLargeError, pendingImport, saveImport, setPendingImport } from "../utils/importStore";
 import { liveCustoms } from "../utils/customExercises";
-import { deleteCustomExercise as deleteCustomEverywhere } from "../utils/customExerciseStore";
 import { ALERT_SETTLE_MS } from "../lib/photoPicker";
 import { scheduleCloudPush } from "../lib/syncManager";
 import { marksLine } from "../utils/setMarks";
@@ -478,7 +477,6 @@ export default function ImportReviewScreen() {
             if (names.length > 0) setChoice(pickingFor, { name: names[0], ...(customIds[0] ? { customId: customIds[0] } : {}) });
             setPickingFor(null);
           }}
-          onDeleteCustom={name => { void deleteCustomEverywhere(name).then(setCustoms).catch(() => {}); }}
           onCreateCustom={query => {
             pendingPick.current = pickingFor;
             setPickingFor(null);

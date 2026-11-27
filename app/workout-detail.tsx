@@ -70,7 +70,6 @@ import { loadCachedClientData } from "../utils/trainerStore";
 import { swapOrigin } from "../utils/workout";
 import { customIdForName } from "../utils/customExercises";
 import { exercisePageParams } from "../utils/customExerciseDetails";
-import { deleteCustomExercise as deleteCustomEverywhere } from "../utils/customExerciseStore";
 import { fromYMD } from "../utils/dates";
 import { displayWorkoutName } from "../utils/programDays";
 import { achievementsForWorkout, prSetsOfWorkout } from "../utils/achievements";
@@ -1201,8 +1200,6 @@ export default function WorkoutDetailScreen() {
         }}
         // Deleted everywhere it's used, its logged sessions kept
         // (utils/customExerciseStore.ts).
-        onDeleteCustom={name => { deleteCustomEverywhere(name).then(setCustomExercises).catch(() => {}); }}
-        onEditCustom={() => {}}
         onCreateCustom={() => {}}
         onClose={() => { setChangingExIdx(null); setAddingExercise(false); }}
         isDark={isDark}

@@ -9,6 +9,10 @@
 // edit takes no slot). Both sit on a blur that rises from the foot, the page
 // top's own (MaskedView + LinearGradient + BlurView), so the cards' words
 // passing under them blur away rather than run into the line.
+//
+// Editing one, Delete Exercise is the page's last card (user request,
+// 2026-11-27): it was a red button beside Edit on the picker's row, and the
+// two of them with the add badge left a long name cut short there.
 
 import { useState, useEffect, useCallback, type ReactNode } from "react";
 import {
@@ -38,7 +42,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
-  APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, ON_FILL,
+  APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, DANGER_BRIGHT, ON_FILL,
   accentTextColor, dangerTextColor, tipFill,
 } from "../constants/theme";
 import { cardButton, PILL_H, PILL_SHADOW } from "../constants/buttons";
@@ -47,7 +51,7 @@ import {
   type SelectableMuscle, type CustomExercise,
 } from "../constants/exercises";
 import { customNameTaken, liveCustoms, liveIndexOf, newCustomId } from "../utils/customExercises";
-import { renameCustomExercise } from "../utils/customExerciseStore";
+import { deleteCustomExercise, renameCustomExercise } from "../utils/customExerciseStore";
 import { refreshAssisted } from "../utils/assistedStore";
 import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
@@ -59,6 +63,7 @@ import AppSwitch from "../components/AppSwitch";
 import FilterChip from "../components/FilterChip";
 import ExpandReveal, { useReveal } from "../components/ExpandReveal";
 import PlatesIcon from "../components/icons/PlatesIcon";
+import TrashIcon from "../components/TrashIcon";
 import { PLATE_KINDS, PLATE_KIND_LABEL, isPlateKind, type PlateKind } from "../utils/plates";
 import { alertMessage } from "../utils/errors";
 import { exerciseByName } from "../utils/exerciseLookup";
@@ -357,6 +362,34 @@ export default function CreateCustomExerciseScreen() {
     }
   };
 
+  // Delete, editing one (utils/customExerciseStore.ts): out of every program
+  // it's in, its slot freed, what's logged with it kept. The exercise as it's
+  // saved (editName), whatever's been typed over its name here.
+  const handleDelete = () => {
+    if (!editName || saving) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Alert.alert(
+      "Delete Exercise",
+      `"${editName}" comes out of any program it's in and frees up a slot. Workouts you've logged with it stay in your Journal and Progress.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => {
+            setSaving(true);
+            deleteCustomExercise(editName)
+              .then(() => router.back())
+              .catch(e => {
+                setSaving(false);
+                Alert.alert("Couldn't delete", alertMessage(e, "Please try again."));
+              });
+          },
+        },
+      ],
+    );
+  };
+
   const name = exerciseName.trim();
   const canSave = name.length > 0 && selectedMuscles.length > 0;
   const slotsLeft = Math.max(0, MAX_CUSTOM - slotCount);
@@ -588,6 +621,24 @@ export default function CreateCustomExerciseScreen() {
         <NeuCard dark={isDark} style={styles.card}>
           <StepsEditor steps={steps} onChange={setSteps} onDragStateChange={setStepsDragging} />
         </NeuCard>
+
+        {/* Editing one: Delete, the page's last card (it was beside Edit on
+            the picker's row, which cut long names short). */}
+        {isEditMode ? (
+          <NeuCard dark={isDark} style={styles.card}>
+            <TouchableOpacity
+              onPress={handleDelete}
+              disabled={saving}
+              activeOpacity={0.7}
+              style={styles.deleteRow}
+              accessibilityRole="button"
+              accessibilityLabel={`Delete ${editName}`}
+            >
+              <TrashIcon size={19} color={DANGER_BRIGHT} />
+              <Text style={[styles.deleteText, { color: DANGER_BRIGHT }]}>Delete Exercise</Text>
+            </TouchableOpacity>
+          </NeuCard>
+        ) : null}
       </KeyboardAwareScrollView>
 
       <Reanimated.View pointerEvents="box-none" style={[styles.foot, liftStyle]}>
@@ -654,6 +705,8 @@ const styles = StyleSheet.create({
   labelRequired:   { fontFamily: FontFamily.bold, fontSize: 12 },
   labelNote:       { fontFamily: FontFamily.regular, fontSize: 12 },
   card:            { marginBottom: 24 },
+  deleteRow:       { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 15 },
+  deleteText:      { fontFamily: FontFamily.semibold, fontSize: 15 },
   hairline:        { height: StyleSheet.hairlineWidth, marginHorizontal: 16 },
 
   // The preview: the list's thumbnail, the name and the muscles' tags.

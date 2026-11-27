@@ -24,7 +24,7 @@ import type { CompletedExercise, CompletedWorkout, Exercise, SavedProgram, Worko
 import { exerciseIdentity, sameExercise } from "../utils/exerciseNames";
 import {
   customFor, customIdForName, customNameTaken, isDeletedExercise, isThisCustom, liveCustoms, liveIndexOf,
-  newCustomId, tombstoneOf, withCurrentCustomNames, withRenamedCustom, withoutCustomExercise,
+  newCustomId, newlyDeleted, tombstoneOf, withCurrentCustomNames, withRenamedCustom, withoutCustomExercise,
 } from "../utils/customExercises";
 import {
   carriedExercises, exerciseSummaryParams, knownCustomExercises, sharedExercises, stampCustomDetails,
@@ -134,6 +134,18 @@ ok(withoutA["1:Lower"] === rows["1:Lower"], "delete: a day without it is the sam
 eq(withoutCustomExercise(rows, L)["0:Upper"].map(e => e.id), ["e1", "e2", "e3", "e5"], "delete: one made before ids, by its name");
 const noA = { "1:Lower": rows["1:Lower"] };
 ok(withoutCustomExercise(noA, A) === noA, "delete: the same object back when it wasn't there");
+
+// Deleted on its page while the builder was away (newlyDeleted; user request,
+// 2026-11-27: Delete moved from the picker's row to the exercise's page).
+const Sled: CustomExercise = { id: "cxB", name: "Sled Drag", muscles: ["Legs"] };
+eq(newlyDeleted([A, Sled, L], [tombA, Sled, L]), [A], "back from its page: the one deleted there, by id");
+eq(newlyDeleted([A, Sled, L], [A, Sled, tombL]), [L], "back from its page: one made before ids, by its name");
+eq(newlyDeleted([A, Sled, L], [A, Sled, L]), [], "back from its page: nothing deleted, nothing taken out");
+eq(newlyDeleted([A, Sled], [Sled]), [], "back from its page: one gone from the list (a restore) wasn't deleted");
+eq(newlyDeleted([tombA, Sled], [tombA, Sled]), [], "back from its page: one deleted before it left isn't taken out again");
+eq(newlyDeleted([L], [tombL, { ...L }]), [], "back from its page: an old deleted namesake of one made before ids leaves the live one be");
+eq(newlyDeleted([A, Sled, L], [tombA, Sled, L]).reduce((w, c) => withoutCustomExercise(w, c), rows)["0:Upper"].map(e => e.id), ["e1", "e3", "e4", "e5"],
+  "back from its page: only the deleted exercise's rows leave the days held");
 
 const renamedB = withRenamedCustom(rows, { ...A, id: "cxB" }, "Landmine Spin");
 eq(renamedB["0:Upper"].map(e => e.name), ["Barbell Bench Press", "Landmine Twist", "Landmine Spin", "Cable Twist", "Cable Twist"],

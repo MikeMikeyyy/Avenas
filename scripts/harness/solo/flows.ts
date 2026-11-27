@@ -52,7 +52,8 @@ import { clashingDays, planImport, readWorkoutCsv, type DayChoice, type Exercise
 import { matchExerciseName } from "../../../utils/exerciseMatch";
 import { broughtBack, loadImports, saveImport, undoImport, type ImportRecord } from "../../../utils/importStore";
 import { joinSuperset, restAfterSet, supersetRuns } from "../../../utils/supersets";
-import { dropSetCount, effortTargetOf, withDropSetAdded, withEffort, withEffortTarget, withoutDropSets } from "../../../utils/setMarks";
+import { dropSetCount, effortTargetOf, ratingAsked, withDropSetAdded, withEffort, withEffortTarget, withoutDropSets, withRatingAsked } from "../../../utils/setMarks";
+import { logWithLockScreenTicks } from "../../../utils/liveActivity";
 import { repPrSetsOfWorkout } from "../../../utils/repPrs";
 import { nextSetOf } from "../../../utils/nextSet";
 import { completedExercises, hasEnteredSets, type DraftSet, type WorkoutDraft } from "../../../utils/unfinishedSession";
@@ -774,6 +775,59 @@ const workoutSteps: Step[] = [
       if (JSON.stringify(prev?.drop) !== JSON.stringify(["70×10"]) || prev?.working.length !== 2) {
         issues.push(`next time ${firstName} reads last time as ${JSON.stringify(prev)}: its drop set among its working sets, or missing`);
       }
+      return issues;
+    },
+  },
+  {
+    // Rate Every Set (utils/setMarks.ts ratingAsked; user request,
+    // 2026-11-27): today's first exercise's two working sets ticked on the
+    // lock screen, where there are no chips, come back to the app still to
+    // rate, filled from what was typed; the first is rated RPE 8 there and the
+    // second skipped. Both stay open whatever else is ticked meanwhile, and
+    // the session saves the one rating and no mark of the chips.
+    label: "Workout tab: sets ticked on the lock screen rated in the app, and log it",
+    enabled: s => { const w = workoutTab(s); return !w.completed && !!w.shows && !onCustom(s) && todaysExercises(s).length >= 2; },
+    changes: { history: true },
+    run: async s => {
+      const exercises = todaysExercises(s);
+      const [first, second] = exercises;
+      let log: Record<string, { warmup: DraftSet[]; working: DraftSet[]; notes: string }> = Object.fromEntries(exercises.map(e => [e.id, {
+        warmup: [] as DraftSet[],
+        working: e.id === first.id
+          ? [{ weight: "100", reps: "8", done: false }, { weight: "100", reps: "7", done: false }]
+          : [{ weight: "60", reps: "8", done: false }],
+        notes: "",
+      }]));
+      log = logWithLockScreenTicks(log, [
+        { exId: first.id, setType: "working", setIdx: 0, ts: 1 },
+        { exId: first.id, setType: "working", setIdx: 1, ts: 2 },
+      ], () => [], () => true);
+      const asked = log[first.id].working.map(x => ratingAsked(x, "working"));
+      // Back in the app: the second exercise's set ticked in it, with both
+      // still open (Rate Every Set on leaves them).
+      log[second.id].working[0] = withRatingAsked({ ...log[second.id].working[0], done: true, doneAt: 3 }, true);
+      const stillOpen = log[first.id].working.map(x => ratingAsked(x, "working"));
+      // RPE 8 on the first, Skip on the second, and the third rated as well.
+      log[first.id].working[0] = withRatingAsked(withEffort(log[first.id].working[0], { rpe: 8 }), false);
+      log[first.id].working[1] = withRatingAsked(log[first.id].working[1], false);
+      log[second.id].working[0] = withRatingAsked(withEffort(log[second.id].working[0], { rpe: 9 }), false);
+      const open = Object.values(log).flatMap(l => l.working).filter(x => ratingAsked(x, "working")).length;
+      for (const e of exercises.slice(2)) log[e.id].working[0] = { ...log[e.id].working[0], done: true, doneAt: 4 };
+      const w = await finishWorkout(s, workoutTab(s).shows!, completedExercises(exercises, log, true, new Set()));
+      await completeIfFinished();
+      return { w, asked, stillOpen, open };
+    },
+    check: (_b, after, result) => {
+      const { w, asked, stillOpen, open } = result as { w: CompletedWorkout; asked: boolean[]; stillOpen: boolean[]; open: number };
+      const issues = [...sessionLandsOnToday(after, w), ...endedWhenFinished(after)];
+      if (asked.join() !== "true,true") issues.push(`sets ticked on the lock screen came back to rate as ${asked.join()}`);
+      if (stillOpen.join() !== "true,true") issues.push(`a tick in the app shut the lock screen's sets' chips: ${stillOpen.join()}`);
+      if (open !== 0) issues.push(`${open} set(s) still to rate after each was rated or skipped`);
+      const saved = after.history.find(x => x.id === w.id);
+      const sets = saved?.exercises.flatMap(e => e.sets) ?? [];
+      if (sets.some(x => "toRate" in x)) issues.push("the session saved a set's open chips");
+      const firstRpes = (saved?.exercises[0]?.sets ?? []).map(x => x.rpe ?? null);
+      if (JSON.stringify(firstRpes) !== "[8,null]") issues.push(`the first exercise saved its ratings as ${JSON.stringify(firstRpes)}`);
       return issues;
     },
   },

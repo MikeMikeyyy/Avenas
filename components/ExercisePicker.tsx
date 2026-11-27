@@ -7,8 +7,8 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, DANGER_BRIGHT, GOLD, GOLD_DARK, NEU_BG, NEU_BG_DARK } from "../constants/theme";
-import { darkGlow, haloGlow, pill, pillGlow, PILL_H_SM, PILL_RADIUS, PILL_SHADOW } from "../constants/buttons";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, GOLD, GOLD_DARK, NEU_BG, NEU_BG_DARK } from "../constants/theme";
+import { darkGlow, pill, pillGlow, PILL_H_SM, PILL_RADIUS, PILL_SHADOW } from "../constants/buttons";
 import { DEFAULT_SET_COUNT_KEY } from "../constants/programs";
 import { getJSON, setJSON } from "../utils/storage";
 import {
@@ -24,7 +24,6 @@ import { exerciseKey } from "../utils/exerciseNames";
 import { loadCarriedExercises } from "../lib/exerciseMedia";
 import ExerciseImage from "./ExerciseImage";
 import FavouriteStar from "./FavouriteStar";
-import TrashIcon from "./TrashIcon";
 import SquarePenIcon from "./SquarePenIcon";
 import BounceButton from "./BounceButton";
 import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "./SheetChrome";
@@ -71,8 +70,11 @@ export interface ExercisePickerProps {
    * Exercise" with numbered multi-picks and quietly kept only the first.
    */
   changing?: string;
-  onDeleteCustom: (name: string) => void;
-  onEditCustom: (name: string) => void;
+  /** A custom exercise's edit: its page (app/create-custom-exercise.tsx),
+   *  where it's deleted too. Without it (a screen that doesn't open that page)
+   *  its row has no edit button. Delete used to sit beside it on the row and
+   *  left a name "Single Arm Cable Lat Pulldo…" (user request, 2026-11-27). */
+  onEditCustom?: (name: string) => void;
   /** `query` is what's in the search box (trimmed, possibly empty): the name
    *  the user was looking for, which the create screen starts from. */
   onCreateCustom: (query: string) => void;
@@ -105,7 +107,7 @@ const MAX_SET_COUNT = 10;
 const FALLBACK_SET_COUNT = 3;
 
 export default function ExercisePicker({
-  visible, subtitle, customExercises: allCustomExercises, onSelectMultiple, withSetCount, changing, onDeleteCustom, onEditCustom, onCreateCustom, onClose, isDark,
+  visible, subtitle, customExercises: allCustomExercises, onSelectMultiple, withSetCount, changing, onEditCustom, onCreateCustom, onClose, isDark,
 }: ExercisePickerProps) {
   // A deleted exercise is kept for its old sessions, never offered again.
   const customExercises = useMemo(() => liveCustoms(allCustomExercises), [allCustomExercises]);
@@ -226,7 +228,7 @@ export default function ExercisePicker({
   // the top, ordered by muscle group then name (a search is one ranked list
   // instead, below). A starred CATALOGUE exercise leaves EXERCISES, but a
   // starred custom one stays under CUSTOM as well: that section is the user's
-  // own inventory (its slots, edit and delete), and a starred exercise vanishing
+  // own inventory (its slots and its edit), and a starred exercise vanishing
   // from it read as lost. The same goes for FROM YOUR TRAINER, which is the
   // trainer's set. Search and the muscle chips filter favourites exactly like
   // everything else, so a filtered view never shows a favourite that doesn't
@@ -235,13 +237,13 @@ export default function ExercisePicker({
   // FROM YOUR TRAINER is someone else's custom exercises that your programs
   // carry (utils/customExerciseDetails.ts). Picking one adds it with the
   // trainer's photo, video and steps, and it takes none of your slots, so its
-  // rows have no edit or delete: it isn't yours to change.
+  // rows have no edit: it isn't yours to change.
   const shared = useMemo(
     () => sharedExercises(customExercises, carried.carried, carried.me),
     [customExercises, carried],
   );
   // The Custom chip shows only while there's a custom exercise to filter to,
-  // so one left on after the last went (deleted here or on the other phone)
+  // so one left on after the last went (deleted on its page or on the other phone)
   // is off.
   const hasCustoms = customExercises.length > 0 || shared.length > 0;
   const customOnly = customOnlyPicked && hasCustoms;
@@ -477,17 +479,16 @@ export default function ExercisePicker({
             <ExerciseImage exerciseId={`custom:${e.name}`} overrideUri={e.imageUri} variant="thumb" size={52} radius={10}
               backgroundColor={t.div} fallbackColor={t.ts} />
           ))}
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.pickerExName, { color: t.tp }]} numberOfLines={1}>{e.name}</Text>
+          <View style={styles.pickerText}>
+            <Text style={[styles.pickerExName, { color: t.tp }]} numberOfLines={2}>{e.name}</Text>
             <Text style={[styles.pickerExMeta, { color: t.ts }]} numberOfLines={1}>
               {e.muscles.join(", ") || "Custom"}
             </Text>
           </View>
-          {/* Edit and delete as round buttons the size of the add badge, in
-              the app's white (control surface) and red (DANGER_BRIGHT + halo)
-              button treatments. The inner touchable claims the tap, so the
-              row's pick doesn't also fire. */}
-          <View style={styles.customActions}>
+          {/* Edit, a round button the size of the add badge in the app's white
+              (control surface): its page has Delete at its foot. The inner
+              touchable claims the tap, so the row's pick doesn't also fire. */}
+          {onEditCustom ? (
             <BounceButton
               onPress={() => onEditCustom(e.name)}
               accessibilityLabel={`Edit ${e.name}`}
@@ -497,25 +498,7 @@ export default function ExercisePicker({
                 <SquarePenIcon size={15} color={t.tp} />
               </View>
             </BounceButton>
-            <BounceButton
-              onPress={() => {
-                Alert.alert(
-                  "Delete Exercise",
-                  `"${e.name}" comes out of any program it's in and frees up a slot. Workouts you've logged with it stay in your Journal and Progress.`,
-                  [
-                    { text: "Cancel", style: "cancel" },
-                    { text: "Delete", style: "destructive", onPress: () => onDeleteCustom(e.name) },
-                  ]
-                );
-              }}
-              accessibilityLabel={`Delete ${e.name}`}
-              accessibilityRole="button"
-            >
-              <View style={[styles.circleBtn, { backgroundColor: DANGER_BRIGHT, ...haloGlow(DANGER_BRIGHT, 0.5, 6, isDark) }]}>
-                <TrashIcon size={16} color="#fff" />
-              </View>
-            </BounceButton>
-          </View>
+          ) : null}
           {renderPickBadge(e.name)}
         </TouchableOpacity>
       );
@@ -532,8 +515,8 @@ export default function ExercisePicker({
             <ExerciseImage exerciseId={`custom:${e.name}`} overrideUri={e.imageUri} variant="thumb" size={52} radius={10}
               backgroundColor={t.div} fallbackColor={t.ts} />
           ))}
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.pickerExName, { color: t.tp }]} numberOfLines={1}>{e.name}</Text>
+          <View style={styles.pickerText}>
+            <Text style={[styles.pickerExName, { color: t.tp }]} numberOfLines={2}>{e.name}</Text>
             <Text style={[styles.pickerExMeta, { color: t.ts }]} numberOfLines={1}>
               {e.muscles.join(", ") || "From your trainer"}
             </Text>
@@ -554,8 +537,8 @@ export default function ExercisePicker({
           <ExerciseImage exerciseId={e.id} variant="thumb" size={52} radius={10}
             backgroundColor={t.div} fallbackColor={t.ts} />
         ))}
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.pickerExName, { color: t.tp }]} numberOfLines={1}>{e.name}</Text>
+        <View style={styles.pickerText}>
+          <Text style={[styles.pickerExName, { color: t.tp }]} numberOfLines={2}>{e.name}</Text>
           <Text style={[styles.pickerExMeta, { color: t.ts }]} numberOfLines={1}>
             {e.equipment} · {e.primaryMuscle}
           </Text>
@@ -835,9 +818,12 @@ const styles = StyleSheet.create({
   // Its line is t.sheetLine, as the reorder sheet's rows: t.div all but
   // vanished on the glass sheet (user request, 2026-10-30).
   pickerRow:          { height: ROW_H, flexDirection: "row", alignItems: "center", paddingHorizontal: 16, borderBottomWidth: 1, gap: 12 },
-  pickerExName:        { fontFamily: FontFamily.semibold, fontSize: 15 },
-  pickerExMeta:        { fontFamily: FontFamily.regular, fontSize: 12, marginTop: 2 },
-  customActions:       { flexDirection: "row", alignItems: "center", gap: 8 },
+  // A name wraps to a second line rather than end in "…" (user request,
+  // 2026-11-27): two lines and the muscles line (19 + 19 + 2 + 15) sit inside
+  // the row's fixed ROW_H, so getItemLayout's offsets hold.
+  pickerText:          { flex: 1, justifyContent: "center" },
+  pickerExName:        { fontFamily: FontFamily.semibold, fontSize: 15, lineHeight: 19 },
+  pickerExMeta:        { fontFamily: FontFamily.regular, fontSize: 12, lineHeight: 15, marginTop: 2 },
   circleBtn:           { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   pickerAddBtn:        { width: 32, height: 32, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   pickerAddNum:        { fontFamily: FontFamily.bold, fontSize: 13, color: "#fff" },

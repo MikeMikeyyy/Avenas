@@ -4,8 +4,10 @@
 // height. So nothing on the card moves when they open or close, and the
 // plates line under the set up next stays where it is (components/PlateLine).
 //
-// A rating is never needed: they go at the next tick, rated or not, and Skip
-// puts them away now. A pick is the set's RPE (or, as RIR, the reps left:
+// They stay on a set till it's rated or Skip puts them away, whatever's ticked
+// after it, so a set ticked on the lock screen is rated in the app (Settings'
+// Rate Every Set, on by default; user request, 2026-11-27). With it off they
+// go at the next tick, rated or not. A pick is the set's RPE (or, as RIR, the reps left:
 // utils/setMarks.ts keeps RPE either way), or Failure. The screen draws them
 // in place of the row's PREVIOUS, KG and REPS; the set's label and its tick
 // stay beside them, so the tick still unticks it.
