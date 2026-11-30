@@ -82,6 +82,8 @@ export async function fetchGroupMembers(groupId: string): Promise<GroupMember[]>
     // Absent from a database without 0063: nothing is offered on them then.
     ...(r.account_type ? { accountType: r.account_type === "pt" ? "pt" as const : "gym_user" as const } : {}),
     ...(r.connection ? { connection: r.connection } : {}),
+    // Absent from a database without 0071, and once they've joined.
+    ...(r.invited_by ? { invitedBy: r.invited_by } : {}),
   }));
 }
 
@@ -143,6 +145,15 @@ export async function fetchMyGroupInvites(): Promise<GroupInvite[]> {
     ownerPhotoUri: r.owner_avatar ?? undefined,
     memberCount: r.member_count,
     invitedAtISO: r.invited_at,
+    // One of the group's trainers (0071); the owner's own invite needs none.
+    ...(r.inviter_id && r.inviter_id !== r.owner_id ? {
+      inviter: {
+        id: r.inviter_id,
+        name: r.inviter_name || "A trainer",
+        initials: makeInitials(r.inviter_name || "A trainer"),
+        photoUri: r.inviter_avatar ?? undefined,
+      },
+    } : {}),
   }));
 }
 
@@ -290,8 +301,35 @@ export async function removeOwnedGroupPhotos(uid: string): Promise<void> {
   await removeGroupPhotos((data ?? []).map(g => g.id as string));
 }
 
+/** Invite people to a group (migration 0071): its owner or one of its
+ *  trainers, each person a connection of mine. Returns who WAS invited: the
+ *  server skips, without a word, anyone already in or invited, no longer
+ *  connected, or across a block with the owner. Throws when I may not invite
+ *  (isNotGroupTrainerError) or the group is full (isGroupFullError). */
+export async function inviteToGroup(groupId: string, userIds: string[]): Promise<string[]> {
+  const { data, error } = await supabase.rpc("invite_to_group", { p_group: groupId, p_user_ids: userIds });
+  if (error) throw new Error(error.message);
+  return (data as string[] | null) ?? [];
+}
+
+/** Take back an invite before it's answered (0071): the owner any, a trainer
+ *  of the group those they sent. False when there was nothing of mine to take
+ *  (they've answered, or it was someone else's). */
+export async function cancelGroupInvite(groupId: string, userId: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc("cancel_group_invite", { p_group: groupId, p_user: userId });
+  if (error) throw new Error(error.message);
+  return data === true;
+}
+
+/** The database's refusal to invite for someone who isn't the group's owner
+ *  or a trainer of it (now, at least: the owner may have changed their role). */
+export const isNotGroupTrainerError = (e: unknown): boolean =>
+  e instanceof Error && e.message.includes("not_group_trainer");
+
 /** Replace the roster wholesale (owner only). The owner's own membership is
- *  preserved server-side regardless of what's passed. */
+ *  preserved server-side regardless of what's passed. Pass the roster as the
+ *  server has it now with my changes on it (rosterAfter), never a list read
+ *  when a page opened: a trainer's invite sent since would be taken away. */
 export async function setGroupMembers(groupId: string, memberIds: string[]): Promise<void> {
   const { error } = await supabase.rpc("set_group_members", {
     p_group: groupId,

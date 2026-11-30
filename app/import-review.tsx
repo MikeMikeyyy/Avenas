@@ -5,6 +5,13 @@
 // are in when the file doesn't say (Strong's older export), and what each of
 // its exercises becomes.
 //
+// Your Program (user request and decisions, 2026-11-30): the file's workouts
+// on days with nothing of yours, in the active program's run, each a custom
+// workout unless it's added to the program, on the day suggested (the one of
+// its name, else the program's day on its date) or another picked; All
+// Workouts adds every one with a day to suggest, or takes them all out
+// (utils/workoutImport.ts programOffers, planImport's intoProgram).
+//
 // Exercises are matched as utils/exerciseMatch.ts says: sure ones under
 // Matched, guesses under To Check, the rest under No Match, which come in under
 // their own names: in the Journal and their history, never in the picker (user
@@ -38,17 +45,19 @@ import { PILL_H, darkGlow, pillGlow } from "../constants/buttons";
 import { BAR_STACK_GAP, scrollEndPadding } from "../constants/floatingBars";
 import { useFloatingBarsReach } from "../hooks/useFloatingBars";
 import { CUSTOM_KEY, type CustomExercise } from "../constants/exercises";
-import { PROGRAMS_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
+import { PROGRAMS_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type ProgramDayRef, type SavedProgram } from "../constants/programs";
 import { getJSON } from "../utils/storage";
 import { MONTH_NAMES, fromYMD } from "../utils/dates";
 import type { WeightUnit } from "../utils/units";
-import { displayWorkoutName } from "../utils/programDays";
+import { displayWorkoutName, programDays } from "../utils/programDays";
 import {
-  clashingDays, exercisesIn, planImport, SOURCE_NAMES, type DayChoice, type DayClash, type ExerciseChoice,
+  clashingDays, exercisesIn, planImport, programOffers, SOURCE_NAMES, type DayChoice, type DayClash, type ExerciseChoice, type ProgramOffer,
 } from "../utils/workoutImport";
 import { matchExerciseName, type ExerciseMatch } from "../utils/exerciseMatch";
 import { ANDROID_HISTORY_LIMIT_CHARS, ImportTooLargeError, pendingImport, saveImport, setPendingImport } from "../utils/importStore";
 import { liveCustoms } from "../utils/customExercises";
+import { autoPauseWasStale } from "../utils/programHolds";
+import { readAutoPause } from "../utils/syncLocal";
 import { ALERT_SETTLE_MS } from "../lib/photoPicker";
 import { scheduleCloudPush } from "../lib/syncManager";
 import { marksLine } from "../utils/setMarks";
@@ -80,8 +89,13 @@ export default function ImportReviewScreen() {
   const [customs, setCustoms] = useState<CustomExercise[] | null>(null);
   const [history, setHistory] = useState<CompletedWorkout[] | null>(null);
   const [programs, setPrograms] = useState<SavedProgram[]>([]);
+  /** The hold the app last put on by itself (utils/syncLocal.ts), if any. */
+  const [autoHold, setAutoHold] = useState<{ programId: string; pausedAt: string } | null>(null);
   // What each day already logged gets; one not in here is skipped.
   const [days, setDays] = useState<Record<string, DayChoice>>({});
+  // The file's workouts put in the active program, each on the day picked
+  // (by importKey: its dayId); one not in here comes in as a custom workout.
+  const [toProgram, setToProgram] = useState<Record<string, string>>({});
   const [rows, setRows] = useState<Row[] | null>(null);
   const [unit, setUnit] = useState<WeightUnit>(parsed?.weightUnit ?? (isKg ? "kg" : "lb"));
   const [pickingFor, setPickingFor] = useState<string | null>(null);
@@ -109,6 +123,7 @@ export default function ImportReviewScreen() {
     });
     void getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []).then(list => setHistory(Array.isArray(list) ? list : []));
     void getJSON<SavedProgram[]>(PROGRAMS_KEY, []).then(list => setPrograms(Array.isArray(list) ? list : []));
+    void readAutoPause().then(setAutoHold);
     if (pendingPick.current) {
       setPickingFor(pendingPick.current);
       pendingPick.current = null;
@@ -130,10 +145,27 @@ export default function ImportReviewScreen() {
 
   const clashes = useMemo(() => (parsed && history ? clashingDays(parsed, history) : []), [parsed, history]);
 
+  // The active program, and the file's workouts it could take: on days with
+  // nothing of yours, in its run (utils/workoutImport.ts programOffers). A hold
+  // it put itself on as the app opened, after a week with nothing logged here,
+  // is read as off when the file's workouts show training in the week before
+  // it, as the save takes it off (utils/programFinish.ts staleAutoHold).
+  const stored = useMemo(() => programs.find(p => p.status === "active") ?? null, [programs]);
+  const holdLifts = useMemo(
+    () => !!stored && !!parsed && !!history
+      && autoPauseWasStale(stored, autoHold, [...history.map(w => w.date), ...parsed.workouts.map(w => w.date)]),
+    [stored, parsed, history, autoHold],
+  );
+  const active = useMemo(() => (stored && holdLifts ? { ...stored, pausedAt: undefined } : stored), [stored, holdLifts]);
+  const offers = useMemo(() => (parsed && history ? programOffers(parsed, history, active) : []), [parsed, history, active]);
+  const activeDays = useMemo(() => (active ? programDays(active) : []), [active]);
+
   // What Import saves, as the page shows it.
   const plan = useMemo(
-    () => (parsed && history ? planImport(parsed, { weightUnit: unit, choices, history, days }) : null),
-    [parsed, history, unit, choices, days],
+    () => (parsed && history
+      ? planImport(parsed, { weightUnit: unit, choices, history, days, ...(active ? { intoProgram: { program: active, days: toProgram } } : {}) })
+      : null),
+    [parsed, history, unit, choices, days, active, toProgram],
   );
 
   const summary = useMemo(() => {
@@ -141,6 +173,7 @@ export default function ImportReviewScreen() {
     return {
       adding: plan?.workouts.length ?? 0,
       replacing: plan?.replaced.length ?? 0,
+      intoProgram: plan?.intoProgram ?? 0,
       already: plan?.alreadyThere ?? 0,
       sets: plan?.sets ?? 0,
       // What comes over with the sets (utils/setMarks.ts): it used to be
@@ -187,6 +220,61 @@ export default function ImportReviewScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     askDay(`All ${clashes.length} Days`, "Choose what every day already logged in Avenas gets.", choice =>
       setDays(Object.fromEntries(clashes.map(c => [c.date, choice]))));
+  };
+
+  /** A day of the active program as a row or a button says it: a name the
+   *  cycle has twice says which, as the Journal's picker does. */
+  const dayLabel = (d: ProgramDayRef) => (d.duplicateLabel ? `${d.label} · day ${d.index + 1}` : d.label);
+  /** The active program's training day of that id, if it still has one. */
+  const dayOf = (dayId: string | null | undefined) => (dayId ? activeDays.find(d => d.dayId === dayId) ?? null : null);
+  const addedCount = offers.filter(o => dayOf(toProgram[o.key])).length;
+  const allOffersLabel = addedCount === offers.length ? "In Program" : addedCount === 0 ? "Custom" : "Mixed";
+
+  // One of the file's workouts the program could take: a day of it (the one
+  // suggested first, then the rest in cycle order), or a custom workout.
+  const onOffer = (o: ProgramOffer) => {
+    if (!active) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const suggested = dayOf(o.suggested);
+    const ordered = suggested ? [suggested, ...activeDays.filter(d => d.dayId !== suggested.dayId)] : activeDays;
+    Alert.alert(
+      fmtDay(o.date),
+      `From ${SOURCE_NAMES[parsed!.source]}: ${o.title}\n\nAdd it to ${active.name} on one of its days, or keep it as a custom workout.`,
+      [
+        ...ordered.map(d => ({ text: dayLabel(d), onPress: () => setToProgram(prev => ({ ...prev, [o.key]: d.dayId })) })),
+        {
+          text: "Custom Workout",
+          onPress: () => setToProgram(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== o.key))),
+        },
+        { text: "Cancel", style: "cancel" as const },
+      ],
+    );
+  };
+
+  // Every one at once: each on its suggested day (a day already picked for
+  // one stays as picked), or all custom. One with no day to suggest stays
+  // custom until a day's picked on its row.
+  const onAllOffers = () => {
+    if (!active) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const unplaced = offers.filter(o => !dayOf(o.suggested) && !dayOf(toProgram[o.key])).length;
+    const lines = [
+      `Add each to ${active.name} on the day with its name, or the day ${active.name} had on its date. Or keep them all as custom workouts.`,
+      unplaced === 0 ? "" : unplaced === 1
+        ? "One is on a rest day with no day of the same name, so tap it to pick a day."
+        : `${unplaced} are on rest days with no day of the same name, so tap each to pick a day.`,
+    ].filter(Boolean);
+    Alert.alert(`All ${offers.length} Workouts`, lines.join("\n\n"), [
+      {
+        text: "Add All to Program",
+        onPress: () => setToProgram(prev => ({
+          ...Object.fromEntries(offers.flatMap(o => (o.suggested && dayOf(o.suggested) ? [[o.key, o.suggested]] : []))),
+          ...prev,
+        })),
+      },
+      { text: "Keep All Custom", onPress: () => setToProgram({}) },
+      { text: "Cancel", style: "cancel" as const },
+    ]);
   };
 
   const setChoice = (name: string, choice: ExerciseChoice) =>
@@ -316,6 +404,16 @@ export default function ImportReviewScreen() {
                     {`Replaces ${summary.replacing} ${summary.replacing === 1 ? "workout" : "workouts"} you logged in Avenas`}
                   </Text>
                 )}
+                {summary.intoProgram > 0 && active && (
+                  <Text style={[styles.body, { color: accentTextColor(isDark) }]}>
+                    {`${summary.intoProgram} ${summary.intoProgram === 1 ? "goes" : "go"} into ${active.name}`}
+                  </Text>
+                )}
+                {holdLifts && active && summary.adding > 0 && (
+                  <Text style={[styles.body, { color: t.ts }]}>
+                    {`${active.name} went on hold by itself because nothing was logged in Avenas for a week. These workouts show you were training, so it comes off hold.`}
+                  </Text>
+                )}
                 {(summary.already > 0 || (nothingNew && clashes.length > 0)) && (
                   <View style={styles.noteRow}>
                     <Ionicons name="information-circle-outline" size={18} color={t.ts} />
@@ -388,6 +486,58 @@ export default function ImportReviewScreen() {
                         </Text>
                       </View>
                       <Text style={[styles.rowChoice, { color: choiceColor(choice) }]}>{DAY_CHOICE_LABELS[choice]}</Text>
+                      <Ionicons name="chevron-forward" size={16} color={t.ts} />
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </NeuCard>
+          </>
+        )}
+
+        {ready && active && offers.length > 0 && (
+          <>
+            <Text style={[styles.sectionLabel, { color: t.ts }]}>Your Program ({offers.length})</Text>
+            <Text style={[styles.groupNote, { color: t.ts }]}>
+              {`${source}'s workouts on days you didn't log in Avenas come in as custom workouts. Tap one to add it to ${active.name} instead, on one of its days.`}
+            </Text>
+            <NeuCard dark={isDark} style={styles.card}>
+              {offers.length > 1 && (
+                <>
+                  <TouchableOpacity
+                    onPress={onAllOffers}
+                    activeOpacity={0.6}
+                    style={styles.row}
+                    accessibilityRole="button"
+                    accessibilityLabel={`All workouts, ${allOffersLabel}`}
+                  >
+                    <Text style={[styles.rowSource, { color: t.tp, flex: 1 }]}>All Workouts</Text>
+                    <Text style={[styles.rowChoice, { color: addedCount > 0 ? accentTextColor(isDark) : t.ts }]}>{allOffersLabel}</Text>
+                    <Ionicons name="chevron-forward" size={16} color={t.ts} />
+                  </TouchableOpacity>
+                  <View style={[styles.divider, { backgroundColor: t.div }]} />
+                </>
+              )}
+              {offers.map((o, i) => {
+                const day = dayOf(toProgram[o.key]);
+                return (
+                  <View key={o.key}>
+                    {i > 0 && <View style={[styles.divider, { backgroundColor: t.div }]} />}
+                    <TouchableOpacity
+                      onPress={() => onOffer(o)}
+                      activeOpacity={0.6}
+                      style={styles.row}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${fmtDay(o.date)}, ${o.title}, ${day ? `in ${active.name} as ${dayLabel(day)}` : "a custom workout"}`}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.rowSource, { color: t.tp }]}>{fmtDay(o.date)}</Text>
+                        <Text style={[styles.rowDetail, { color: t.ts }]}>{`From ${source}: ${o.title}`}</Text>
+                        {day ? (
+                          <Text style={[styles.rowTarget, { color: accentTextColor(isDark) }]}>{`→ ${dayLabel(day)}`}</Text>
+                        ) : null}
+                      </View>
+                      <Text style={[styles.rowChoice, { color: day ? accentTextColor(isDark) : t.ts }]}>{day ? "In Program" : "Custom"}</Text>
                       <Ionicons name="chevron-forward" size={16} color={t.ts} />
                     </TouchableOpacity>
                   </View>

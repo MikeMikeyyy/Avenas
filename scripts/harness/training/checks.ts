@@ -71,6 +71,7 @@ import { addDaysYMD, toYMD } from "../../../utils/dates";
 import {
   buildPrevNoteLookup, buildPrevSetsLookup, finishedSessionPrev, getEffectiveToday, lastSessionOfDay, prevDayScopeFor, prevHintsForRows, resolveWorkoutForDate, type DayOverride,
 } from "../../../utils/workout";
+import { normalizeDayName, programDays } from "../../../utils/programDays";
 import { formatPrevHint, formatWeightForDisplay, trimNumber } from "../../../utils/units";
 import { detectWorkoutAchievements, prSetsOfWorkout } from "../../../utils/achievements";
 import { repPrSetsOfWorkout } from "../../../utils/repPrs";
@@ -1378,6 +1379,22 @@ function ledgerLast(
   return undefined;
 }
 
+/**
+ * The ledger's sessions on a program day, as last time's numbers count them
+ * (utils/workout.ts sessionIsOnDay; the Progress page's is ledgerOnDay, which
+ * counts a free workout on no program's day): its program's on that slot, and a free
+ * workout of the day's name (a custom workout, or one imported from another
+ * app that came in as one), since "what did I lift last time" isn't a
+ * question of which program owned it; a name the cycle has twice, on its
+ * first day only. Free ones of the day's name came in with Hevy imports into
+ * a program that had ended by then.
+ */
+function ledgerPrevOnDay(program: SavedProgram | null, day: { programId?: string; dayId?: string; name: string }): (s: LedgerSession) => boolean {
+  const first = program ? programDays(program).find(d => normalizeDayName(d.label) === normalizeDayName(day.name))?.dayId : day.dayId;
+  return s => (s.programId === day.programId && s.dayId === day.dayId)
+    || (s.programId === "" && !s.dayId && normalizeDayName(s.workoutName) === normalizeDayName(day.name) && first === day.dayId);
+}
+
 /** For a card its day has none of, the lift's last time anywhere else, per
  *  the ledger (user request, 2026-11-25): the newest of `others` (every other
  *  day's sessions, newest first) that did it, the first time it comes in it. */
@@ -1399,7 +1416,7 @@ export function checkHints(b: BeforeLog): Problem[] {
   const noteOf = buildPrevNoteLookup(b.history, undefined, scope);
   // The ledger's sessions of this day, newest first, and every other day's,
   // which a lift the day has never had reads.
-  const onDay = (s: LedgerSession) => s.programId === workout.programId && s.dayId === workout.dayId;
+  const onDay = ledgerPrevOnDay(program, workout);
   const day = l.sessions.filter(onDay).sort((x, y) => y.finishedAt - x.finishedAt);
   const others = l.sessions.filter(s => !onDay(s)).sort((x, y) => y.finishedAt - x.finishedAt);
   for (const card of cards) {
@@ -1772,10 +1789,10 @@ export function checkSave(a: AfterSave): Problem[] {
     const before = lifter.sessions
       .filter(s => s.id !== ledger.id && s.finishedAt <= ledger.finishedAt)
       .sort((x, y) => y.finishedAt - x.finishedAt);
-    const onDay = (s: LedgerSession) => s.programId === ledger.programId && s.dayId === ledger.dayId;
+    const program = a.programs.find(p => p.id === saved.programId) ?? null;
+    const onDay = ledgerPrevOnDay(program, { programId: ledger.programId, dayId: ledger.dayId, name: ledger.workoutName });
     const day = before.filter(onDay);
     const others = before.filter(s => !onDay(s));
-    const program = a.programs.find(p => p.id === saved.programId) ?? null;
     const shown = finishedSessionPrev(saved, [saved, ...prior], program);
     ledger.exercises.forEach((e, i) => {
       const rows = [...e.sets.filter(x => x.type === "warmup"), ...e.sets.filter(x => x.type !== "warmup")].map(x => x.type);

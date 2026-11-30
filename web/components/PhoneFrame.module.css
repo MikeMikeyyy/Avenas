@@ -1,0 +1,56 @@
+/* The bezel is measured against the phone itself (container units, cqw = 1%
+   of the phone's width), never percentage padding: CSS takes a padding
+   percentage from the parent's width, so in the hero's wide box the bezel came
+   out more than twice as thick as on a real iPhone. */
+.phone {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 9 / 19.5;
+  container-type: inline-size;
+  border-radius: 15% / 6.92%;
+  background: linear-gradient(150deg, #2a2d34, #0e0f12 45%, #1d1f24);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.18) inset, 0 40px 80px -30px rgba(30, 39, 56, 0.45),
+    0 12px 30px -12px rgba(30, 39, 56, 0.25);
+}
+
+/* A real iPhone's bezel is about 2% of its width; the screen's corners follow
+   the body's, less the bezel. */
+.screen {
+  position: absolute;
+  inset: 2.2cqw;
+  border-radius: 12.8cqw;
+  overflow: hidden;
+  background: var(--page);
+}
+
+.shot {
+  object-fit: cover;
+}
+
+.island {
+  position: absolute;
+  top: 2.2%;
+  left: 50%;
+  width: 31%;
+  height: 4.2%;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: #0b0c0e;
+}
+
+.placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--ts);
+  background: radial-gradient(90% 60% at 70% 10%, color-mix(in srgb, var(--acct) 30%, transparent), transparent 70%),
+    radial-gradient(80% 50% at 10% 90%, color-mix(in srgb, var(--aqua) 18%, transparent), transparent 70%),
+    linear-gradient(180deg, #f7f8fa, #e9ecef);
+}

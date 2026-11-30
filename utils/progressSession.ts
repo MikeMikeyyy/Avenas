@@ -55,6 +55,13 @@ export type ProgressSelections = {
   compareSpan: CompareSpan;
   /** The exercise charted while comparing (its exerciseKey). */
   compareLift: string | null;
+  /** The muscle picked on the comparison's exercise list (its label: "Legs"),
+   *  or null for All. One the two programs don't have reads as All. */
+  compareMuscle: string | null;
+  /** That list's In both programs showing every muscle, past its first. */
+  compareShowAll: boolean;
+  /** Which of its Only in cards are open. */
+  compareOnlyOpen: { green: boolean; blue: boolean };
   /** The last "See All Progress" the page took (its `at`): each is taken
    *  once, the page remounting included. */
   allProgressAt: string | null;
@@ -76,6 +83,9 @@ export const DEFAULT_PROGRESS_SELECTIONS: ProgressSelections = {
   compare: null,
   compareSpan: "same",
   compareLift: null,
+  compareMuscle: null,
+  compareShowAll: false,
+  compareOnlyOpen: { green: false, blue: false },
   allProgressAt: null,
   programProgressAt: null,
 };

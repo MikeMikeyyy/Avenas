@@ -18,6 +18,8 @@ import {
   PROGRAMS_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_HISTORY_KEY,
   type CompletedWorkout, type SavedProgram,
 } from "../constants/programs";
+import { autoPauseWasStale } from "./programHolds";
+import { clearAutoPause, noteAutoPause, readAutoPause } from "./syncLocal";
 import { scheduleCloudPush } from "../lib/syncManager";
 import { awardProgramAchievement } from "./achievementStore";
 import { completeFinishedRun, programsAfterDeletedSession } from "./programLifecycle";
@@ -129,4 +131,57 @@ export async function reopenIfUnfinishedAfter(deleted: readonly CompletedWorkout
 export async function dropRunPick(): Promise<void> {
   const pick = await getJSON<DayOverride | null>(WORKOUT_DAY_OVERRIDE_KEY, null);
   if (pick && !pick.custom) await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+}
+
+/** A hold the app put on by itself (utils/syncLocal.ts AUTO_PAUSE_KEY). */
+export type AutoHold = { programId: string; pausedAt: string };
+
+/**
+ * The hold the app put on by itself that workouts on `dates` would show was a
+ * mistake, one in the week before it began (utils/programHolds.ts
+ * autoPauseWasStale), or null. An import of another app's history has to open
+ * the app, and the opening held the program first (user report, 2026-11-30;
+ * utils/importStore.ts saveImport).
+ */
+export async function staleAutoHold(dates: readonly string[]): Promise<SavedProgram | null> {
+  const marker = await readAutoPause();
+  if (!marker) return null;
+  const held = (await readPrograms()).find(p => p.id === marker.programId);
+  return held && autoPauseWasStale(held, marker, dates) ? held : null;
+}
+
+/** `held` with its hold off. Still on, the hold has moved nothing (a resume
+ *  moves the dates; the week it froze at, currentWeek, is read only while
+ *  held), so off, the program is as it was before it: on the go, its days as
+ *  they were. */
+const withoutHold = (held: SavedProgram): SavedProgram => ({ ...held, pausedAt: undefined });
+
+/** Take that hold off (`held`: the program as staleAutoHold found it). */
+export async function liftAutoHold(held: SavedProgram): Promise<void> {
+  const programs = await readPrograms();
+  await setJSON(PROGRAMS_KEY, programs.map(p => (p.id === held.id && p.pausedAt === held.pausedAt ? withoutHold(p) : p)));
+  await clearAutoPause();
+  scheduleCloudPush();
+}
+
+/**
+ * Put back a hold an import took off, as its undo takes the import out
+ * (utils/importStore.ts undoImport): `held`, the program as it was, back as
+ * it was, while nothing has changed it since the hold came off and nothing's
+ * in the hold's days but what was there then (`wasThere`: a session the hold
+ * already had, a custom workout logged while held). Something changed or
+ * logged since, it stays off. True if it went back on.
+ */
+export async function putBackAutoHold(held: SavedProgram, wasThere: (w: CompletedWorkout) => boolean): Promise<boolean> {
+  const from = held.pausedAt;
+  if (!from) return false;
+  const programs = await readPrograms();
+  const now = programs.find(p => p.id === held.id);
+  if (!now || JSON.stringify(now) !== JSON.stringify(withoutHold(held))) return false;
+  const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
+  if ((Array.isArray(history) ? history : []).some(w => w.date >= from && !wasThere(w))) return false;
+  await setJSON(PROGRAMS_KEY, programs.map(p => (p.id === held.id ? held : p)));
+  await noteAutoPause({ programId: held.id, pausedAt: from });
+  scheduleCloudPush();
+  return true;
 }

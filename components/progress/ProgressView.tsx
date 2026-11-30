@@ -239,6 +239,11 @@ function ProgressBody({
   const [compare, setCompare] = useProgressSelection(sessionKey, "compare");
   const [compareSpan, setCompareSpan] = useProgressSelection(sessionKey, "compareSpan");
   const [compareLift, setCompareLift] = useProgressSelection(sessionKey, "compareLift");
+  // The comparison's exercise list: the muscle picked, Show all, and which
+  // Only in card is open.
+  const [compareMuscle, setCompareMuscle] = useProgressSelection(sessionKey, "compareMuscle");
+  const [compareShowAll, setCompareShowAll] = useProgressSelection(sessionKey, "compareShowAll");
+  const [compareOnlyOpen, setCompareOnlyOpen] = useProgressSelection(sessionKey, "compareOnlyOpen");
   const [allProgressAt, setAllProgressAt] = useProgressSelection(sessionKey, "allProgressAt");
   const [programProgressAt, setProgramProgressAt] = useProgressSelection(sessionKey, "programProgressAt");
   const [scopeFallbackNote, setScopeFallbackNote] = useState<string | null>(null);
@@ -1201,6 +1206,12 @@ function ProgressBody({
               selected={compareLift}
               onSelect={onSelectLift}
               customExercises={knownCustoms}
+              muscle={compareMuscle}
+              onMuscleChange={setCompareMuscle}
+              showAll={compareShowAll}
+              onShowAllChange={setCompareShowAll}
+              onlyOpen={compareOnlyOpen}
+              onOnlyOpenChange={setCompareOnlyOpen}
             />
           </>
         ) : showNoActiveProgramHint && loaded ? (

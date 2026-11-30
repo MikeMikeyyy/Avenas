@@ -1840,8 +1840,175 @@ async function main() {
   await appReports(db, as);
   await notificationMutes(db, as);
   await groupWins(db, as);
+  await groupTrainerInvites(db, as);
 
   return finish(db);
+}
+
+/**
+ * A group's trainers invite people too (0071): the owner, or someone the owner
+ * made a trainer OF THAT GROUP who has joined it, never a trainer account
+ * that's a plain member there. Each person an accepted connection of whoever
+ * invites them, never someone already in or invited, never across a block
+ * with the group's owner; skipped without a word, and the answer is who was.
+ * An invite holds a place (group_full), says who sent it on the roster and
+ * on the invite card, and is taken back by its sender while they're a trainer
+ * of the group, or by the owner, never once answered.
+ */
+async function groupTrainerInvites(db: PGlite, as: (uid: string | null) => Promise<unknown>) {
+  const id = (n: number) => `a8a8a8a8-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const OWNER = id(1);     // trainer account: owns the group
+  const COACH = id(2);     // trainer account: a trainer of it, joined
+  const LATE = id(3);      // trainer account: made a trainer of it, hasn't joined
+  const PT_MEMBER = id(4); // trainer account: a plain member of it
+  const GYM = id(5);       // gym user: a member of it
+  const A = id(6);         // gym user: COACH's client
+  const B = id(7);         // trainer account: connected with COACH
+  const SHUNNED = id(8);   // gym user: COACH's client, blocked by the owner
+  const SHUNNING = id(9);  // gym user: COACH's client, has blocked the owner
+  const OWNERS = id(10);   // gym user: the owner's invite, still pending; COACH's client too
+  const STRANGER = id(11); // gym user: the owner's client, not COACH's
+  const people: [string, string][] = [
+    [OWNER, "pt"], [COACH, "pt"], [LATE, "pt"], [PT_MEMBER, "pt"], [GYM, "user"], [A, "user"], [B, "pt"],
+    [SHUNNED, "user"], [SHUNNING, "user"], [OWNERS, "user"], [STRANGER, "user"],
+  ];
+  for (const [uid, type] of people) {
+    await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [uid, `${uid}@example.com`]);
+    await db.query(`update public.profiles set account_type = $2, name = $3 where id = $1`, [uid, type, `I ${uid.slice(-2)}`]);
+  }
+  const connect = (a: string, b: string) =>
+    db.query(`insert into public.connections (requester_id, addressee_id, status) values ($1, $2, 'accepted')`, [a, b]);
+  for (const other of [COACH, LATE, PT_MEMBER, GYM, OWNERS, STRANGER]) await connect(OWNER, other);
+  for (const other of [A, B, SHUNNED, SHUNNING, OWNERS]) await connect(COACH, other);
+  for (const other of [A, B]) {
+    await connect(PT_MEMBER, other);
+    await connect(LATE, other);
+  }
+  await connect(GYM, A);
+  const group = (await db.query<{ id: string }>(`insert into public.groups (owner_id, name) values ($1, 'Invites') returning id`, [OWNER])).rows[0].id;
+  for (const [uid, role, joined] of [
+    [OWNER, "member", true], [COACH, "trainer", true], [LATE, "trainer", false], [PT_MEMBER, "member", true],
+    [GYM, "member", true], [OWNERS, "member", false],
+  ] as const) {
+    await db.query(
+      `insert into public.group_members (group_id, user_id, role, accepted_at) values ($1, $2, $3, ${joined ? "now()" : "null"})`,
+      [group, uid, role]);
+  }
+  await db.query(`insert into public.blocks (blocker_id, blocked_id, name) values ($1, $2, 'Them'), ($3, $4, 'Them')`,
+    [OWNER, SHUNNED, SHUNNING, OWNER]);
+
+  /** As an API role: the first row, or the error. */
+  const run = async (role: "authenticated" | "anon", uid: string | null, sql: string, params: unknown[] = []) => {
+    await as(uid);
+    await db.exec(`set role ${role}`);
+    try {
+      const r = await db.query<Record<string, unknown>>(sql, params);
+      return { rows: r.rows, error: null as string | null };
+    } catch (e) {
+      return { rows: [] as Record<string, unknown>[], error: (e as Error).message };
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  const short = (uid: unknown) => String(uid).slice(-2);
+  /** Who `uid`'s invite reached, by their last two digits, or the refusal. */
+  const invite = async (uid: string | null, ids: (string | null)[], g = group, role: "authenticated" | "anon" = "authenticated") => {
+    const r = await run(role, uid, `select public.invite_to_group($1, $2::uuid[]) as v`, [g, ids]);
+    return r.error ?? ((r.rows[0]?.v as string[] | null) ?? []).map(short);
+  };
+  const cancel = async (uid: string, person: string) =>
+    (await run("authenticated", uid, `select public.cancel_group_invite($1, $2) as v`, [group, person])).rows[0]?.v ?? null;
+  /** Who's in the group, joined (+) or invited (?), with who sent the invite. */
+  const rows = async (g = group) => (await db.query<{ u: string; j: boolean; by: string | null }>(
+    `select user_id as u, accepted_at is not null as j, invited_by as by from public.group_members where group_id = $1 order by user_id`,
+    [g])).rows.map(r => `${short(r.u)}${r.j ? "+" : "?"}${r.by ? `<${short(r.by)}` : ""}`);
+  const before = await rows();
+
+  // Who may invite: the role in this group, once joined.
+  eq(/not_group_trainer/.test(String(await invite(PT_MEMBER, [A]))), true,
+    "trainer invites: a trainer account that's a plain member of the group invites nobody");
+  eq(/not_group_trainer/.test(String(await invite(GYM, [A]))), true, "trainer invites: ...nor does a gym user in it");
+  eq(/not_group_trainer/.test(String(await invite(LATE, [A]))), true,
+    "trainer invites: ...nor a trainer of it who hasn't joined yet");
+  eq(/not_group_trainer/.test(String(await invite(STRANGER, [A]))), true, "trainer invites: ...nor someone outside it");
+  eq(await invite(COACH, [A], id(99)), await invite(PT_MEMBER, [A]),
+    "trainer invites: a group that isn't there is refused the same as one that is");
+  eq(/not authenticated/.test(String(await invite(null, [A]))), true, "trainer invites: nobody signed out");
+  eq(/permission denied/.test(String(await invite(null, [A], group, "anon"))), true, "trainer invites: ...nor the signed-out role at all");
+  eq(await rows(), before, "trainer invites: ...and none of that put anyone in the group");
+
+  // Whom: their own connections, nobody in it, nobody across a block with the owner.
+  eq(await invite(COACH, [A, B, SHUNNED, SHUNNING, OWNERS, STRANGER, GYM, COACH, OWNER, null]), [short(A), short(B)],
+    "trainer invites: a trainer of the group invites their own connections, a client and a trainer; never someone the owner " +
+    "blocked or who blocked the owner, someone already in or invited, someone they aren't connected with, themselves or the owner");
+  eq(await rows(), [...before, `${short(A)}?<${short(COACH)}`, `${short(B)}?<${short(COACH)}`].sort(),
+    "trainer invites: ...who land invited, not joined, each stamped with who sent it; the owner's invite left as it was");
+  eq(await invite(COACH, [A]), [], "trainer invites: asked again, nobody new");
+  eq(await invite(OWNER, [STRANGER]), [short(STRANGER)], "trainer invites: the owner invites through it too");
+
+  // Who sent it, on the roster (while unanswered) and on the invite card.
+  const roster = await run("authenticated", COACH, `select user_id, invited_by from public.get_group_members($1)`, [group]);
+  eq(Object.fromEntries(roster.rows.map(r => [short(r.user_id), r.invited_by ? short(r.invited_by) : null])), {
+    [short(OWNER)]: null, [short(COACH)]: null, [short(LATE)]: short(OWNER), [short(PT_MEMBER)]: null, [short(GYM)]: null,
+    [short(A)]: short(COACH), [short(B)]: short(COACH), [short(OWNERS)]: short(OWNER), [short(STRANGER)]: short(OWNER),
+  }, "trainer invites: the roster says who sent each unanswered invite, the owner for one of theirs from before 0071");
+  const card = async (uid: string) => {
+    const r = await run("authenticated", uid, `select owner_id, owner_name, inviter_id, inviter_name from public.get_my_group_invites()`);
+    return r.rows.map(x => `${short(x.owner_id)}:${x.owner_name}|${short(x.inviter_id)}:${x.inviter_name}`);
+  };
+  eq([await card(A), await card(OWNERS)], [[`${short(OWNER)}:I 01|${short(COACH)}:I 02`], [`${short(OWNER)}:I 01|${short(OWNER)}:I 01`]],
+    "trainer invites: the invite card says who invited you, the owner on one of theirs");
+
+  // An invite holds a place, and a call that would overfill the group invites nobody.
+  const crowd = Array.from({ length: 7 }, (_, i) => id(20 + i));
+  for (const uid of crowd) {
+    await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [uid, `${uid}@example.com`]);
+  }
+  const roomy = (await db.query<{ id: string }>(`insert into public.groups (owner_id, name) values ($1, 'Roomy') returning id`, [OWNER])).rows[0].id;
+  await db.query(`insert into public.group_members (group_id, user_id, role, accepted_at) values ($1, $2, 'member', now()), ($1, $3, 'trainer', now())`,
+    [roomy, OWNER, COACH]);
+  for (const uid of crowd) await db.query(`insert into public.group_members (group_id, user_id, accepted_at) values ($1, $2, now())`, [roomy, uid]);
+  // 9 in it: one more fits, two don't.
+  eq(/group_full/.test(String(await invite(COACH, [A, B], roomy))), true, "trainer invites: past the group's size, refused (group_full)");
+  eq((await rows(roomy)).length, 9, "trainer invites: ...and nobody from that call is invited");
+  eq(await invite(COACH, [A], roomy), [short(A)], "trainer invites: one that fits is");
+
+  // Taking one back: its sender while a trainer of the group, or the owner; never once answered.
+  eq(await cancel(PT_MEMBER, B), false, "trainer invites: a member can't take back a trainer's invite");
+  eq(await cancel(COACH, OWNERS), false, "trainer invites: a trainer can't take back the owner's");
+  eq(await cancel(COACH, GYM), false, "trainer invites: ...nor take out someone who's joined");
+  eq(await cancel(COACH, A), true, "trainer invites: a trainer takes back their own");
+  eq(await cancel(OWNER, B), true, "trainer invites: the owner takes back a trainer's");
+  eq((await rows()).filter(r => [short(A), short(B), short(OWNERS), short(GYM)].includes(r.slice(0, 2))),
+    [`${short(GYM)}+`, `${short(OWNERS)}?`], "trainer invites: ...so those two are gone and the rest stay");
+  eq(/not authenticated/.test(String((await run("authenticated", null, `select public.cancel_group_invite($1, $2)`, [group, A])).error)), true,
+    "trainer invites: nobody signed out takes one back");
+
+  // Joining a trainer's invite is joining, and the role is what gives the right.
+  eq(await invite(COACH, [A, B]), [short(A), short(B)], "trainer invites: invited again");
+  eq((await run("authenticated", A, `select public.accept_group_invite($1)`, [group])).error, null, "trainer invites: a trainer's invite is accepted");
+  const joined = await run("authenticated", A, `select invited_by from public.get_group_members($1) where user_id = $2`, [group, A]);
+  eq(joined.rows[0]?.invited_by ?? null, null, "trainer invites: ...and once in, the roster no longer says who invited them");
+  eq((await run("authenticated", OWNER, `select public.set_group_member_role($1, $2, 'member')`, [group, COACH])).error, null,
+    "trainer invites: the owner makes the trainer a member");
+  eq(/not_group_trainer/.test(String(await invite(COACH, [SHUNNED]))), true, "trainer invites: ...who invites nobody now");
+  eq(await cancel(COACH, B), false, "trainer invites: ...nor takes back their own invite still waiting");
+
+  // Given Supabase's grant to anon, the migration (run again) takes it back.
+  const kept = await rows();
+  for (const fn of ["public.invite_to_group(uuid, uuid[])", "public.cancel_group_invite(uuid, uuid)",
+                    "public.get_group_members(uuid)", "public.get_my_group_invites()"]) {
+    await db.exec(`grant execute on function ${fn} to anon`);
+  }
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0071"))!));
+  for (const fn of ["public.invite_to_group(uuid, uuid[])", "public.cancel_group_invite(uuid, uuid)",
+                    "public.get_group_members(uuid)", "public.get_my_group_invites()"]) {
+    eq((await db.query<{ anon: boolean; authed: boolean }>(
+      `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+      { anon: false, authed: true }, `trainer invites: ${fn} is the signed-in API's, never anon's`);
+  }
+  eq(await rows(), kept, "trainer invites: the migration runs again without touching a row");
+  await as(null);
 }
 
 /** Recent Wins (0070): who writes a win, and who reads a group's. */

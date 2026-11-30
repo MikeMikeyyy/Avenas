@@ -1,0 +1,54 @@
+/* Every word in the footer sits on one baseline (align-items: baseline), so
+   "Avenas", the links and "© Avenas" line up though they're three sizes:
+   centring them left each a pixel or two off the others. */
+.footer {
+  margin: 24px 0 24px;
+  padding: 24px 28px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 16px 32px;
+  border-radius: var(--r-card);
+}
+
+/* The logo stands beside the word, centred on it, rather than in the flow:
+   in the flow it would be the brand's baseline (an image's is its foot) and
+   the word would sink below the links. */
+.brand {
+  position: relative;
+  padding-left: 38px;
+  font-weight: 500;
+}
+
+.logo {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 22px;
+  font-size: 14px;
+  color: var(--ts);
+}
+
+.links a:hover {
+  color: var(--tp);
+}
+
+.fine {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--faint);
+}
+
+/* Wrapped onto lines of their own (a phone), everything starts at the left. */
+@media (max-width: 719px) {
+  .fine {
+    margin-left: 0;
+  }
+}

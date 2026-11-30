@@ -14,10 +14,10 @@ import { addDaysYMD, formatStoredDate, fromYMD, toYMD } from "../utils/dates";
 import { endingRun, programRunViews, sameRun, type RunRef } from "../utils/programRuns";
 import {
   aheadAtSamePoint, compareCandidates, compareFirstPicks, compareLifts, compareReadiness, compareStartGreen, glanceStats, greenRunFor, liftChange, liftSlots, missedDates, type LiftSlot,
-  muscleStatsPerWeek, programDayOf, runDates, runDays, runName, runStatus, runSummary, sessionsWithin, sharedStrength,
-  spanCaption, spanDays, weekOfDay, weeklyTotals,
+  lineChange, liftsByMuscle, muscleStatsPerWeek, programDayOf, runDates, runDays, runName, runStatus, runSummary, sessionsWithin, sharedStrength,
+  spanCaption, spanDays, weekOfDay, weeklyTotals, wholeGroupsShown, type CompareLift,
 } from "../utils/programCompare";
-import { compareOpenX, compareWindowAxis, missedBarValue, missedBars, missedRuns, strengthLine } from "../utils/compareChartLayout";
+import { carriedLine, compareOpenX, compareWindowAxis, missedBarValue, missedBars, missedRuns, strengthLine } from "../utils/compareChartLayout";
 import { exerciseChartGeometry, slotX, visibleSlots } from "../utils/exerciseChartLayout";
 import { exerciseDaySlots } from "../utils/exerciseDaySlots";
 import { collectExerciseHistory } from "../utils/progressStats";
@@ -579,6 +579,35 @@ near(liftChange(bench.green), (87.5 / 80 - 1) * 100, "green's bench, first to la
   const open = compareOpenX(long, 5, 12);
   const win = visibleSlots(long, 12, open);
   eq(win.first <= 4 && win.last >= 5, true, "it opens on green's latest session, with the next slot beside it");
+}
+
+// ─── The exercise list: its little charts and its muscles (D, 2026-11-29) ───
+{
+  // A miss carries the session before it on, so the line only goes flat
+  // through it; nothing is drawn before the first session.
+  eq(carriedLine([25, null, null, 30, null]), [{ slot: 0, v: 25 }, { slot: 1, v: 25 }, { slot: 2, v: 25 }, { slot: 3, v: 30 }, { slot: 4, v: 30 }],
+    "logged twice in five: flat at 25 through the 2nd and 3rd, then 30 from the 4th out to the 5th");
+  eq(carriedLine([null, 60, 60, 65, null]).map(d => d.slot), [1, 2, 3, 4], "missed the 1st: the line starts at the 2nd, its first session");
+  eq(carriedLine([40]), [{ slot: 0, v: 40 }], "one session: one place, the chart's lone dot");
+  eq(carriedLine([null, null]), [], "nothing done: no line");
+
+  // The change beside a line is what the line draws.
+  const p = squat.green[0];
+  const bw = (reps: number) => ({ ...p, topWeight: 0, topReps: reps, sets: [{ weight: 0, reps }] });
+  near(lineChange([bw(8), bw(9), bw(10)], false), 25, "at bodyweight, the best set's reps: 8 to 10 is up 25%");
+  eq(lineChange([bw(8)], false), null, "one session at bodyweight: no change to show");
+  eq(lineChange(squat.green, true), liftChange(squat.green), "by weight, the top set's change, as before");
+
+  const lift = (name: string): CompareLift => ({ key: name, name, green: [], blue: [] });
+  const groups = liftsByMuscle([lift("Barbell Back Squat"), lift("Barbell Bench Press"), lift("Mystery Move"), lift("Lat Pulldown"), lift("Romanian Deadlift")], []);
+  eq(groups.map(g => [g.label, g.lifts.map(l => l.name)]),
+    [["Chest", ["Barbell Bench Press"]], ["Back", ["Lat Pulldown"]], ["Legs", ["Barbell Back Squat", "Romanian Deadlift"]], ["Other", ["Mystery Move"]]],
+    "by muscle in the picker's order, Other last, each muscle's exercises in the order given");
+  const sized = (...counts: number[]) => counts.map((k, i) => ({ label: `m${i}`, lifts: Array.from({ length: k }, (_, j) => lift(`m${i}-${j}`)) }));
+  eq(wholeGroupsShown(sized(2, 2, 2, 4, 2, 1), 6), 3, "whole muscles until six are in (the canvas's Chest, Back, Shoulders), the rest behind Show all");
+  eq(wholeGroupsShown(sized(10, 3), 6), 1, "a first muscle of ten shows whole, never split");
+  eq(wholeGroupsShown(sized(3, 2), 6), 2, "five in all: every muscle shows, no Show all");
+  eq(wholeGroupsShown([], 6), 0, "no exercises: nothing to show");
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

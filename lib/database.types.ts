@@ -140,6 +140,10 @@ export type GroupMemberWithProfile = {
    *  of the caller's they declined, which reads the same to the caller. Null
    *  for nothing, and for the caller. Absent from a database without 0063. */
   connection?: "connected" | "requested" | "incoming" | null;
+  /** Who sent their invite, while it's unanswered (migration 0071): the
+   *  owner's for one of theirs. Null once they've joined. Absent from a
+   *  database without 0071. */
+  invited_by?: string | null;
 };
 
 /** Row shape returned by get_my_group_invites() — the ONLY thing a pending
@@ -157,6 +161,11 @@ export type GroupInviteRow = {
   /** Accepted members only, so the card doesn't count other pending invitees. */
   member_count: number;
   invited_at: string;
+  /** Who sent the invite (migration 0071): one of the group's trainers, or
+   *  the owner. Absent from a database without 0071. */
+  inviter_id?: string;
+  inviter_name?: string | null;
+  inviter_avatar?: string | null;
 };
 
 export type ProgramRow = {

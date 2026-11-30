@@ -50,15 +50,31 @@
 // sessions that aren't the file's own, and a day with only the file's own on
 // it takes its new workouts as an empty day does.
 //
+// A workout of the file on a day with nothing of yours, in the active
+// program's run (from the day it began), can go in that program instead of
+// coming in free (user request and decisions, 2026-11-30: someone following
+// an Avenas program who logs in Hevy). Free unless chosen, workout by
+// workout; when added, on the program day named as it is (just one of that
+// name; of several, the one the program had that day, else the first), else
+// the day the program had on its date, or any of its days picked. It's then a
+// session of that day as Log Workout saves one (its program, day, the day's
+// plan and name), its exercises on the plan's places, as a Replace puts one.
+// Never a program set to start later, a date before the run, or another
+// program.
+//
 // Pure, so scripts/verify-import.ts covers it.
 
 import { parseCsv } from "./csv";
 import { MONTH_FULL, MONTH_NAMES, toYMD } from "./dates";
 import { parseWeightToKg, trimNumber, type WeightUnit } from "./units";
-import type { CompletedExercise, CompletedSet, CompletedWorkout, PlannedExercise } from "../constants/programs";
+import type { CompletedExercise, CompletedSet, CompletedWorkout, PlannedExercise, ProgramDayRef, SavedProgram } from "../constants/programs";
 import { cleanSupersets } from "./supersets";
 import { sameExercise } from "./exerciseNames";
 import { countMarks, marksFor } from "./setMarks";
+import { indexOfDayId, normalizeDayName, programDays } from "./programDays";
+import { planForDay } from "./exerciseChanges";
+import { runStartYMD } from "./programHolds";
+import { resolveWorkoutForDate } from "./workout";
 
 export type ImportSource = "hevy" | "strong" | "avenas";
 
@@ -527,6 +543,9 @@ export type ImportPlan = {
   seen: Record<string, string[]>;
   /** The file's workouts left out on days chosen Skip. */
   skippedDays: number;
+  /** How many of `workouts` go in the active program on a day of it, chosen
+   *  on the review (`intoProgram`): not counting a Replace's. */
+  intoProgram: number;
   /** The file's workouts already in Avenas. */
   alreadyThere: number;
   sets: number;
@@ -534,6 +553,28 @@ export type ImportPlan = {
    *  an RPE (utils/setMarks.ts): what the review says comes over with them. */
   marks: { drop: number; failure: number; rpe: number };
 };
+
+/** A workout of the file the active program could take instead of its coming
+ *  in free (see the top): on a day with nothing of yours, in the program's
+ *  run. */
+export type ProgramOffer = {
+  /** The file's workout, by its day and finish (importKey). */
+  key: string;
+  date: string;
+  /** Its name in the file. */
+  title: string;
+  /** The program day it goes on once added (dayIds), unless another is
+   *  picked; null when there's none to suggest (a rest day, and no day of its
+   *  name), so one has to be picked. */
+  suggested: string | null;
+};
+
+/** A workout of the file, by its day and when it finished: what an earlier
+ *  import of it is known by too (alreadyIn), and stays the same however the
+ *  review is changed. */
+export function importKey(w: Pick<ImportedWorkout, "date" | "end">): string {
+  return `${w.date}|${w.end.getTime()}`;
+}
 
 /** A distance for a note: "5 km", "2.4 mi", "400 m". */
 function distanceText(n: number, unit: string): string {
@@ -636,11 +677,70 @@ export function inPlaceOf(s: CompletedWorkout, into: CompletedWorkout): Complete
   };
 }
 
+/** The day of its run a program takes sessions from: the day its latest run
+ *  began, while it's the active program (null for any other, and for one set
+ *  to start later, whose start is still to come). */
+function runOpenFrom(program: SavedProgram | null | undefined): string | null {
+  return program?.status === "active" ? runStartYMD(program) : null;
+}
+
+/** The program day a workout of the file is suggested on (user decision,
+ *  2026-11-30): the one of its name, just one; of several, the one the
+ *  program had on its date, else the first; with none of its name, the day
+ *  the program had on its date; or none (a rest day). */
+function suggestedDay(program: SavedProgram, training: readonly ProgramDayRef[], w: ImportedWorkout): string | null {
+  const scheduled = resolveWorkoutForDate(program, null, w.date)?.dayId ?? null;
+  const title = normalizeDayName(w.title);
+  const named = title ? training.filter(d => normalizeDayName(d.label) === title) : [];
+  if (named.length === 1) return named[0].dayId;
+  if (named.length > 1) return named.find(d => d.dayId === scheduled)?.dayId ?? named[0].dayId;
+  return scheduled;
+}
+
+/**
+ * The file's workouts `program` could take (see the top), earliest first: each
+ * on a day with nothing of yours (a day you logged is the Days Already Logged
+ * choice, where Replace keeps a program day), not already in Avenas, in the
+ * active program's run up to today (the file's future workouts are left out
+ * when it's read). None for a program that isn't the active one, or is set to
+ * start later.
+ */
+export function programOffers(parsed: ParsedImport, history: readonly CompletedWorkout[], program: SavedProgram | null): ProgramOffer[] {
+  const from = runOpenFrom(program);
+  if (!program || !from) return [];
+  const days = byDay(history);
+  const ends = fileEnds(parsed);
+  const training = programDays(program);
+  return parsed.workouts
+    .filter(w => w.date >= from && !alreadyIn(w, days.get(w.date) ?? []) && yoursOn(days, ends, w.date).length === 0)
+    .sort((a, b) => a.end.getTime() - b.end.getTime())
+    .map(w => ({ key: importKey(w), date: w.date, title: w.title || "Workout", suggested: suggestedDay(program, training, w) }));
+}
+
+/** `s` from the file as a session of `program`'s day `dayId`, as Log Workout
+ *  saves one on a program day: its program, the day, the day's plan as it is
+ *  now and its name; each exercise on the plan's place for it, as a Replace
+ *  puts one (inPlaceOf). Null when the program can't take it there: not the
+ *  active program, a date before its run, or no such training day. */
+export function onProgramDay(s: CompletedWorkout, program: SavedProgram, dayId: string): CompletedWorkout | null {
+  const from = runOpenFrom(program);
+  const slot = indexOfDayId(program, dayId);
+  const label = slot >= 0 ? program.cyclePattern[slot] : undefined;
+  if (!from || s.date < from || !label || normalizeDayName(label) === "rest") return null;
+  const plan = planForDay(program, dayId);
+  return inPlaceOf(s, {
+    id: s.id, date: s.date, completedAt: s.completedAt, durationSeconds: s.durationSeconds, exercises: [],
+    workoutName: label, programId: program.id, dayId, ...(plan ? { plan } : {}),
+  });
+}
+
 /**
  * The file's workouts as sessions to save. `weightUnit` is the file's (or what
  * the person said it is); `choices` what each exercise name becomes;
  * `history` what's already logged; `days` what each day both have gets (Skip
- * when it isn't there); `now` makes the ids.
+ * when it isn't there); `intoProgram` the active program and the day of it
+ * each of the file's workouts it takes goes on (by importKey; one not there,
+ * or one programOffers wouldn't offer, comes in free); `now` makes the ids.
  */
 export function planImport(
   parsed: ParsedImport,
@@ -649,6 +749,7 @@ export function planImport(
     choices: Record<string, ExerciseChoice>;
     history: readonly CompletedWorkout[];
     days?: Record<string, DayChoice>;
+    intoProgram?: { program: SavedProgram; days: Record<string, string> };
     now?: number;
   },
 ): ImportPlan {
@@ -659,6 +760,16 @@ export function planImport(
   let skippedDays = 0;
   let alreadyThere = 0;
   let sets = 0;
+  let intoProgram = 0;
+  /** The file's workout on the program day chosen for it, or as it is. */
+  const placed = (w: ImportedWorkout, s: CompletedWorkout): CompletedWorkout => {
+    const into = opts.intoProgram;
+    const dayId = into?.days[importKey(w)];
+    const onDay = into && dayId ? onProgramDay(s, into.program, dayId) : null;
+    if (!onDay) return s;
+    intoProgram++;
+    return onDay;
+  };
 
   /** The file's workout as a session, or null when nothing in it was done. */
   const toSession = (w: ImportedWorkout, i: number): CompletedWorkout | null => {
@@ -725,7 +836,10 @@ export function planImport(
     if (!s) return;
     for (const e of s.exercises) sets += e.sets.length;
     if (choice === "replace") replacing.set(w.date, [...(replacing.get(w.date) ?? []), s]);
-    else workouts.push(s);
+    // A day of yours (Keep Both) keeps the file's free: only a day with
+    // nothing of yours is the program's to take.
+    else if (choice === "both") workouts.push(s);
+    else workouts.push(placed(w, s));
     // A day with anything on it goes in only as it is now (saveImport).
     if (onDay.length > 0) seen[w.date] = onDay.map(x => x.id);
   });
@@ -741,5 +855,5 @@ export function planImport(
   }
 
   workouts.sort((a, b) => b.completedAt.localeCompare(a.completedAt));
-  return { workouts, replaced, seen, skippedDays, alreadyThere, sets, marks: countMarks(workouts) };
+  return { workouts, replaced, seen, skippedDays, alreadyThere, intoProgram, sets, marks: countMarks(workouts) };
 }

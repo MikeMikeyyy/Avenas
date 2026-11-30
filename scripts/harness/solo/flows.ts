@@ -27,7 +27,8 @@ import {
 } from "../../../utils/reuseDays";
 import { confirmDeleteSaved, saveAfterRoom, saveCustomWorkout, type SaveOutcome } from "../../../utils/savedWorkoutPrompts";
 import { loadSavedWorkouts, updateSavedWorkout } from "../../../utils/savedWorkoutStore";
-import { SYNC_DELETED_KEY } from "../../../utils/syncLocal";
+import { SYNC_DELETED_KEY, readAutoPause } from "../../../utils/syncLocal";
+import type { AutoHold } from "../../../utils/programFinish";
 import type { Tombstone } from "../../../utils/syncMerge";
 import { addDaysYMD, formatStoredDate, parseStoredDate, toYMD } from "../../../utils/dates";
 import { buildPrevSetsLookup, getEffectiveToday, getWorkoutForDate, normalizeDriftDates, resolveWorkoutForDate, type DayOverride } from "../../../utils/workout";
@@ -48,7 +49,8 @@ import { buildSessionTracks, occurrencesOfDay } from "../../../utils/sessionTrac
 import { isDateSkipped, marksAfterEdit } from "../../../utils/skippedDates";
 import { canonicalizeWorkouts, customDayKeyer, dayExercises, dayIdAt, displayWorkoutName, normalizeDayIds, programDays } from "../../../utils/programDays";
 import { customWorkoutDays, isCustomSession } from "../../../utils/progressStats";
-import { clashingDays, planImport, readWorkoutCsv, type DayChoice, type ExerciseChoice, type ImportPlan } from "../../../utils/workoutImport";
+import { clashingDays, planImport, programOffers, readWorkoutCsv, type DayChoice, type ExerciseChoice, type ImportPlan } from "../../../utils/workoutImport";
+import { planForDay } from "../../../utils/exerciseChanges";
 import { matchExerciseName } from "../../../utils/exerciseMatch";
 import { broughtBack, loadImports, saveImport, undoImport, type ImportRecord } from "../../../utils/importStore";
 import { joinSuperset, restAfterSet, supersetRuns } from "../../../utils/supersets";
@@ -60,7 +62,7 @@ import { completedExercises, hasEnteredSets, type DraftSet, type WorkoutDraft } 
 import { logExercisesFor, loggedExercises } from "../../../utils/logWorkout";
 import { earliestStart, startOptions, startsLater, storedStart, withStartDate } from "../../../utils/programStart";
 import { calendarWeeks, homeMonthCells, pastPlanFrom, type CalendarDayState, type HomeCellState } from "../../../utils/journalCalendar";
-import { runStartYMD } from "../../../utils/programHolds";
+import { autoPauseWasStale, runStartYMD } from "../../../utils/programHolds";
 import { programAsRun } from "../../../utils/programRuns";
 import { isStreakRiskDay } from "../../../utils/streak";
 import { widgetEntryAt } from "../../../utils/widgetSnapshot";
@@ -1990,10 +1992,16 @@ function hevyExport(dates: string[]): string {
 
 /** Import & Export's Choose CSV File, the review's matches as they come, and
  *  Import (app/import-export.tsx, app/import-review.tsx): what the import added.
- *  `every` is what each day already logged gets (All Days), Skip unless said. */
-async function importFromHevy(s: Snap, dates: string[], every: DayChoice = "skip"): Promise<ImportPlan> {
+ *  `every` is what each day already logged gets (All Days), Skip unless said;
+ *  `intoProgram`, Your Program's All Workouts: Add All to Program (each of the
+ *  file's workouts the active program could take on its suggested day). */
+async function importFromHevy(s: Snap, dates: string[], every: DayChoice = "skip", intoProgram = false): Promise<ImportPlan> {
   const read = readWorkoutCsv(hevyExport(dates));
   if (!read.ok) throw new Error(`harness: the Hevy file didn't read: ${read.error}`);
+  const active = activeOf(s);
+  const toProgram = intoProgram && active
+    ? { program: active, days: Object.fromEntries(programOffers(read.data, s.history, active).flatMap(o => (o.suggested ? [[o.key, o.suggested]] : []))) }
+    : undefined;
   const choices: Record<string, ExerciseChoice> = {};
   for (const w of read.data.workouts) {
     for (const e of w.exercises) {
@@ -2002,9 +2010,56 @@ async function importFromHevy(s: Snap, dates: string[], every: DayChoice = "skip
     }
   }
   const days = Object.fromEntries(clashingDays(read.data, s.history).map(c => [c.date, every]));
-  const plan = planImport(read.data, { weightUnit: "kg", choices, history: s.history, days });
+  const plan = planImport(read.data, { weightUnit: "kg", choices, history: s.history, days, ...(toProgram ? { intoProgram: toProgram } : {}) });
   await saveImport(plan, "hevy");
   return plan;
+}
+
+/** What Add All to Program would put where: each of the file's workouts the
+ *  active program could take, by its day, on its suggested day. */
+function programPicks(s: Snap): { date: string; dayId: string }[] {
+  const read = readWorkoutCsv(hevyExport(importDays(s)));
+  const active = activeOf(s);
+  if (!read.ok || !active) return [];
+  return programOffers(read.data, s.history, active).flatMap(o => (o.suggested ? [{ date: o.date, dayId: o.suggested }] : []));
+}
+
+/** An import into the active program put each workout it could take on its
+ *  suggested day, a session of that day as Log Workout saves one (the
+ *  program's page counting it), brought the rest in free, and left every
+ *  session there was as it was. */
+function afterImportingIntoProgram(before: Snap, after: Snap, plan: ImportPlan): string[] {
+  const issues: string[] = [];
+  const active = activeOf(before)!;
+  const picks = programPicks(before);
+  const added = after.history.filter(w => !before.history.some(b => b.id === w.id));
+  for (const p of picks) {
+    const w = added.find(x => x.date === p.date);
+    const slot = active.dayIds?.indexOf(p.dayId) ?? -1;
+    const label = slot >= 0 ? active.cyclePattern[slot] : null;
+    if (!w) { issues.push(`nothing came in on ${p.date}, which Add All put in ${active.name}`); continue; }
+    if (w.programId !== active.id || w.dayId !== p.dayId) issues.push(`the workout on ${p.date} went in ${w.programId || "no program"} (${w.dayId ?? "no day"}), not ${active.id} (${p.dayId})`);
+    if (label && w.workoutName !== label) issues.push(`the workout on ${p.date} is called ${w.workoutName}, not its day's ${label}`);
+    if (JSON.stringify(w.plan ?? null) !== JSON.stringify(planForDay(active, p.dayId) ?? null)) issues.push(`the workout on ${p.date} doesn't carry its day's plan`);
+  }
+  const picked = new Set(picks.map(p => p.date));
+  for (const w of added) {
+    if (!picked.has(w.date) && (w.programId !== "" || w.dayId !== undefined)) issues.push(`the workout on ${w.date}, not added to the program, went in one`);
+  }
+  if (plan.intoProgram !== picks.length) issues.push(`the plan put ${plan.intoProgram} in the program, Add All picked ${picks.length}`);
+  for (const w of before.history) {
+    if (!after.history.some(x => JSON.stringify(x) === JSON.stringify(w))) issues.push(`the import changed or took out ${w.workoutName} on ${w.date}`);
+  }
+  if (after.history.length !== before.history.length + plan.workouts.length) issues.push(`the history went from ${before.history.length} to ${after.history.length} sessions importing ${plan.workouts.length}`);
+  const now = activeOf(after) ?? after.programs.find(p => p.id === active.id);
+  if (now) {
+    const counted = new Set(buildProgramHistory(now, after.history, after.today).weeks.flatMap(wk => wk.sessions.map(x => x.id)));
+    for (const w of added.filter(x => x.programId === active.id)) {
+      if (!counted.has(w.id)) issues.push(`${active.name}'s page doesn't count the workout imported into it on ${w.date}`);
+    }
+  }
+  if (plan.workouts.length > 0 && after.imports[0]?.workouts.length !== plan.workouts.length) issues.push("the import isn't on record to undo");
+  return issues;
 }
 
 /** An import with every day already logged chosen Replace took yours out of
@@ -2038,8 +2093,11 @@ function afterReplacing(before: Snap, after: Snap, plan: ImportPlan): string[] {
 const importDays = (s: Snap) => [s.today, addDaysYMD(s.today, -1), addDaysYMD(s.today, -10)];
 
 /** An import added a session on each day it had that Avenas hadn't logged,
- *  left every logged day as it was, and is on record to undo. */
-function afterImporting(before: Snap, after: Snap, added: CompletedWorkout[]): string[] {
+ *  left every logged day as it was, and is on record to undo. It changed no
+ *  program, but for taking off the hold the app put on by itself (`hold`, as
+ *  it was before) when its workouts show training in the week before it
+ *  (utils/programFinish.ts staleAutoHold; user report, 2026-11-30). */
+function afterImporting(before: Snap, after: Snap, added: CompletedWorkout[], hold: AutoHold | null): string[] {
   const issues: string[] = [];
   const free = importDays(before).filter(d => !before.history.some(w => w.date === d));
   const addedDays = added.map(w => w.date).sort();
@@ -2052,7 +2110,13 @@ function afterImporting(before: Snap, after: Snap, added: CompletedWorkout[]): s
     if (w.exercises[0]?.name !== "Barbell Bench Press") issues.push(`an imported session's exercise came in as ${w.exercises[0]?.name}`);
   }
   if (after.history.length !== before.history.length + added.length) issues.push(`the history went from ${before.history.length} to ${after.history.length} sessions importing ${added.length}`);
-  if (JSON.stringify(before.programs) !== JSON.stringify(after.programs)) issues.push("an import changed a program");
+  const held = before.programs.find(p => p.id === hold?.programId);
+  const lifts = !!held && added.length > 0 && autoPauseWasStale(held, hold, after.dates);
+  const expected = lifts ? before.programs.map(p => (p.id === held!.id ? { ...p, pausedAt: undefined } : p)) : before.programs;
+  if (JSON.stringify(expected) !== JSON.stringify(after.programs)) {
+    issues.push(lifts ? `the import left ${held!.name} on the hold it put itself on, which the import showed was a mistake` : "an import changed a program");
+  }
+  if (lifts && JSON.stringify(after.imports[0]?.liftedHold?.program) !== JSON.stringify(held)) issues.push("the hold the import took off isn't on record for its undo");
   if (added.length > 0 && after.imports[0]?.workouts.length !== added.length) issues.push("the import isn't on record to undo");
   if (added.length === 0 && after.imports.length !== before.imports.length) issues.push("an import that added nothing was put on record");
   return issues;
@@ -2063,8 +2127,14 @@ const importSteps: Step[] = [
     label: "Import & Export: import a Hevy file (today, yesterday, ten days ago)",
     enabled: () => true,
     changes: { history: true },
-    run: async s => (await importFromHevy(s, importDays(s))).workouts,
-    check: (b, a, added) => afterImporting(b, a, added as CompletedWorkout[]),
+    run: async s => {
+      const hold = await readAutoPause();
+      return { added: (await importFromHevy(s, importDays(s))).workouts, hold };
+    },
+    check: (b, a, r) => {
+      const { added, hold } = r as { added: CompletedWorkout[]; hold: AutoHold | null };
+      return afterImporting(b, a, added, hold);
+    },
   },
   {
     // A day already logged chosen Replace (user decision, 2026-11-25).
@@ -2073,6 +2143,15 @@ const importSteps: Step[] = [
     changes: { history: true, otherPrograms: true },
     run: s => importFromHevy(s, importDays(s), "replace"),
     check: (b, a, plan) => afterReplacing(b, a, plan as ImportPlan),
+  },
+  {
+    // Into the active program (user request and decisions, 2026-11-30): Your
+    // Program's All Workouts, Add All to Program. Undone by the undo below.
+    label: "Import & Export: import a Hevy file into the active program (All Workouts: Add All to Program)",
+    enabled: s => programPicks(s).length > 0,
+    changes: { history: true },
+    run: s => importFromHevy(s, importDays(s), "skip", true),
+    check: (b, a, plan) => afterImportingIntoProgram(b, a, plan as ImportPlan),
   },
   {
     label: "Import & Export: undo the last import",

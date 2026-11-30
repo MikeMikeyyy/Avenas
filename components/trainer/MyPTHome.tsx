@@ -48,6 +48,7 @@ import { setMuted } from "../../utils/notificationMutes";
 import { isCloudContactId } from "../../lib/chat";
 import { acceptGroupInvite, declineGroupInvite, fetchGroupMembers, fetchMyGroupInvites, isGroupLimitError } from "../../lib/groups";
 import { loadGroupRows } from "../../utils/groupStore";
+import { inviteFrom } from "../../utils/groupInvites";
 import { groupAlertCounts } from "../../utils/groupAlerts";
 import { GROUP_LIMIT_TITLE, MAX_JOINED_GROUPS, groupLimitMessage, memberFaces, type GroupInvite } from "../../constants/groups";
 import {
@@ -266,7 +267,7 @@ export default function MyPTHome() {
   const handleDeclineInvite = useCallback((invite: GroupInvite) => {
     Alert.alert(
       `Decline ${invite.name}?`,
-      `${invite.ownerName} can invite you again later.`,
+      `${inviteFrom(invite).name} can invite you again later.`,
       [
         { text: "Cancel", style: "cancel" },
         {

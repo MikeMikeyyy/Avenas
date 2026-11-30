@@ -1,0 +1,585 @@
+/* ── Hero ─────────────────────────────────────────────────────────────── */
+
+.hero {
+  display: grid;
+  gap: 48px;
+  padding-top: 48px;
+  padding-bottom: 24px;
+  align-items: center;
+}
+
+@media (min-width: 960px) {
+  .hero {
+    grid-template-columns: 1.05fr 0.95fr;
+    padding-top: 72px;
+    min-height: calc(100vh - 88px);
+  }
+}
+
+.heroText {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 24px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px 8px 12px;
+  border-radius: var(--r-pill);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ts);
+}
+
+.h1 {
+  font-size: clamp(44px, 7vw, 84px);
+  font-weight: 500;
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+
+.h1Soft {
+  font-weight: 300;
+  background: linear-gradient(100deg, var(--acct-ink), var(--acct-deep) 45%, var(--acct) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.ctaRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.ctaRow :global(.btn) {
+  height: 56px;
+}
+
+/* Two phones, the back one tilted behind, with glass cards floating over. */
+.heroArt {
+  position: relative;
+  height: 560px;
+  max-width: 520px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+/* Each phone and card is a place (where it sits, its tilt) holding the thing
+   that moves (.bob, .card), so an animation's transform never fights the
+   placing one. */
+.phoneBack,
+.phoneFront {
+  position: absolute;
+  width: 230px;
+}
+
+.phoneBack {
+  top: 10px;
+  left: 50%;
+  transform: translateX(-92%) rotate(-7deg);
+  opacity: 0.92;
+}
+
+.phoneFront {
+  top: 40px;
+  left: 50%;
+  transform: translateX(-12%) rotate(3deg);
+}
+
+.floatInsight,
+.floatRecords {
+  position: absolute;
+  z-index: 2;
+}
+
+.card {
+  padding: 16px 18px;
+  border-radius: var(--r-card);
+  font-size: 14px;
+}
+
+.floatInsight {
+  width: 220px;
+  top: 0;
+  right: 0;
+}
+
+.floatInsight p {
+  color: var(--ts);
+  font-weight: 300;
+  line-height: 1.45;
+}
+
+.floatInsight b {
+  font-weight: 500;
+  color: var(--tp);
+}
+
+.floatRecords {
+  width: 268px;
+  bottom: 24px;
+  left: 0;
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-weight: 500;
+  color: var(--tp);
+}
+
+.cardHead svg {
+  color: var(--faint);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.stats b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+/* The label under each number (not the counted number, a span in its <b>). */
+.stats div > span {
+  font-size: 12px;
+  color: var(--ts);
+  font-weight: 300;
+}
+
+.dotGreen,
+.dotAqua,
+.dotInk {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.dotGreen {
+  background: var(--acct);
+}
+
+.dotAqua {
+  background: var(--aqua);
+}
+
+.dotInk {
+  background: var(--tp);
+}
+
+.bar {
+  margin-top: 14px;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.bar span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--acct-deep), var(--acct));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--acct) 70%, transparent);
+  transform-origin: left;
+}
+
+/* A number counting up: the digits are drawn by a counter from --n, which the
+   animation runs from 0 to the number (--to). Without the animation (Reduce
+   Motion, an older browser) it simply shows the number. */
+@property --n {
+  syntax: "<integer>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.count {
+  --n: var(--to);
+  counter-reset: n var(--n);
+}
+
+.count::after {
+  content: counter(n);
+}
+
+/* ── Hero motion ──────────────────────────────────────────────────────────
+   On arrival the words rise in one after another (--step), the phones lift
+   and settle, then the cards pop in, the numbers count and the bar fills. At
+   rest the phones and cards drift, each out of step with the others. Only
+   transform and opacity move (globals.css, the note at the top), and none of
+   it with Reduce Motion. */
+
+.line {
+  display: block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rise {
+    animation: rise 0.9s var(--ease-out) both;
+    animation-delay: calc(80ms + var(--step, 0) * 90ms);
+  }
+
+  .bobBack {
+    animation:
+      phone-in 1.2s var(--ease-out) 0.25s both,
+      drift 7s ease-in-out 1.45s infinite alternate;
+  }
+
+  .bobFront {
+    animation:
+      phone-in 1.2s var(--ease-out) 0.4s both,
+      drift 8.5s ease-in-out 1.6s infinite alternate-reverse;
+  }
+
+  .cardA {
+    animation:
+      card-in 0.8s var(--ease-out) 0.95s both,
+      drift-small 6s ease-in-out 1.75s infinite alternate;
+  }
+
+  .cardB {
+    animation:
+      card-in 0.8s var(--ease-out) 1.1s both,
+      drift-small 6.8s ease-in-out 1.9s infinite alternate-reverse;
+  }
+
+  .count {
+    animation: count 1.4s var(--ease-out) 1.2s both;
+  }
+
+  .bar span {
+    animation: fill-x 1.4s var(--ease-out) 1.25s both;
+  }
+
+  /* The chip's dot breathes: a ring swelling out of it and fading. */
+  .live {
+    position: relative;
+  }
+
+  .live::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: var(--acct);
+    animation: ping 2.4s var(--ease-out) 1.4s infinite;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+}
+
+@keyframes phone-in {
+  from {
+    opacity: 0;
+    transform: translateY(70px) rotate(4deg);
+  }
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.94);
+  }
+}
+
+@keyframes drift {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-12px);
+  }
+}
+
+@keyframes drift-small {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes count {
+  from {
+    --n: 0;
+  }
+  to {
+    --n: var(--to);
+  }
+}
+
+@keyframes fill-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes ping {
+  from {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  70%,
+  to {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@media (max-width: 520px) {
+  .heroArt {
+    height: 480px;
+  }
+  .phoneBack,
+  .phoneFront {
+    width: 180px;
+  }
+  .phoneBack {
+    transform: translateX(-84%) rotate(-6deg);
+  }
+  .floatInsight {
+    width: 190px;
+    right: -4px;
+  }
+  .floatRecords {
+    width: 240px;
+    left: -4px;
+    bottom: 8px;
+  }
+}
+
+/* ── Showcase rows ────────────────────────────────────────────────────── */
+
+.showcase {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.row {
+  display: grid;
+  gap: 32px;
+  padding: 32px 24px 0;
+  overflow: hidden;
+  align-items: center;
+}
+
+@media (min-width: 900px) {
+  .row {
+    grid-template-columns: 1.1fr 0.9fr;
+    padding: 56px 64px 0;
+    gap: 64px;
+  }
+  .rowFlip .rowText {
+    order: 2;
+  }
+}
+
+.rowText {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-bottom: 8px;
+}
+
+@media (min-width: 900px) {
+  .rowText {
+    padding-bottom: 56px;
+  }
+}
+
+/* The phone stands on the panel's foot, cut off by its edge. */
+.rowArt {
+  width: min(300px, 78%);
+  margin: 0 auto -18%;
+}
+
+/* As a row scrolls in, its phone rises up out of the panel's foot, and each
+   point's tick pops as the point arrives. Tied to scrolling, so only where the
+   browser can. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .rowArt {
+      animation: rise-out linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 45%;
+    }
+
+    .points li {
+      animation: point-in linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 100%;
+    }
+
+    .tick {
+      animation: tick-pop linear both;
+      animation-timeline: view();
+      animation-range: entry 40% entry 100%;
+    }
+  }
+}
+
+@keyframes rise-out {
+  from {
+    transform: translateY(26%);
+  }
+}
+
+@keyframes point-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+}
+
+@keyframes tick-pop {
+  from {
+    transform: scale(0.3);
+  }
+}
+
+.points {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.points li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+}
+
+.points li:first-child {
+  border-top: none;
+}
+
+.tick {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--acct) 20%, white);
+  color: var(--acct-ink);
+  flex: none;
+}
+
+/* ── More ─────────────────────────────────────────────────────────────── */
+
+.sectionHead {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 32px;
+  max-width: 640px;
+}
+
+.grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+
+.tile {
+  padding: 24px;
+  border-radius: var(--r-card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+  transition: transform 0.35s var(--ease-out);
+}
+
+/* The deeper shadow a lifted tile casts, faded in (globals.css, the note at
+   the top). Behind the tile's words: its blur makes it a stacking context. */
+.tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow: 0 30px 60px -28px rgba(30, 39, 56, 0.3);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+
+.tile:hover {
+  transform: translateY(-4px);
+}
+
+.tile:hover::after {
+  opacity: 1;
+}
+
+.tile h3 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  margin-top: 6px;
+}
+
+.tile p {
+  font-size: 14px;
+  color: var(--ts);
+  font-weight: 300;
+}
+
+.iconPill {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--pill);
+  box-shadow: var(--pill-shade);
+  color: var(--tp);
+  transition: transform 0.45s var(--ease-spring);
+}
+
+/* A hovered tile's icon tips and swells, a touch past and back. */
+.tile:hover .iconPill {
+  transform: scale(1.1) rotate(-8deg);
+}
+
+/* ── Final ────────────────────────────────────────────────────────────── */
+
+.final {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 20px;
+  padding: 56px 24px;
+  background: radial-gradient(70% 90% at 50% 0%, color-mix(in srgb, var(--acct) 22%, transparent), transparent 70%),
+    linear-gradient(160deg, var(--glass-strong), var(--glass));
+}
+
+.final .lead {
+  max-width: 520px;
+}

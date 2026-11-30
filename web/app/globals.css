@@ -1,0 +1,341 @@
+/* The site's look: pale frosted panels on a soft grey-white page, hairlines,
+   thin line icons, light type, the green kept to marks (dots, bars, a glow).
+   Brand colours come from the app's constants/theme.ts, set on <html> by
+   app/layout.tsx as --tp, --ts, --acct, --acct-deep, --acct-ink, --aqua.
+   Everything else the site's own.
+
+   Speed: every .glass panel blurs what's behind it again whenever anything
+   under it changes, so nothing large moves under the glass on its own (the
+   background is still; the hero's drifting phones are under only its two
+   small cards, a cheap re-blur) and all motion is transform and opacity
+   (or translate/scale) alone. A hover follows that too: a
+   hover's shadow or pill is drawn once on a ::before/::after and faded in,
+   never a box-shadow or background transitioned (each frame of that redrew
+   the panel under it, and hovering lagged on a 359Hz screen). */
+
+:root {
+  /* The page under the glass: grey-white, a touch cool. */
+  --page: #eceef1;
+  --page-deep: #e2e5e9;
+
+  /* Glass panels. */
+  --glass: rgba(255, 255, 255, 0.52);
+  --glass-strong: rgba(255, 255, 255, 0.78);
+  --glass-edge: rgba(255, 255, 255, 0.85);
+  --glass-shade: 0 1px 0 rgba(255, 255, 255, 0.9) inset,
+    0 24px 60px -28px rgba(30, 39, 56, 0.22), 0 2px 8px rgba(30, 39, 56, 0.04);
+  --blur: blur(18px) saturate(160%);
+
+  /* A solid white pill (a picked item, a chip). */
+  --pill: #ffffff;
+  --pill-shade: 0 6px 20px -8px rgba(30, 39, 56, 0.18), 0 1px 2px rgba(30, 39, 56, 0.06);
+
+  /* The dark pill (the main button, image-3 style). */
+  --ink: #15171c;
+  --on-ink: #ffffff;
+
+  --line: rgba(30, 39, 56, 0.08);
+  --faint: rgba(30, 39, 56, 0.45);
+
+  --r-panel: 32px;
+  --r-card: 24px;
+  --r-pill: 999px;
+
+  --gutter: 16px;
+  --max: 1160px;
+
+  /* Motion: a long soft settle for things arriving, a small overshoot for
+     things answering a touch. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@media (min-width: 720px) {
+  :root {
+    --gutter: 32px;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--page);
+  color: var(--tp);
+  font-family: var(--font-outfit), system-ui, sans-serif;
+  font-weight: 400;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--acct) 35%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--acct-deep);
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+
+/* ── Layout ─────────────────────────────────────────────────────────────── */
+
+.wrap {
+  width: 100%;
+  max-width: calc(var(--max) + var(--gutter) * 2);
+  margin: 0 auto;
+  padding: 0 var(--gutter);
+}
+
+/* Top and bottom only: a section is often also a .wrap, whose sides it keeps. */
+.section {
+  padding-block: 56px;
+}
+
+@media (min-width: 900px) {
+  .section {
+    padding-block: 96px;
+  }
+}
+
+/* ── Glass ──────────────────────────────────────────────────────────────── */
+
+.glass {
+  background: linear-gradient(160deg, var(--glass-strong), var(--glass));
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shade);
+  border-radius: var(--r-panel);
+}
+
+/* Browsers with no backdrop blur get a near-solid panel instead. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass {
+    background: rgba(255, 255, 255, 0.92);
+  }
+}
+
+/* ── Type ───────────────────────────────────────────────────────────────── */
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ts);
+  letter-spacing: 0.01em;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--acct);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--acct) 22%, transparent);
+  flex: none;
+}
+
+.h2 {
+  font-size: clamp(32px, 4.4vw, 52px);
+}
+
+.lead {
+  font-size: clamp(16px, 1.6vw, 19px);
+  color: var(--ts);
+  font-weight: 300;
+  line-height: 1.6;
+}
+
+.green {
+  color: var(--acct-ink);
+}
+
+/* ── Buttons ────────────────────────────────────────────────────────────── */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 24px;
+  border-radius: var(--r-pill);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  border: none;
+  cursor: pointer;
+  white-space: nowrap;
+  /* Its hover shadow is its ::after, under its words (see the note at the top). */
+  position: relative;
+  isolation: isolate;
+  transition: transform 0.35s var(--ease-out);
+}
+
+.btn:hover {
+  transform: translateY(-2px);
+}
+
+/* An arrow in a button nudges the way it points. */
+.btn svg {
+  transition: transform 0.4s var(--ease-spring);
+}
+
+.btn:hover svg {
+  transform: translate(2px, -2px);
+}
+
+.btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+
+.btn:hover::after {
+  opacity: 1;
+}
+
+.btn:active {
+  transform: scale(0.97);
+  transition-duration: 0.1s;
+}
+
+/* The main button: the dark pill with a green glow under it (image 2's lit
+   item, on the light page), brighter on hover. */
+.btn-ink {
+  background: var(--ink);
+  color: var(--on-ink);
+  box-shadow: 0 10px 28px -10px color-mix(in srgb, var(--acct-deep) 70%, transparent),
+    0 0 0 1px rgba(255, 255, 255, 0.06) inset;
+}
+
+.btn-ink::after {
+  box-shadow: 0 14px 34px -10px color-mix(in srgb, var(--acct) 80%, transparent);
+}
+
+/* The quiet one: a white pill. */
+.btn-pill {
+  background: var(--pill);
+  color: var(--tp);
+  box-shadow: var(--pill-shade);
+}
+
+.btn-pill::after {
+  box-shadow: 0 10px 26px -10px rgba(30, 39, 56, 0.25);
+}
+
+.btn small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.7;
+  line-height: 1;
+  margin-bottom: 3px;
+}
+
+.btn .stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.1;
+}
+
+/* ── Reveal on scroll (only where the browser can tie it to scrolling) ──── */
+
+/* It moves by `translate`, never `transform`: an animation holding its end
+   value outranks a :hover's transform, so a revealed tile never lifted.
+   `translate` and `transform` add up instead. --i staggers things in a row:
+   each starts a little further into its entry. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .reveal {
+      animation: reveal linear both;
+      animation-timeline: view();
+      animation-range: entry calc(var(--i, 0) * 7%) entry calc(40% + var(--i, 0) * 7%);
+    }
+  }
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    translate: 0 36px;
+    scale: 0.98;
+  }
+  to {
+    opacity: 1;
+    translate: none;
+    scale: none;
+  }
+}
+
+/* ── Between pages (components/PageTransition.tsx) ──────────────────────
+   The arriving page fades and rises in. Everything else (the nav, the
+   background, and the leaving page, which goes at once) is the page's root,
+   switched at once, so it holds still. */
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+::view-transition-new(.page-in) {
+  animation: page-in 0.5s var(--ease-out) both;
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    translate: 0 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

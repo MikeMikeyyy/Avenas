@@ -1,0 +1,57 @@
+.page {
+  max-width: calc(820px + var(--gutter) * 2);
+  padding-top: 56px;
+  padding-bottom: 32px;
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 28px;
+}
+
+.head h1 {
+  font-size: clamp(36px, 5vw, 56px);
+}
+
+.head p {
+  color: var(--ts);
+  font-size: 14px;
+}
+
+.panel {
+  padding: 8px 24px;
+}
+
+@media (min-width: 720px) {
+  .panel {
+    padding: 12px 48px;
+  }
+}
+
+.section {
+  padding: 24px 0;
+  border-top: 1px solid var(--line);
+}
+
+.section:first-child {
+  border-top: none;
+}
+
+.section h2 {
+  font-size: 19px;
+  letter-spacing: -0.015em;
+  margin-bottom: 10px;
+}
+
+.section p {
+  color: var(--ts);
+  font-weight: 300;
+  font-size: 15.5px;
+  line-height: 1.7;
+}
+
+.section p + p {
+  margin-top: 12px;
+}

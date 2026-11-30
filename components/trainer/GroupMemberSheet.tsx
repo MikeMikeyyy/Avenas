@@ -21,7 +21,9 @@
 //   Report              anyone but me, whatever my standing: group members see
 //                       each other's names and photos without being
 //                       connected (Apple Guideline 1.2)
-//   Remove from group   the owner's (Cancel invite while they haven't joined)
+//   Remove from group   the owner's (Cancel invite while they haven't joined);
+//                       a trainer of the group gets Cancel invite on one they
+//                       sent (0071, utils/groupInvites.ts:canTakeBackInvite)
 //
 // Report moves this same sheet on to the reasons (ReportReasonList), never a
 // second modal (one RN Modal per screen). My own row opens nothing, so the
@@ -64,7 +66,8 @@ interface Props {
   onOpenClientPage?: (m: GroupMember) => void;
   /** The owner's: trainer ↔ member. */
   onToggleRole?: (m: GroupMember) => void;
-  /** The owner's: out of the group, or their invite withdrawn. */
+  /** The owner's: out of the group, or their invite withdrawn. A trainer's
+   *  on an unanswered invite they sent: withdrawn. */
   onRemove?: (m: GroupMember) => void;
 }
 

@@ -50,6 +50,7 @@ import { useAuth } from "../../contexts/AuthContext";
 import { EMPTY_PT_HUB, fetchPTHub, peekPTHub, savePTHub, type PTHubData } from "../../utils/trainerHub";
 import { hydrateGroupPages } from "../../utils/groupPage";
 import { loadGroupRows } from "../../utils/groupStore";
+import { inviteFrom } from "../../utils/groupInvites";
 import { programsSummary, rosterOrder, sortByFavourite } from "../../utils/trainerLists";
 import { groupAlertCounts } from "../../utils/groupAlerts";
 import { isActiveNow, presenceLabel } from "../../utils/presence";
@@ -244,7 +245,7 @@ export default function PTHome() {
   const handleDeclineInvite = useCallback((invite: GroupInvite) => {
     Alert.alert(
       `Decline ${invite.name}?`,
-      `${invite.ownerName} can invite you again later.`,
+      `${inviteFrom(invite).name} can invite you again later.`,
       [
         { text: "Cancel", style: "cancel" },
         {

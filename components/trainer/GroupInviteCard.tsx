@@ -4,7 +4,8 @@
 // another trainer's group exactly as a gym user can.
 //
 // Everything rendered here comes from get_my_group_invites() (migration 0027) —
-// the name, who sent it, how many people are already in. That is the whole of
+// the name, who sent it (the owner, or since 0071 one of its trainers), how
+// many people are already in. That is the whole of
 // what someone may know about a group they haven't joined, so there is
 // deliberately nothing here to tap into: no roster, no thread, no preview.
 
@@ -19,6 +20,7 @@ import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../constants/theme";
 import { cardButton, pillGlow, PILL_RADIUS } from "../../constants/buttons";
 import { CARD_INNER, CARD_META, CARD_TITLE, CARD_TOP } from "../../constants/cards";
 import { useTheme } from "../../contexts/ThemeContext";
+import { inviteFrom } from "../../utils/groupInvites";
 import type { GroupInvite } from "../../constants/groups";
 
 export default function GroupInviteCard({ invite, onAccept, onDecline }: {
@@ -28,8 +30,10 @@ export default function GroupInviteCard({ invite, onAccept, onDecline }: {
 }) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
+  // Whoever sent it: the owner, or one of the group's trainers (0071).
+  const from = inviteFrom(invite);
 
-  const tap = (fn: (i: GroupInvite) => void) => () => {
+  const tap =(fn: (i: GroupInvite) => void) => () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     fn(invite);
   };
@@ -49,14 +53,14 @@ export default function GroupInviteCard({ invite, onAccept, onDecline }: {
 
         <View style={styles.fromRow}>
           <Avatar
-            uri={invite.ownerPhotoUri}
-            initials={invite.ownerInitials}
+            uri={from.photoUri}
+            initials={from.initials}
             size={24}
-            colorKey={invite.ownerId}
+            colorKey={from.id}
             textStyle={styles.fromInitials}
           />
           <Text style={[styles.fromText, { color: t.ts }]} numberOfLines={1}>
-            {invite.ownerName} added you
+            {from.name} added you
           </Text>
         </View>
 

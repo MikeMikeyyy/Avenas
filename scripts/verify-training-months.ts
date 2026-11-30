@@ -5,7 +5,9 @@
 // phone of their own, training through a rotation of programs for months:
 // real sets and weights, missed days, moves, late nights, Journal logs,
 // swaps, custom workouts, holidays, a switch to lbs, programs finished and run
-// again. Sydney time, starting on dates spread through August and September
+// again, and for two in five a stretch logged in Hevy with the app shut,
+// imported every few days into the program on the go (Import & Export's Add
+// All to Program). Sydney time, starting on dates spread through August and September
 // 2026, so runs cross the October daylight-saving change and New Year.
 //
 // After every week (Sunday night), what the lifter would see is held to the
@@ -83,6 +85,8 @@ async function runLifter(seed: number) {
       record(lifter, [{ code: "sim/threw", what: `${date}: ${(e as Error).stack ?? (e as Error).message}` }]);
       return;
     }
+    // What the lifter found as it went (a Hevy import onto the wrong day).
+    record(lifter, lifter.flags.splice(0, lifter.flags.length));
     const [y, m, dd] = date.split("-").map(Number);
     if (new Date(y, m - 1, dd).getDay() !== 0) continue;
     // Sunday night: everything the lifter could look at.

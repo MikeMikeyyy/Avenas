@@ -1,0 +1,21 @@
+/* Soft colour from gradients alone: no `filter: blur()` and no animation, so
+   the layer is drawn once and the glass over it can keep its blur until
+   something actually moves. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(circle 38vmax at 92% 4%, color-mix(in srgb, var(--acct) 34%, transparent), transparent 72%),
+    radial-gradient(circle 30vmax at -4% 64%, color-mix(in srgb, var(--aqua) 16%, transparent), transparent 72%),
+    radial-gradient(circle 28vmax at 68% 108%, color-mix(in srgb, var(--acct-deep) 16%, transparent), transparent 72%),
+    radial-gradient(120% 80% at 50% 0%, #f6f7f9 0%, var(--page) 55%, var(--page-deep) 100%);
+}
+
+/* A faint grain so the big soft gradients don't band. */
+.grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}

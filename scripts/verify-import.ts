@@ -31,16 +31,18 @@ import { createDb } from "./harness/db";
 import { detectDelimiter, parseCsv, toCsv } from "../utils/csv";
 import {
   DATES_UNREADABLE, NOTHING_TO_IMPORT, NOT_AN_EXPORT,
-  clashingDays, exercisesIn, parseDurationText, parseExportTime, planImport, readWorkoutCsv, type ExerciseChoice, type ParsedImport,
+  clashingDays, exercisesIn, importKey, parseDurationText, parseExportTime, planImport, programOffers, readWorkoutCsv,
+  type ExerciseChoice, type ParsedImport,
 } from "../utils/workoutImport";
 import { IMPORT_NAME_TARGETS, matchExerciseName } from "../utils/exerciseMatch";
 import { workoutsToCsv } from "../utils/workoutExport";
 import { supersetRuns } from "../utils/supersets";
 import { changesSummary, sessionChanges } from "../utils/exerciseChanges";
 import { broughtBack, ImportTooLargeError, loadImports, saveImport, undoImport } from "../utils/importStore";
-import { SYNC_DELETED_KEY } from "../utils/syncLocal";
+import { AUTO_PAUSE_KEY, SYNC_DELETED_KEY } from "../utils/syncLocal";
+import { autoPauseWasStale } from "../utils/programHolds";
 import { EXERCISES } from "../constants/exerciseData";
-import { IMPORT_LOG_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout } from "../constants/programs";
+import { IMPORT_LOG_KEY, PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
 import { formatWeightForDisplay } from "../utils/units";
 import { addDaysYMD, toYMD } from "../utils/dates";
 import { buildPrevSetsLookup } from "../utils/workout";
@@ -246,6 +248,70 @@ if (lbs) {
   const onlyOwn = planImport(lbs, { weightUnit: "lb", choices: {}, history: [bandThere] });
   eq([clashingDays(lbs, [bandThere]), onlyOwn.workouts.map(w => w.workoutName), onlyOwn.skippedDays, onlyOwn.seen],
     [[], ["Push, heavy"], 0, { [day]: [bandThere.id] }], "days: a day with only the file's own on it takes its new workouts, nothing to choose");
+
+  // Into the active program (user request and decisions, 2026-11-30): the
+  // file's workouts on days with nothing of yours, in its run, free unless
+  // added; suggested on the day of their name (one; of several, the date's),
+  // else the date's; then a session of that day as Log Workout saves one.
+  // The program began on Monday 24 March, so the file's Friday 28th is its
+  // second Push, and Saturday 29th a rest day.
+  const ex = (id: string, name: string) => ({ id, name, sets: [{ type: "working" as const, reps: "5", weight: "" }] });
+  const PPL: SavedProgram = {
+    id: "prog_1", name: "Push Pull Legs", totalWeeks: 8, currentWeek: 1, status: "active", startDate: "24 Mar 2025",
+    trainingDays: 5, cycleDays: 7, cyclePattern: ["Push", "Pull", "Legs", "Band work", "Push", "Rest", "Rest"],
+    dayIds: ["d0", "d1", "d2", "d3", "d4", "d5", "d6"],
+    workouts: {
+      "0:Push": [ex("pe1", "Barbell Bench Press"), ex("pe2", "Overhead Press")],
+      "4:Push": [ex("pf1", "Barbell Bench Press"), ex("pf2", "Lateral Raise (Dumbbell)")],
+      "3:Band work": [ex("pb1", "Band Pull Apart")],
+    },
+  };
+  const [pushKey, bandKey] = lbs.workouts.map(importKey);
+  eq(programOffers(lbs, [], PPL).map(o => [o.key, o.date, o.title, o.suggested]),
+    [[pushKey, day, "Push, heavy", "d4"], [bandKey, day, "Band work", "d3"]],
+    "program: each of the file's workouts in the run, on a day with nothing of yours, earliest first; suggested on the day of its name, else the date's day");
+  const retitled = (title: string, date = day): ParsedImport => ({
+    ...lbs, workouts: [{ ...lbs.workouts[0], title, date, end: new Date(`${date}T18:52:00`), start: new Date(`${date}T17:29:00`) }],
+  });
+  eq(programOffers(retitled("push"), [], PPL)[0]?.suggested, "d4", "program: of two days of its name (any case), the one the program had on its date");
+  eq(programOffers(retitled("Push", "2025-03-26"), [], PPL)[0]?.suggested, "d0", "program: ...and on a date with neither, the first of them");
+  eq(programOffers(retitled("Evening", "2025-03-29"), [], PPL)[0]?.suggested, null, "program: on a rest day, with no day of its name, none to suggest");
+  eq([programOffers(lbs, [PROGRAM_DAY], PPL), programOffers(lbs, once.workouts, PPL)], [[], []],
+    "program: never on a day you logged (that's Days Already Logged), nor what's in Avenas already");
+  eq([
+    programOffers(lbs, [], { ...PPL, startDate: "29 Mar 2025" }),
+    programOffers(lbs, [], { ...PPL, status: "paused" }),
+    programOffers(lbs, [], null),
+  ], [[], [], []], "program: never before the run began (or a program set to start later), nor a program that isn't the active one");
+
+  const into = (days: Record<string, string>, program: SavedProgram = PPL, history: CompletedWorkout[] = []) =>
+    planImport(lbs, { weightUnit: "lb", choices: BENCH, history, intoProgram: { program, days }, now: 5 });
+  eq([into({}).intoProgram, into({}).workouts.map(w => [w.workoutName, w.programId])], [0, [["Band work", ""], ["Push, heavy", ""]]],
+    "program: unchosen, they come in as custom workouts, as before");
+  const added = into({ [pushKey]: "d4" });
+  const onDay = added.workouts.find(w => w.dayId === "d4")!;
+  eq([added.intoProgram, onDay?.workoutName, onDay?.programId, onDay?.plan, onDay?.completedAt, onDay?.durationSeconds],
+    [1, "Push", "prog_1", [{ id: "pf1", name: "Barbell Bench Press" }, { id: "pf2", name: "Lateral Raise (Dumbbell)" }],
+      new Date(2025, 2, 28, 18, 52).toISOString(), 83 * 60],
+    "program: added, it's a session of that day: its program, the day, the day's plan and name, at its own time");
+  eq(onDay.exercises.map(e => [e.name, e.programExerciseId ?? null]),
+    [["Barbell Bench Press", "pf1"], ["Lateral Raise (Dumbbell)", "pf2"], ["Triceps Pushdown", null], ["Plank", null], ["Running", null]],
+    "program: each exercise on the plan's place for it, where the plan has it");
+  eq(changesSummary(sessionChanges(onDay)), "3 added", "program: so the Journal reads it against the plan");
+  eq(added.workouts.find(w => w.workoutName === "Band work")?.programId, "", "program: the one not added stays a custom workout");
+  eq(into({ [pushKey]: "d1", [bandKey]: "d1" }).workouts.map(w => [w.workoutName, w.dayId]), [["Pull", "d1"], ["Pull", "d1"]],
+    "program: on any day picked, two on one day included");
+  eq([into({ [pushKey]: "d5" }).intoProgram, into({ [pushKey]: "gone" }).intoProgram], [0, 0],
+    "program: never on a rest day or a day it no longer has: it comes in free");
+  eq([
+    into({ [pushKey]: "d4" }, { ...PPL, status: "paused" }).intoProgram,
+    into({ [pushKey]: "d4" }, { ...PPL, startDate: "29 Mar 2025" }).intoProgram,
+  ], [0, 0], "program: nor in a program that isn't active, or before its run");
+  const keepBoth = planImport(lbs, {
+    weightUnit: "lb", choices: BENCH, history: [PROGRAM_DAY], days: { [day]: "both" }, intoProgram: { program: PPL, days: { [pushKey]: "d4" } },
+  });
+  eq([keepBoth.intoProgram, keepBoth.workouts.every(w => w.programId === "")], [0, true],
+    "program: a day you logged kept with Keep Both brings the file's in free, whatever's asked");
 }
 
 // Strong's older export: commas, no unit, "2h 38m", W for a warm-up, a rest
@@ -575,6 +641,52 @@ async function storeChecks() {
   try { await on(SAM, () => saveImport(replace, "hevy")); } catch (e) { threw = e; }
   ok(threw instanceof Error, "store: a Replace whose write fails, fails out loud");
   eq([JSON.parse(SAM.store.get(WORKOUT_HISTORY_KEY)!), deletedIds()], [[PROGRAM_DAY], []], "store: ...yours still there, and no delete recorded");
+
+  // The hold the app put on as it opened for the import, after a week with
+  // nothing logged here (user report, 2026-11-30): from Wednesday 2 April,
+  // the program begun Monday 17 March. Hevy's workouts of Friday 28 March
+  // show it was a mistake, and the import takes it off.
+  const HELD: SavedProgram = {
+    id: "prog_h", name: "Held", totalWeeks: 8, currentWeek: 1, status: "active", startDate: "17 Mar 2025",
+    trainingDays: 1, cycleDays: 1, cyclePattern: ["Push"], dayIds: ["h0"], workouts: { "0:Push": [] },
+  };
+  const heldPhone = (pausedAt: string, appsOwn = true) => new Map([
+    [WORKOUT_HISTORY_KEY, "[]"], [WORKOUT_DATES_KEY, "[]"],
+    [PROGRAMS_KEY, JSON.stringify([{ ...HELD, pausedAt }])],
+    ...(appsOwn ? [[AUTO_PAUSE_KEY, JSON.stringify({ programId: HELD.id, pausedAt })] as [string, string]] : []),
+  ]);
+  const heldAfter = () => (JSON.parse(SAM.store.get(PROGRAMS_KEY)!) as SavedProgram[])[0].pausedAt ?? null;
+  const freeOnes = planImport(lbs, { weightUnit: "lb", choices: {}, history: [] });
+  SAM.store = heldPhone("2025-04-02");
+  await on(SAM, () => saveImport(freeOnes, "hevy"));
+  eq([heldAfter(), SAM.store.has(AUTO_PAUSE_KEY)], [null, false],
+    "hold: the app's own hold comes off once the import shows training in the week before it, its record with it");
+  const heldWas = heldPhone("2025-04-02");
+  const lastImport = async () => (await on(SAM, () => loadImports()))[0].at;
+  await on(SAM, async () => undoImport(await lastImport()));
+  eq([SAM.store.get(PROGRAMS_KEY), SAM.store.get(AUTO_PAUSE_KEY)], [heldWas.get(PROGRAMS_KEY), heldWas.get(AUTO_PAUSE_KEY)],
+    "hold: undone, the import puts the hold back exactly as it was, and its record");
+  SAM.store = heldPhone("2025-04-02");
+  await on(SAM, () => saveImport(freeOnes, "hevy"));
+  const loggedSince: CompletedWorkout = { ...AVENAS_ONE, id: "workout_since_hold", date: "2025-04-03", completedAt: "2025-04-03T08:00:00.000Z" };
+  SAM.store.set(WORKOUT_HISTORY_KEY, JSON.stringify([loggedSince, ...JSON.parse(SAM.store.get(WORKOUT_HISTORY_KEY)!)]));
+  await on(SAM, async () => undoImport(await lastImport()));
+  eq(heldAfter(), null, "hold: ...but not over a workout logged in its days since");
+  SAM.store = heldPhone("2025-04-02", false);
+  await on(SAM, () => saveImport(freeOnes, "hevy"));
+  eq(heldAfter(), "2025-04-02", "hold: never one the person put on");
+  SAM.store = heldPhone("2025-04-10");
+  await on(SAM, () => saveImport(freeOnes, "hevy"));
+  eq(heldAfter(), "2025-04-10", "hold: nor one a real week after the last workout");
+  SAM.store = heldPhone("2025-03-25");
+  await on(SAM, () => saveImport(freeOnes, "hevy"));
+  eq(heldAfter(), "2025-03-25", "hold: nor one the workouts only come after (a real week off, then training again)");
+  eq([
+    autoPauseWasStale({ ...HELD, pausedAt: "2025-04-02" }, { programId: HELD.id, pausedAt: "2025-04-02" }, ["2025-03-28"]),
+    autoPauseWasStale({ ...HELD, pausedAt: "2025-04-02" }, { programId: HELD.id, pausedAt: "2025-04-01" }, ["2025-03-28"]),
+    autoPauseWasStale({ ...HELD, pausedAt: "2025-04-02", status: "paused" }, { programId: HELD.id, pausedAt: "2025-04-02" }, ["2025-03-28"]),
+    autoPauseWasStale({ ...HELD, pausedAt: "2025-04-02" }, null, ["2025-03-28"]),
+  ], [true, false, false, false], "hold: only the hold the app put on, still on, on the program on the go");
 }
 
 // ─── 7. A restore past 1000 workouts ─────────────────────────────────────────

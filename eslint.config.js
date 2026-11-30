@@ -7,8 +7,8 @@ module.exports = defineConfig([
   {
     // scripts/exercise-source holds the exercise libraries' downloaded source
     // (git-ignored, see its README), and .expo Expo's own generated types:
-    // neither is this app's code.
-    ignores: ['dist/*', 'scripts/exercise-source/**', '.expo/**'],
+    // neither is this app's code. web/ is the website, linted by its own config.
+    ignores: ['dist/*', 'scripts/exercise-source/**', '.expo/**', 'web/**'],
   },
   {
     // A web rule: HTML reads `'` and `"` in text as markup, React Native's

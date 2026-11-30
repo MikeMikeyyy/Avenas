@@ -14,7 +14,8 @@ import type { AccountType } from "../contexts/AccountTypeContext";
 /** A group as the screens consume it. */
 export type Group = {
   id: string;
-  /** The trainer who created it. Only they can rename it or change membership. */
+  /** The trainer who created it. Only they can rename it or take people out;
+   *  its trainers invite people too (0071, utils/groupInvites.ts). */
   ownerId: string;
   name: string;
   /** True when the current account owns this group (drives the manage affordances). */
@@ -61,6 +62,10 @@ export type GroupMember = {
   accountType?: AccountType;
   /** Where I stand with them (0063). Absent for nothing yet, and for me. */
   connection?: MemberConnection;
+  /** Who sent their invite, while it's unanswered (0071): the owner, or a
+   *  trainer of the group, who may take it back (utils/groupInvites.ts).
+   *  Absent once they've joined, and on a copy saved before 0071. */
+  invitedBy?: string;
 };
 
 /**
@@ -99,6 +104,9 @@ export type GroupInvite = {
   /** Accepted members only. */
   memberCount: number;
   invitedAtISO: string;
+  /** Who invited you, when it wasn't the owner: one of the group's trainers
+   *  (0071). The card names them (utils/groupInvites.ts:inviteFrom). */
+  inviter?: { id: string; name: string; initials: string; photoUri?: string };
 };
 
 /** Whether this person may send programs to the group. Owner and trainer only —
@@ -141,6 +149,11 @@ export function groupLimitMessage(action: "create" | "join", ownsAGroup: boolean
 export const GROUP_FULL_TITLE = "Group is full";
 export const GROUP_FULL_MESSAGE =
   `A group can have up to ${MAX_GROUP_MEMBERS} people, including you and anyone who hasn't accepted their invite yet. Untick someone to make room.`;
+/** The same, to one of the group's trainers with nobody left to untick
+ *  (components/trainer/GroupInviteSheet.tsx): taking people out is the
+ *  owner's, taking back an invite of their own is theirs. */
+export const GROUP_FULL_FOR_TRAINER =
+  `A group can have up to ${MAX_GROUP_MEMBERS} people, including anyone who hasn't accepted their invite yet. Take back an invite you sent, or ask the group's owner to make room.`;
 
 /** A message in a group thread. Extends the 1:1 ChatMessage shape with author
  *  identity, which a group needs and a 1:1 thread does not. */

@@ -66,6 +66,26 @@ export function idleDays(program: SavedProgram, workoutDates: string[], today: s
   return latest ? Math.max(0, daysBetweenYMD(latest, today) ?? 0) : 0;
 }
 
+/**
+ * Whether the hold the app put on by itself (`marker`: autoPauseIfIdle's,
+ * utils/syncLocal.ts AUTO_PAUSE_KEY) was put on not knowing of workouts that
+ * are logged now: one in the week before it began, so it wouldn't have been.
+ * An import of another app's workouts does that (user report, 2026-11-30:
+ * someone logging in Hevy opened the app to import a week or more of them,
+ * and the opening held the program first). Only workouts dated before it
+ * count: one after a real week off is training again, and the hold stands.
+ * Always false for a hold the person put on, or one since resumed.
+ */
+export function autoPauseWasStale(
+  program: SavedProgram,
+  marker: { programId: string; pausedAt: string } | null,
+  workoutDates: readonly string[],
+): boolean {
+  if (!marker || program.id !== marker.programId || program.status !== "active" || program.pausedAt !== marker.pausedAt) return false;
+  const before = workoutDates.filter(d => d < marker.pausedAt);
+  return idleDays(program, before, marker.pausedAt) < AUTO_PAUSE_AFTER_DAYS;
+}
+
 /** Whether `ymd` fell inside a hold the program has come back from. (The hold
  *  it's on now is `pausedAt`.) */
 export function heldOn(program: SavedProgram, ymd: string): boolean {

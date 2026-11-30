@@ -18,6 +18,10 @@
 // that program's half of the slot holds an empty bar (the user's idea), as
 // tall as its session before, and nothing is written.
 //
+// The little charts on the list above it draw a miss their own way: the line
+// carried on flat through it (carriedLine; user request, 2026-11-29), while
+// this chart keeps its dotted line and circles.
+//
 // Pure, and the path builders are worklets like the exercise chart's: the plot
 // eases them to a new axis on the UI thread.
 
@@ -130,6 +134,30 @@ export function missedOnLine(
   if (lead >= 0) ends.push({ from: lead, to: first.slot, v: first.v });
   if (trail >= 0) ends.push({ from: last.slot, to: trail, v: last.v });
   return { rings, ends };
+}
+
+/**
+ * One program's line in a lift's little chart on the comparison's exercise
+ * list (components/progress/CompareLiftList.tsx), from `values`, the lift's
+ * row place by place (null where nothing draws: a session missed, or one with
+ * nothing to plot). From the first session on, every place is on the line, a
+ * null carrying the session before it, so through a missed session the line
+ * only goes flat, then on to the next (user request, 2026-11-29: "if we only
+ * logged it twice, the line should just continue each session we miss it at
+ * the previous"; it was dotted through a miss, with a dot on a session no
+ * solid line reached). Nothing before the first session, there being nothing
+ * to carry. The exercise's own chart keeps its dotted line and empty circles
+ * (strengthLine, missedOnLine; user decision, the same day).
+ */
+export function carriedLine(values: readonly (number | null)[]): { slot: number; v: number }[] {
+  const out: { slot: number; v: number }[] = [];
+  let last: number | null = null;
+  for (let slot = 0; slot < values.length; slot++) {
+    const v = values[slot];
+    if (v !== null) last = v;
+    if (last !== null) out.push({ slot, v: last });
+  }
+  return out;
 }
 
 /**

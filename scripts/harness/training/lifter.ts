@@ -5,7 +5,12 @@
 // logged days later from the Journal, a machine taken (swap), an exercise
 // added, a warm-up or a set fewer, a custom workout, two sessions in a day, a
 // session deleted, a holiday with or without pausing first, kg switched to
-// lbs, programs finished, shelved and run again.
+// lbs, programs finished, shelved and run again. And two in five log a stretch
+// of their program in Hevy (user's ask, 2026-11-30: a friend who follows an
+// Avenas program but logs there): the app left shut, each day's workout done
+// in Hevy, and every few days the app opened and Hevy's whole export imported,
+// its workouts added to the program on the go on their suggested days (Your
+// Program's Add All to Program).
 //
 // Every write goes through the app's own functions, or repeats the screen's
 // few lines of storage writes with where they come from, as the solo flows do
@@ -23,7 +28,7 @@ import {
 } from "../../../constants/programs";
 import { planOf } from "../../../utils/exerciseChanges";
 import { LB_PER_KG, UNIT_KEY, parseWeightToKg, trimNumber } from "../../../utils/units";
-import { addDaysYMD, formatStoredDate, parseStoredDate, toYMD } from "../../../utils/dates";
+import { MONTH_NAMES, addDaysYMD, formatStoredDate, parseStoredDate, toYMD } from "../../../utils/dates";
 import { getEffectiveToday, getWorkoutForDate, resolveWorkoutForDate, swapOrigin, type DayOverride } from "../../../utils/workout";
 import { joinSuperset, supersetIdsOf } from "../../../utils/supersets";
 import { logExercisesFor } from "../../../utils/logWorkout";
@@ -37,7 +42,39 @@ import { awardProgramAchievement, awardWorkoutAchievements } from "../../../util
 import { stampSession, timeValFromDate } from "../../../utils/sessionTime";
 import { programDays } from "../../../utils/programDays";
 import { takesSessionOn } from "../../../utils/programRuns";
+import { toCsv } from "../../../utils/csv";
+import { planImport, programOffers, readWorkoutCsv, type ExerciseChoice } from "../../../utils/workoutImport";
+import { matchExerciseName } from "../../../utils/exerciseMatch";
+import { saveImport } from "../../../utils/importStore";
+import { autoPauseWasStale } from "../../../utils/programHolds";
+import { exerciseKey, sameExercise } from "../../../utils/exerciseNames";
+import { EXERCISES } from "../../../constants/exerciseData";
+import { readAutoPause } from "../../../utils/syncLocal";
 import { CUSTOM_WORKOUT, EXTRA_LIFTS, FULL_BODY, LIFTS, PPL, UPPER_LOWER, startingPrograms, type LiftKind } from "./programs";
+
+/** A workout logged in Hevy: what its export has of it, and the program day it
+ *  was (the one Avenas had that day). */
+type HevySession = {
+  date: string;
+  start: Date;
+  end: Date;
+  /** Its name in Hevy: mostly the day's, sometimes not. */
+  title: string;
+  dayName: string;
+  programId: string;
+  dayId: string;
+  plan: PlannedExercise[];
+  /** As done, each with its place in the program and its superset there;
+   *  only the sets Hevy exports (done, with something in them). */
+  exercises: LedgerExercise[];
+  note: string;
+  unit: "kg" | "lb";
+};
+
+/** "22 Dec 2025, 08:00": a time as Hevy's export writes it. */
+function hevyTime(d: Date): string {
+  return `${d.getDate()} ${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}, ${hm(d)}`;
+}
 
 // ─── The ledger ──────────────────────────────────────────────────────────────
 
@@ -79,7 +116,9 @@ export type LedgerSession = {
   unit: "kg" | "lb";
   exercises: LedgerExercise[];
   sessionNote: string;
-  via: "workout" | "journal";
+  /** Where it was logged: the Workout tab, the Journal, or Hevy and imported
+   *  (Import & Export, into the program on the go where it takes it). */
+  via: "workout" | "journal" | "import";
   /** The order sessions were saved in. */
   savedSeq: number;
   /** The program day as the session was set up from it, in order: what the
@@ -199,11 +238,31 @@ export class Lifter {
   private readonly rotation = [UPPER_LOWER, PPL, FULL_BODY];
   private next = 0;
   private dayIndex = 0;
+  /** A stretch of days (by dayIndex, `to` its last) logged in Hevy, and its own
+   *  chances, apart from `rand` so whether a lifter has one never changes
+   *  what anyone else does. */
+  private readonly hevyRand: () => number;
+  private readonly hevy: { from: number; to: number } | null;
+  /** The day (dayIndex) the Hevy file is next imported. */
+  private hevyDue = 0;
+  /** Everything ever logged in Hevy: its export is all of it, every time. */
+  private readonly hevyLog: HevySession[] = [];
+  /** What the lifter found wrong as it went (an import that put a workout on
+   *  the wrong day): reported with the checks' problems. */
+  readonly flags: { code: string; what: string }[] = [];
 
   constructor(seed: number, readonly hooks: Hooks = {}) {
     this.seed = seed;
     this.rand = rng(seed);
     this.shortRand = rng(seed ^ 0x5e75);
+    this.hevyRand = rng(seed ^ 0x4e7f1);
+    if (this.hevyRand() < 0.4) {
+      const from = 15 + Math.floor(this.hevyRand() * 60);
+      this.hevy = { from, to: from + 10 + Math.floor(this.hevyRand() * 25) };
+      this.hevyDue = from + 3 + Math.floor(this.hevyRand() * 8);
+    } else {
+      this.hevy = null;
+    }
     this.phone = { uid: `lifter${seed}`, name: `Lifter ${seed}`, store: new Map(), offline: false };
     // A third of lifters switch to lbs for a stretch, somewhere in the run.
     this.unitSwitchDay = this.rand() < 0.35 ? 20 + Math.floor(this.rand() * 80) : -1;
@@ -314,6 +373,10 @@ export class Lifter {
       this.note(date, `goes on holiday for ${length} days${this.holiday.pauseFirst ? ", pausing the program first" : ""}`);
       if (this.holiday.pauseFirst) {
         setClock(y, m, d, 7, 30);
+        // Opened to pause it, the app settles the program first, as every
+        // opening does: after days shut (a stretch logged in Hevy) its last
+        // day may have gone by, and it's finished, nothing to pause.
+        await this.openApp(date);
         const { active, today } = await this.workoutTab();
         if (active && !active.pausedAt) {
           const programs = await this.readPrograms();
@@ -331,20 +394,19 @@ export class Lifter {
     const back = this.holiday && date === this.holiday.to;
     if (back) this.holiday = null;
 
-    // Morning: the app opens (app/_layout.tsx settleActiveProgram), which
-    // completes a program whose run has finished (its last session done, or
-    // its last day gone by) and holds it by itself after a week with nothing
-    // logged.
-    setClock(y, m, d, 7, 0);
-    const opening = await this.readPrograms();
-    const before = opening.find(p => p.status === "active");
-    await this.run(() => settleActiveProgram());
-    await this.noteEnds(date, opening);
-    const after = (await this.readPrograms()).find(p => p.status === "active");
-    if (after?.pausedAt && !before?.pausedAt) {
-      this.holds.push({ programId: after.id, from: after.pausedAt });
-      this.note(date, `${after.name} put itself on hold (a week with nothing logged)`);
+    // Logging in Hevy: the app left shut, the day's workout done there. On an
+    // import day it's opened as any morning, the workout still done in Hevy,
+    // and Hevy's file imported that evening.
+    const inHevy = !!this.hevy && this.dayIndex >= this.hevy.from && this.dayIndex <= this.hevy.to;
+    const importing = inHevy && (this.dayIndex >= this.hevyDue || this.dayIndex === this.hevy!.to);
+    if (inHevy && !importing) {
+      await this.hevyDay(date);
+      return;
     }
+
+    // Morning: the app opens.
+    setClock(y, m, d, 7, 0);
+    await this.openApp(date);
     if (back) await this.resume(date);
 
     await this.managePrograms(date);
@@ -356,7 +418,9 @@ export class Lifter {
       await this.resume(date);
       tab = await this.workoutTab();
     }
-    if (tab.active?.pausedAt) {
+    if (importing) {
+      await this.hevyDay(date);
+    } else if (tab.active?.pausedAt) {
       // Still held: nothing to train.
     } else if (tab.shows && !tab.completed) {
       await this.programDay(date, tab.shows);
@@ -385,6 +449,181 @@ export class Lifter {
       setClock(y, m, d, 22, 0);
       const recent = [...this.sessions].sort((a, b) => b.finishedAt - a.finishedAt).slice(0, 8);
       await this.deleteSession(date, this.pick(recent).id);
+    }
+
+    if (importing) await this.hevyImport(date);
+  }
+
+  // ─── Logging in Hevy ───────────────────────────────────────────────────────
+
+  /** A day logged in Hevy: the program's workout for it (the day Avenas has),
+   *  done there, or now and then missed. Nothing goes in the app. */
+  private async hevyDay(date: string) {
+    const programs = await this.readPrograms();
+    const active = programs.find(p => p.status === "active");
+    if (!active || startsLater(active, date)) return;
+    const day = resolveWorkoutForDate(active, null, date);
+    if (!day?.dayId) return;
+    if (this.hevyRand() < 0.1) {
+      this.note(date, `misses ${day.name} (logging in Hevy)`);
+      return;
+    }
+    const [y, m, d] = date.split("-").map(Number);
+    const end = new Date(y, m - 1, d, this.between(6, 20), this.between(0, 59));
+    const start = new Date(end.getTime() - this.between(45, 95) * 60_000);
+    // What Hevy's export has of each card: its sets done with something in
+    // them, and the card only when it has one.
+    const kept = day.exercises
+      .map(e => ({ e, sets: this.setsFor(e.name, e).filter(s => s.done && (Number(s.weight) > 0 || Number(s.reps) > 0)), note: this.exerciseNote() }))
+      .filter(x => x.sets.length > 0);
+    const supersets = supersetIdsOf(kept.map(x => x.e));
+    const exercises: LedgerExercise[] = kept.map((x, i) => ({
+      name: x.e.name, place: x.e.id, kind: LIFTS[x.e.name]?.kind ?? "weighted", sets: x.sets, note: x.note,
+      ...(supersets[i] ? { superset: supersets[i] } : {}),
+    }));
+    if (exercises.length === 0) return;
+    this.hevyLog.push({
+      date, start, end,
+      title: this.hevyRand() < 0.75 ? day.name : "Morning workout",
+      dayName: day.name, programId: active.id, dayId: day.dayId, plan: planOf(day.exercises),
+      exercises, note: this.hevyRand() < 0.2 ? "good session" : "", unit: this.unit,
+    });
+    for (const e of day.exercises) this.progress(e.name);
+    this.note(date, `logs ${day.name} (${day.dayId}) in Hevy, done ${hm(end)}`);
+  }
+
+  /** Hevy's export of everything logged there: a row per set, weights in kg
+   *  (as it writes them set to kg), a hold's time under duration_seconds. */
+  private hevyCsv(): string {
+    const rows: string[][] = [[
+      "title", "start_time", "end_time", "description", "exercise_title", "superset_id", "exercise_notes",
+      "set_index", "set_type", "weight_kg", "reps", "distance_km", "duration_seconds", "rpe",
+    ]];
+    for (const h of this.hevyLog) {
+      for (const e of h.exercises) {
+        const hold = e.kind === "hold";
+        e.sets.forEach((s, i) => rows.push([
+          h.title, hevyTime(h.start), hevyTime(h.end), h.note, e.name, e.superset ?? "", e.note,
+          String(i), s.type === "warmup" ? "warmup" : "normal",
+          Number(s.weight) > 0 ? parseWeightToKg(s.weight, h.unit === "kg") : "",
+          hold ? "" : s.reps, "", hold ? s.reps : "0", "",
+        ]));
+      }
+    }
+    return toCsv(rows);
+  }
+
+  /** Import & Export with Hevy's whole export (app/import-export.tsx, then
+   *  app/import-review.tsx): its exercises as matched, every day already
+   *  logged skipped, and Your Program's Add All to Program. The ledger takes
+   *  each workout it added: in the program it was done in, on its day, while
+   *  that's the program on the go and the day is in its run; free otherwise. */
+  private async hevyImport(date: string) {
+    const [y, m, d] = date.split("-").map(Number);
+    setClock(y, m, d, 21, 30);
+    this.hevyDue = this.dayIndex + 3 + Math.floor(this.hevyRand() * 8);
+    if (this.hevyLog.length === 0) return;
+    const read = readWorkoutCsv(this.hevyCsv());
+    if (!read.ok) {
+      this.flags.push({ code: "import/file", what: `${date}: Hevy's export didn't read: ${read.error}` });
+      return;
+    }
+    const history = await this.readHistory();
+    const stored = (await this.readPrograms()).find(p => p.status === "active") ?? null;
+    // As the review reads it: a hold the app put on as it opened, which the
+    // file's workouts show was a mistake, already off (autoPauseWasStale).
+    const marker = await this.run(() => readAutoPause());
+    const stale = !!stored && autoPauseWasStale(stored, marker, [...history.map(w => w.date), ...read.data.workouts.map(w => w.date)]);
+    const active = stored && stale ? { ...stored, pausedAt: undefined } : stored;
+    // Each exercise as the review matches it. Hevy's file here names them as
+    // the program does: a former name comes in as the exercise's current one
+    // (the same exercise, sameExercise), and one the matcher only guesses at
+    // (a hidden exercise, offered in no picker) the lifter keeps under its own
+    // name, the review's Keep Its Own Name, which is the program's.
+    const choices: Record<string, ExerciseChoice> = {};
+    for (const w of read.data.workouts) {
+      for (const e of w.exercises) {
+        const match = matchExerciseName(e.name);
+        const same = match.kind !== "none" && sameExercise({ name: e.name }, { name: match.name });
+        choices[e.name] = same ? { name: match.name } : null;
+        const listed = EXERCISES.find(x => exerciseKey(x.name) === exerciseKey(e.name));
+        if (!same && listed && !listed.hidden) {
+          this.flags.push({ code: "import/name", what: `${e.name}, in the exercise picker, came in from Hevy as ${match.kind === "none" ? "its own name" : match.name}` });
+        }
+      }
+    }
+    // Where each of Hevy's workouts belongs, as it stands before the import
+    // (which can end the program, its last session brought in): in the program
+    // it was done in, while that's the program on the go and the day is in its
+    // run.
+    const belongs = (h: HevySession) => {
+      const run = [...this.runs].reverse().find(r => r.programId === h.programId);
+      return active?.id === h.programId && !!run && !run.endYMD && h.date >= run.startYMD;
+    };
+    const inProgramBefore = new Map(this.hevyLog.map(h => [h, belongs(h)]));
+    const days = Object.fromEntries(programOffers(read.data, history, active).flatMap(o => (o.suggested ? [[o.key, o.suggested]] : [])));
+    const plan = planImport(read.data, { weightUnit: "kg", choices, history, ...(active ? { intoProgram: { program: active, days } } : {}) });
+    await this.thenEnds(date, () => saveImport(plan, "hevy"));
+    // The hold lifted: as if it was never on.
+    const now = (await this.readPrograms()).find(p => p.id === stored?.id);
+    if (stored?.pausedAt && now && !now.pausedAt) {
+      const open = this.holds.findIndex(h => h.programId === stored.id && h.from === stored.pausedAt && !h.to);
+      if (open >= 0) this.holds.splice(open, 1);
+      if (!stale) this.flags.push({ code: "import/hold", what: `${date}: the import took ${stored.name} off a hold the review didn't say it would` });
+      this.note(date, `the import takes ${stored.name} off the hold it put itself on`);
+    } else if (stale) {
+      this.flags.push({ code: "import/hold", what: `${date}: ${stored!.name} stayed on the hold the import showed was a mistake` });
+    }
+    const had = new Set(history.map(w => w.id));
+    const added = (await this.readHistory()).filter(w => !had.has(w.id)).sort((a, b) => a.completedAt.localeCompare(b.completedAt));
+    let intoProgram = 0;
+    for (const w of added) {
+      const h = this.hevyLog.find(x => x.date === w.date && x.end.getTime() === Date.parse(w.completedAt));
+      if (!h) {
+        this.flags.push({ code: "import/stray", what: `${date}: the import added ${w.workoutName} on ${w.date}, which isn't in Hevy` });
+        continue;
+      }
+      const inProgram = inProgramBefore.get(h) ?? false;
+      if (inProgram) intoProgram += 1;
+      if (inProgram && (w.programId !== h.programId || w.dayId !== h.dayId)) {
+        this.flags.push({ code: "import/day", what: `${date}: ${h.dayName} of ${h.date} (${h.dayId}) went in ${w.programId || "no program"} on ${w.dayId ?? "no day"}` });
+      }
+      this.sessions.push({
+        id: w.id,
+        date: h.date,
+        finishedAt: h.end.getTime(),
+        timed: true,
+        durationSeconds: Math.round((h.end.getTime() - h.start.getTime()) / 1000),
+        programId: inProgram ? h.programId : "",
+        dayId: inProgram ? h.dayId : undefined,
+        workoutName: inProgram ? h.dayName : h.title,
+        unit: h.unit,
+        exercises: h.exercises.map(e => ({
+          ...e,
+          place: inProgram ? e.place : undefined,
+          superset: e.superset ? `import_${e.superset}` : undefined,
+        })),
+        sessionNote: h.note,
+        via: "import",
+        savedSeq: this.savedSeq++,
+        ...(inProgram ? { plan: h.plan } : {}),
+      });
+    }
+    this.note(date, `imports Hevy: ${added.length} new, ${intoProgram} into ${active?.name ?? "no program"}`);
+  }
+
+  /** The app opening (app/_layout.tsx settleActiveProgram): it completes a
+   *  program whose run has finished (its last session done, or its last day
+   *  gone by) and holds it by itself after a week with nothing logged. */
+  private async openApp(date: string) {
+    const opening = await this.readPrograms();
+    const before = opening.find(p => p.status === "active");
+    await this.run(() => settleActiveProgram());
+    await this.noteEnds(date, opening);
+    const after = (await this.readPrograms()).find(p => p.status === "active");
+    if (after?.pausedAt && !before?.pausedAt) {
+      this.holds.push({ programId: after.id, from: after.pausedAt });
+      this.note(date, `${after.name} put itself on hold (a week with nothing logged)`);
     }
   }
 

@@ -1,0 +1,126 @@
+.outer {
+  position: sticky;
+  top: 12px;
+  z-index: 50;
+  padding: 0 var(--gutter);
+  margin-top: 12px;
+}
+
+.bar {
+  max-width: var(--max);
+  margin: 0 auto;
+  height: 64px;
+  padding: 0 8px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  border-radius: var(--r-pill);
+  position: relative;
+}
+
+/* Once the page scrolls, the bar firms up: a whiter fill and a soft shadow
+   fade in over the first 120px, so it stands off what passes under it. Drawn
+   once and faded (globals.css, the note at the top); behind the bar's
+   contents, its blur making it a stacking context. */
+.bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: rgba(255, 255, 255, 0.4);
+  box-shadow: 0 18px 40px -22px rgba(30, 39, 56, 0.32);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@supports (animation-timeline: scroll()) {
+  .bar::after {
+    animation: firm-up linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0 120px;
+  }
+}
+
+@keyframes firm-up {
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bar {
+    animation: drop-in 0.9s var(--ease-out) both;
+  }
+}
+
+@keyframes drop-in {
+  from {
+    opacity: 0;
+    translate: 0 -16px;
+  }
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 19px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.links {
+  display: none;
+  list-style: none;
+  margin: 0 auto;
+  padding: 4px;
+  gap: 4px;
+}
+
+.links a {
+  display: block;
+  padding: 8px 16px;
+  border-radius: var(--r-pill);
+  font-size: 14px;
+  color: var(--ts);
+  position: relative;
+  isolation: isolate;
+}
+
+/* A hovered link lifts into a white pill, as a picked menu item does: the
+   pill is drawn once and faded in (globals.css, the note at the top). */
+.links a::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--pill);
+  box-shadow: var(--pill-shade);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.links a:hover {
+  color: var(--tp);
+}
+
+.links a:hover::before {
+  opacity: 1;
+}
+
+.cta {
+  margin-left: auto;
+  height: 48px;
+  padding: 0 20px;
+}
+
+@media (min-width: 760px) {
+  .links {
+    display: flex;
+  }
+  .cta {
+    margin-left: 0;
+  }
+}

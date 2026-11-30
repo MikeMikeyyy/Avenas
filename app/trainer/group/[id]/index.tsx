@@ -8,9 +8,12 @@
 // messages") and Programs (orange while reviews wait on a coach, periwinkle
 // with something to accept); the green send button, "Send a Program" for the
 // group's trainers and "Send a Program for Review" for everyone else; then
-// Members, one line each in one card, with search and (the owner's) add. A
-// member's row opens their sheet (components/trainer/GroupMemberSheet.tsx,
-// which the member list in group-edit.tsx shares), Report included.
+// Members, one line each in one card, with search and an add: the owner's
+// opens Manage Group, a trainer of the group's opens Invite People
+// (components/trainer/GroupInviteSheet.tsx; 0071, user request, 2026-11-30).
+// A member's row opens their sheet (components/trainer/GroupMemberSheet.tsx,
+// which the member list in group-edit.tsx shares), Report included, and the
+// Cancel invite of whoever sent one still unanswered.
 //
 // The ⋯ menu's "Manage group" (the owner's) opens group-edit.tsx, where the
 // name, photo and members are changed and the group is deleted (user request,
@@ -48,6 +51,7 @@ import SimpleSheet from "../../../../components/trainer/SimpleSheet";
 import GroupMemberSheet from "../../../../components/trainer/GroupMemberSheet";
 import HubTile from "../../../../components/trainer/HubTile";
 import GroupSendSheet, { type GroupSendMode } from "../../../../components/trainer/GroupSendSheet";
+import GroupInviteSheet from "../../../../components/trainer/GroupInviteSheet";
 import KeyboardDismissButton from "../../../../components/KeyboardDismissButton";
 import GroupChatIcon from "../../../../components/icons/GroupChatIcon";
 import NotebookIcon from "../../../../components/icons/NotebookIcon";
@@ -89,6 +93,8 @@ import { WINS_ON_CARD, shownWins } from "../../../../utils/groupWins";
 import {
   fetchGroupMemberStatus, fetchGroupMembers, isNotTrainerAccountError, leaveGroup, setGroupMemberRole, setGroupMembers, subscribeToGroup,
 } from "../../../../lib/groups";
+import { canInviteToGroup, canTakeBackInvite, rosterAfter } from "../../../../utils/groupInvites";
+import { takeBackGroupInvite } from "../../../../utils/takeBackGroupInvite";
 import { connectFromGroup } from "../../../../utils/connectFromGroup";
 import { connectionAfter, groupAddAction, NOT_TRAINER_ACCOUNT_TITLE, notTrainerAccountMessage } from "../../../../utils/groupConnect";
 import { isActiveNow, presenceLabel, PRESENCE_REFRESH_MS } from "../../../../utils/presence";
@@ -207,6 +213,9 @@ export default function GroupPageScreen() {
   /** The member whose sheet is open (null = closed). */
   const [memberMenu, setMemberMenu] = useState<GroupMember | null>(null);
   const [picker, setPicker] = useState<GroupSendMode | null>(null);
+  /** Invite People is open: a trainer of the group's + (the owner's opens
+   *  Manage Group). */
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   // Local, and only the program picker and my own row read it, so it's not
@@ -221,6 +230,17 @@ export default function GroupPageScreen() {
    *  that's a plain member here sends for review like everyone else. */
   const myRole: GroupRole = members.find(m => m.id === myUid)?.role ?? "member";
   const iCoachGroup = canCoachGroup(myRole);
+  /** The owner, or a trainer of it (0071): the + beside Members. The ROLE
+   *  decides, so a trainer account that's a plain member here invites nobody. */
+  const iInvite = canInviteToGroup(myRole);
+  /** The member whose sheet is open, as the roster has them now: a load that
+   *  lands while it's open (they've answered my request) shows on it. */
+  const menuMember = memberMenu ? members.find(m => m.id === memberMenu.id) ?? memberMenu : null;
+  /** Their sheet's Cancel invite, as a trainer of the group who sent it
+   *  (0071; the owner's is Remove). Worked out here, beside my role: the
+   *  React Compiler takes my role handed to a function after the memos below
+   *  as something that might change it, and gives up on them. */
+  const menuTakeBack = !!menuMember && canTakeBackInvite(myUid, myRole, menuMember);
   /** My account type as the roster has it, the server's, which is what
    *  decides who I may ask from here; this phone's until it's loaded. */
   const myAccountType = members.find(m => m.id === myUid)?.accountType ?? accountType;
@@ -357,6 +377,18 @@ export default function GroupPageScreen() {
     router.navigate({ pathname: "/trainer/group-edit", params: { id: groupId } });
   }, [router, groupId]);
 
+  // The + beside Members: the owner's Manage Group (where people are taken
+  // out too), a trainer's Invite People. The keyboard goes first, as before a
+  // member's sheet.
+  const onAddPeople = useCallback(() => {
+    if (group?.isOwner) {
+      openManage();
+      return;
+    }
+    Keyboard.dismiss();
+    setInviteOpen(true);
+  }, [group?.isOwner, openManage]);
+
   const onToggleFavourite = useCallback(async () => {
     setMenuOpen(false);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -487,8 +519,8 @@ export default function GroupPageScreen() {
       Alert.alert(
         next === "trainer" ? "Now a trainer" : "Now a member",
         next === "trainer"
-          ? `${m.name} can send programs to this group and to people in it.`
-          : `${m.name} can no longer send programs to this group.`,
+          ? `${m.name} can send programs to this group and to people in it, and invite people to it.`
+          : `${m.name} can no longer send programs to this group or invite people to it.`,
       );
     } catch (e) {
       if (isNotTrainerAccountError(e)) {
@@ -529,9 +561,8 @@ export default function GroupPageScreen() {
         { text: m.accepted ? "Remove" : "Cancel Invite", style: "destructive", onPress: async () => {
           try {
             const roster = await fetchGroupMembers(groupId);
-            const rest = roster.filter(x => x.id !== m.id);
-            await setGroupMembers(groupId, rest.filter(x => !x.isOwner).map(x => x.id));
-            setPage(p => p && { ...p, members: rest });
+            await setGroupMembers(groupId, rosterAfter(roster, new Set([m.id]), []));
+            setPage(p => p && { ...p, members: roster.filter(x => x.id !== m.id) });
           } catch (e) {
             Alert.alert(m.accepted ? "Couldn't remove them" : "Couldn't cancel the invite", alertMessage(e, "Check your connection and try again."));
           }
@@ -540,13 +571,20 @@ export default function GroupPageScreen() {
     );
   }, [groupId, displayName]);
 
+  // Take back an invite I sent, as one of the group's trainers (0071); the
+  // owner's Cancel invite is removeMember. It goes only while unanswered: if
+  // they've answered since (or the owner has changed my role), the page reads
+  // the group again.
+  const takeBackInvite = useCallback(async (m: GroupMember) => {
+    const result = await takeBackGroupInvite(groupId, displayName, m);
+    if (result === "gone") setPage(p => p && { ...p, members: p.members.filter(x => x.id !== m.id) });
+    else if (result === "stale") void loadGroupPage(owner, groupId).then(applyLoad);
+  }, [groupId, displayName, owner, applyLoad]);
+
   // Everyone in the group except me. A trainer never sends a program to
   // themselves, and only real connections can receive one.
   const recipientIds = useMemo(() => members.filter(m => m.id !== myUid).map(m => m.id), [members, myUid]);
 
-  /** The member whose sheet is open, as the roster has them now: a load that
-   *  lands while it's open (they've answered my request) shows on it. */
-  const menuMember = memberMenu ? members.find(m => m.id === memberMenu.id) ?? memberMenu : null;
   /** What their sheet offers for connecting with them (utils/groupConnect.ts). */
   const menuAdd = menuMember
     ? groupAddAction(myAccountType, menuMember, { isMe: menuMember.id === myUid, blocked: blockedMembers.has(menuMember.id) })
@@ -819,8 +857,13 @@ export default function GroupPageScreen() {
                 <Ionicons name={searchOpen ? "close" : "search"} size={18} color={t.tp} />
               </GlassButton>
             )}
-            {group?.isOwner && (
-              <GlassButton onPress={openManage} size={SECTION_BTN} solidStyle={PILL_SHADOW} accessibilityLabel="Add members">
+            {(group?.isOwner || iInvite) && (
+              <GlassButton
+                onPress={onAddPeople}
+                size={SECTION_BTN}
+                solidStyle={PILL_SHADOW}
+                accessibilityLabel={group?.isOwner ? "Add members" : "Invite people"}
+              >
                 <UserPlusIcon size={18} color={t.tp} />
               </GlassButton>
             )}
@@ -938,7 +981,7 @@ export default function GroupPageScreen() {
       {/* Per-member sheet, open to anyone: favouriting, adding them and
           Report are there, so it can't be owner-only. The client page is a
           coaching surface, for my own clients; the role and removal are the
-          owner's. */}
+          owner's, and a trainer takes back an invite of their own. */}
       <GroupMemberSheet
         member={menuMember}
         onClose={() => setMemberMenu(null)}
@@ -953,7 +996,11 @@ export default function GroupPageScreen() {
             : undefined
         }
         onToggleRole={group?.isOwner ? toggleRole : undefined}
-        onRemove={group?.isOwner ? removeMember : undefined}
+        onRemove={
+          group?.isOwner ? removeMember
+          : menuTakeBack ? takeBackInvite
+          : undefined
+        }
       />
 
       <GroupSendSheet
@@ -965,6 +1012,15 @@ export default function GroupPageScreen() {
         recipientIds={recipientIds}
         programs={myPrograms}
         onSent={refreshPrograms}
+      />
+
+      <GroupInviteSheet
+        visible={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        groupId={groupId}
+        groupName={displayName}
+        members={members}
+        onChanged={() => void loadGroupPage(owner, groupId).then(applyLoad)}
       />
 
       {/* The floating keyboard-down button for the member search. Last child

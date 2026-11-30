@@ -8,6 +8,11 @@
 // page's add button landing here too. A member who isn't the owner gets the same screen in
 // read-only form — they can see who else is in the group but not change it,
 // which matches what the RLS actually allows (owner-only membership writes).
+// A trainer of the group invites from the group page's + instead (Invite
+// People, 0071) and takes back an invite of their own from a member's sheet
+// here, as there. Save hands set_group_members the roster as the server has
+// it at that moment with the owner's ticks on it (rosterAfter), so an invite
+// one of the group's trainers sent while this page was open isn't taken away.
 //
 // That form is the group's member list ("View members" in the group page's ⋯
 // menu): a search from the button opposite Back, and each person opening the
@@ -69,6 +74,8 @@ import { groupMemberOrder, loadFavouriteMemberIds, toggleFavouriteMember } from 
 import { dropGroupPage, peekGroupPage } from "../../utils/groupPage";
 import { connectFromGroup } from "../../utils/connectFromGroup";
 import { connectionAfter, groupAddAction } from "../../utils/groupConnect";
+import { canTakeBackInvite, groupConnections, invitableConnections, rosterAfter } from "../../utils/groupInvites";
+import { takeBackGroupInvite } from "../../utils/takeBackGroupInvite";
 import type { Client } from "../../utils/trainerStore";
 import { GROUP_FULL_MESSAGE, GROUP_FULL_TITLE, GROUP_LIMIT_TITLE, MAX_GROUP_MEMBERS, ROLE_LABEL, canCoachGroup, groupLimitMessage, type GroupMember } from "../../constants/groups";
 import { alertMessage } from "../../utils/errors";
@@ -149,18 +156,9 @@ export default function GroupEditScreen() {
         // Every real connection is eligible: the DB only asks that we're
         // connected, so both roster buckets go in the picker. Someone in both
         // (a trainer you also coach) appears once, badged TRAINER either way.
-        const [{ clients, trainers }, blocked, favs] = await Promise.all([resolveTrainerRoster(), loadBlockedIds(), loadFavouriteMemberIds()]);
-        const byId = new Map<string, Client>();
-        for (const c of clients) {
-          if (isCloudContactId(c.id) && !blocked.has(c.id)) byId.set(c.id, c);
-        }
-        for (const tr of trainers) {
-          if (!isCloudContactId(tr.id) || blocked.has(tr.id)) continue;
-          const already = byId.get(tr.id);
-          byId.set(tr.id, already
-            ? { ...already, isTrainer: true }
-            : { id: tr.id, name: tr.name, initials: tr.initials, photoUri: tr.photoUri, isTrainer: true });
-        }
+        const [connections, blocked, favs] = await Promise.all([resolveTrainerRoster(), loadBlockedIds(), loadFavouriteMemberIds()]);
+        const { clients } = connections;
+        const byId = groupConnections(connections, blocked, isCloudContactId);
         if (cancelled) return;
         setMyUid(uid);
         setFavourites(favs);
@@ -195,11 +193,9 @@ export default function GroupEditScreen() {
         const unconnected = roster.filter(m => m.id !== uid && !m.isOwner && !byId.has(m.id));
         setNotConnected(new Set(unconnected.map(m => m.id)));
         setHasConnections(byId.size > 0);
-        // Who can be added: your connections who aren't in it yet. Alphabetical:
-        // the buckets arrive in their own orders, and a list that changes order
-        // depending on which one someone came from reads as random.
-        const inGroup = new Set(roster.map(m => m.id));
-        setCandidates([...byId.values()].filter(c => !inGroup.has(c.id)).sort((a, b) => a.name.localeCompare(b.name)));
+        // Who can be added: your connections who aren't in it yet, as a
+        // trainer of the group's Invite People offers them.
+        setCandidates(invitableConnections(byId, roster));
       } catch (err) {
         if (__DEV__) console.warn("[avenas] load group edit", err);
         if (!cancelled) Alert.alert("Couldn't load", "Check your connection and try again.");
@@ -340,7 +336,8 @@ export default function GroupEditScreen() {
 
   /** Owner or trainer here: the group page's test for "Open client page". The
    *  role decides (only a trainer account holds it, 0063). */
-  const iCoachGroup = canCoachGroup(members.find(m => m.id === myUid)?.role ?? "member");
+  const myRole = members.find(m => m.id === myUid)?.role ?? "member";
+  const iCoachGroup = canCoachGroup(myRole);
   /** My account type as the roster has it (the server's, which decides who I
    *  may ask from the group), this phone's until it's loaded. */
   const myAccountType = members.find(m => m.id === myUid)?.accountType ?? accountType;
@@ -366,6 +363,23 @@ export default function GroupEditScreen() {
       if (__DEV__) console.warn("[avenas] reload group members", err);
     }
   }, [groupId, myAccountType]);
+
+  // Cancel invite on someone I invited as a trainer of the group (0071), as
+  // on the group page; their row goes once it's taken back, and an answer
+  // that says it was out of date reads the list again.
+  const takeBackInvite = useCallback(async (m: GroupMember) => {
+    const result = await takeBackGroupInvite(groupId, name, m);
+    if (result === "gone") {
+      setMembers(prev => prev.filter(x => x.id !== m.id));
+      return;
+    }
+    if (result !== "stale") return;
+    try {
+      setMembers(await fetchGroupMembers(groupId));
+    } catch (err) {
+      if (__DEV__) console.warn("[avenas] reload group members", err);
+    }
+  }, [groupId, name]);
 
   /** The member whose sheet is open, as the list has them now, and what it
    *  offers for connecting with them (utils/groupConnect.ts). */
@@ -473,7 +487,15 @@ export default function GroupEditScreen() {
         return;
       }
       await renameGroup(groupId, trimmed);
-      await setGroupMembers(groupId, Array.from(selected));
+      // Only my changes, on the group as it is now: one of its trainers may
+      // have invited someone since this page loaded (0071), and the list it
+      // loaded would take that invite away (set_group_members replaces the
+      // whole roster). Nothing ticked either way, nothing to send.
+      const removedIds = new Set(members.filter(m => m.id !== myUid && !m.isOwner && !selected.has(m.id)).map(m => m.id));
+      const addedIds = candidates.filter(c => selected.has(c.id)).map(c => c.id);
+      if (removedIds.size > 0 || addedIds.length > 0) {
+        await setGroupMembers(groupId, rosterAfter(await fetchGroupMembers(groupId), removedIds, addedIds));
+      }
       // The name and members are saved by now, so a photo that fails is said
       // on its own, not as "couldn't save group".
       try {
@@ -758,7 +780,9 @@ export default function GroupEditScreen() {
             <>
               <Text style={[styles.readonlyName, { color: t.tp }]}>{name}</Text>
               <Text style={[styles.readonlyHint, { color: t.ts }]}>
-                Only the trainer who created this group can change its name or members.
+                {myRole === "trainer"
+                  ? "Only the trainer who created this group can change its name or take people out. As one of its trainers, you can invite people from the + on the group's page."
+                  : "Only the trainer who created this group can change its name or take people out. Its trainers can invite people."}
               </Text>
               {searchOpen && (
                 <SearchField
@@ -822,6 +846,7 @@ export default function GroupEditScreen() {
             ? openClientPage
             : undefined
         }
+        onRemove={menuMember && canTakeBackInvite(myUid, myRole, menuMember) ? takeBackInvite : undefined}
       />
 
       <KeyboardDismissButton onPress={onKeyboardDown} />

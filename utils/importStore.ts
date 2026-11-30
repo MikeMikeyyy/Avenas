@@ -37,10 +37,10 @@
 // (setPendingImport), being too big to pass to the review screen as a param.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { IMPORT_LOG_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout } from "../constants/programs";
+import { IMPORT_LOG_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
 import { getJSON } from "./storage";
 import { forgetDeleted, noteDeleted } from "./syncLocal";
-import { completeIfFinished, reopenIfUnfinishedAfter } from "./programFinish";
+import { completeIfFinished, liftAutoHold, putBackAutoHold, reopenIfUnfinishedAfter, staleAutoHold } from "./programFinish";
 import type { ImportPlan, ImportSource, ParsedImport } from "./workoutImport";
 
 type SessionKey = { date: string; completedAt: string; workoutName: string };
@@ -53,6 +53,13 @@ export type ImportRecord = {
   /** Your sessions it took out (a day chosen Replace), whole, for its undo
    *  to put back. Absent when it replaced none. */
   replaced?: CompletedWorkout[];
+  /** The hold the app put on by itself that it took off, its workouts
+   *  showing training the week before it (utils/programFinish.ts
+   *  staleAutoHold): the program as it was, held, for its undo to put back,
+   *  and the sessions already in the hold's days then (by day, finish and
+   *  name): one logged in them since keeps it off. Absent when it took none
+   *  off. */
+  liftedHold?: { program: SavedProgram; during: SessionKey[] };
 };
 
 /** More history than the phone can hold (an Android limit, see saveImport). */
@@ -169,17 +176,27 @@ export async function saveImport(
   const dates = await readList<string>(WORKOUT_DATES_KEY);
   const nextDates = [...new Set([...dates.list, ...addingDays])];
   const log = await readList<ImportRecord>(IMPORT_LOG_KEY);
+  // A hold the app put on by itself, opening for this import after a week
+  // with nothing logged here, that these workouts show was a mistake: taken
+  // off once they're in, and on record for the undo to put back.
+  const lifting = await staleAutoHold(nextDates);
   const record: ImportRecord = {
     at: opts.now ?? Date.now(),
     source,
     workouts: adding.map(sessionKey),
     ...(removing.length > 0 ? { replaced: removing } : {}),
+    ...(lifting ? {
+      liftedHold: { program: lifting, during: history.list.filter(w => !removingIds.has(w.id) && w.date >= (lifting.pausedAt ?? "")).map(sessionKey) },
+    } : {}),
   };
   await writeWithDeletes(removing, [
     { key: WORKOUT_HISTORY_KEY, value: nextHistory, was: history.raw },
     { key: WORKOUT_DATES_KEY, value: JSON.stringify(nextDates), was: dates.raw },
     { key: IMPORT_LOG_KEY, value: JSON.stringify([record, ...log.list]), was: log.raw },
   ]);
+  // Before the program is settled: a held program doesn't end by its last
+  // day going by.
+  if (lifting) await liftAutoHold(lifting);
   await settlePrograms(removing, adding);
   return result;
 }
@@ -233,6 +250,13 @@ export async function undoImport(at: number): Promise<number> {
     { key: IMPORT_LOG_KEY, value: JSON.stringify(nextLog), was: log.raw },
   ]);
   await settlePrograms(removed, back);
+  // The hold it took off, back on while nothing's been logged in its days
+  // since (the sessions put back included: they were there before).
+  if (record.liftedHold) {
+    const { program, during } = record.liftedHold;
+    const there = new Set([...during, ...back.map(sessionKey)].map(keyOf));
+    await putBackAutoHold(program, w => there.has(keyOf(w)));
+  }
   return removed.length;
 }
 

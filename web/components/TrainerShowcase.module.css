@@ -1,0 +1,189 @@
+/* ── The panel: words and buttons on the left, the phone on the right ────── */
+
+.panel {
+  display: grid;
+  gap: 32px;
+  padding: 32px 24px 0;
+  overflow: hidden;
+  align-items: center;
+}
+
+@media (min-width: 900px) {
+  .panel {
+    grid-template-columns: 1.15fr 0.85fr;
+    padding: 56px 64px 0;
+    gap: 64px;
+  }
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+@media (min-width: 900px) {
+  .text {
+    padding-bottom: 56px;
+  }
+}
+
+/* The phone stands on the panel's foot, cut off by its edge. */
+.art {
+  width: min(300px, 78%);
+  margin: 0 auto -18%;
+}
+
+/* ── The buttons, on one rail ───────────────────────────────────────────── */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+}
+
+.item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 14px 12px 14px 24px;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--tp);
+  text-align: left;
+  cursor: pointer;
+  opacity: 0.5;
+  transition: opacity 0.25s ease;
+}
+
+.item:hover {
+  opacity: 0.8;
+}
+
+.picked,
+.picked:hover {
+  opacity: 1;
+}
+
+/* The picked one's icon and words step in a little from the rail. */
+.icon,
+.words {
+  transition: transform 0.5s var(--ease-out);
+}
+
+.icon {
+  flex: none;
+}
+
+.picked .icon {
+  color: var(--acct-ink);
+  transform: translateX(4px) scale(1.08);
+}
+
+.words {
+  display: flex;
+  flex-direction: column;
+}
+
+.picked .words {
+  transform: translateX(4px);
+}
+
+.words b {
+  font-weight: 500;
+}
+
+.words span {
+  font-size: 14px;
+  color: var(--ts);
+  font-weight: 300;
+}
+
+/* Each button's stretch of the rail; the items sit flush so it reads as one line. */
+.rail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+/* The picked one's stretch fills green, top to bottom, glowing like the lit
+   item in the references; its end picks the next (TrainerShowcase.tsx). */
+.fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, var(--acct), var(--acct-deep));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--acct) 70%, transparent);
+  transform-origin: top;
+  animation: fill 6s linear forwards;
+  animation-play-state: paused;
+}
+
+.panel[data-playing] .fill {
+  animation-play-state: running;
+}
+
+.panel[data-playing]:hover .fill,
+.panel[data-playing]:focus-within .fill {
+  animation-play-state: paused;
+}
+
+@keyframes fill {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+/* Picked by a click (the tour is over), or no touring with Reduce Motion:
+   the picked stretch is simply full. */
+.full {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fill {
+    animation: none;
+  }
+}
+
+/* ── The phone's screens, fading one into the next ──────────────────────── */
+
+.screens {
+  position: absolute;
+  inset: 0;
+}
+
+/* The next screen fades in settling from a touch large; the last fades away. */
+.layer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: scale(1.04);
+  transition:
+    opacity 0.5s ease,
+    transform 0.9s var(--ease-out);
+}
+
+.shown {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .layer,
+  .icon,
+  .words {
+    transition-property: opacity;
+    transform: none;
+  }
+}

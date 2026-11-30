@@ -29,6 +29,8 @@ import { getCurrentWeek, type CompletedWorkout, type SavedProgram } from "../con
 import type { CustomExercise, SelectableMuscle } from "../constants/exercises";
 import type { ExerciseDataPoint, MetricKey, MuscleGroupStat, ProgramScope } from "../constants/progress";
 import { achievementsForWorkout } from "./achievements";
+import { muscleCardOf, OTHER_MUSCLES } from "./allExercises";
+import { MUSCLE_ORDER } from "./exerciseFavourites";
 import { cycleDrift } from "./cycleDrift";
 import { addDaysYMD, daysBetweenYMD, MONTH_NAMES, parseStoredDate, toYMD } from "./dates";
 import { currentExerciseName, exerciseIdentity, type ExerciseRef } from "./exerciseNames";
@@ -453,6 +455,43 @@ export function compareLifts(green: ProgramRunView, blue: ProgramRunView): {
   return { both, onlyGreen, onlyBlue };
 }
 
+/** One muscle's exercises on the comparison's exercise list. */
+export type LiftMuscleGroup = { label: string; lifts: CompareLift[] };
+
+/**
+ * A list of the comparison's exercises in one group per muscle (user pick,
+ * 2026-11-29, D on the Compare Exercise List canvas): the muscle each is under
+ * on All programs' list (utils/allExercises.ts muscleCardOf, a custom one's
+ * first muscle, else Other), in the exercise picker's order, Other last, a
+ * muscle with none left out, each group's exercises in the order given.
+ * `customs` is every custom exercise a lift can be, deleted ones included.
+ */
+export function liftsByMuscle(lifts: readonly CompareLift[], customs: CustomExercise[]): LiftMuscleGroup[] {
+  const byMuscle = new Map<string, CompareLift[]>();
+  for (const l of lifts) {
+    const muscle = muscleCardOf(l, customs);
+    const list = byMuscle.get(muscle);
+    if (list) list.push(l);
+    else byMuscle.set(muscle, [l]);
+  }
+  return [...MUSCLE_ORDER, OTHER_MUSCLES].flatMap(label => {
+    const list = byMuscle.get(label);
+    return list ? [{ label, lifts: list }] : [];
+  });
+}
+
+/** How many of a list's muscle groups show before its Show all: whole
+ *  muscles, until at least `rows` exercises are in, so Show all never splits
+ *  a muscle (the same pick). Every group when they all fit. */
+export function wholeGroupsShown(groups: readonly LiftMuscleGroup[], rows: number): number {
+  let count = 0;
+  for (let i = 0; i < groups.length; i++) {
+    if (count >= rows) return i;
+    count += groups[i].lifts.length;
+  }
+  return groups.length;
+}
+
 /** A session's planned exercises: its plan when it saved one (0046), else
  *  what it swapped out (an exercise left out without a plan leaves no trace).
  *  `key` is the exercise's exerciseIdentity. */
@@ -584,6 +623,20 @@ export function liftChange(points: readonly ExerciseDataPoint[], upTo: number = 
   const last = drawn[drawn.length - 1];
   const pct = percentChange(chartValue(drawn[0], "strength"), chartValue(last, "strength"));
   return pct !== null && last.isAssisted ? -pct : pct;
+}
+
+/**
+ * A lift's change as its little chart on the comparison's exercise list draws
+ * it, first session to last: its top set (liftChange) when the chart is drawn
+ * by weight (`weighted`: either program lifted one), else its best set's reps,
+ * a hold's seconds, which is what that chart's line is (user decision,
+ * 2026-11-29: a bodyweight lift said "5 sessions", which the rows' number
+ * column has no room for). Null with fewer than two sessions to read.
+ */
+export function lineChange(points: readonly ExerciseDataPoint[], weighted: boolean): number | null {
+  if (weighted) return liftChange(points);
+  const reps = points.map(bestReps).filter(r => r > 0);
+  return reps.length < 2 ? null : percentChange(reps[0], reps[reps.length - 1]);
 }
 
 /**
