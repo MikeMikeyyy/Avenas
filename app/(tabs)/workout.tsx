@@ -71,7 +71,7 @@ import { completedExercises, draftIsOver, hasEnteredSets, lastActivityAt, sessio
 import { addExtraWorkout, fileStaleDraft, linkSessionToSaved, loadSavedClock, saveSessionToHistory } from "../../utils/unfinishedSessionStore";
 import { completeIfFinished, reopenIfUnfinished } from "../../utils/programFinish";
 import { resumeWithPrompt } from "../../utils/programPause";
-import { exercisePageParams, exerciseSummaryParams } from "../../utils/customExerciseDetails";
+import { customIdentity, exercisePageParams, exerciseSummaryParams } from "../../utils/customExerciseDetails";
 import { applyRestDay, clearRestDay, isDateSkipped } from "../../utils/restDay";
 import { startDay, startsLabel, startsLater } from "../../utils/programStart";
 import { takesSessionOn } from "../../utils/programRuns";
@@ -98,7 +98,7 @@ import { PlateLineReveal } from "../../components/PlateLine";
 import PlatesIcon from "../../components/icons/PlatesIcon";
 import {
   DEFAULT_PLATE_SETUP, plateKindFor, plateLineFor, plateStartWeight, sideOnBar, typedWeight,
-  type PlateKind, type PlateLineInfo, type PlateSetup,
+  type PlateKind, type PlateLineInfo, type PlateRow, type PlateSetup,
 } from "../../utils/plates";
 import { loadPlateCalcOn, loadPlateSetup, savePlateSetup } from "../../utils/plateStore";
 import { scheduleCloudPush } from "../../lib/syncManager";
@@ -1150,8 +1150,9 @@ function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpda
                 />
               </View>
             </View>
-            {/* The plates line, under the set up next, the first set before
-                any is ticked (components/PlateLine.tsx): a plate-loaded lift's only. */}
+            {/* The plates line, under the set the lift is up to, whatever
+                its kind, by the session's rule (a set unticked is gone back
+                to; utils/plates.ts plateLineFor): a plate-loaded lift's only. */}
             {plateLine !== undefined && !isLocked ? (
               <PlateLineReveal
                 info={plateLine?.flatIdx === flatIdx ? plateLine : null}
@@ -2197,14 +2198,22 @@ function WorkoutScreen() {
   // the old one) and remembers what it replaced, so next week the original's
   // "Previous:" hint is the note written here (buildPrevNoteLookup). It keeps
   // its programExerciseId: the place in the program is the same, only the
-  // exercise in it changed.
+  // exercise in it changed. A custom exercise's details carried in a program
+  // (`customDetails`) go with the old one, as the builder's swap drops them:
+  // kept, they stood for the new one (a program's custom barbell lift changed
+  // to Hack Squat kept its bar in the plate calculator, utils/plates.ts
+  // plateKindFor).
   const changeExercise = (exId: string, newName: string, customId?: string) => {
     markShaped();
+    const next = { name: newName, customId };
     setWorkoutInfo(prev => prev ? {
       ...prev,
-      exercises: prev.exercises.map(e => e.id === exId
-        ? { ...e, name: newName, customId, ...swapOrigin(e, { name: newName, customId }) }
-        : e),
+      exercises: prev.exercises.map(e => {
+        if (e.id !== exId) return e;
+        const { customDetails, ...rest } = e;
+        const keepsDetails = !!customDetails && customIdentity(customDetails) === exerciseIdentity(next);
+        return { ...rest, name: newName, customId, ...swapOrigin(e, next), ...(keepsDetails ? { customDetails } : {}) };
+      }),
     } : prev);
     setLog(prev => {
       const exLog = prev[exId];
@@ -3087,71 +3096,84 @@ function WorkoutScreen() {
   // ── The plate calculator (utils/plates.ts; user request, 2026-11-26) ──────
   // A plate-loaded lift (a barbell, EZ bar, Smith machine or trap bar, a
   // plate-loaded machine, a custom exercise switched on) gets the plates key on
-  // the keyboard tools while one of its weight boxes is typed in, and once a set
-  // is ticked, the plates line under the set up next. Both open the Plate
+  // the keyboard tools while one of its weight boxes is typed in, and the
+  // plates line under the set it is up to. Both open the Plate
   // Calculator on that set. Settings turns both off.
   const plateUnit = isKg ? "kg" as const : "lb" as const;
-  const plateKindById = useMemo(() => {
-    const out: Record<string, PlateKind> = {};
+  // Each plate-loaded lift's bar kind, and who it is (exerciseIdentity), which
+  // a bar picked for it alone is kept by (utils/plates.ts barFor).
+  const plateLiftById = useMemo(() => {
+    const out: Record<string, { kind: PlateKind; lift: string }> = {};
     for (const ex of workoutInfo?.exercises ?? []) {
       const kind = plateKindFor(ex, customExercises);
-      if (kind) out[ex.id] = kind;
+      if (kind) out[ex.id] = { kind, lift: exerciseIdentity(ex) };
     }
     return out;
   }, [workoutInfo, customExercises]);
-  // Each set as its plates are counted: its weight as typed, else for one not
-  // yet ticked what its tick fills in (last time's).
-  const plateRowsOf = useCallback((exId: string, log: WorkoutLog) => {
+  // Each set as its plates are counted (utils/plates.ts PlateRow), warm-ups
+  // first as the card draws them: ticked and when (where the lift is up to),
+  // its weight as typed, else for one not yet ticked what its tick fills in
+  // (last time's), and the program's weight for it as the card's placeholder
+  // reads it, when it's in the calculator's unit (a prescription is never
+  // converted).
+  const plateRowsOf = useCallback((exId: string, log: WorkoutLog): PlateRow[] => {
     const l = log[exId];
+    if (!l) return [];
     const hints = prevHintsById[exId];
-    return (l ? [...l.warmup.map(s => ({ s, type: "warmup" as const })), ...l.working.map(s => ({ s, type: "working" as const }))] : []).map(({ s, type }, i) => ({
-      done: s.done,
-      weight: s.done || s.weight.trim() ? s.weight : prevFillFor(s, hints?.[i])?.weight ?? "",
-      kind: kindOf({ type, drop: s.drop }),
-    }));
-  }, [prevHintsById]);
+    const ex = workoutInfo?.exercises.find(e => e.id === exId);
+    const shapes = [
+      ...l.warmup.map(s => ({ s, type: "warmup" as const })),
+      ...l.working.map(s => ({ s, type: "working" as const })),
+    ];
+    const plan = ex ? programSetsForRows(normaliseSets(ex), shapes.map(({ s, type }) => ({ type, drop: s.drop }))) : [];
+    return shapes.map(({ s, type }, i) => {
+      const p = plan[i];
+      const prescribed = p?.weightKg ? prescribedWeight(p.weightKg, p.weightUnit, isKg) : null;
+      return {
+        done: s.done, doneAt: s.doneAt, untickedAt: s.untickedAt,
+        weight: s.done || s.weight.trim() ? s.weight : prevFillFor(s, hints?.[i])?.weight ?? "",
+        kind: kindOf({ type, drop: s.drop }),
+        planned: prescribed && prescribed.unit === plateUnit ? typedWeight(prescribed.text) : null,
+      };
+    });
+  }, [prevHintsById, workoutInfo, isKg, plateUnit]);
   // Each card's line, kept by what it shows so a card redraws only when its
   // line changes, never on a keystroke elsewhere.
   const plateLineKey = useMemo(() => {
     if (!plateCalcOn) return "{}";
     const out: Record<string, PlateLineInfo | null> = {};
-    for (const [exId, kind] of Object.entries(plateKindById)) {
-      out[exId] = plateLineFor(plateRowsOf(exId, log), kind, plateSetup[plateUnit]);
+    for (const [exId, { kind, lift }] of Object.entries(plateLiftById)) {
+      out[exId] = plateLineFor(plateRowsOf(exId, log), kind, plateSetup[plateUnit], lift);
     }
     return JSON.stringify(out);
-  }, [plateCalcOn, plateKindById, plateRowsOf, log, plateSetup, plateUnit]);
+  }, [plateCalcOn, plateLiftById, plateRowsOf, log, plateSetup, plateUnit]);
   const plateLineById = useMemo(() => JSON.parse(plateLineKey) as Record<string, PlateLineInfo | null>, [plateLineKey]);
 
   // The sheet, on one set: what it opens on is kept apart from whether it's
   // open, so it keeps its content while it slides away.
   const [plateSheetOpen, setPlateSheetOpen] = useState(false);
-  const [plateSheetFor, setPlateSheetFor] = useState<(PlateTarget & { kind: PlateKind; weight: number | null; fromSide: number[]; name: string; setLabel: string }) | null>(null);
+  const [plateSheetFor, setPlateSheetFor] = useState<(PlateTarget & { kind: PlateKind; lift: string; weight: number | null; fromSide: number[]; name: string; setLabel: string }) | null>(null);
   const openPlates = useCallback((target: PlateTarget) => {
     const exercises = workoutInfo?.exercises ?? [];
     const ex = exercises.find(e => e.id === target.exId);
-    const kind = plateKindById[target.exId];
+    const plated = plateLiftById[target.exId];
     const exLog = logRef.current[target.exId];
-    if (!ex || !kind || !exLog) return;
+    if (!ex || !plated || !exLog) return;
+    const { kind, lift } = plated;
     const flatIdx = flatIndexOf(exLog.warmup.length, target.type, target.idx);
     const rows = plateRowsOf(target.exId, logRef.current);
     // Its set's number as the card shows it: W for a warm-up.
     const setLabel = target.type === "warmup" ? "Warm-up" : `Set ${target.idx + 1}`;
-    // The program's weight for the set, as the card's placeholder reads it,
-    // when it's in the calculator's unit (a prescription is never converted).
-    const plan = programSetsForRows(normaliseSets(ex), [
-      ...exLog.warmup.map(() => ({ type: "warmup" as const })),
-      ...exLog.working.map(s => ({ type: "working" as const, drop: s.drop })),
-    ])[flatIdx];
-    const prescribed = plan?.weightKg ? prescribedWeight(plan.weightKg, plan.weightUnit, isKg) : null;
     setPlateSheetFor({
-      ...target, kind, name: ex.name, setLabel,
+      ...target, kind, lift, name: ex.name, setLabel,
       // What it has, else last time's, the program's or the set above's: never
-      // the bar to count up from when there's a weight to start on.
-      weight: plateStartWeight(rows, flatIdx, prescribed && prescribed.unit === plateUnit ? typedWeight(prescribed.text) : null),
-      fromSide: sideOnBar(rows, flatIdx, kind, plateSetup[plateUnit]),
+      // the bar to count up from when there's a weight to start on. The
+      // plates line's weight too (plateLineFor), so the two agree.
+      weight: plateStartWeight(rows, flatIdx, rows[flatIdx]?.planned ?? null),
+      fromSide: sideOnBar(rows, kind, plateSetup[plateUnit], lift),
     });
     setPlateSheetOpen(true);
-  }, [workoutInfo, plateKindById, plateRowsOf, plateSetup, plateUnit, setPlateSheetFor, setPlateSheetOpen, isKg]);
+  }, [workoutInfo, plateLiftById, plateRowsOf, plateSetup, plateUnit, setPlateSheetFor, setPlateSheetOpen]);
   const openPlatesAt = useCallback((exId: string, flatIdx: number) => {
     const exLog = logRef.current[exId];
     if (!exLog) return;
@@ -3168,7 +3190,7 @@ function WorkoutScreen() {
     setPlateSetup(next);
     savePlateSetup(next).catch((e) => warnStorage("setItem", PLATE_SETUP_KEY, e));
   }, []);
-  const showPlatesKey = plateCalcOn && !!plateFocus && !!plateKindById[plateFocus.exId];
+  const showPlatesKey = plateCalcOn && !!plateFocus && !!plateLiftById[plateFocus.exId];
 
   // Add Drop Set in the sheet (utils/setMarks.ts dropSetFits): Settings' Drop
   // Sets on, on any exercise but a timed hold (user pick, 2026-11-27: it
@@ -4023,7 +4045,7 @@ function WorkoutScreen() {
                   effortOn={effortOnFor(exercise.id)}
                   onRate={rateSet}
                   onCloseRating={closeRating}
-                  plateLine={plateCalcOn && plateKindById[exercise.id] ? plateLineById[exercise.id] ?? null : undefined}
+                  plateLine={plateCalcOn && plateLiftById[exercise.id] ? plateLineById[exercise.id] ?? null : undefined}
                   onOpenPlates={openPlatesAt}
                   exNotes={log[exercise.id]?.notes ?? ""}
                   onUpdateNotes={updateExNotes}
@@ -4283,6 +4305,7 @@ function WorkoutScreen() {
         name={plateSheetFor?.name}
         setLabel={plateSheetFor?.setLabel}
         kind={plateSheetFor?.kind}
+        lift={plateSheetFor?.lift}
         unit={plateUnit}
         initialWeight={plateSheetFor?.weight}
         fromSide={plateSheetFor?.fromSide}

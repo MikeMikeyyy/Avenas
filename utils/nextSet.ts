@@ -2,8 +2,9 @@
 //
 // Where a workout session is up to. One answer for everything that points at
 // it: the glowing set on the Workout screen, the lock screen's next set (and the
-// order its tick button walks the rest in), and the card the page opens on after
-// a relaunch or a tap on the in-progress bar.
+// order its tick button walks the rest in), the card the page opens on after
+// a relaunch or a tap on the in-progress bar, and, on one lift alone, the set
+// its plates line sits under (utils/plates.ts plateRowUpNext).
 //
 // It follows the set you ticked LAST, by when you ticked it (user decision,
 // 2026-09-30). Sets left unticked behind it were skipped: they wait for the end,

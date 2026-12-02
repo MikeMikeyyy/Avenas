@@ -16,12 +16,17 @@
 // (STEPPER, a circle of its own inside BounceButton: its width and height go
 // to the button's outer touchable, so a fill on the button itself was only
 // the icon's size, a small blob; user report, 2026-11-27). Under BAR WEIGHT
-// and "Pick what your empty Smith machine bar weighs.", the bar's chips are
-// what the lift's bar weighs (not saved weights: the user read "SMITH MACHINE
-// 20 kg 15 kg 10 kg" as those), for this lift and every
-// one on that bar from now on (Your Plates keeps it). Use writes the weight into the set's
-// box. A weight the plates can't make exactly says so and loads the closest
-// under it, which is what Use then writes.
+// and "Pick what the empty barbell you use for Overhead Press weighs.", the
+// bar's chips are what the lift's bar weighs (not saved weights: the user read
+// "SMITH MACHINE 20 kg 15 kg 10 kg" as those), 0 kg among them, kept for this
+// lift alone (user request, 2026-12-02: "barbell shoulder press i use these
+// fixed weight barbells ... some might use a bar that is 10 or 20kg"; a pick
+// went to every lift on that bar, so 0 on the press made the squat's bar 0).
+// Picking Your Plates' weight for the bar puts the lift back on Your Plates
+// (utils/plates.ts withLiftBar). With no bar, no plates reads "No plates".
+// Use writes the weight into the set's box. A weight the plates can't make
+// exactly says so and loads the closest under it, which is what Use then
+// writes.
 //
 // Your Plates, its second step (a sheet's interactions are steps of one
 // sheet): each bar's weight, and which plates the gym has, in the unit the app
@@ -49,13 +54,14 @@ import { APP_DARK, APP_LIGHT, FontFamily } from "../constants/theme";
 import { PILL_SHADOW, setInputSurface } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import {
-  ALL_PLATES, PLATE_KINDS, PLATE_KIND_LABEL, loadFor, plateStep, sideCounts,
+  ALL_PLATES, PLATE_KINDS, PLATE_KIND_LABEL, barFor, loadFor, plateStep, sideCounts, withLiftBar,
   type PlateKind, type PlateSetup, type PlateUnit,
 } from "../utils/plates";
 import { trimNumber, typedNumber } from "../utils/units";
 
-/** The bars the sheet offers as chips, beside the one the lift has. */
-const BAR_CHIPS: Record<PlateUnit, number[]> = { kg: [20, 15, 10], lb: [45, 35, 25] };
+/** The bars the sheet offers as chips, beside the lift's own and Your Plates'
+ *  for its bar: 0 for a fixed barbell, its weight counted in what's typed. */
+const BAR_CHIPS: Record<PlateUnit, number[]> = { kg: [20, 15, 10, 0], lb: [45, 35, 25, 0] };
 /** Each bar in words, for BAR WEIGHT's line: "your empty Smith machine bar". */
 const BAR_NOUN: Record<Exclude<PlateKind, "machine">, string> = {
   barbell: "barbell", ez: "EZ bar", smith: "Smith machine bar", trap: "trap bar",
@@ -75,6 +81,8 @@ interface Props {
   setLabel?: string;
   /** What the lift is loaded on; absent from Settings. */
   kind?: PlateKind;
+  /** The lift's exerciseIdentity, its own bar kept by; absent from Settings. */
+  lift?: string;
   unit: PlateUnit;
   /** The weight it opens on, in `unit`: the set's, else the bar. */
   initialWeight?: number | null;
@@ -89,12 +97,12 @@ interface Props {
 }
 
 function PlateCalculatorSheet({
-  visible, onClose, name, setLabel, kind, unit, initialWeight, fromSide, setup, onSetupChange, onUse,
+  visible, onClose, name, setLabel, kind, lift, unit, initialWeight, fromSide, setup, onSetupChange, onUse,
 }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const mine = setup[unit];
-  const bar = kind ? mine.bars[kind] : 0;
+  const bar = kind ? barFor(mine, kind, lift ?? "") : 0;
   const settingsOnly = !kind;
 
   // Each opening starts on the set's weight (state following a prop, set in
@@ -136,8 +144,12 @@ function PlateCalculatorSheet({
   };
   const shown = typing ?? fmt(weight);
 
+  // Your Plates' BAR WEIGHTS: every lift on that bar without its own.
   const setBar = (k: PlateKind, kg: number) =>
     onSetupChange({ ...setup, [unit]: { ...mine, bars: { ...mine.bars, [k]: kg } } });
+  // BAR WEIGHT's chips: this lift's bar alone.
+  const setLiftBar = (k: PlateKind, l: string, kg: number) =>
+    onSetupChange({ ...setup, [unit]: withLiftBar(mine, k, l, kg) });
   const togglePlate = (p: number) => {
     const has = mine.plates.includes(p);
     // A gym has at least one plate.
@@ -187,7 +199,7 @@ function PlateCalculatorSheet({
                   2026-11-27). */}
               <View style={styles.barHead}>
                 <Text style={[styles.section, { color: t.ts }]}>BAR WEIGHTS</Text>
-                <Text style={[styles.barHint, { color: t.ts }]}>What each bar weighs empty. The calculator adds your plates to it.</Text>
+                <Text style={[styles.barHint, { color: t.ts }]}>What each bar weighs empty. The calculator adds your plates to it. A lift you picked a bar weight for keeps its own.</Text>
               </View>
               <View>
                 {PLATE_KINDS.filter(k => k !== "machine").map((k, i) => (
@@ -270,7 +282,7 @@ function PlateCalculatorSheet({
             </View>
             <View style={styles.counts}>
               {counts.length === 0 ? (
-                <Text style={[styles.note, { color: t.ts }]}>{kind === "machine" ? "No plates" : "Just the bar"}</Text>
+                <Text style={[styles.note, { color: t.ts }]}>{bar === 0 ? "No plates" : "Just the bar"}</Text>
               ) : counts.map(c => (
                 <View key={c.plate} style={[styles.count, { backgroundColor: t.field }]}>
                   <View style={[styles.dot, { backgroundColor: plateColor(c.plate, unit), borderColor: t.sheetLine }]} />
@@ -284,23 +296,25 @@ function PlateCalculatorSheet({
               </Text>
             ) : null}
 
-            {kind && kind !== "machine" ? (
+            {kind && kind !== "machine" && lift ? (
               <View style={styles.barRow}>
                 {/* What the bar weighs, said in words: under the bar's name
                     alone the chips read as saved weights (user report,
-                    2026-11-27). */}
+                    2026-11-27). The lift named, as the pick is its own. */}
                 <View style={styles.barHead}>
                   <Text style={[styles.section, { color: t.ts }]}>BAR WEIGHT</Text>
-                  <Text style={[styles.barHint, { color: t.ts }]}>{`Pick what your empty ${BAR_NOUN[kind]} weighs.`}</Text>
+                  <Text style={[styles.barHint, { color: t.ts }]}>
+                    {name ? `Pick what the empty ${BAR_NOUN[kind]} you use for ${name} weighs.` : `Pick what your empty ${BAR_NOUN[kind]} weighs.`}
+                  </Text>
                 </View>
                 <View style={styles.barChips}>
-                  {[...new Set([...BAR_CHIPS[unit], bar])].sort((a, b) => b - a).map(b => (
+                  {[...new Set([...BAR_CHIPS[unit], mine.bars[kind], bar])].sort((a, b) => b - a).map(b => (
                     <FilterChip
                       key={b}
                       label={`${fmt(b)} ${unitWord}`}
                       picked={b === bar}
-                      onPress={() => setBar(kind, b)}
-                      accessibilityLabel={`${PLATE_KIND_LABEL[kind]} weighs ${fmt(b)} ${unitWord}`}
+                      onPress={() => setLiftBar(kind, lift, b)}
+                      accessibilityLabel={`${PLATE_KIND_LABEL[kind]}${name ? ` for ${name}` : ""} weighs ${fmt(b)} ${unitWord}`}
                     />
                   ))}
                 </View>

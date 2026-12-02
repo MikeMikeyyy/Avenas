@@ -1,10 +1,13 @@
-// The plates line (user request, 2026-11-26: option B): under the set up next
-// on a plate-loaded lift's card, warm-up, working or drop set, what goes on
-// each side for it and what changes from the set before ("+2.5 a side"). From
-// the first set on (user request, 2026-11-27: it waited for a set to be
-// ticked, so a lift's first set had none), that one with no change. A tap opens the Plate Calculator on that set
+// The plates line (user request, 2026-11-26: option B): under the set a
+// plate-loaded lift is up to, warm-up, working or drop set, what goes on each
+// side for it and what changes from the bar as it stands ("+2.5 a side").
+// From the first set on (user request, 2026-11-27: it waited for a set to be
+// ticked, so a lift's first set had none), that one with no change; back on a
+// set unticked (2026-12-02); and on a set with no weight to go on, as "Plate
+// Calculator" (the same day: it hid, so some warm-ups had it and some not). A
+// tap opens the Plate Calculator on that set
 // (components/PlateCalculatorSheet.tsx). The screen works out which set and
-// what's on it (utils/plates.ts); this only draws it.
+// what's on it (utils/plates.ts plateLineFor); this only draws it.
 
 import { memo, useEffect, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity } from "react-native";
@@ -23,8 +26,13 @@ export const PLATE_LINE_H = 30;
 function PlateLine({ info, unit, onPress }: { info: PlateLineInfo; unit: PlateUnit; onPress: () => void }) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
-  const plates = info.side.length > 0 ? sideLabel(info.side) : info.machine ? "No plates" : "Just the bar";
-  const spoken = `Plates for this set: ${info.side.length > 0 ? `${plates} a side` : plates}${info.change ? `, ${info.change}` : ""}. Opens the plate calculator.`;
+  // No weight to go on (none typed, last time's, the program's or above):
+  // the line still shows, offering the calculator, which opens on the bar.
+  const plates = info.weight === null ? "Plate Calculator"
+    : info.side.length > 0 ? sideLabel(info.side) : info.noBar ? "No plates" : "Just the bar";
+  const spoken = info.weight === null
+    ? "Opens the plate calculator for this set."
+    : `Plates for this set: ${info.side.length > 0 ? `${plates} a side` : plates}${info.change ? `, ${info.change}` : ""}. Opens the plate calculator.`;
   return (
     <TouchableOpacity
       onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onPress(); }}
