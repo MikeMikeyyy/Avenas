@@ -10,6 +10,7 @@
 // other accounts in it, so signed-out or offline simply means "no groups".
 
 import type { AccountType } from "../contexts/AccountTypeContext";
+import type { MessageAttachment, QuotedMessage } from "./chat";
 
 /** A group as the screens consume it. */
 export type Group = {
@@ -170,6 +171,15 @@ export type GroupMessage = {
   /** Resolved from the group roster; falls back to "Someone" if a member left. */
   senderName: string;
   senderPhotoUri?: string;
+  /** The message this one answers (0072). See ChatMessage.replyTo. */
+  replyTo?: QuotedMessage | null;
+  /** Who reacted with what (0072). See ChatMessage.reactions. */
+  reactions?: Record<string, string>;
+  /** A program sent with it (0073), a photo or video (0074). See
+   *  ChatMessage.attachment. */
+  attachment?: MessageAttachment;
+  /** Still on its way (a photo or video uploading). See ChatMessage.sending. */
+  sending?: boolean;
 };
 
 /**

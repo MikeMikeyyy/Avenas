@@ -14,7 +14,8 @@
 
 import { getJSON, setJSON, removeKey } from "./storage";
 import { insertReportRow } from "../lib/reports";
-import { isCloudContactId } from "../lib/chat";
+import { getMyUid, isCloudContactId } from "../lib/chat";
+import { fetchHiddenMessageIds, hideMessagesOnServer } from "../lib/hiddenMessages";
 import { deleteBlock, fetchMyBlocks, insertBlock, type ServerBlock } from "../lib/blocks";
 import {
   loadClients, saveClients,
@@ -319,16 +320,96 @@ export async function flushPendingReports(): Promise<void> {
   }
 }
 
-// ─── hidden messages (filter reported content) ──────────────────────────────────
+// ─── hidden messages (deleted for me, and reported) ──────────────────────────
+//
+// Two places since 0072, as blocks are: this phone's list, which is what hides
+// a message here (every thread and preview filters by it as it loads, offline
+// too), and the account's on the server (hidden_messages), which carries it to
+// the account's other phones and back after signing out (sign-out empties
+// this phone's, clearModerationData). syncHiddenMessages merges the two both
+// ways as the chats load. Each read-and-write of this phone's list runs one at
+// a time, so a hide landing mid-sync isn't written away.
 
+let hiddenChain: Promise<unknown> = Promise.resolve();
+function hiddenOneAtATime<T>(fn: () => Promise<T>): Promise<T> {
+  const run = hiddenChain.then(fn, fn);
+  hiddenChain = run.catch(() => {});
+  return run;
+}
+
+/** This phone's list of hidden message ids. Local: no network. */
 export async function loadHiddenMessageIds(): Promise<Set<string>> {
   return new Set(await getJSON<string[]>(HIDDEN_MESSAGES_KEY, []));
 }
 
+async function addHiddenHere(id: string): Promise<void> {
+  await hiddenOneAtATime(async () => {
+    const ids = await getJSON<string[]>(HIDDEN_MESSAGES_KEY, []);
+    if (!ids.includes(id)) await setJSON(HIDDEN_MESSAGES_KEY, [...ids, id]);
+  });
+}
+
+/** Hide a reported message: here at once, and for the account as soon as the
+ *  server can be reached (a report filed offline still hides it here, and
+ *  the next sync carries it there). */
 export async function hideMessage(messageId: string): Promise<void> {
-  const ids = await getJSON<string[]>(HIDDEN_MESSAGES_KEY, []);
-  if (ids.includes(messageId)) return;
-  await setJSON(HIDDEN_MESSAGES_KEY, [...ids, messageId]);
+  await addHiddenHere(messageId);
+  if (!isCloudContactId(messageId)) return;
+  hideMessagesOnServer([messageId]).catch(err => {
+    if (__DEV__) console.warn("[avenas] hide reported message", err);
+  });
+}
+
+/**
+ * Delete for you (0072): the message goes from this account's view, on every
+ * phone it's signed in on; nobody else's changes. On the server first, and
+ * THROWS when that fails, so the screen can put the message back rather than
+ * show a deletion that the account's other phones never hear of. A mock
+ * contact's local message has no server: this phone alone.
+ */
+export async function deleteForMe(messageId: string): Promise<void> {
+  if (isCloudContactId(messageId)) {
+    const held = await hideMessagesOnServer([messageId]);
+    if (!held.includes(messageId)) throw new Error("delete for me: not a message this account can see");
+  }
+  await addHiddenHere(messageId);
+}
+
+/**
+ * This phone's list and the account's, merged both ways: what another phone
+ * hid comes here, and what this phone hid while offline (or before 0072) goes
+ * there. Ids the server won't take (a message since removed, a group left)
+ * are let go. Returns the list as it now stands; this phone's alone when the
+ * server can't be reached, signed out, or before 0072 is applied.
+ */
+export async function syncHiddenMessages(): Promise<Set<string>> {
+  return hiddenOneAtATime(async () => {
+    const local = await getJSON<string[]>(HIDDEN_MESSAGES_KEY, []);
+    if (!(await getMyUid())) return new Set(local);
+    let server: string[];
+    try {
+      server = await fetchHiddenMessageIds();
+    } catch (err) {
+      if (__DEV__) console.warn("[avenas] load hidden messages", err);
+      return new Set(local);
+    }
+    const onServer = new Set(server);
+    const unsent = local.filter(id => isCloudContactId(id) && !onServer.has(id));
+    let kept = local;
+    if (unsent.length > 0) {
+      try {
+        const held = new Set(await hideMessagesOnServer(unsent));
+        kept = local.filter(id => !isCloudContactId(id) || onServer.has(id) || held.has(id));
+      } catch (err) {
+        if (__DEV__) console.warn("[avenas] send hidden messages", err);
+      }
+    }
+    const merged = [...new Set([...kept, ...server])];
+    if (merged.length !== local.length || merged.some((id, i) => id !== local[i])) {
+      await setJSON(HIDDEN_MESSAGES_KEY, merged);
+    }
+    return new Set(merged);
+  });
 }
 
 // ─── un-add (remove the connection) ──────────────────────────────────────────

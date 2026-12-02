@@ -1,6 +1,6 @@
 // The chat thread shell, shared by the 1:1 thread (app/trainer/chat/[id].tsx)
-// and the group thread (app/trainer/group/[id].tsx) so the two are literally the
-// same UI rather than two copies that drift.
+// and the group thread (app/trainer/group/[id]/chat.tsx) so the two are
+// literally the same UI rather than two copies that drift.
 //
 // Scroll-to-latest is solved structurally with an INVERTED FlatList: `messages`
 // is held newest-first and `inverted` renders index 0 at the visual bottom, so
@@ -19,29 +19,54 @@
 // the top and the time once at the bottom; the day is plain words, not a
 // pill; the composer is the app's faded field (SearchField's look), with no
 // line above it; the send button takes the thread's tone, green for a chat
-// with one person and orchid for a group's.
+// with one person and orchid for a group's. Beside the field (user ask,
+// 2026-12-02, Instagram's way): the mic and a + while it's empty, send alone
+// once something's typed, each folding away and back (FoldAway).
+//
+// HOLDING a message (user request, 2026-12-02, after Instagram's; 0072) is
+// this view's too, so both chats offer the same: MessageHoldMenu over the
+// thread with the message lifted out, its reactions and its rows. Reply and
+// Copy are done here (a reply's quote rides over the composer until it's
+// sent or dropped); reacting, Delete for you, Delete for everyone and Report
+// are the screen's (`actions`), which own the messages and the server. A
+// reply shows the message it answers over it, a tap away from scrolling to it.
 
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import {
-  View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, Platform, Alert,
-  NativeSyntheticEvent, NativeScrollEvent,
+  View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, Platform, Alert, Keyboard,
+  type NativeSyntheticEvent, type NativeScrollEvent, type TextInputInstance, type ViewInstance,
 } from "react-native";
-import Animated, { useAnimatedStyle, interpolate, Extrapolation, ZoomIn, ZoomOut } from "react-native-reanimated";
+import Animated, {
+  useAnimatedStyle, interpolate, Extrapolation, ZoomIn, ZoomOut, FadeIn, FadeOut,
+} from "react-native-reanimated";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import * as Clipboard from "expo-clipboard";
 
-import { APP_DARK, APP_LIGHT, FontFamily } from "../../constants/theme";
+import { APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../../constants/theme";
 import { pillGlow, PILL_RADIUS } from "../../constants/buttons";
-import { sentGradient, type ChatTone } from "../../constants/chat";
+import {
+  sentGradient, type ChatTone, type MediaAttachment, type MessageAttachment, type QuotedMessage,
+} from "../../constants/chat";
 import { useTheme } from "../../contexts/ThemeContext";
 import GlassButton from "../GlassButton";
+import BounceButton from "../BounceButton";
+import FoldAway from "../FoldAway";
 import SendIcon from "../icons/SendIcon";
+import FlagIcon from "../icons/FlagIcon";
 import MicButton from "../MicButton";
 import { useDictation } from "../../hooks/useDictation";
 import { toYMD, relativeDayLabel } from "../../utils/dates";
+import { quoteOf, quoteText, replyLabel, sentLabel } from "../../utils/chatMessages";
+import MessageHoldMenu, { type HoldMenuItem } from "./MessageHoldMenu";
+import AttachMenu, { type AttachOption } from "./AttachMenu";
+import MediaViewer from "./MediaViewer";
+import { useChatMediaLinks } from "../../hooks/useChatMediaLinks";
+import { chatMediaLinks } from "../../lib/chatMedia";
+import type { BubbleFrame, BubbleQuote } from "./ChatBubble";
 
 /** How far apart two messages from one person can be and still sit together
  *  as a run. */
@@ -58,6 +83,12 @@ const FIELD_H = 42;
 /** The jump-to-latest button over the thread. */
 const JUMP_SIZE = 44;
 
+/** How long a message jumped to from a reply's quote stays lit. */
+const FLASH_MS = 1400;
+
+/** The composer's room above what it holds. */
+const COMPOSER_TOP = 10;
+
 /** The minimum a message needs to render in the thread. Both ChatMessage and
  *  GroupMessage satisfy it; the screen's renderBubble sees the full type. */
 export type ThreadMessage = {
@@ -66,8 +97,49 @@ export type ThreadMessage = {
   text: string;
   sentAtISO: string;
   /** Who sent it, in a group. A 1:1 thread's received messages are all the
-   *  contact's, so they need none. */
+   *  contact's, so they need none; a group's received ones, and only they,
+   *  draw their sender's face beside them (ChatBubble). */
   senderId?: string;
+  deleted?: boolean;
+  /** The message it answers (0072). */
+  replyTo?: QuotedMessage | null;
+  /** Who reacted with what (0072): user id → emoji. */
+  reactions?: Record<string, string>;
+  /** What it carries beside its words (0073): a program sent with it; a photo
+   *  or video (0074). */
+  attachment?: MessageAttachment;
+  /** Still on its way (a photo or video uploading): no menu yet. */
+  sending?: boolean;
+};
+
+/** What the thread hands each bubble beside the message: ChatBubble's props
+ *  for holding it, its reply's quote and its reactions. */
+export type BubbleExtras = {
+  onHold?: (frame: BubbleFrame) => void;
+  held?: boolean;
+  lifted?: { width: number };
+  quote?: BubbleQuote;
+  onQuotePress?: () => void;
+  onReactionsPress?: () => void;
+  /** A photo's or video's picture, and a tap opening it full screen. */
+  mediaUri?: string;
+  onOpenMedia?: () => void;
+};
+
+/** What holding a message does that's the screen's to do. */
+export type MessageActions<T> = {
+  /** Reactions are offered (a real conversation's: a mock contact's local
+   *  thread has nowhere to keep them). */
+  canReact: boolean;
+  /** Mine put on (an emoji) or taken off (null). */
+  onReact: (msg: T, emoji: string | null) => void;
+  /** A tap on a bubble's reactions: who reacted with what. */
+  onReactionsPress: (msg: T) => void;
+  onDeleteForMe: (msg: T) => void;
+  /** Mine only. */
+  onDeleteForEveryone: (msg: T) => void;
+  /** Someone else's only. */
+  onReport: (msg: T) => void;
 };
 
 /** Whether two neighbouring messages belong to one run. */
@@ -90,17 +162,27 @@ type Row<T> =
 interface Props<T extends ThreadMessage> {
   /** NEWEST-FIRST, to match the inverted list. */
   messages: T[];
-  renderBubble: (msg: T, run: RunPlace) => ReactNode;
+  renderBubble: (msg: T, run: RunPlace, extras: BubbleExtras) => ReactNode;
   /** The send button's colour: green for a person's chat, orchid for a
    *  group's (the thread's own bubbles take the same). */
   tone?: ChatTone;
-  /** Send handler. Throws to signal failure: the draft is restored and the
-   *  standard "not sent" alert is shown, so neither screen has to reimplement it. */
-  onSend: (text: string) => Promise<void>;
+  /** Send handler, with the message it answers when it's a reply. Throws to
+   *  signal failure: the draft (and its reply) is restored and the standard
+   *  "not sent" alert is shown, so neither screen has to reimplement it. */
+  onSend: (text: string, replyTo: QuotedMessage | null) => Promise<void>;
   placeholder: string;
   emptyText?: string;
   /** Pinned above the thread, never lifted by the keyboard. */
   header: ReactNode;
+  /** The signed-in account, whose reaction is "mine". */
+  myId: string | null;
+  /** Who wrote someone else's message (never asked of mine): the contact, or
+   *  a group's member by their id. For a reply's line and the composer's. */
+  nameOf: (m: { senderId?: string }) => string;
+  actions: MessageActions<T>;
+  /** What the + beside the box offers (AttachMenu): what this chat may send.
+   *  None, and there's no +. */
+  attach?: AttachOption[];
 }
 
 export default function ChatThreadView<T extends ThreadMessage>({
@@ -111,6 +193,10 @@ export default function ChatThreadView<T extends ThreadMessage>({
   placeholder,
   emptyText = "No messages yet. Say hi 👋",
   header,
+  myId,
+  nameOf,
+  actions,
+  attach = [],
 }: Props<T>) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -125,6 +211,52 @@ export default function ChatThreadView<T extends ThreadMessage>({
   const listRef = useRef<FlatList<Row<T>>>(null);
   const [showJump, setShowJump] = useState(false);
   const showJumpRef = useRef(false);
+  const rootRef = useRef<ViewInstance>(null);
+  const inputRef = useRef<TextInputInstance>(null);
+  /** The thread's size, which the hold menu fills. */
+  const [area, setArea] = useState({ width: 0, height: 0 });
+  /** The message held, where it sat, and its run (for the lifted copy). */
+  const [held, setHeld] = useState<{ id: string; run: RunPlace; frame: BubbleFrame } | null>(null);
+  /** The message the draft answers. */
+  const [replyTo, setReplyTo] = useState<T | null>(null);
+  /** A message just jumped to from a reply's quote, lit for a moment. */
+  const [flashId, setFlashId] = useState<string | null>(null);
+  /** The + menu is open. */
+  const [attachOpen, setAttachOpen] = useState(false);
+  /** What the composer holds (the reply bar and the box row), without its
+   *  padding: where the + menu stands above it. */
+  const [composerH, setComposerH] = useState(FIELD_H);
+  /** A photo or video opened full screen, by its link (or its file while
+   *  it's still sending). */
+  const [viewing, setViewing] = useState<{ media: MediaAttachment; uri: string } | null>(null);
+  // The links the thread's photos and videos are drawn through (0074).
+  const mediaLinks = useChatMediaLinks(messages);
+
+  /** The picture a photo or video message draws: from the files on this
+   *  phone while it sends, then through its link. */
+  const mediaUriOf = (m: T): string | undefined => {
+    const a = m.attachment;
+    if (!a || a.kind === "program") return undefined;
+    if (a.local) return a.kind === "video" ? a.local.thumb : a.local.uri;
+    return mediaLinks.get(a.kind === "video" ? a.thumb ?? "" : a.path);
+  };
+
+  /** Open a photo or video full screen: a fresh link to the file itself (a
+   *  video's isn't drawn in the thread, and a link only lasts an hour). */
+  const openMedia = useCallback(async (media: MediaAttachment) => {
+    Keyboard.dismiss();
+    if (media.local) {
+      setViewing({ media, uri: media.local.uri });
+      return;
+    }
+    try {
+      const uri = (await chatMediaLinks([media.path])).get(media.path);
+      if (uri) setViewing({ media, uri });
+      else Alert.alert("Couldn't open it", "It isn't there any more.");
+    } catch {
+      Alert.alert("Couldn't open it", "Check your connection and try again.");
+    }
+  }, []);
 
   const send = useCallback(async () => {
     const text = input.trim();
@@ -132,9 +264,11 @@ export default function ChatThreadView<T extends ThreadMessage>({
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     // Nothing still being heard is typed into the cleared box.
     dictation.cancel();
+    const answering = replyTo;
     setInput("");
+    setReplyTo(null);
     try {
-      await onSend(text);
+      await onSend(text, answering ? quoteOf(answering) : null);
       // If the user had scrolled into history, bring their new message into view.
       listRef.current?.scrollToOffset({ offset: 0, animated: true });
     } catch (err) {
@@ -142,9 +276,10 @@ export default function ChatThreadView<T extends ThreadMessage>({
       // group) — hand the draft back rather than pretending it went through.
       if (__DEV__) console.warn("[avenas] send message", err);
       setInput(text);
+      setReplyTo(answering);
       Alert.alert("Message not sent", "Check your connection and try again.");
     }
-  }, [dictation, input, onSend]);
+  }, [dictation, input, onSend, replyTo]);
 
   const canSend = input.trim().length > 0;
   const grad = sentGradient(tone);
@@ -187,6 +322,77 @@ export default function ChatThreadView<T extends ThreadMessage>({
     return out;
   }, [messages]);
 
+  // ── Holding a message ─────────────────────────────────────────────────────
+
+  /** Lift a message out: where it is in this view's own points, measured from
+   *  where the view itself is on screen. */
+  const hold = useCallback((msg: T, run: RunPlace, frame: BubbleFrame) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    // Its place is measured with the keyboard where it is now; the menu then
+    // finds its own room.
+    Keyboard.dismiss();
+    rootRef.current?.measureInWindow((rx, ry) => {
+      setHeld({ id: msg.id, run, frame: { ...frame, x: frame.x - rx, y: frame.y - ry } });
+    });
+  }, []);
+
+  const closeHold = useCallback(() => setHeld(null), []);
+
+  // The message held as it now stands (a reaction can arrive while it's
+  // open). Deleted or gone from the thread meanwhile, the menu goes with it.
+  const heldMsg = held ? messages.find(m => m.id === held.id && !m.deleted) : undefined;
+  if (held && !heldMsg) setHeld(null);
+
+  /** Scroll to a message a reply answers, and light it a moment. */
+  const jumpTo = useCallback((id: string) => {
+    const index = items.findIndex(r => r.type === "msg" && r.msg.id === id);
+    if (index < 0) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
+    setFlashId(id);
+    setTimeout(() => setFlashId(cur => (cur === id ? null : cur)), FLASH_MS);
+  }, [items]);
+
+  const startReply = useCallback((msg: T) => {
+    setReplyTo(msg);
+    inputRef.current?.focus();
+  }, []);
+
+  /** What Copy copies: a message's words; a program's, the note sent with it
+   *  (its card's line isn't something anyone typed). */
+  const copyText = (msg: T): string => (msg.attachment ? msg.attachment.note ?? "" : msg.text);
+
+  const copy = useCallback((text: string) => {
+    Clipboard.setStringAsync(text).catch(err => {
+      if (__DEV__) console.warn("[avenas] copy message", err);
+    });
+  }, []);
+
+  /** Its menu's rows: Reply, Copy (when there's anything to copy), Delete for
+   *  you, then Delete for everyone (mine) or Report (theirs). */
+  const holdItems = (msg: T): HoldMenuItem[] => [
+    { key: "reply", label: "Reply", icon: c => <Ionicons name="arrow-undo-outline" size={21} color={c} />, onPress: () => startReply(msg) },
+    ...(copyText(msg)
+      ? [{ key: "copy", label: "Copy", icon: (c: string) => <Ionicons name="copy-outline" size={20} color={c} />, onPress: () => copy(copyText(msg)) }]
+      : []),
+    {
+      key: "forMe", label: "Delete for you", icon: c => <Ionicons name="trash-outline" size={20} color={c} />,
+      needsConnection: actions.canReact, onPress: () => actions.onDeleteForMe(msg),
+    },
+    msg.mine
+      ? {
+        key: "forAll", label: "Delete for everyone", tone: "delete", icon: c => <Ionicons name="trash" size={20} color={c} />,
+        needsConnection: actions.canReact, onPress: () => actions.onDeleteForEveryone(msg),
+      }
+      : { key: "report", label: "Report", tone: "report", icon: c => <FlagIcon size={20} color={c} />, onPress: () => actions.onReport(msg) },
+  ];
+
+  /** A reply's quote over it: who answered whom, and the words answered. */
+  const quoteFor = (m: T): BubbleQuote | undefined => (m.replyTo ? {
+    label: replyLabel(m, m.replyTo, m.mine ? "" : nameOf(m), m.replyTo.mine ? "" : nameOf(m.replyTo)),
+    text: quoteText(m.replyTo),
+  } : undefined);
+
   // height.value is 0 closed, -keyboardHeight open — updated frame-by-frame
   // through the interactive drag. -height.value is the live keyboard height we
   // reserve at the bottom, lifting the list + input bar in lock-step with the keys.
@@ -199,7 +405,11 @@ export default function ChatThreadView<T extends ThreadMessage>({
   }));
 
   return (
-    <View style={{ flex: 1 }}>
+    <View
+      ref={rootRef}
+      style={{ flex: 1 }}
+      onLayout={e => setArea({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
+    >
       {header}
 
       {/* List + input bar ride the live keyboard frame together (interactive drag included) */}
@@ -209,6 +419,7 @@ export default function ChatThreadView<T extends ThreadMessage>({
           <FlatList
             ref={listRef}
             data={items}
+            extraData={`${held?.id ?? ""}|${flashId ?? ""}`}
             inverted
             onScroll={onListScroll}
             scrollEventThrottle={32}
@@ -226,12 +437,40 @@ export default function ChatThreadView<T extends ThreadMessage>({
                   <Text style={[styles.dayText, { color: t.ts }]}>{item.label}</Text>
                 </View>
               ) : (
-                // Taps belong to the bubble (ChatBubble's onPress), not the row:
+                // Holds belong to the bubble (ChatBubble's onHold), not the row:
                 // the row spans the thread, so a row-wide target opened a
-                // message from a tap on the empty space beside it.
-                <>{renderBubble(item.msg, item.run)}</>
+                // message from a hold on the empty space beside it.
+                <View>
+                  {flashId === item.msg.id ? (
+                    <Animated.View
+                      entering={FadeIn.duration(150)}
+                      exiting={FadeOut.duration(450)}
+                      pointerEvents="none"
+                      style={[styles.flash, { backgroundColor: t.div }]}
+                    />
+                  ) : null}
+                  {renderBubble(item.msg, item.run, {
+                    // Nothing to hold yet on one still sending.
+                    onHold: item.msg.deleted || item.msg.sending ? undefined : frame => hold(item.msg, item.run, frame),
+                    held: held?.id === item.msg.id,
+                    quote: quoteFor(item.msg),
+                    onQuotePress: item.msg.replyTo && !item.msg.replyTo.hidden
+                      ? () => jumpTo(item.msg.replyTo!.id)
+                      : undefined,
+                    onReactionsPress: () => actions.onReactionsPress(item.msg),
+                    mediaUri: mediaUriOf(item.msg),
+                    onOpenMedia: item.msg.attachment && item.msg.attachment.kind !== "program"
+                      ? () => { void openMedia(item.msg.attachment as MediaAttachment); }
+                      : undefined,
+                  })}
+                </View>
               )
             }
+            onScrollToIndexFailed={info => {
+              // Not drawn yet: near it first, then onto it.
+              listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true });
+              setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.5 }), 300);
+            }}
             keyboardShouldPersistTaps="handled"
             // Instagram/iMessage-style: drag the list down and the keyboard
             // follows your finger (iOS). Android falls back to dismiss-on-drag.
@@ -259,28 +498,104 @@ export default function ChatThreadView<T extends ThreadMessage>({
           )}
         </View>
 
-        {/* Input bar — barStyle collapses the bottom inset as the keyboard rises */}
-        <Animated.View style={[styles.inputBar, barStyle]}>
-          <View style={[styles.inputBox, { backgroundColor: t.field, borderColor: t.div }]}>
-            <TextInput
-              style={[styles.input, { color: t.tp }]}
-              value={input}
-              onChangeText={setInput}
-              placeholder={dictation.listening ? "Listening…" : placeholder}
-              placeholderTextColor={t.ts}
-              multiline
-            />
-          </View>
-          <MicButton dictation={dictation} size={FIELD_H} gap={styles.inputBar.gap} />
-          <TouchableOpacity onPress={send} disabled={!canSend} activeOpacity={0.8} accessibilityLabel="Send message" accessibilityRole="button">
-            <View style={[styles.sendGlow, pillGlow(grad[1], 0.4, isDark), { opacity: canSend ? 1 : 0.4 }]}>
-              <LinearGradient colors={grad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.sendBtn}>
-                <SendIcon size={18} color="#fff" />
-              </LinearGradient>
+        {/* Composer — barStyle collapses the bottom inset as the keyboard rises */}
+        <Animated.View style={[styles.composer, barStyle]}>
+          <View style={styles.composerInner} onLayout={e => setComposerH(e.nativeEvent.layout.height)}>
+            {replyTo ? (
+              // What the draft answers, until it's sent or dropped.
+              <View style={[styles.replyBar, { backgroundColor: t.field, borderColor: t.div }]}>
+                <View style={[styles.replyMark, { backgroundColor: grad[1] }]} />
+                <View style={styles.replyWords}>
+                  <Text style={[styles.replyTitle, { color: t.tp }]} numberOfLines={1}>
+                    {replyTo.mine ? "Replying to yourself" : `Replying to ${nameOf(replyTo)}`}
+                  </Text>
+                  <Text style={[styles.replyText, { color: t.ts }]} numberOfLines={1}>{replyTo.text}</Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setReplyTo(null); }}
+                  hitSlop={12}
+                  accessibilityRole="button"
+                  accessibilityLabel="Don't reply"
+                >
+                  <Ionicons name="close" size={18} color={t.ts} />
+                </TouchableOpacity>
+              </View>
+            ) : null}
+            <View style={styles.inputBar}>
+              <View style={[styles.inputBox, { backgroundColor: t.field, borderColor: t.div }]}>
+                <TextInput
+                  ref={inputRef}
+                  style={[styles.input, { color: t.tp }]}
+                  value={input}
+                  onChangeText={setInput}
+                  placeholder={dictation.listening ? "Listening…" : placeholder}
+                  placeholderTextColor={t.ts}
+                  multiline
+                />
+              </View>
+              {/* The mic, the + and send take turns (user ask, 2026-12-02,
+                  Instagram's way): the mic and the + while the box is empty,
+                  send alone once something's typed, each folding away and back
+                  (FoldAway, the mic's own fold). */}
+              <MicButton dictation={dictation} size={FIELD_H} gap={styles.inputBar.gap} />
+              <FoldAway shown={!canSend && attach.length > 0} size={FIELD_H} gap={styles.inputBar.gap}>
+                {/* What this chat may send (AttachMenu), the keyboard put away
+                    first. Drawn as the idle mic. */}
+                <BounceButton
+                  onPress={() => { Keyboard.dismiss(); setAttachOpen(true); }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send something else"
+                >
+                  <View style={[styles.roundBtn, { backgroundColor: t.ctrl, borderColor: t.div }]}>
+                    <Ionicons name="add" size={24} color={t.ts} />
+                  </View>
+                </BounceButton>
+              </FoldAway>
+              <FoldAway shown={canSend} size={FIELD_H} gap={styles.inputBar.gap}>
+                <TouchableOpacity onPress={send} disabled={!canSend} activeOpacity={0.8} accessibilityLabel="Send message" accessibilityRole="button">
+                  <View style={[styles.sendGlow, pillGlow(grad[1], 0.4, isDark)]}>
+                    <LinearGradient colors={grad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.sendBtn}>
+                      <SendIcon size={18} color={ON_FILL} />
+                    </LinearGradient>
+                  </View>
+                </TouchableOpacity>
+              </FoldAway>
             </View>
-          </TouchableOpacity>
+          </View>
         </Animated.View>
       </Animated.View>
+
+      {/* Over the thread: what the + offers, standing just over the composer
+          as it sits with the keyboard away (its padding, the home indicator's
+          room, below what it holds). */}
+      {attachOpen && attach.length > 0 ? (
+        <AttachMenu
+          options={attach}
+          bottom={composerH + COMPOSER_TOP + insets.bottom + 8 + 8}
+          right={16}
+          onClose={() => setAttachOpen(false)}
+        />
+      ) : null}
+
+      {/* Over everything, the header included: a held message. */}
+      {held && heldMsg && area.height > 0 ? (
+        <MessageHoldMenu
+          frame={held.frame}
+          area={area}
+          mine={heldMsg.mine}
+          face={!heldMsg.mine && !!heldMsg.senderId}
+          bubble={renderBubble(heldMsg, held.run, { lifted: { width: held.frame.width }, mediaUri: mediaUriOf(heldMsg) })}
+          sentAt={sentLabel(heldMsg.sentAtISO)}
+          canReact={actions.canReact}
+          myReaction={myId ? heldMsg.reactions?.[myId] ?? null : null}
+          items={holdItems(heldMsg)}
+          onReact={emoji => actions.onReact(heldMsg, emoji)}
+          onClose={closeHold}
+        />
+      ) : null}
+
+      {/* Over everything: a photo or video opened full screen. */}
+      {viewing ? <MediaViewer media={viewing.media} uri={viewing.uri} onClose={() => setViewing(null)} /> : null}
     </View>
   );
 }
@@ -292,12 +607,24 @@ const styles = StyleSheet.create({
   dayWrap:    { alignItems: "center", marginTop: 14, marginBottom: 8 },
   dayText:    { fontFamily: FontFamily.semibold, fontSize: 12 },
 
+  // A message jumped to: a soft light behind its row, a little past its edges.
+  flash:      { position: "absolute", top: 0, bottom: 0, left: -10, right: -10, borderRadius: 16 },
+
   jumpWrap:        { position: "absolute", right: 16, bottom: 12 },
   // The solid button's lift; the glass one is lit by the glass.
   jumpLift:        { shadowColor: "#000", shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.15, shadowRadius: 6, elevation: 4 },
 
   // No line above it: the field itself says where typing goes.
-  inputBar:   { flexDirection: "row", alignItems: "flex-end", gap: 10, paddingHorizontal: 16, paddingTop: 10 },
+  composer:   { paddingHorizontal: 16, paddingTop: COMPOSER_TOP },
+  composerInner: { gap: 8 },
+  inputBar:   { flexDirection: "row", alignItems: "flex-end", gap: 10 },
+  // What a reply answers, over the field in the field's own faded look; its
+  // mark in the thread's tone.
+  replyBar:   { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 10, paddingRight: 14, paddingVertical: 8, borderRadius: 16, borderWidth: 1 },
+  replyMark:  { width: 3, alignSelf: "stretch", borderRadius: 2 },
+  replyWords: { flex: 1, minWidth: 0, gap: 1 },
+  replyTitle: { fontFamily: FontFamily.semibold, fontSize: 13 },
+  replyText:  { fontFamily: FontFamily.regular, fontSize: 13 },
   // The app's faded field (components/SearchField.tsx's look): t.field with a
   // t.div hairline, no shadow, fully rounded so it pairs with the round send.
   //
@@ -306,6 +633,8 @@ const styles = StyleSheet.create({
   // height. maxHeight stops it eating the thread.
   inputBox:   { flex: 1, flexDirection: "row", alignItems: "center", minHeight: FIELD_H, maxHeight: 120, paddingHorizontal: 14, paddingVertical: Platform.OS === "ios" ? 10 : 4, borderRadius: PILL_RADIUS, borderWidth: 1 },
   input:      { flex: 1, fontFamily: FontFamily.regular, fontSize: 15, padding: 0, maxHeight: 100 },
+  // The +: the idle mic's circle (t.ctrl, a t.div hairline), the field's height.
+  roundBtn:   { width: FIELD_H, height: FIELD_H, borderRadius: FIELD_H / 2, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   // Square to the field's height, so the two read as one control pair rather
   // than a button that outgrew its input. The glow sits on an outer view: a
   // gradient that clips its corners can't cast a shadow of its own.

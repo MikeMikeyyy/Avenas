@@ -1,17 +1,20 @@
 // 1:1 chat thread.
 //
 // The thread itself (inverted list, day dividers, jump-to-latest, keyboard-frame
-// input bar) lives in components/trainer/ChatThreadView so this screen and the
-// group thread render the same UI. What stays here is what's specific to a
-// conversation with ONE person: the header, the realtime subscription filtered
-// to that peer, the Report / Block / Remove-connection menu, and what a tap on
-// a message offers (delete your own, report theirs).
+// input bar, and what holding a message opens) lives in
+// components/trainer/ChatThreadView so this screen and the group thread render
+// the same UI. What stays here is what's specific to a conversation with ONE
+// person: the header, the realtime subscription filtered to that peer, the
+// Report / Block / Remove-connection menu, and the server side of holding a
+// message (reacting, Delete for you, Delete for everyone on my own, Report on
+// theirs; 0072).
 //
 // All of it is ONE sheet with steps, not a sheet per job: two RN Modals mounted
-// on a screen at once is the bug where the second never presents again.
+// on a screen at once is the bug where the second never presents again. The
+// hold menu isn't a Modal: it's drawn over the thread.
 
-import { useCallback, useEffect, useState } from "react";
-import { View, Text, StyleSheet, Alert, Keyboard } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { View, Text, StyleSheet, Alert } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -24,19 +27,37 @@ import ChatBubble from "../../../components/trainer/ChatBubble";
 import ChatThreadView from "../../../components/trainer/ChatThreadView";
 import SimpleSheet from "../../../components/trainer/SimpleSheet";
 import { ReportReasonList } from "../../../components/trainer/ReportReasonSheet";
-import MessageActions from "../../../components/trainer/MessageActions";
+import { ReactionsList, type Reactor } from "../../../components/trainer/ReactionsList";
+import { ProgramPickerList } from "../../../components/trainer/ProgramPickerSheet";
+import { ProgramSendStep } from "../../../components/trainer/ProgramSendStep";
+import type { AttachOption } from "../../../components/trainer/AttachMenu";
+import DumbbellIcon from "../../../components/DumbbellIcon";
+import SendIcon from "../../../components/icons/SendIcon";
 import SheetPill from "../../../components/SheetPill";
 import UserRoundMinusIcon from "../../../components/icons/UserRoundMinusIcon";
 import FlagIcon from "../../../components/icons/FlagIcon";
 import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../../constants/theme";
 import { useTheme } from "../../../contexts/ThemeContext";
 import { useAccountType } from "../../../contexts/AccountTypeContext";
-import { loadThread, appendMessage, markThreadRead, deleteMessage } from "../../../utils/chatStore";
+import { loadThread, appendMessage, markThreadRead, deleteMessage, reactToMessage, canReactIn } from "../../../utils/chatStore";
 import { getMyUid, isCloudContactId, subscribeToInbound } from "../../../lib/chat";
 import { getMyConnections } from "../../../lib/connections";
 import { makeInitials } from "../../../utils/trainerStore";
-import { loadHiddenMessageIds, loadBlockedIds, blockContact, unaddContact, reportPerson, reportMessage } from "../../../utils/moderation";
-import type { ChatMessage, ReportReason } from "../../../constants/chat";
+import {
+  loadHiddenMessageIds, syncHiddenMessages, deleteForMe, loadBlockedIds, blockContact, unaddContact, reportPerson, reportMessage,
+} from "../../../utils/moderation";
+import { withHiddenQuotes, withReaction } from "../../../utils/chatMessages";
+import { programOptionsWith } from "../../../utils/chatPrograms";
+import { sendProgramToPerson } from "../../../utils/chatProgramSend";
+import { filesOf, keepSending, pickChatMedia, sendMediaToPerson, sendingMessage, withSent } from "../../../utils/chatMediaSend";
+import { removeChatFiles, type ReadyMedia } from "../../../lib/chatMedia";
+import { MediaSendStep } from "../../../components/trainer/MediaSendStep";
+import { reportTextOf } from "../../../utils/chatMedia";
+import { useChatPrograms } from "../../../hooks/useChatPrograms";
+import { loadConnectionRoles } from "../../../lib/connectionRoles";
+import { getJSON } from "../../../utils/storage";
+import { PROGRAMS_KEY, type SavedProgram } from "../../../constants/programs";
+import type { ChatMessage, QuotedMessage, ReportReason } from "../../../constants/chat";
 import BackButton, { BACK_TOP, BACK_LEFT, BACK_SIZE } from "../../../components/BackButton";
 import MutedBell from "../../../components/MutedBell";
 import { useAuth } from "../../../contexts/AuthContext";
@@ -88,19 +109,124 @@ export default function ChatThreadScreen() {
   /** The one sheet, and which step it's on. null = closed. */
   const [sheet, setSheet] = useState<
     | { step: "menu" }
-    | { step: "message"; msg: ChatMessage }
     | { step: "reasons"; target: { kind: "user" } | { kind: "message"; msg: ChatMessage } }
+    | { step: "reactions"; id: string }
+    | { step: "programs"; mode: "share" | "review" }
+    | { step: "sendProgram"; mode: "share" | "review"; program: SavedProgram }
+    | { step: "sendMedia"; media: ReadyMedia }
     | null
   >(null);
   const closeSheet = useCallback(() => setSheet(null), []);
+
+  // What the + offers here (0073; user decision, 2026-12-02): their trainer
+  // sends them programs to use, and they send their trainer programs for
+  // review. From how we're connected, read each time the chat comes into view.
+  const [programOptions, setProgramOptions] = useState({ send: false, review: false });
+  useFocusEffect(useCallback(() => {
+    if (!isCloudContactId(contactId)) return;
+    let cancelled = false;
+    Promise.all([getMyConnections(), loadConnectionRoles()])
+      .then(([conns, roles]) => {
+        const c = conns.find(x => x.otherId === contactId && x.status === "accepted");
+        if (!cancelled) {
+          setProgramOptions(programOptionsWith(accountType, c ? { accountType: c.accountType, role: roles.get(contactId) } : null));
+        }
+      })
+      .catch(err => { if (__DEV__) console.warn("[avenas] chat program options", err); });
+    return () => { cancelled = true; };
+  }, [accountType, contactId]));
+  /** My programs, for the picker: read as it opens, so a program made a
+   *  moment ago is there. */
+  const [myPrograms, setMyPrograms] = useState<SavedProgram[]>([]);
+  /** The message going with a program. */
+  const [programNote, setProgramNote] = useState("");
+  const sendingProgram = useRef(false);
+
+  // The programs sent here, for their cards (hooks/useChatPrograms.ts).
+  const programs = useChatPrograms({
+    scope: isCloudContactId(contactId) ? { peerId: contactId } : null,
+    messages,
+    myId: owner || null,
+    otherName: () => displayName,
+  });
+
+  const openPrograms = useCallback((mode: "share" | "review") => {
+    void getJSON<SavedProgram[]>(PROGRAMS_KEY, []).then(list => {
+      setMyPrograms(Array.isArray(list) ? list : []);
+      setSheet({ step: "programs", mode });
+    });
+  }, []);
+
+  /** Send the program picked, with its message: one go, one notification
+   *  (utils/chatProgramSend.ts). */
+  const sendProgram = async () => {
+    if (sheet?.step !== "sendProgram" || sendingProgram.current) return;
+    const { program, mode } = sheet;
+    sendingProgram.current = true;
+    closeSheet();
+    try {
+      const msg = await sendProgramToPerson(contactId, program, mode, programNote);
+      setMessages(prev => [msg, ...prev]);
+      setProgramNote("");
+    } catch (e) {
+      Alert.alert(mode === "review" ? "Couldn't send it for review" : "Couldn't send program", alertMessage(e, "Check your connection and try again."));
+    } finally {
+      sendingProgram.current = false;
+    }
+  };
+
+  /** The message going with a photo or video. */
+  const [mediaNote, setMediaNote] = useState("");
+
+  /** Pick a photo or video, and look at it before it goes (user decision:
+   *  it's sent on Send, never on the pick). */
+  const pickMedia = useCallback(async () => {
+    const media = await pickChatMedia();
+    if (!media) return;
+    setMediaNote("");
+    setSheet({ step: "sendMedia", media });
+  }, []);
+
+  /** Send the photo or video: drawn at once from this phone while it
+   *  uploads, then the message as sent; gone again, and said so, if it
+   *  didn't go (utils/chatMediaSend.ts). */
+  const sendMedia = async () => {
+    if (sheet?.step !== "sendMedia") return;
+    const { media } = sheet;
+    const note = mediaNote;
+    closeSheet();
+    setMediaNote("");
+    const pending = sendingMessage(media, note);
+    setMessages(prev => [pending, ...prev]);
+    try {
+      const msg = await sendMediaToPerson(contactId, media, note);
+      setMessages(prev => withSent(prev, pending.id, msg));
+    } catch (e) {
+      setMessages(prev => prev.filter(m => m.id !== pending.id));
+      Alert.alert(media.kind === "video" ? "Couldn't send video" : "Couldn't send photo", alertMessage(e, "Check your connection and try again."));
+    }
+  };
+
+  const attach: AttachOption[] = [
+    ...(isCloudContactId(contactId)
+      ? [{ key: "media", label: "Send a Photo or Video", icon: (c: string) => <Ionicons name="images-outline" size={21} color={c} />, onPress: () => { void pickMedia(); } }]
+      : []),
+    ...(programOptions.send
+      ? [{ key: "program", label: "Send a Program", icon: (c: string) => <DumbbellIcon size={20} color={c} />, onPress: () => openPrograms("share") }]
+      : []),
+    ...(programOptions.review
+      ? [{ key: "review", label: "Send for Review", icon: (c: string) => <DumbbellIcon size={20} color={c} />, onPress: () => openPrograms("review") }]
+      : []),
+  ];
 
   // Re-fetch the thread (merged local + cloud) and mark it read. Used by the
   // focus effect and by the realtime subscription when a message arrives live.
   const refresh = useCallback(async () => {
     const thread = contactId ? await loadThread(contactId) : [];
     const hidden = await loadHiddenMessageIds();
-    // newest-first for the inverted list; reported messages filtered out
-    setMessages([...thread].reverse().filter(m => !hidden.has(m.id)));
+    // newest-first for the inverted list; messages deleted for me or reported
+    // filtered out, and a reply to one says it's unavailable
+    setMessages(prev => keepSending(prev, withHiddenQuotes([...thread].reverse().filter(m => !hidden.has(m.id)), q => hidden.has(q.id))));
     if (contactId) markThreadRead(contactId); // viewing clears the unread badge
   }, [contactId]);
 
@@ -121,14 +247,18 @@ export default function ChatThreadScreen() {
             return;
           }
         }
+        // What this account deleted for itself on its other phones, before
+        // the thread is drawn without it (0072).
+        await syncHiddenMessages();
+        if (cancelled) return;
         await refresh();
         // Real connections get live delivery while the thread is open; without
         // realtime (offline, Expo Go hiccup) the focus-effect reload still
         // catches up on the next visit.
         const uid = await getMyUid();
         if (cancelled || !uid || !isCloudContactId(contactId)) return;
-        const unsub = subscribeToInbound(uid, senderId => {
-          if (senderId === contactId) refresh();
+        const unsub = subscribeToInbound(uid, peerId => {
+          if (peerId === contactId) refresh();
         });
         if (cancelled) unsub();
         else unsubscribe = unsub;
@@ -191,24 +321,64 @@ export default function ChatThreadScreen() {
     );
   };
 
-  /** Tap (or press and hold) a message: what you can do with it. */
-  const openMessage = useCallback((msg: ChatMessage) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    // The sheet would otherwise open above a raised keyboard, half the screen up.
-    Keyboard.dismiss();
-    setSheet({ step: "message", msg });
-  }, []);
+  /**
+   * React to a message (0072), or take mine off (null). Shown at once with the
+   * server's answer laid over it when it comes, and put back if the server
+   * refuses, so a reaction that didn't happen never looks like it did.
+   */
+  const onReact = useCallback((msg: ChatMessage, emoji: string | null) => {
+    if (!owner) return;
+    const before = msg.reactions;
+    const setReactions = (reactions: Record<string, string> | undefined) =>
+      setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, reactions } : m)));
+    setReactions(withReaction(before, owner, emoji));
+    reactToMessage(contactId, msg.id, emoji).then(setReactions, err => {
+      if (__DEV__) console.warn("[avenas] react to message", err);
+      setReactions(before);
+      Alert.alert(emoji ? "Couldn't react" : "Couldn't take your reaction off", "Check your connection and try again.");
+    });
+  }, [contactId, owner]);
 
   /**
-   * Delete a message I sent. It stays in the thread as "You deleted this
-   * message", and as "Message deleted by …" on their side, with the words gone
-   * from the server. Shown at once and put back if the server refuses, so a
-   * deletion that didn't happen never looks like it did.
+   * Delete for you (0072): the message goes from this chat on this account's
+   * phones, and stays for them. Gone at once, and back if the server refuses.
+   */
+  const onDeleteForMe = useCallback((msg: ChatMessage) => {
+    Alert.alert(
+      "Delete for you?",
+      `It goes from this chat on your phones. ${displayName} still sees it.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            setMessages(prev => prev.filter(m => m.id !== msg.id));
+            try {
+              await deleteForMe(msg.id);
+              // A reply to it now says it's unavailable.
+              setMessages(prev => withHiddenQuotes(prev, q => q.id === msg.id));
+            } catch (err) {
+              if (__DEV__) console.warn("[avenas] delete for me", err);
+              void refresh();
+              Alert.alert("Couldn't delete message", "Check your connection and try again.");
+            }
+          },
+        },
+      ],
+    );
+  }, [displayName, refresh]);
+
+  /**
+   * Delete a message I sent, for everyone. It stays in the thread as "You
+   * deleted this message", and as "Message deleted by …" on their side, with
+   * the words gone from the server. Shown at once and put back if the server
+   * refuses, so a deletion that didn't happen never looks like it did.
    */
   const onDeleteMessage = useCallback((msg: ChatMessage) => {
     closeSheet();
     Alert.alert(
-      "Delete message?",
+      "Delete for everyone?",
       `It will show as deleted for ${displayName} too.`,
       [
         { text: "Cancel", style: "cancel" },
@@ -216,27 +386,39 @@ export default function ChatThreadScreen() {
           text: "Delete",
           style: "destructive",
           onPress: async () => {
-            setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, text: "", deleted: true } : m)));
+            // Its words, reactions and card go; a reply to it says it was
+            // deleted.
+            setMessages(prev => prev.map(m => (m.id === msg.id
+              ? { ...m, text: "", deleted: true, reactions: {}, attachment: undefined }
+              : m.replyTo?.id === msg.id ? { ...m, replyTo: { ...m.replyTo, text: "", deleted: true } } : m)));
             try {
               await deleteMessage(contactId, msg.id);
             } catch (err) {
               if (__DEV__) console.warn("[avenas] delete message", err);
-              setMessages(prev => prev.map(m => (m.id === msg.id ? msg : m)));
+              void refresh();
               Alert.alert("Couldn't delete message", "Check your connection and try again.");
+              return;
+            }
+            // A photo or video goes from the bucket with it (0074).
+            if (msg.attachment && msg.attachment.kind !== "program") {
+              removeChatFiles(filesOf(msg.attachment)).catch(err => {
+                if (__DEV__) console.warn("[avenas] remove chat files", err);
+              });
             }
           },
         },
       ],
     );
-  }, [closeSheet, contactId, displayName]);
+  }, [closeSheet, contactId, displayName, refresh]);
 
   const submitReport = async (reason: ReportReason) => {
     const target = sheet?.step === "reasons" ? sheet.target : null;
     closeSheet();
     if (!target) return;
     if (target.kind === "message") {
-      await reportMessage(contact, { id: target.msg.id, text: target.msg.text }, reason);
-      setMessages(prev => prev.filter(m => m.id !== target.msg.id));
+      await reportMessage(contact, { id: target.msg.id, text: reportTextOf(target.msg) }, reason);
+      // Hidden for me now; a reply to it says it's unavailable.
+      setMessages(prev => withHiddenQuotes(prev.filter(m => m.id !== target.msg.id), q => q.id === target.msg.id));
       Alert.alert("Report received", "Thanks, we review reports within 24 hours and remove content (and the people who post it) that breaks our guidelines.");
     } else {
       // reportPerson routes an "inappropriate name or photo" report to the
@@ -258,11 +440,17 @@ export default function ChatThreadScreen() {
   };
 
   // Throws on failure — ChatThreadView restores the draft and alerts.
-  const send = useCallback(async (text: string) => {
+  const send = useCallback(async (text: string, replyTo: QuotedMessage | null) => {
     if (!contactId) return;
-    const msg = await appendMessage(contactId, text);
+    const msg = await appendMessage(contactId, text, replyTo ?? undefined);
     setMessages(prev => [msg, ...prev]); // prepend → bottom of inverted list
   }, [contactId]);
+
+  // Who reacted with what to the message whose reactions were tapped.
+  const reactionsMsg = sheet?.step === "reactions" ? messages.find(m => m.id === sheet.id) : undefined;
+  const reactors: Reactor[] = Object.entries(reactionsMsg?.reactions ?? {}).map(([uid, emoji]) => (uid === owner
+    ? { id: uid, name: "You", emoji, mine: true }
+    : { id: uid, name: displayName, initials: displayInitials, photoUri: avatarUri || undefined, emoji, mine: false }));
 
   // Who it is, centred between back and ⋯, with when they were last on the
   // app under the name (hidden, as everywhere, when they've turned Activity
@@ -304,21 +492,93 @@ export default function ChatThreadScreen() {
     <FadeScreen style={{ backgroundColor: t.bg }}>
       <ChatThreadView
         messages={messages}
-        renderBubble={(msg, run) => <ChatBubble msg={msg} run={run} tone="green" authorName={displayName} onPress={() => openMessage(msg)} />}
+        renderBubble={(msg, run, extras) => (
+          <ChatBubble
+            msg={msg}
+            run={run}
+            tone="green"
+            authorName={displayName}
+            // A program sent here: its card, and a tap opening it (0073).
+            program={msg.attachment?.kind === "program" ? programs.statusFor(msg) : undefined}
+            onOpen={msg.attachment?.kind === "program" ? () => { void programs.open(msg); } : undefined}
+            {...extras}
+          />
+        )}
         tone="green"
         onSend={send}
         placeholder={`Message ${displayName}…`}
         header={header}
+        myId={owner || null}
+        nameOf={() => displayName}
+        actions={{
+          canReact: canReactIn(contactId),
+          onReact,
+          onReactionsPress: msg => setSheet({ step: "reactions", id: msg.id }),
+          onDeleteForMe,
+          onDeleteForEveryone: onDeleteMessage,
+          onReport: msg => setSheet({ step: "reasons", target: { kind: "message", msg } }),
+        }}
+        attach={attach}
       />
 
-      <SimpleSheet visible={sheet !== null} onClose={closeSheet}>
-        {sheet?.step === "message" ? (
-          // A tapped message: delete it if it's mine, report it if it's theirs.
-          <MessageActions
-            message={sheet.msg}
-            authorName={displayName}
-            onDelete={() => onDeleteMessage(sheet.msg)}
-            onReport={() => setSheet({ step: "reasons", target: { kind: "message", msg: sheet.msg } })}
+      <SimpleSheet
+        visible={sheet !== null}
+        onClose={closeSheet}
+        footer={sheet?.step === "sendProgram" ? (
+          <View style={styles.footer}>
+            <SheetPill
+              label={sheet.mode === "review" ? "Send for Review" : "Send"}
+              variant="primary"
+              icon={c => <SendIcon size={16} color={c} />}
+              onPress={() => { void sendProgram(); }}
+              needsConnection
+            />
+            <SheetPill label="Back" variant="cancel" onPress={() => setSheet({ step: "programs", mode: sheet.mode })} />
+          </View>
+        ) : sheet?.step === "sendMedia" ? (
+          <View style={styles.footer}>
+            <SheetPill
+              label="Send"
+              variant="primary"
+              icon={c => <SendIcon size={16} color={c} />}
+              onPress={() => { void sendMedia(); }}
+              needsConnection
+            />
+            <SheetPill label="Cancel" variant="cancel" onPress={closeSheet} />
+          </View>
+        ) : sheet?.step === "programs" ? (
+          <View style={styles.footer}>
+            <SheetPill label="Cancel" variant="cancel" onPress={closeSheet} />
+          </View>
+        ) : undefined}
+      >
+        {sheet?.step === "sendMedia" ? (
+          <MediaSendStep media={sheet.media} to={`To ${displayName}`} note={mediaNote} onNoteChange={setMediaNote} />
+        ) : sheet?.step === "programs" ? (
+          <ProgramPickerList
+            title={sheet.mode === "review" ? "Send for Review" : "Send a Program"}
+            subtitle={sheet.mode === "review"
+              ? `Pick a program to send to ${displayName} for review.`
+              : `Pick a program to send to ${displayName}.`}
+            programs={myPrograms}
+            onPick={program => setSheet({ step: "sendProgram", mode: sheet.mode, program })}
+          />
+        ) : sheet?.step === "sendProgram" ? (
+          <ProgramSendStep
+            title={sheet.mode === "review" ? "Send for Review" : "Send a Program"}
+            to={`To ${displayName}`}
+            program={sheet.program}
+            tone="green"
+            note={programNote}
+            onNoteChange={setProgramNote}
+          />
+        ) : sheet?.step === "reactions" ? (
+          <ReactionsList
+            reactors={reactors}
+            onRemoveMine={() => {
+              closeSheet();
+              if (reactionsMsg) onReact(reactionsMsg, null);
+            }}
           />
         ) : sheet?.step === "reasons" ? (
           <ReportReasonList
@@ -346,7 +606,7 @@ export default function ChatThreadScreen() {
               <SheetPill label="Remove connection" icon={c => <UserRoundMinusIcon size={18} color={c} />} onPress={onUnadd} />
             </View>
             <Text style={[styles.menuHint, { color: t.ts }]}>
-              Tap any message to delete it or report it.
+              Hold any message to react, reply, copy, delete or report it.
             </Text>
           </>
         )}
@@ -369,6 +629,8 @@ const styles = StyleSheet.create({
   headerSub:  { fontFamily: FontFamily.regular, fontSize: 12, lineHeight: 16 },
 
   menuName:   { fontFamily: FontFamily.bold, fontSize: 18, textAlign: "center", paddingHorizontal: 24, paddingBottom: 6 },
+  // Send a Program's buttons, in the sheet's footer.
+  footer:     { paddingHorizontal: 20, paddingTop: 8, gap: 10 },
   menu:       { paddingHorizontal: 20, paddingTop: 10, gap: 12 },
   // The group chat's menu hint, value for value.
   menuHint:   { fontFamily: FontFamily.regular, fontSize: 12, textAlign: "center", paddingHorizontal: 24, paddingTop: 10 },

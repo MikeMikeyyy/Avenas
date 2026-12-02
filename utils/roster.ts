@@ -41,6 +41,7 @@ import { loadConnectionRoles, type ConnectionRole } from "../lib/connectionRoles
 import { isCloudContactId } from "../lib/chat";
 import { loadBlockedIds } from "./moderation";
 import { noteConnections } from "./connectionSummary";
+import { placeConnection } from "./rosterPlace";
 import {
   addOtherTrainer,
   loadAssignedPT,
@@ -130,16 +131,10 @@ export type TrainerRoster = {
   roles: Map<string, ConnectionRole>;
 };
 
-/** Which lists a connection belongs in, for a TRAINER viewing it. */
-export function placeConnection(accountType: Connection["accountType"], role: ConnectionRole | undefined): { trainer: boolean; client: boolean } {
-  if (accountType === "pt") {
-    return { trainer: role !== "client", client: role === "client" || role === "both" };
-  }
-  // A gym account filed "trainer" is a former trainer switched to a gym account
-  // whose note is still waiting on my choice (migration 0041): in neither list
-  // until I keep them as a client or remove them.
-  return { trainer: false, client: role !== "trainer" };
-}
+// Which lists a connection belongs in, for a TRAINER viewing it: pure, in its
+// own file (utils/rosterPlace.ts) so a chat's Send a Program asks it the same
+// way; here as it always was.
+export { placeConnection };
 
 /** The trainer-side roster, split by the counterpart's account type and by how
  *  I've filed each trainer. */

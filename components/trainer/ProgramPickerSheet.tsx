@@ -5,6 +5,10 @@
 // of the Send Picker canvas: each was a card with a chip per cycle day, big
 // and mostly empty). The list goes straight in the sheet, which scrolls it
 // once it's as tall as the screen allows; it was a box of a fixed 380pt.
+//
+// The list alone (ProgramPickerList) is a step of a sheet that already has one
+// open: a chat's (user request, 2026-12-02: the chat's + then Program), where a
+// second RN Modal can't present.
 
 import { useMemo } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
@@ -17,44 +21,26 @@ import { CARD_META, CARD_TITLE } from "../../constants/cards";
 import { useTheme } from "../../contexts/ThemeContext";
 import type { SavedProgram } from "../../constants/programs";
 import { unarchivedPrograms } from "../../utils/programArchive";
+import { scheduleLine } from "../../utils/programSchedule";
 
-interface Props {
-  visible: boolean;
+interface ListProps {
   title: string;
   subtitle?: string;
   programs: SavedProgram[];
   onPick: (program: SavedProgram) => void;
-  onClose: () => void;
 }
 
-/** "8 weeks · 6 days a week", or "8 weeks · 5 days in a 9-day cycle" for a
- *  cycle that isn't a week. */
-function scheduleLine(p: SavedProgram): string {
-  const weeks = `${p.totalWeeks} week${p.totalWeeks === 1 ? "" : "s"}`;
-  const days = `${p.trainingDays} day${p.trainingDays === 1 ? "" : "s"}`;
-  return p.cycleDays === 7 ? `${weeks} · ${days} a week` : `${weeks} · ${days} in a ${p.cycleDays}-day cycle`;
-}
-
-export default function ProgramPickerSheet({ visible, title, subtitle, programs: all, onPick, onClose }: Props) {
+/** The title and the programs, for a sheet of its own or a step of another. */
+export function ProgramPickerList({ title, subtitle, programs: all, onPick }: ListProps) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   // Archived programs are out of the way everywhere a program is picked, not
   // just on My Programs (utils/programArchive.ts). Here rather than at each of
-  // the five callers, so none of them can forget.
+  // the callers, so none of them can forget.
   const programs = useMemo(() => unarchivedPrograms(all), [all]);
 
-  // Cancel is the sheet's footer, so it stays in reach should the sheet ever
-  // be as tall as the screen allows (components/trainer/SimpleSheet.tsx).
   return (
-    <SimpleSheet
-      visible={visible}
-      onClose={onClose}
-      footer={
-        <View style={{ paddingHorizontal: 20, paddingTop: 8 }}>
-          <SheetPill label="Cancel" variant="cancel" onPress={onClose} />
-        </View>
-      }
-    >
+    <>
       <View style={styles.header}>
         <Text style={[styles.title, { color: t.tp }]}>{title}</Text>
         {subtitle ? <Text style={[styles.subtitle, { color: t.ts }]}>{subtitle}</Text> : null}
@@ -68,7 +54,7 @@ export default function ProgramPickerSheet({ visible, title, subtitle, programs:
             return (
               <TouchableOpacity
                 key={p.id}
-                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onPick(p); onClose(); }}
+                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onPick(p); }}
                 activeOpacity={0.6}
                 accessibilityRole="button"
                 accessibilityLabel={`${p.name}, ${line}`}
@@ -84,6 +70,34 @@ export default function ProgramPickerSheet({ visible, title, subtitle, programs:
           })
         )}
       </View>
+    </>
+  );
+}
+
+interface Props extends ListProps {
+  visible: boolean;
+  onClose: () => void;
+}
+
+export default function ProgramPickerSheet({ visible, title, subtitle, programs, onPick, onClose }: Props) {
+  // Cancel is the sheet's footer, so it stays in reach should the sheet ever
+  // be as tall as the screen allows (components/trainer/SimpleSheet.tsx).
+  return (
+    <SimpleSheet
+      visible={visible}
+      onClose={onClose}
+      footer={
+        <View style={{ paddingHorizontal: 20, paddingTop: 8 }}>
+          <SheetPill label="Cancel" variant="cancel" onPress={onClose} />
+        </View>
+      }
+    >
+      <ProgramPickerList
+        title={title}
+        subtitle={subtitle}
+        programs={programs}
+        onPick={p => { onPick(p); onClose(); }}
+      />
     </SimpleSheet>
   );
 }

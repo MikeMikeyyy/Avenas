@@ -10,7 +10,11 @@
 
 import { supabase } from "./supabase";
 import type { MessageRow, ChatReadRow } from "./database.types";
-import type { ChatMessage, ChatThreads, ChatReads } from "../constants/chat";
+import type { ChatMessage, ChatThreads, ChatReads, MessageAttachment, ProgramAttachment } from "../constants/chat";
+import type { NewShareRow } from "./shares";
+import { sendProgramMessage } from "./chatPrograms";
+import { quoteOf } from "../utils/chatMessages";
+import { attachmentOf } from "../utils/chatPrograms";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -34,7 +38,40 @@ const toChatMessage = (r: MessageRow, uid: string): ChatMessage => ({
   text: r.deleted_at ? "" : r.body,
   sentAtISO: r.created_at,
   deleted: !!r.deleted_at,
+  // A deleted message has none (0072 empties them with its words).
+  reactions: r.deleted_at ? {} : r.reactions ?? {},
+  // Nor a card (0073).
+  attachment: r.deleted_at ? undefined : attachmentOf(r.attachment),
 });
+
+/** The most quotes read in one go, for replies to messages the thread's own
+ *  read didn't reach. */
+const QUOTE_READ_MAX = 100;
+
+/**
+ * A thread's rows as messages, each reply with the message it answers
+ * (0072). That message is nearly always in the same read; one older than it
+ * (past the API's 1000 rows) is read on its own. A quote that can't be read
+ * is left off, and the reply shows as a plain message.
+ */
+async function withQuotes(uid: string, rows: MessageRow[]): Promise<ChatMessage[]> {
+  const byId = new Map(rows.map(r => [r.id, r]));
+  const missing = [...new Set(rows.map(r => r.reply_to).filter((id): id is string => !!id && !byId.has(id)))]
+    .slice(0, QUOTE_READ_MAX);
+  if (missing.length > 0) {
+    const { data, error } = await supabase.from("messages").select("*").in("id", missing);
+    if (error) {
+      if (__DEV__) console.warn("[avenas] load quoted messages", error.message);
+    } else {
+      for (const r of (data as MessageRow[] | null) ?? []) byId.set(r.id, r);
+    }
+  }
+  return rows.map(r => {
+    const m = toChatMessage(r, uid);
+    const quoted = r.reply_to ? byId.get(r.reply_to) : undefined;
+    return quoted ? { ...m, replyTo: quoteOf(toChatMessage(quoted, uid)) } : m;
+  });
+}
 
 /** All of my cloud messages grouped per peer, oldest → newest per thread.
  *  Fetched newest first and reversed: the API caps a read at 1000 rows, and
@@ -65,15 +102,30 @@ export async function fetchCloudThread(uid: string, otherId: string): Promise<Ch
     .or(`and(sender_id.eq.${uid},recipient_id.eq.${otherId}),and(sender_id.eq.${otherId},recipient_id.eq.${uid})`)
     .order("created_at", { ascending: false });
   if (error) throw new Error(`load thread: ${error.message}`);
-  return ((data as MessageRow[] | null) ?? []).map(r => toChatMessage(r, uid)).reverse();
+  return (await withQuotes(uid, (data as MessageRow[] | null) ?? [])).reverse();
 }
 
-/** Insert one message; returns the stored row mapped for the UI. Throws when
- *  the insert is rejected (offline, or no accepted connection — e.g. blocked). */
-export async function sendCloudMessage(uid: string, otherId: string, body: string): Promise<ChatMessage> {
+/** Insert one message, a reply to `replyToId` when given (0072); returns the
+ *  stored row mapped for the UI (its quote is the caller's to add). Throws
+ *  when the insert is rejected (offline, or no accepted connection — e.g.
+ *  blocked). */
+export async function sendCloudMessage(
+  uid: string,
+  otherId: string,
+  body: string,
+  replyToId?: string,
+  /** A photo or video it carries (0074), its files already uploaded. */
+  attachment?: MessageAttachment,
+): Promise<ChatMessage> {
   const { data, error } = await supabase
     .from("messages")
-    .insert({ sender_id: uid, recipient_id: otherId, body })
+    // reply_to only on a reply, and attachment only with one, so a plain
+    // message still sends to a server without 0072 or 0073.
+    .insert({
+      sender_id: uid, recipient_id: otherId, body,
+      ...(replyToId ? { reply_to: replyToId } : {}),
+      ...(attachment ? { attachment } : {}),
+    })
     .select()
     .single();
   if (error) throw new Error(`send message: ${error.message}`);
@@ -96,6 +148,28 @@ export async function sendCloudBroadcast(uid: string, otherIds: string[], body: 
 export async function deleteCloudMessage(messageId: string): Promise<void> {
   const { error } = await supabase.rpc("delete_message", { p_message_id: messageId });
   if (error) throw new Error(`delete message: ${error.message}`);
+}
+
+/** Send `otherId` a program in our chat (0073): the send's rows and its
+ *  message together (lib/chatPrograms.ts). Returns the message for the
+ *  thread. Throws when it didn't happen, and then none of it did. */
+export async function sendCloudProgramMessage(
+  uid: string,
+  otherId: string,
+  rows: NewShareRow[],
+  attachment: ProgramAttachment,
+): Promise<ChatMessage> {
+  const { message } = await sendProgramMessage({ peerId: otherId }, rows, attachment);
+  return toChatMessage(message as MessageRow, uid);
+}
+
+/** Put my reaction on a message in a chat with one person, or take it off
+ *  (null), through react_to_message (0072), which also tells its author.
+ *  Returns its reactions as they now stand. Throws when it didn't happen. */
+export async function reactToCloudMessage(messageId: string, emoji: string | null): Promise<Record<string, string>> {
+  const { data, error } = await supabase.rpc("react_to_message", { p_message_id: messageId, p_emoji: emoji });
+  if (error) throw new Error(`react to message: ${error.message}`);
+  return (data as Record<string, string> | null) ?? {};
 }
 
 /** peer_id → last_read_at for my account ({} when none). */
@@ -121,14 +195,16 @@ export async function markCloudThreadRead(uid: string, peerId: string): Promise<
 /** Makes every inbound channel name unique; see subscribeToInbound. */
 let inboundSeq = 0;
 
-/** Live inbound messages: fires with the sender's id on every INSERT addressed
- *  to me (Postgres Changes respects the RLS select policy), and on every UPDATE
- *  to one — which is a deletion, the only update a message can get (0031) — so
- *  an open thread shows "Message deleted" the moment the other side deletes.
- *  Returns an unsubscribe. The open thread uses this to refresh without waiting
- *  for a refocus; delivery still works without it via the focus-effect reloads. */
-export function subscribeToInbound(uid: string, onInbound: (senderId: string) => void): () => void {
-  const filter = `recipient_id=eq.${uid}`;
+/** Live changes to my conversations, with the other person's id: every INSERT
+ *  addressed to me (Postgres Changes respects the RLS select policy), and
+ *  every UPDATE to a message either of us sent, which is a deletion (0031) or
+ *  a reaction (0072), so an open thread shows either the moment it happens on
+ *  the other phone. Returns an unsubscribe. The open thread uses this to
+ *  refresh without waiting for a refocus; delivery still works without it via
+ *  the focus-effect reloads. */
+export function subscribeToInbound(uid: string, onInbound: (peerId: string) => void): () => void {
+  const toMe = `recipient_id=eq.${uid}`;
+  const fromMe = `sender_id=eq.${uid}`;
   // Unique per call: supabase.channel(name) returns an existing channel of the
   // same name, including one still closing from the last visit, whose new
   // listeners then never fire. See lib/groups.ts:subscribeToGroup.
@@ -136,13 +212,19 @@ export function subscribeToInbound(uid: string, onInbound: (senderId: string) =>
     .channel(`inbound_messages_${uid}_${++inboundSeq}`)
     .on(
       "postgres_changes",
-      { event: "INSERT", schema: "public", table: "messages", filter },
+      { event: "INSERT", schema: "public", table: "messages", filter: toMe },
       payload => onInbound((payload.new as MessageRow).sender_id),
     )
     .on(
       "postgres_changes",
-      { event: "UPDATE", schema: "public", table: "messages", filter },
+      { event: "UPDATE", schema: "public", table: "messages", filter: toMe },
       payload => onInbound((payload.new as MessageRow).sender_id),
+    )
+    // A reaction on one of mine: theirs, or mine from my other phone.
+    .on(
+      "postgres_changes",
+      { event: "UPDATE", schema: "public", table: "messages", filter: fromMe },
+      payload => onInbound((payload.new as MessageRow).recipient_id),
     )
     .subscribe();
   return () => { supabase.removeChannel(channel); };

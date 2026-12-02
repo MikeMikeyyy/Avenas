@@ -9,22 +9,24 @@
 //     them. A group has many senders, so each is a two-step sheet (what, then
 //     who) rather than the 1:1 menu's single named target. Everything about the
 //     group itself lives on the group's page, which the header links to,
-//   - tapping a message offers what the 1:1 thread does (delete your own,
-//     report someone else's), as another step of the SAME sheet — one RN Modal
-//     per screen, including the report reasons, which used to be a second one,
+//   - holding a message offers what the 1:1 thread does (ChatThreadView's hold
+//     menu: react, reply, copy, Delete for you, and Delete for everyone on my
+//     own or Report on someone else's; 0072), the server side of it here. A
+//     reaction tells its author alone, never the group. Who reacted, and the
+//     report reasons, are steps of the SAME sheet — one RN Modal per screen,
 //   - blocked members' messages are filtered client-side. Blocking severs a
 //     CONNECTION (0006) and group membership is independent of that, so in a
 //     group the blocker doesn't own the blocked person stays a member and the
 //     server still delivers their rows; hiding them here keeps a block
-//     meaningful inside a group (Apple Guideline 1.2). The owner's block takes
-//     them out of the group instead (0040, see onPickBlock).
+//     meaningful inside a group (Apple Guideline 1.2). Their reactions go with
+//     them, and a reply to one of theirs says it's unavailable. The owner's
+//     block takes them out of the group instead (0040, see onPickBlock).
 
-import { useCallback, useMemo, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Keyboard } from "react-native";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import * as Haptics from "expo-haptics";
 
 import FadeScreen from "../../../../components/FadeScreen";
 import GlassButton from "../../../../components/GlassButton";
@@ -33,7 +35,12 @@ import ChatBubble from "../../../../components/trainer/ChatBubble";
 import ChatThreadView from "../../../../components/trainer/ChatThreadView";
 import SimpleSheet from "../../../../components/trainer/SimpleSheet";
 import { ReportReasonList } from "../../../../components/trainer/ReportReasonSheet";
-import MessageActions from "../../../../components/trainer/MessageActions";
+import { ReactionsList, type Reactor } from "../../../../components/trainer/ReactionsList";
+import { ProgramPickerList } from "../../../../components/trainer/ProgramPickerSheet";
+import { ProgramSendStep } from "../../../../components/trainer/ProgramSendStep";
+import type { AttachOption } from "../../../../components/trainer/AttachMenu";
+import DumbbellIcon from "../../../../components/DumbbellIcon";
+import SendIcon from "../../../../components/icons/SendIcon";
 import GroupAvatar from "../../../../components/trainer/GroupAvatar";
 import SheetPill from "../../../../components/SheetPill";
 import FlagIcon from "../../../../components/icons/FlagIcon";
@@ -47,13 +54,26 @@ import {
   fetchGroupMembers,
   fetchGroupThread,
   markGroupRead,
+  reactToGroupMessage,
   sendGroupMessage,
   subscribeToGroup,
 } from "../../../../lib/groups";
 import { getMyUid } from "../../../../lib/chat";
-import { loadHiddenMessageIds, loadBlockedIds, blockContact, reportPerson, reportMessage } from "../../../../utils/moderation";
-import type { Group, GroupMember, GroupMessage } from "../../../../constants/groups";
-import type { ReportReason } from "../../../../constants/chat";
+import {
+  loadHiddenMessageIds, syncHiddenMessages, deleteForMe, loadBlockedIds, blockContact, reportPerson, reportMessage,
+} from "../../../../utils/moderation";
+import { reactionsWithout, withHiddenQuotes, withReaction } from "../../../../utils/chatMessages";
+import { sendProgramToGroup } from "../../../../utils/chatProgramSend";
+import { filesOf, keepSending, pickChatMedia, sendMediaToGroup, sendingMessage, withSent } from "../../../../utils/chatMediaSend";
+import { removeChatFiles, type ReadyMedia } from "../../../../lib/chatMedia";
+import { MediaSendStep } from "../../../../components/trainer/MediaSendStep";
+import { reportTextOf } from "../../../../utils/chatMedia";
+import { useChatPrograms } from "../../../../hooks/useChatPrograms";
+import { getJSON } from "../../../../utils/storage";
+import { alertMessage } from "../../../../utils/errors";
+import { PROGRAMS_KEY, type SavedProgram } from "../../../../constants/programs";
+import { canCoachGroup, type Group, type GroupMember, type GroupMessage } from "../../../../constants/groups";
+import type { QuotedMessage, ReportReason } from "../../../../constants/chat";
 import BackButton, { BACK_TOP, BACK_LEFT, BACK_SIZE } from "../../../../components/BackButton";
 
 export default function GroupThreadScreen() {
@@ -75,19 +95,42 @@ export default function GroupThreadScreen() {
   /**
    * The one sheet, and which step it's on (null = closed):
    *   menu → report | block   the header menu, then "who?"
-   *   message                 a tapped bubble: delete it, or report it
    *   reasons                 why you're reporting a person or a message
+   *   reactions               who reacted to a message with what
+   *   programs → sendProgram  the +'s Send a Program: which, then with what
    * All steps of ONE sheet, never a second modal — two RN Modals mounted at
    * once is the bug where the second never presents again.
    */
   const [sheet, setSheet] = useState<
     | { step: "menu" | "report" | "block" }
-    | { step: "message"; msg: GroupMessage }
     | { step: "reasons"; target: { kind: "message"; msg: GroupMessage } | { kind: "person"; member: GroupMember } }
+    | { step: "reactions"; id: string }
+    | { step: "programs" }
+    | { step: "sendProgram"; program: SavedProgram }
+    | { step: "sendMedia"; media: ReadyMedia }
     | null
   >(null);
 
   const displayName = group?.name || name || "Group";
+
+  // Send a Program, for the group's owner and trainers alone, as on the
+  // group's own page (user decision, 2026-12-02; 0073).
+  const me = members.find(m => m.id === myUid);
+  const iCoach = !!me && (me.isOwner || canCoachGroup(me.role));
+  /** My programs, for the picker: read as it opens. */
+  const [myPrograms, setMyPrograms] = useState<SavedProgram[]>([]);
+  /** The message going with a program. */
+  const [programNote, setProgramNote] = useState("");
+  const sendingProgram = useRef(false);
+
+  // The programs sent here, for their cards (hooks/useChatPrograms.ts): a
+  // member's says who sent it, the sender's how many have added it.
+  const programs = useChatPrograms({
+    scope: groupId ? { groupId } : null,
+    messages,
+    myId: myUid,
+    otherName: m => (m.mine ? "the group" : m.senderName),
+  });
 
   const refresh = useCallback(async () => {
     if (!groupId) return;
@@ -108,11 +151,15 @@ export default function GroupThreadScreen() {
     ]);
     setGroup(g);
     setMembers(roster);
-    setMessages(
+    const fresh = withHiddenQuotes(
       [...thread]
         .reverse() // newest-first for the inverted list
-        .filter(m => !hidden.has(m.id) && !blocked.has(m.senderId)),
+        .filter(m => !hidden.has(m.id) && !blocked.has(m.senderId))
+        .map(m => ({ ...m, reactions: reactionsWithout(m.reactions, blocked) })),
+      q => hidden.has(q.id) || (!!q.senderId && blocked.has(q.senderId)),
     );
+    // A photo or video still uploading stays on top (it isn't on the server yet).
+    setMessages(prev => keepSending(prev, fresh));
     // Read up to the newest message loaded, in server time (see markGroupRead):
     // the unfiltered thread, so a hidden message can't hold the stamp back.
     markGroupRead(uid, groupId, thread[thread.length - 1]?.sentAtISO).catch(err => {
@@ -125,6 +172,10 @@ export default function GroupThreadScreen() {
       let cancelled = false;
       let unsubscribe: (() => void) | null = null;
       (async () => {
+        // What this account deleted for itself on its other phones, before
+        // the thread is drawn without it (0072).
+        await syncHiddenMessages();
+        if (cancelled) return;
         try {
           await refresh();
         } catch (err) {
@@ -132,11 +183,12 @@ export default function GroupThreadScreen() {
         }
         if (cancelled || !groupId) return;
         // Live delivery while the thread is open. My own inserts echo back here
-        // too — skip them, since send() already put the message in state.
+        // too — skip them, since send() already put the message in state. Never
+        // an UPDATE: a reaction on my message is someone else's change.
         const uid = await getMyUid();
         if (cancelled) return;
-        const unsub = subscribeToGroup(groupId, senderId => {
-          if (senderId !== uid) void refresh();
+        const unsub = subscribeToGroup(groupId, (senderId, change) => {
+          if (change === "UPDATE" || senderId !== uid) void refresh();
         });
         if (cancelled) unsub();
         else unsubscribe = unsub;
@@ -149,35 +201,152 @@ export default function GroupThreadScreen() {
   );
 
   // Throws on failure — ChatThreadView restores the draft and alerts.
-  const send = useCallback(async (text: string) => {
+  const send = useCallback(async (text: string, replyTo: QuotedMessage | null) => {
     if (!groupId) return;
     const uid = await getMyUid();
     if (!uid) throw new Error("not signed in");
-    const msg = await sendGroupMessage(uid, groupId, text, members);
+    const msg = await sendGroupMessage(uid, groupId, text, members, replyTo ?? undefined);
     setMessages(prev => (prev.some(m => m.id === msg.id) ? prev : [msg, ...prev]));
   }, [groupId, members]);
 
   const closeSheet = useCallback(() => setSheet(null), []);
 
-  /** Tap (or press and hold) a message: what you can do with it. */
-  const openMessage = useCallback((msg: GroupMessage) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    // The sheet would otherwise open above a raised keyboard, half the screen up.
-    Keyboard.dismiss();
-    setSheet({ step: "message", msg });
+  const openPrograms = useCallback(() => {
+    void getJSON<SavedProgram[]>(PROGRAMS_KEY, []).then(list => {
+      setMyPrograms(Array.isArray(list) ? list : []);
+      setSheet({ step: "programs" });
+    });
   }, []);
 
+  /** Send the program picked to the group, with its message: one go, one
+   *  notification each (utils/chatProgramSend.ts). */
+  const sendProgram = async () => {
+    if (sheet?.step !== "sendProgram" || sendingProgram.current) return;
+    const { program } = sheet;
+    sendingProgram.current = true;
+    closeSheet();
+    try {
+      const msg = await sendProgramToGroup(groupId, members, program, programNote);
+      setMessages(prev => (prev.some(m => m.id === msg.id) ? prev : [msg, ...prev]));
+      setProgramNote("");
+    } catch (e) {
+      Alert.alert("Couldn't send program", alertMessage(e, "Check your connection and try again."));
+    } finally {
+      sendingProgram.current = false;
+    }
+  };
+
+  /** The message going with a photo or video. */
+  const [mediaNote, setMediaNote] = useState("");
+
+  /** Pick a photo or video, and look at it before it goes (user decision:
+   *  it's sent on Send, never on the pick). */
+  const pickMedia = useCallback(async () => {
+    const media = await pickChatMedia();
+    if (!media) return;
+    setMediaNote("");
+    setSheet({ step: "sendMedia", media });
+  }, []);
+
+  /** Send the photo or video to the group: drawn at once from this phone
+   *  while it uploads, then the message as sent; gone again, and said so, if
+   *  it didn't go (utils/chatMediaSend.ts). */
+  const sendMedia = async () => {
+    if (sheet?.step !== "sendMedia" || !myUid) return;
+    const { media } = sheet;
+    const note = mediaNote;
+    closeSheet();
+    setMediaNote("");
+    const pending: GroupMessage = {
+      ...sendingMessage(media, note),
+      senderId: myUid,
+      senderName: me?.name ?? "",
+      senderPhotoUri: me?.photoUri,
+    };
+    setMessages(prev => [pending, ...prev]);
+    try {
+      const msg = await sendMediaToGroup(groupId, members, media, note);
+      setMessages(prev => withSent(prev, pending.id, msg));
+    } catch (e) {
+      setMessages(prev => prev.filter(m => m.id !== pending.id));
+      Alert.alert(media.kind === "video" ? "Couldn't send video" : "Couldn't send photo", alertMessage(e, "Check your connection and try again."));
+    }
+  };
+
+  // Everyone may send the group a photo or video; Send a Program is its
+  // owner's and trainers'.
+  const attach: AttachOption[] = [
+    { key: "media", label: "Send a Photo or Video", icon: c => <Ionicons name="images-outline" size={21} color={c} />, onPress: () => { void pickMedia(); } },
+    ...(iCoach
+      ? [{ key: "program", label: "Send a Program", icon: (c: string) => <DumbbellIcon size={20} color={c} />, onPress: openPrograms }]
+      : []),
+  ];
+
+  /** Who wrote a message: a member by their id, "Someone" once they've left. */
+  const nameOf = useCallback((m: { senderId?: string }) =>
+    members.find(x => x.id === m.senderId)?.name ?? "Someone", [members]);
+
   /**
-   * Delete a message I sent. Everyone in the group sees "Message deleted by …"
-   * where it was, with the words gone from the server. Shown at once and put
-   * back if the server refuses, so a deletion that didn't happen never looks
-   * like it did. (The owner's reported-message removal below is separate: that
-   * takes someone else's message out entirely.)
+   * React to a message (0072), or take mine off (null). Its author is told,
+   * nobody else. Shown at once with the server's answer laid over it when it
+   * comes, and put back if the server refuses.
+   */
+  const onReact = useCallback((msg: GroupMessage, emoji: string | null) => {
+    if (!myUid) return;
+    const before = msg.reactions;
+    const setReactions = (reactions: Record<string, string> | undefined) =>
+      setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, reactions } : m)));
+    setReactions(withReaction(before, myUid, emoji));
+    reactToGroupMessage(msg.id, emoji).then(setReactions, err => {
+      if (__DEV__) console.warn("[avenas] react to group message", err);
+      setReactions(before);
+      Alert.alert(emoji ? "Couldn't react" : "Couldn't take your reaction off", "Check your connection and try again.");
+    });
+  }, [myUid]);
+
+  /**
+   * Delete for you (0072): the message goes from this group's chat on this
+   * account's phones, and stays for everyone else. Gone at once, and back if
+   * the server refuses.
+   */
+  const onDeleteForMe = useCallback((msg: GroupMessage) => {
+    Alert.alert(
+      "Delete for you?",
+      "It goes from this chat on your phones. Everyone else in the group still sees it.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            setMessages(prev => prev.filter(m => m.id !== msg.id));
+            try {
+              await deleteForMe(msg.id);
+              // A reply to it now says it's unavailable.
+              setMessages(prev => withHiddenQuotes(prev, q => q.id === msg.id));
+            } catch (err) {
+              if (__DEV__) console.warn("[avenas] delete group message for me", err);
+              void refresh();
+              Alert.alert("Couldn't delete message", "Check your connection and try again.");
+            }
+          },
+        },
+      ],
+    );
+  }, [refresh]);
+
+  /**
+   * Delete a message I sent, for everyone. Everyone in the group sees "Message
+   * deleted by …" where it was, with the words (and its reactions) gone from
+   * the server. Shown at once and put back if the server refuses, so a
+   * deletion that didn't happen never looks like it did. (The owner's
+   * reported-message removal below is separate: that takes someone else's
+   * message out entirely.)
    */
   const onDeleteMessage = useCallback((msg: GroupMessage) => {
     closeSheet();
     Alert.alert(
-      "Delete message?",
+      "Delete for everyone?",
       "It will show as deleted for everyone in the group.",
       [
         { text: "Cancel", style: "cancel" },
@@ -185,19 +354,28 @@ export default function GroupThreadScreen() {
           text: "Delete",
           style: "destructive",
           onPress: async () => {
-            setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, text: "", deleted: true } : m)));
+            setMessages(prev => prev.map(m => (m.id === msg.id
+              ? { ...m, text: "", deleted: true, reactions: {}, attachment: undefined }
+              : m.replyTo?.id === msg.id ? { ...m, replyTo: { ...m.replyTo, text: "", deleted: true } } : m)));
             try {
               await deleteMyGroupMessage(msg.id);
             } catch (err) {
               if (__DEV__) console.warn("[avenas] delete group message", err);
-              setMessages(prev => prev.map(m => (m.id === msg.id ? msg : m)));
+              void refresh();
               Alert.alert("Couldn't delete message", "Check your connection and try again.");
+              return;
+            }
+            // A photo or video goes from the bucket with it (0074).
+            if (msg.attachment && msg.attachment.kind !== "program") {
+              removeChatFiles(filesOf(msg.attachment)).catch(err => {
+                if (__DEV__) console.warn("[avenas] remove chat files", err);
+              });
             }
           },
         },
       ],
     );
-  }, [closeSheet]);
+  }, [closeSheet, refresh]);
 
   const submitReport = async (reason: ReportReason) => {
     const target = sheet?.step === "reasons" ? sheet.target : null;
@@ -217,14 +395,19 @@ export default function GroupThreadScreen() {
     }
 
     const author = { id: target.msg.senderId, name: target.msg.senderName, photoUri: target.msg.senderPhotoUri };
-    await reportMessage(author, { id: target.msg.id, text: target.msg.text }, reason);
+    await reportMessage(author, { id: target.msg.id, text: reportTextOf(target.msg) }, reason);
     await reportPerson(author, reason);
-    setMessages(prev => prev.filter(m => m.id !== target.msg.id));
+    // Hidden for me now; a reply to it says it's unavailable.
+    setMessages(prev => withHiddenQuotes(prev.filter(m => m.id !== target.msg.id), q => q.id === target.msg.id));
     // The group owner can actually remove the content for everyone; anyone else
-    // has hidden it for themselves via the local hidden-messages list.
+    // has hidden it for themselves (utils/moderation.ts:hideMessage).
     if (group?.isOwner) {
       try {
         await deleteGroupMessage(target.msg.id);
+        // A photo or video goes from the bucket with it (0074: the owner may
+        // remove a group's files).
+        const a = target.msg.attachment;
+        if (a && a.kind !== "program") await removeChatFiles(filesOf(a));
       } catch (err) {
         if (__DEV__) console.warn("[avenas] delete reported group message", err);
       }
@@ -273,7 +456,13 @@ export default function GroupThreadScreen() {
           style: "destructive",
           onPress: async () => {
             const { recorded } = await blockContact({ id: member.id, name: member.name, initials: member.initials }, accountType);
-            setMessages(prev => prev.filter(m => m.senderId !== member.id));
+            // Their messages go, their reactions with them, and a reply to
+            // one of theirs says it's unavailable.
+            const gone = new Set([member.id]);
+            setMessages(prev => withHiddenQuotes(
+              prev.filter(m => m.senderId !== member.id).map(m => ({ ...m, reactions: reactionsWithout(m.reactions, gone) })),
+              q => q.senderId === member.id,
+            ));
             if (!owner) {
               Alert.alert("Blocked", `You won't see ${member.name}'s messages or programs any more.`);
             } else if (recorded) {
@@ -291,6 +480,16 @@ export default function GroupThreadScreen() {
       ],
     );
   }, [accountType, closeSheet, group, displayName]);
+
+  // Who reacted with what to the message whose reactions were tapped.
+  const reactionsMsg = sheet?.step === "reactions" ? messages.find(m => m.id === sheet.id) : undefined;
+  const reactors: Reactor[] = Object.entries(reactionsMsg?.reactions ?? {}).map(([uid, emoji]) => {
+    const member = members.find(m => m.id === uid);
+    return {
+      id: uid, name: member?.name ?? "Someone", initials: member?.initials, photoUri: member?.photoUri,
+      emoji, mine: uid === myUid,
+    };
+  });
 
   const memberLabel = useMemo(() => {
     const n = group?.memberCount ?? members.length;
@@ -327,7 +526,7 @@ export default function GroupThreadScreen() {
     <FadeScreen style={{ backgroundColor: t.bg }}>
       <ChatThreadView
         messages={messages}
-        renderBubble={(msg, run) => (
+        renderBubble={(msg, run, extras) => (
           <ChatBubble
             msg={msg}
             run={run}
@@ -337,7 +536,10 @@ export default function GroupThreadScreen() {
             senderName={msg.mine ? undefined : msg.senderName}
             senderId={msg.senderId}
             senderPhotoUri={msg.senderPhotoUri}
-            onPress={() => openMessage(msg)}
+            // A program sent here: its card, and a tap opening it (0073).
+            program={msg.attachment?.kind === "program" ? programs.statusFor(msg) : undefined}
+            onOpen={msg.attachment?.kind === "program" ? () => { void programs.open(msg); } : undefined}
+            {...extras}
           />
         )}
         tone="orchid"
@@ -345,20 +547,81 @@ export default function GroupThreadScreen() {
         placeholder={`Message ${displayName}…`}
         emptyText="No messages yet. Start the conversation 👋"
         header={header}
+        myId={myUid}
+        nameOf={nameOf}
+        actions={{
+          canReact: true,
+          onReact,
+          onReactionsPress: msg => setSheet({ step: "reactions", id: msg.id }),
+          onDeleteForMe,
+          onDeleteForEveryone: onDeleteMessage,
+          onReport: msg => setSheet({ step: "reasons", target: { kind: "message", msg } }),
+        }}
+        attach={attach}
       />
 
-      <SimpleSheet visible={sheet !== null} onClose={closeSheet}>
+      <SimpleSheet
+        visible={sheet !== null}
+        onClose={closeSheet}
+        footer={sheet?.step === "sendProgram" ? (
+          <View style={styles.footer}>
+            <SheetPill
+              label="Send"
+              variant="primary"
+              icon={c => <SendIcon size={16} color={c} />}
+              onPress={() => { void sendProgram(); }}
+              needsConnection
+            />
+            <SheetPill label="Back" variant="cancel" onPress={() => setSheet({ step: "programs" })} />
+          </View>
+        ) : sheet?.step === "sendMedia" ? (
+          <View style={styles.footer}>
+            <SheetPill
+              label="Send"
+              variant="primary"
+              icon={c => <SendIcon size={16} color={c} />}
+              onPress={() => { void sendMedia(); }}
+              needsConnection
+            />
+            <SheetPill label="Cancel" variant="cancel" onPress={closeSheet} />
+          </View>
+        ) : sheet?.step === "programs" ? (
+          <View style={styles.footer}>
+            <SheetPill label="Cancel" variant="cancel" onPress={closeSheet} />
+          </View>
+        ) : undefined}
+      >
         {/* The header menu is step 1: what to do, then step 2: who to do it
             to. Everything about the group itself (members, leaving, deleting)
             lives on the group's page, so this menu is only about the people in
-            the thread. A tapped message and the report reasons are steps of
-            this same sheet. */}
-        {sheet?.step === "message" ? (
-          <MessageActions
-            message={sheet.msg}
-            authorName={sheet.msg.senderName}
-            onDelete={() => onDeleteMessage(sheet.msg)}
-            onReport={() => setSheet({ step: "reasons", target: { kind: "message", msg: sheet.msg } })}
+            the thread. Who reacted to a message, the report reasons and the
+            +'s Send a Program and Send a Photo or Video are steps of this same
+            sheet. */}
+        {sheet?.step === "sendMedia" ? (
+          <MediaSendStep media={sheet.media} to={`To everyone in ${displayName}`} note={mediaNote} onNoteChange={setMediaNote} />
+        ) : sheet?.step === "programs" ? (
+          <ProgramPickerList
+            title="Send a Program"
+            subtitle={`Pick a program to send to everyone in ${displayName}.`}
+            programs={myPrograms}
+            onPick={program => setSheet({ step: "sendProgram", program })}
+          />
+        ) : sheet?.step === "sendProgram" ? (
+          <ProgramSendStep
+            title="Send a Program"
+            to={`To everyone in ${displayName}`}
+            program={sheet.program}
+            tone="orchid"
+            note={programNote}
+            onNoteChange={setProgramNote}
+          />
+        ) : sheet?.step === "reactions" ? (
+          <ReactionsList
+            reactors={reactors}
+            onRemoveMine={() => {
+              closeSheet();
+              if (reactionsMsg) onReact(reactionsMsg, null);
+            }}
           />
         ) : sheet?.step === "reasons" ? (
           <ReportReasonList
@@ -374,7 +637,7 @@ export default function GroupThreadScreen() {
               <SheetPill label="Block someone" variant="danger" icon={c => <Ionicons name="ban-outline" size={18} color={c} />} onPress={() => setSheet({ step: "block" })} />
             </View>
             <Text style={[styles.menuHint, { color: t.ts }]}>
-              Tap any message to delete it or report it.
+              Hold any message to react, reply, copy, delete or report it.
             </Text>
           </>
         ) : (
@@ -441,6 +704,8 @@ const styles = StyleSheet.create({
   headerSub:   { fontFamily: FontFamily.regular, fontSize: 12, lineHeight: 16 },
 
   menuName:    { fontFamily: FontFamily.bold, fontSize: 18, textAlign: "center", paddingHorizontal: 24, paddingBottom: 6 },
+  // Send a Program's buttons, in the sheet's footer.
+  footer:      { paddingHorizontal: 20, paddingTop: 8, gap: 10 },
   // Room for the pills' shadows inside the person list's ScrollView too.
   menu:        { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 6, gap: 12 },
   menuHint:    { fontFamily: FontFamily.regular, fontSize: 12, textAlign: "center", paddingHorizontal: 24, paddingTop: 10 },

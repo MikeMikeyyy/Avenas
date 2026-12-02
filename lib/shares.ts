@@ -65,6 +65,30 @@ export async function fetchMyGroupReviewRows(): Promise<SharedProgramRow[]> {
   return (data as SharedProgramRow[] | null) ?? [];
 }
 
+/** The most sends one read asks for by key: a chat's newest program cards. */
+const CHAT_KEYS_MAX = 100;
+
+/**
+ * The sends behind a chat's program cards (0073), by their sent keys: one to
+ * one, the rows between the two of us under no group; in a group's chat, the
+ * group's (all of them to its coaches, my own to a member: RLS decides, as
+ * for the group's Programs page). Throws when it can't be read.
+ */
+export async function fetchChatShareRows(
+  uid: string,
+  scope: { peerId: string } | { groupId: string },
+  sentKeys: string[],
+): Promise<SharedProgramRow[]> {
+  const keys = sentKeys.slice(-CHAT_KEYS_MAX);
+  let q = supabase.from("shared_programs").select("*").in("sent_key", keys);
+  q = "peerId" in scope
+    ? q.is("group_id", null).or(`and(sender_id.eq.${uid},recipient_id.eq.${scope.peerId}),and(sender_id.eq.${scope.peerId},recipient_id.eq.${uid})`)
+    : q.eq("group_id", scope.groupId);
+  const { data, error } = await q;
+  if (error) throw new Error(`load chat programs: ${error.message}`);
+  return (data as SharedProgramRow[] | null) ?? [];
+}
+
 export async function fetchShareRow(id: string): Promise<SharedProgramRow | null> {
   const { data, error } = await supabase
     .from("shared_programs")

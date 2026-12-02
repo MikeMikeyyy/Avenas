@@ -67,6 +67,21 @@ export type MessageRow = {
   /** The sender deleted it (migration 0031, via delete_message). Null = live.
    *  Optional because a row from before 0031 is applied has no such column. */
   deleted_at?: string | null;
+  /** Who reacted with what, user id → emoji (0072, via react_to_message).
+   *  Optional until 0072 is applied. */
+  reactions?: Record<string, string> | null;
+  /** The message this one answers, in the same conversation (0072). */
+  reply_to?: string | null;
+  /** What it carries beside its words (0073): a program sent with it. Read
+   *  through utils/chatPrograms.ts attachmentOf, never trusted as typed. */
+  attachment?: unknown;
+};
+
+/** One of an account's hidden messages (0072): deleted for them, or reported. */
+export type HiddenMessageRow = {
+  user_id: string;
+  message_id: string;
+  hidden_at: string;
 };
 
 /** Per-peer "last read" stamp for the caller — drives the unread badges. */
@@ -110,6 +125,12 @@ export type GroupMessageRow = {
   created_at: string;
   /** The sender deleted it (migration 0031, via delete_group_message). */
   deleted_at?: string | null;
+  /** Who reacted with what (0072, via react_to_group_message). */
+  reactions?: Record<string, string> | null;
+  /** The message this one answers, in the same group (0072). */
+  reply_to?: string | null;
+  /** What it carries beside its words (0073). See MessageRow.attachment. */
+  attachment?: unknown;
 };
 
 /** Per-group "last read" stamp for the caller — drives the group unread badge. */

@@ -39,7 +39,7 @@ import { loadGroupRows, type GroupChatRow } from "../../utils/groupStore";
 import { makeInitials } from "../../utils/trainerStore";
 import { getMyConnections } from "../../lib/connections";
 import UnreadBadge from "../../components/UnreadBadge";
-import { loadBlockedIds, loadHiddenMessageIds } from "../../utils/moderation";
+import { loadBlockedIds, syncHiddenMessages } from "../../utils/moderation";
 import { groupIdFromKey, toGroupKey } from "../../constants/groups";
 import type { ChatContact, ChatThreads, ChatReads } from "../../constants/chat";
 import BackButton, { BACK_LEFT, BACK_TOP, BACK_SIZE } from "../../components/BackButton";
@@ -146,7 +146,7 @@ export default function MessagesScreen() {
   const load = useCallback(async () => {
     const all = await gatherContacts();
     const [threads, reads, blocked, hidden, groups] = await Promise.all([
-      loadAllThreads(), loadReads(), loadBlockedIds(), loadHiddenMessageIds(), loadGroupRows(),
+      loadAllThreads(), loadReads(), loadBlockedIds(), syncHiddenMessages(), loadGroupRows(),
     ]);
     const people = all.filter(p => !blocked.has(p.id)); // blocked users disappear from chat
     setContacts(people);
@@ -159,7 +159,7 @@ export default function MessagesScreen() {
       (async () => {
         const all = await gatherContacts();
         const [threads, reads, blocked, hidden, groups] = await Promise.all([
-          loadAllThreads(), loadReads(), loadBlockedIds(), loadHiddenMessageIds(), loadGroupRows(),
+          loadAllThreads(), loadReads(), loadBlockedIds(), syncHiddenMessages(), loadGroupRows(),
         ]);
         if (cancelled) return;
         const people = all.filter(p => !blocked.has(p.id));

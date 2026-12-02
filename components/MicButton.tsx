@@ -21,18 +21,17 @@ import Animated, {
 } from "react-native-reanimated";
 
 import BounceButton from "./BounceButton";
+import { FOLD, POP } from "./FoldAway";
 import MicIcon from "./icons/MicIcon";
 import { ACCT, APP_DARK, APP_LIGHT, ON_FILL } from "../constants/theme";
 import { glowOpacity } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import type { Dictation } from "../hooks/useDictation";
 
-/** Folding away and back: the slot's width, and the box's edge with it. */
-const FOLD = { duration: 280, easing: Easing.out(Easing.cubic) };
+// Its fold is FoldAway's (FOLD, POP), the + and send beside it folding the
+// same way; it keeps its own slot for the wait after listening.
 /** Listening ended with words in the box: its fill back to idle (180ms) first. */
 const FOLD_AFTER_LISTENING_MS = 220;
-/** Coming back, the mic pops a touch past its size and settles. */
-const POP = { damping: 13, stiffness: 240, mass: 0.8 };
 
 export default function MicButton({ dictation, size, gap }: {
   dictation: Dictation;

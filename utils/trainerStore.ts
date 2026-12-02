@@ -28,12 +28,14 @@ import { ACCOUNT_TYPE_KEY } from "../contexts/AccountTypeContext";
 import { isCloudContactId } from "../lib/chat";
 import { fetchClientTraining, fetchClientsActivePrograms } from "../lib/clientTraining";
 import { detailsForSend } from "../lib/exerciseMedia";
-import { batchKeyOf, isReturnedDismissed, returnedKeyOf, sentKeyOf } from "./trainerLists";
+import { batchKeyOf, isReturnedDismissed, returnedKeyOf, reviewStage, sentKeyOf, shareStatus, type ReviewStage } from "./trainerLists";
+import { chatProgramKey } from "./chatPrograms";
 import { noteAssistedCustoms } from "./assisted";
 import { refreshAssisted } from "./assistedStore";
 import { carriedExercises } from "./customExerciseDetails";
 import {
   deleteShareRow,
+  fetchChatShareRows,
   fetchGroupShareRows,
   fetchMyGroupReviewRows,
   fetchMyShareRows,
@@ -940,6 +942,90 @@ export async function loadGroupSharedPrograms(groupId: string): Promise<SharedPr
   ));
 }
 
+/** A program sent in a chat (0073), as its card there shows it to me. */
+export type ChatProgramState =
+  /** Sent to me to use: Accept and Decline while it's pending. */
+  | { side: "received"; share: SharedProgram; state: "pending" | "added" | "declined" }
+  /** Sent by me: to one person (`of` 1) or to a group's members. */
+  | { side: "sent"; shareId: string; of: number; added: number; declined: number }
+  /** Sent by me for review. */
+  | { side: "asked"; request: SentProgram; stage: ReviewStage }
+  /** Sent to me for review. */
+  | { side: "toReview"; review: SentProgram; stage: ReviewStage }
+  /** Not there any more: taken back or archived by its sender, or not mine
+   *  to see. */
+  | { side: "gone" };
+
+/**
+ * Every program sent in one chat, as its cards show them to me, by
+ * utils/chatPrograms.ts chatProgramKey (its sender, their program, the send).
+ * From the sends themselves as the server has them, never from a list: a
+ * program I accepted and then tidied off my Programs page, or turned down,
+ * still says so in the chat. A chat with one person reads the sends between
+ * the two of us under no group; a group's chat the group's (all of them to
+ * its coaches, my own to a member, as the group's Programs page reads them).
+ * A send not in the answer is gone. Null when the server can't be asked:
+ * the cards then say nothing of where they stand.
+ */
+export async function loadChatPrograms(
+  scope: { peerId: string } | { groupId: string },
+  /** The sends the chat's cards are for (their sent keys): only those are read. */
+  sentKeys: string[],
+): Promise<Map<string, ChatProgramState> | null> {
+  if (sentKeys.length === 0) return new Map();
+  const uid = await getMyUid().catch(() => null);
+  if (!uid) return null;
+  let rows: SharedProgramRow[];
+  try {
+    rows = await fetchChatShareRows(uid, scope, sentKeys);
+  } catch (e) {
+    warnShares("loadChatPrograms", e);
+    return null;
+  }
+  const [isPT, meta] = await Promise.all([viewerIsPT(), loadShareMeta()]);
+  const batches = new Map<string, SharedProgramRow[]>();
+  for (const r of rows) {
+    const key = chatProgramKey(r.sender_id, r.sender_program_id, r.sent_key);
+    const list = batches.get(key);
+    if (list) list.push(r);
+    else batches.set(key, [r]);
+  }
+  const out = new Map<string, ChatProgramState>();
+  for (const [key, list] of batches) {
+    const first = list[0];
+    if (first.kind === "review") {
+      const sent = rowToSent(first, uid);
+      out.set(key, first.sender_id === uid
+        ? { side: "asked", request: sent, stage: reviewStage(sent) }
+        : { side: "toReview", review: sent, stage: reviewStage(sent) });
+      continue;
+    }
+    if (first.sender_id === uid) {
+      const live = list.filter(r => !r.archived_at).map(r => rowToShared(r, uid, isPT, meta));
+      out.set(key, live.length === 0 ? { side: "gone" } : {
+        side: "sent",
+        shareId: live[0].id,
+        of: live.length,
+        added: live.filter(s => shareStatus(s) === "accepted").length,
+        declined: live.filter(s => shareStatus(s) === "rejected").length,
+      });
+      continue;
+    }
+    const mine = list.find(r => r.recipient_id === uid && !r.archived_at);
+    if (!mine) {
+      out.set(key, { side: "gone" });
+      continue;
+    }
+    const share = rowToShared(mine, uid, isPT, meta);
+    out.set(key, {
+      side: "received",
+      share,
+      state: shareStatus(share) === "accepted" ? "added" : shareStatus(share) === "rejected" ? "declined" : "pending",
+    });
+  }
+  return out;
+}
+
 /** The unit this device's person reads weights in: the sender, for a send. */
 async function senderUnit(): Promise<WeightUnit> {
   const saved = await AsyncStorage.getItem(UNIT_KEY).catch(() => null);
@@ -979,6 +1065,57 @@ function outgoing(snapshot: SavedProgram): SavedProgram {
   return rest;
 }
 
+/**
+ * The rows a send to real accounts writes, every snapshot ready to leave this
+ * phone (prepareSnapshot). appendSharedPrograms' own, and a send made in a
+ * chat's (lib/chatPrograms.ts, which writes them with their message, 0073),
+ * so the two can't send a program differently. One send is one program to
+ * many people: each distinct snapshot is prepared once, so its media upload
+ * once, not once per recipient. Throws when a program isn't there to send.
+ */
+export async function cloudShareRows(entries: SharedProgram[], unit?: WeightUnit): Promise<NewShareRow[]> {
+  const u = unit ?? await senderUnit();
+  const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
+  const prepared = new Map<SavedProgram, SavedProgram>();
+  const rows: NewShareRow[] = [];
+  for (const e of entries) {
+    const snapshot = e.programSnapshot ?? programs.find(p => p.id === e.programId);
+    if (!snapshot) throw new Error(`Program "${e.programName}" was not found.`);
+    if (!prepared.has(snapshot)) prepared.set(snapshot, await prepareSnapshot(snapshot, u));
+    rows.push({
+      recipientId: e.clientId as string,
+      kind: "share",
+      senderProgramId: e.programId,
+      programName: e.programName,
+      snapshot: prepared.get(snapshot)!,
+      sentKey: e.sentAtISO,
+      groupId: e.groupId,
+    });
+  }
+  return rows;
+}
+
+/**
+ * The row a request for review writes, its snapshot ready to leave this phone:
+ * appendSentProgram's own, and a request made in a chat's (0073). The
+ * client's own weights reach the trainer as the client typed them, and their
+ * own custom exercises as they made them.
+ */
+export async function cloudReviewRow(entry: SentProgram, recipientId: string): Promise<NewShareRow> {
+  const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
+  const snapshot = entry.programSnapshot ?? programs.find(p => p.id === entry.programId);
+  if (!snapshot) throw new Error(`Program "${entry.programName}" was not found.`);
+  return {
+    recipientId,
+    kind: "review",
+    senderProgramId: entry.programId,
+    programName: entry.programName,
+    snapshot: await prepareSnapshot(snapshot, await senderUnit()),
+    sentKey: entry.sentAtISO,
+    groupId: entry.groupId,
+  };
+}
+
 /** Send program shares. Entries addressed to REAL accounts (uuid clientId) go
  *  through the cloud table — and THROW when that fails (offline / not
  *  connected), so callers can tell the user instead of faking success. Mock
@@ -999,25 +1136,7 @@ export async function appendSharedPrograms(entries: SharedProgram[]): Promise<Sh
   if (cloudEntries.length > 0) {
     const uid = await getMyUid();
     if (!uid) throw new Error("Sign in to send programs to connected accounts.");
-    const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
-    // One send is one program to many people: prepare each distinct snapshot
-    // once, so its media upload once, not once per recipient.
-    const prepared = new Map<SavedProgram, SavedProgram>();
-    const rows: NewShareRow[] = [];
-    for (const e of cloudEntries) {
-      const snapshot = e.programSnapshot ?? programs.find(p => p.id === e.programId);
-      if (!snapshot) throw new Error(`Program "${e.programName}" was not found.`);
-      if (!prepared.has(snapshot)) prepared.set(snapshot, await prepareSnapshot(snapshot, unit));
-      rows.push({
-        recipientId: e.clientId as string,
-        kind: "share",
-        senderProgramId: e.programId,
-        programName: e.programName,
-        snapshot: prepared.get(snapshot)!,
-        sentKey: e.sentAtISO,
-        groupId: e.groupId,
-      });
-    }
+    const rows = await cloudShareRows(cloudEntries, unit);
     const ids = await insertShareRows(uid, rows);
     // As a reload maps the row (rowToShared): its id, me as the sender, and
     // the snapshot as it went.
@@ -1661,20 +1780,7 @@ export async function appendSentProgram(entry: SentProgram, recipientId?: string
   if (recipientId && isCloudContactId(recipientId)) {
     const uid = await getMyUid();
     if (!uid) throw new Error("Sign in to send programs to your trainer.");
-    const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
-    const snapshot = entry.programSnapshot ?? programs.find(p => p.id === entry.programId);
-    if (!snapshot) throw new Error(`Program "${entry.programName}" was not found.`);
-    await insertShareRows(uid, [{
-      recipientId,
-      kind: "review",
-      senderProgramId: entry.programId,
-      programName: entry.programName,
-      // The client's own weights reach the trainer as the client typed them,
-      // and their own custom exercises as they made them.
-      snapshot: await prepareSnapshot(snapshot, await senderUnit()),
-      sentKey: entry.sentAtISO,
-      groupId: entry.groupId,
-    }]);
+    await insertShareRows(uid, [await cloudReviewRow(entry, recipientId)]);
     return;
   }
   const existing = await loadLocalSentPrograms();

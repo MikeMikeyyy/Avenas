@@ -20,6 +20,11 @@ import type {
   GroupRow,
 } from "./database.types";
 import type { Group, GroupInvite, GroupMember, GroupMessage, GroupRole } from "../constants/groups";
+import { quoteOf } from "../utils/chatMessages";
+import { attachmentOf } from "../utils/chatPrograms";
+import { sendProgramMessage } from "./chatPrograms";
+import type { NewShareRow } from "./shares";
+import type { MessageAttachment, ProgramAttachment, QuotedMessage } from "../constants/chat";
 
 /** Every group the signed-in account belongs to (owned or joined), with its
  *  member count. Newest first. */
@@ -373,11 +378,21 @@ const toGroupMessage = (
     // their messages stay in the thread — don't render a blank author.
     senderName: author?.name ?? "Someone",
     senderPhotoUri: author?.photoUri,
+    // A deleted message has none (0072 empties them with its words).
+    reactions: r.deleted_at ? {} : r.reactions ?? {},
+    // Nor a card (0073).
+    attachment: r.deleted_at ? undefined : attachmentOf(r.attachment),
   };
 };
 
-/** One group thread, oldest → newest, with authorship resolved. Pass the roster
- *  when the caller already has it to skip the extra round trip. */
+/** The most quotes read in one go, for replies to messages the thread's own
+ *  read didn't reach. */
+const QUOTE_READ_MAX = 100;
+
+/** One group thread, oldest → newest, with authorship resolved and each reply
+ *  with the message it answers (0072; one older than the read's 1000 rows is
+ *  read on its own, and a quote that can't be read is left off). Pass the
+ *  roster when the caller already has it to skip the extra round trip. */
 export async function fetchGroupThread(
   uid: string,
   groupId: string,
@@ -393,7 +408,23 @@ export async function fetchGroupThread(
     .eq("group_id", groupId)
     .order("created_at", { ascending: false });
   if (error) throw new Error(`load group thread: ${error.message}`);
-  return ((data as GroupMessageRow[] | null) ?? []).map(r => toGroupMessage(r, uid, byId)).reverse();
+  const rows = (data as GroupMessageRow[] | null) ?? [];
+  const rowById = new Map(rows.map(r => [r.id, r]));
+  const missing = [...new Set(rows.map(r => r.reply_to).filter((id): id is string => !!id && !rowById.has(id)))]
+    .slice(0, QUOTE_READ_MAX);
+  if (missing.length > 0) {
+    const quoted = await supabase.from("group_messages").select("*").in("id", missing);
+    if (quoted.error) {
+      if (__DEV__) console.warn("[avenas] load quoted group messages", quoted.error.message);
+    } else {
+      for (const r of (quoted.data as GroupMessageRow[] | null) ?? []) rowById.set(r.id, r);
+    }
+  }
+  return rows.map(r => {
+    const m = toGroupMessage(r, uid, byId);
+    const q = r.reply_to ? rowById.get(r.reply_to) : undefined;
+    return q ? { ...m, replyTo: quoteOf(toGroupMessage(q, uid, byId)) } : m;
+  }).reverse();
 }
 
 /** Every group message the caller can see, bucketed by group id, oldest → newest.
@@ -443,21 +474,59 @@ export async function fetchGroupMessagesSince(uid: string, groupId: string, sinc
   return ((data as GroupMessageRow[] | null) ?? []).map(r => toGroupMessage(r, uid, empty));
 }
 
-/** Post to a group. Throws when rejected (offline, or no longer a member). */
+/** Post to a group, a reply to `replyTo` when given (0072, the message as
+ *  quoted, which the returned message carries). Throws when rejected
+ *  (offline, or no longer a member). */
 export async function sendGroupMessage(
   uid: string,
   groupId: string,
   body: string,
   members?: GroupMember[],
+  replyTo?: QuotedMessage,
+  /** A photo or video it carries (0074), its files already uploaded. */
+  attachment?: MessageAttachment,
 ): Promise<GroupMessage> {
   const { data, error } = await supabase
     .from("group_messages")
-    .insert({ group_id: groupId, sender_id: uid, body })
+    // reply_to only on a reply, and attachment only with one, so a plain
+    // message still sends to a server without 0072 or 0073.
+    .insert({
+      group_id: groupId, sender_id: uid, body,
+      ...(replyTo ? { reply_to: replyTo.id } : {}),
+      ...(attachment ? { attachment } : {}),
+    })
     .select()
     .single();
   if (error) throw new Error(`send group message: ${error.message}`);
   const byId = new Map((members ?? []).map(m => [m.id, m]));
-  return toGroupMessage(data as GroupMessageRow, uid, byId);
+  const msg = toGroupMessage(data as GroupMessageRow, uid, byId);
+  return replyTo ? { ...msg, replyTo } : msg;
+}
+
+/** Send the group a program in its chat (0073): one row for each of the
+ *  others in it and the message, together (lib/chatPrograms.ts). Returns the
+ *  message for the thread. Throws when it didn't happen, and then none of it
+ *  did. */
+export async function sendGroupProgramMessage(
+  uid: string,
+  groupId: string,
+  rows: NewShareRow[],
+  attachment: ProgramAttachment,
+  members?: GroupMember[],
+): Promise<GroupMessage> {
+  const { message } = await sendProgramMessage({ groupId }, rows, attachment);
+  const byId = new Map((members ?? []).map(m => [m.id, m]));
+  return toGroupMessage(message as GroupMessageRow, uid, byId);
+}
+
+/** Put my reaction on a group message, or take it off (null), through
+ *  react_to_group_message (0072), which also tells its author and nobody
+ *  else. Returns its reactions as they now stand. Throws when it didn't
+ *  happen (offline, no longer in the group, the message deleted). */
+export async function reactToGroupMessage(messageId: string, emoji: string | null): Promise<Record<string, string>> {
+  const { data, error } = await supabase.rpc("react_to_group_message", { p_message_id: messageId, p_emoji: emoji });
+  if (error) throw new Error(`react to group message: ${error.message}`);
+  return (data as Record<string, string> | null) ?? {};
 }
 
 /** Delete a message I sent to a group (migration 0031). A soft delete: the text
@@ -507,13 +576,14 @@ export async function markGroupRead(uid: string, groupId: string, upToISO?: stri
 let channelSeq = 0;
 
 /** Live inbound group messages while a thread is open. Fires with the author's
- *  id on every INSERT into this group, and on every UPDATE (a deletion, 0031),
- *  including my own echo, which the caller skips so sending or deleting doesn't
- *  trigger a redundant refetch. Returns an unsubscribe. Mirrors
- *  lib/chat.ts:subscribeToInbound. */
+ *  id and the change on every INSERT into this group, and on every UPDATE (a
+ *  deletion, 0031, or a reaction, 0072), my own echo included. The chat skips
+ *  my own INSERTs (send() already has them) but never an UPDATE: a reaction
+ *  on my message is someone else's change to a row that's mine. Returns an
+ *  unsubscribe. Mirrors lib/chat.ts:subscribeToInbound. */
 export function subscribeToGroup(
   groupId: string,
-  onMessage: (senderId: string) => void,
+  onMessage: (senderId: string, change: "INSERT" | "UPDATE") => void,
   /** Distinguishes a second listener on the same group — the group page's
    *  unread badge alongside the chat thread. Supabase keys channels by name,
    *  so two screens sharing one could see the other's teardown remove theirs. */
@@ -531,12 +601,12 @@ export function subscribeToGroup(
     .on(
       "postgres_changes",
       { event: "INSERT", schema: "public", table: "group_messages", filter },
-      payload => onMessage((payload.new as GroupMessageRow).sender_id),
+      payload => onMessage((payload.new as GroupMessageRow).sender_id, "INSERT"),
     )
     .on(
       "postgres_changes",
       { event: "UPDATE", schema: "public", table: "group_messages", filter },
-      payload => onMessage((payload.new as GroupMessageRow).sender_id),
+      payload => onMessage((payload.new as GroupMessageRow).sender_id, "UPDATE"),
     )
     .subscribe();
   return () => { supabase.removeChannel(channel); };

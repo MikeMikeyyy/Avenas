@@ -46,6 +46,7 @@ import { clearModerationData } from "../utils/moderation";
 import { clearProgressSessions } from "../utils/progressSession";
 import { unregisterPushToken } from "./push";
 import { deleteMyExerciseMedia } from "./exerciseMedia";
+import { deleteMyChatMedia } from "./chatMedia";
 import { removeOwnedGroupPhotos } from "./groups";
 
 export type SyncCounts = {
@@ -537,6 +538,8 @@ export async function deleteAccount(): Promise<void> {
       await removeOwnedGroupPhotos(user.id);
       // Same reason for the custom exercise photos and videos sent with programs.
       await deleteMyExerciseMedia(user.id);
+      // ...and the photos and videos sent in chats (0074).
+      await deleteMyChatMedia();
     }
   } catch (e) {
     if (__DEV__) console.warn("[avenas] delete avatar", e);

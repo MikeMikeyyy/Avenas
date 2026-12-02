@@ -16,7 +16,9 @@ export const CHAT_READS_KEY = "@avenas/chat_reads";
 export const BLOCKED_USERS_KEY = "@avenas/blocked_users";
 /** On-device log of content/user reports (no backend yet; routed to Support). */
 export const REPORTS_KEY = "@avenas/reports";
-/** Message ids the user reported/hid — filtered out of every thread on load. */
+/** Message ids the user reported or deleted for themselves, filtered out of
+ *  every thread on load. This phone's copy of the account's list on the
+ *  server (hidden_messages, 0072), merged both ways as threads load. */
 export const HIDDEN_MESSAGES_KEY = "@avenas/hidden_messages";
 
 export type ChatMessage = {
@@ -29,7 +31,77 @@ export type ChatMessage = {
   /** Its sender deleted it (migration 0031). The thread keeps it in place as
    *  "Message deleted"; previews say so and it never counts as unread. */
   deleted?: boolean;
+  /** The message this one answers (0072), as it stands: shown over it. */
+  replyTo?: QuotedMessage | null;
+  /** Who reacted with what (0072): user id → emoji, one each. */
+  reactions?: Record<string, string>;
+  /** What it carries beside its words (0073): a program sent with it; a
+   *  photo or video (0074). */
+  attachment?: MessageAttachment;
+  /** Still on its way (a photo or video uploading): drawn, not yet sent. */
+  sending?: boolean;
 };
+
+/** A program sent in a chat (0073), as its message carries it: the send it
+ *  belongs to (its sender's program id and sent key, as every list batches a
+ *  send), what the card says about the program, and the note sent with it.
+ *  Its state (waiting, added, declined, reviewed) is the send's own, read by
+ *  utils/trainerStore.ts loadChatPrograms. */
+export type ProgramAttachment = {
+  kind: "program";
+  /** A program to use (a trainer's), or one sent for review (a client's). */
+  mode: "share" | "review";
+  programId: string;
+  sentKey: string;
+  name: string;
+  weeks: number;
+  days: number;
+  cycleDays: number;
+  note?: string;
+};
+
+/** A photo or video sent in a chat (0074): its files in the private
+ *  chat-media bucket, in the conversation's folder and the sender's own,
+ *  read through short-lived signed links (lib/chatMedia.ts). */
+export type MediaAttachment = {
+  kind: "image" | "video";
+  /** The file: a JPEG, or the video itself. */
+  path: string;
+  /** A video's first frame, a JPEG beside it. */
+  thumb?: string;
+  width: number;
+  height: number;
+  /** A video's length. */
+  durationMs?: number;
+  note?: string;
+  /** On its way: the files still on this phone, drawn while they upload.
+   *  Never sent. */
+  local?: { uri: string; thumb?: string };
+};
+
+/** What a message may carry beside its words. */
+export type MessageAttachment = ProgramAttachment | MediaAttachment;
+
+/** A message as a reply quotes it (0072), in a chat with one person or a
+ *  group's. */
+export type QuotedMessage = {
+  id: string;
+  /** Mine, so the quote can say "you". */
+  mine: boolean;
+  /** Who wrote it: a group's quote names them. */
+  senderId?: string;
+  /** "" once deleted. */
+  text: string;
+  /** Its sender deleted it: the quote says so. */
+  deleted?: boolean;
+  /** Not for this account to see (deleted for them, reported, or from someone
+   *  they've blocked): the quote says it's unavailable, never its words. */
+  hidden?: boolean;
+};
+
+/** The reactions offered over a held message, in order; the + beside them
+ *  opens the phone's own emoji keyboard for any other (lib/emojiKeyboard.ts). */
+export const QUICK_REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍"] as const;
 
 /** All conversations in one blob: contactId → messages, oldest → newest. */
 export type ChatThreads = Record<string, ChatMessage[]>;

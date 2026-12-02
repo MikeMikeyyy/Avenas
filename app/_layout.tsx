@@ -1,5 +1,4 @@
 import { Stack, useRouter, DarkTheme, DefaultTheme, ThemeProvider as NavThemeProvider, type ErrorBoundaryProps, type Theme } from "expo-router";
-import * as Notifications from "expo-notifications";
 import { useFonts, Nunito_400Regular, Nunito_600SemiBold, Nunito_700Bold } from "@expo-google-fonts/nunito";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useRef, useState } from "react";
@@ -21,6 +20,7 @@ import WorkoutActiveBar from "../components/WorkoutActiveBar";
 import UnfinishedWorkoutWatcher from "../components/UnfinishedWorkoutWatcher";
 import HomeWidgetWatcher from "../components/HomeWidgetWatcher";
 import GroupWinsWatcher from "../components/GroupWinsWatcher";
+import NotificationTapWatcher from "../components/NotificationTapWatcher";
 import RestTimerBanner from "../components/RestTimerBanner";
 import ForceUpdateGate from "../components/ForceUpdateGate";
 import CommunityGate from "../components/CommunityGate";
@@ -40,7 +40,6 @@ import { linkAcceptedCopies } from "../utils/trainerStore";
 import { fileStaleDraft } from "../utils/unfinishedSessionStore";
 import { settleActiveProgram } from "../utils/programPause";
 import { initNotifications, resyncScheduledNotifications } from "../utils/notificationScheduler";
-import { notificationSteps } from "../utils/notificationRoute";
 import { syncAgreements } from "../utils/agreements";
 
 SplashScreen.preventAutoHideAsync();
@@ -113,29 +112,10 @@ function AppShell() {
     resyncScheduledNotifications();
   }, []);
 
-  // Tapping a notification (push or local) routes to the screen in its data.url
-  // (e.g. a message push opens that chat; utils/notificationRoute.ts has the
-  // one that opens more than its url). Covers cold starts too — the hook
-  // replays the response that launched the app. It waits for the account type,
-  // which decides where a message goes, and handles each response once, since
-  // the effect runs again when that arrives.
-  const notifResponse = Notifications.useLastNotificationResponse();
-  const { accountType, setAccountType, loaded: accountTypeLoaded } = useAccountType();
-  const handledNotif = useRef<string | null>(null);
-  useEffect(() => {
-    const data = notifResponse?.notification.request.content.data;
-    const url = data?.url;
-    // An in-app path only: "//host/…" starts with "/" too, and the router opens
-    // that as a link out of the app.
-    if (typeof url !== "string" || !url.startsWith("/") || url.startsWith("//") || !accountTypeLoaded || !authLoaded) return;
-    const id = notifResponse?.notification.request.identifier ?? url;
-    if (handledNotif.current === id) return;
-    handledNotif.current = id;
-    // The whole data, for a program notification's own program (0056).
-    void notificationSteps(url, accountType, userId ?? "", data).then(steps => {
-      steps.forEach((step, i) => (i === 0 ? router.navigate(step) : router.push(step)));
-    });
-  }, [notifResponse, router, accountType, accountTypeLoaded, authLoaded, userId]);
+  // A tapped notification's screen is opened by NotificationTapWatcher, drawn
+  // beside the Stack below: from here it could route before the Stack was
+  // mounted, and the app opened on Home.
+  const { setAccountType, loaded: accountTypeLoaded } = useAccountType();
 
   // Hold the native splash until the profile flag and the auth session are
   // read, so app/index.tsx can redirect to the right first screen (login vs
@@ -279,6 +259,9 @@ function AppShell() {
                     <Stack.Screen name="insights" options={INSIGHTS_MODAL_OPTIONS} />
                     <Stack.Screen name="program-builder" options={INSIGHTS_MODAL_OPTIONS} />
                   </Stack>
+                  {/* A tapped notification opens its screen, once the Stack
+                      is up and on its first screen. Draws nothing. */}
+                  <AppErrorBoundary fallback="nothing" where="notification tap"><NotificationTapWatcher /></AppErrorBoundary>
                   {/* Over every screen: the workout bar, which grows to hold a
                       rest off the Workout page, and the rest pill, which shows
                       it on that page and above the keyboard

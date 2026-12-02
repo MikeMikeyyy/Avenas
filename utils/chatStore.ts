@@ -15,9 +15,12 @@ import { loadClients, loadCoaches, loadAssignedPT, loadOtherTrainers } from "./t
 import {
   getMyUid, isCloudContactId, fetchAllCloudThreads, fetchCloudThread,
   sendCloudMessage, sendCloudBroadcast, fetchCloudReads, markCloudThreadRead,
-  deleteCloudMessage,
+  deleteCloudMessage, reactToCloudMessage,
 } from "../lib/chat";
-import { CHATS_KEY, CHAT_READS_KEY, type ChatMessage, type ChatThreads, type ChatReads, type ChatContact } from "../constants/chat";
+import {
+  CHATS_KEY, CHAT_READS_KEY,
+  type ChatMessage, type ChatThreads, type ChatReads, type ChatContact, type QuotedMessage,
+} from "../constants/chat";
 import type { AccountType } from "../contexts/AccountTypeContext";
 
 // ─── contacts (who you can message) ──────────────────────────────────────────
@@ -195,12 +198,15 @@ function newId(suffix = ""): string {
   return `chat_${Date.now()}_${Math.floor(Math.random() * 1e6)}${suffix}`;
 }
 
-async function appendLocalMessages(contactIds: string[], text: string): Promise<ChatMessage[]> {
+async function appendLocalMessages(contactIds: string[], text: string, replyTo?: QuotedMessage): Promise<ChatMessage[]> {
   const all = await getJSON<ChatThreads>(CHATS_KEY, {});
   const now = new Date().toISOString();
   const body = text.trim();
   const msgs = contactIds.map((cid, i) => {
-    const msg: ChatMessage = { id: newId(contactIds.length > 1 ? `_${i}` : ""), mine: true, text: body, sentAtISO: now };
+    const msg: ChatMessage = {
+      id: newId(contactIds.length > 1 ? `_${i}` : ""), mine: true, text: body, sentAtISO: now,
+      ...(replyTo ? { replyTo } : {}),
+    };
     all[cid] = [...(all[cid] ?? []), msg];
     return msg;
   });
@@ -208,16 +214,33 @@ async function appendLocalMessages(contactIds: string[], text: string): Promise<
   return msgs;
 }
 
-/** Send one message; returns the stored message. Real connections go through
- *  the backend and THROW on failure (the screen alerts and restores the draft);
- *  mock contacts append to the local blob as before. */
-export async function appendMessage(contactId: string, text: string): Promise<ChatMessage> {
+/** Send one message, a reply to `replyTo` when given (0072, the message as
+ *  quoted, which the returned message carries); returns the stored message.
+ *  Real connections go through the backend and THROW on failure (the screen
+ *  alerts and restores the draft); mock contacts append to the local blob as
+ *  before. */
+export async function appendMessage(contactId: string, text: string, replyTo?: QuotedMessage): Promise<ChatMessage> {
   const uid = await getMyUid();
   if (uid && isCloudContactId(contactId)) {
-    return sendCloudMessage(uid, contactId, text.trim());
+    const msg = await sendCloudMessage(uid, contactId, text.trim(), replyTo?.id);
+    return replyTo ? { ...msg, replyTo } : msg;
   }
-  const [msg] = await appendLocalMessages([contactId], text);
+  const [msg] = await appendLocalMessages([contactId], text, replyTo);
   return msg;
+}
+
+/** Whether a 1:1 thread's messages take reactions (0072): a real connection's,
+ *  on the server. A mock contact's local thread has nowhere to keep them. */
+export function canReactIn(contactId: string): boolean {
+  return isCloudContactId(contactId);
+}
+
+/** Put my reaction on a message in a 1:1 thread, or take it off (null).
+ *  Returns its reactions as they now stand; THROWS when it didn't happen, so
+ *  the screen can put back what it showed. */
+export async function reactToMessage(contactId: string, messageId: string, emoji: string | null): Promise<Record<string, string>> {
+  if (!canReactIn(contactId) || !isCloudContactId(messageId)) throw new Error("react: not a real conversation");
+  return reactToCloudMessage(messageId, emoji);
 }
 
 /**

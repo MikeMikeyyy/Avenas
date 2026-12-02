@@ -50,6 +50,20 @@
 //      days, never someone with Share My Wins off (but to themselves), never
 //      across a block either way, never to someone outside the group or only
 //      invited, never signed out; and they go with the account.
+//  18. HOLDING A CHAT MESSAGE (0072, messageReactions below): reactions only
+//      through react_to_message / react_to_group_message, by someone in the
+//      conversation, only an emoji, never on a deleted message; the author
+//      alone is told, never across a block or a mute; a reply answers a
+//      message in its own conversation; Delete for you is each account's own
+//      list, written only through hide_messages, of messages it can see.
+//  19. A PROGRAM SENT IN A CHAT (0073, programMessages below): the send and its
+//      message together or neither, by the caller's own rights; one
+//      notification, the message's; a card only for a program its sender
+//      sent in that conversation; deleting it leaves the program sent.
+//  20. PHOTOS AND VIDEOS IN A CHAT (0074, chatMedia below): a private
+//      bucket, one folder per conversation and sender, written by the sender
+//      while still in it, read by its people alone, removed by the sender or
+//      a group's owner; a message's file lies in its own conversation's folder.
 //  16. SAVED WORKOUTS (0066, in twoPhones below): every field comes back from a
 //      backup, a backup that sends none of them (an app from before them)
 //      leaves them be, an empty list empties them, only the owner reads them
@@ -1841,8 +1855,502 @@ async function main() {
   await notificationMutes(db, as);
   await groupWins(db, as);
   await groupTrainerInvites(db, as);
+  await messageReactions(db, as);
+  await programMessages(db, as);
+  await chatMedia(db, as);
 
   return finish(db);
+}
+
+/**
+ * Photos and videos in a chat (0074): a private bucket, one folder per
+ * conversation and sender. Only the sender writes their own folder, while
+ * still connected (one to one, the pair in its sorted order) or a joined
+ * member (a group); only someone in the conversation reads it; only the
+ * sender removes a file, or a group's owner one of the group's. A message's
+ * photo or video lies in its own conversation's folder and its sender's;
+ * my_chat_media lists my own files alone. The migration runs again cleanly
+ * and takes back Supabase's grant to anon.
+ */
+async function chatMedia(db: PGlite, as: (uid: string | null) => Promise<unknown>) {
+  // The section before runs 0073 again, putting back its attachment checks;
+  // 0074's take photos and videos too, and are the ones a database has.
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0074"))!));
+  const id = (n: number) => `d9d9d9d9-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const A = id(1);         // gym user
+  const B = id(2);         // trainer, connected to A; owns the group
+  const C = id(3);         // in the group, connected to nobody
+  const D = id(4);         // nobody to any of them
+  for (const [uid, type] of [[A, "user"], [B, "pt"], [C, "user"], [D, "pt"]] as const) {
+    await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [uid, `${uid}@example.com`]);
+    await db.query(`update public.profiles set account_type = $2, name = $3 where id = $1`, [uid, type, `M ${uid.slice(-2)}`]);
+  }
+  await db.query(`insert into public.connections (requester_id, addressee_id, status) values ($1, $2, 'accepted')`, [A, B]);
+  const G = (await db.query<{ id: string }>(`insert into public.groups (owner_id, name) values ($1, 'Media') returning id`, [B])).rows[0].id;
+  for (const uid of [B, A, C]) {
+    await db.query(`insert into public.group_members (group_id, user_id, accepted_at) values ($1, $2, now())`, [G, uid]);
+  }
+
+  /** As an API role: the rows, how many changed, or the error. */
+  const run = async (role: "authenticated" | "anon", uid: string | null, sql: string, params: unknown[] = []) => {
+    await as(uid);
+    await db.exec(`set role ${role}`);
+    try {
+      const r = await db.query<Record<string, unknown>>(sql, params);
+      return { rows: r.rows, changed: r.affectedRows ?? 0, error: null as string | null };
+    } catch (e) {
+      return { rows: [] as Record<string, unknown>[], changed: 0, error: (e as Error).message };
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  const pair = [A, B].sort().join("_");
+  const put = async (uid: string, name: string) =>
+    (await run("authenticated", uid, `insert into storage.objects (bucket_id, name, owner) values ('chat-media', $1, $2)`, [name, uid])).error;
+  const sees = async (uid: string, name: string) =>
+    (await run("authenticated", uid, `select name from storage.objects where bucket_id = 'chat-media' and name = $1`, [name])).rows.length === 1;
+  const removes = async (uid: string, name: string) =>
+    (await run("authenticated", uid, `delete from storage.objects where bucket_id = 'chat-media' and name = $1`, [name])).changed;
+  const refused = (e: string | null) => /row-level security/.test(e ?? "");
+
+  eq((await db.query(`select public, file_size_limit, allowed_mime_types from storage.buckets where id = 'chat-media'`)).rows[0],
+    { public: false, file_size_limit: 52428800, allowed_mime_types: ["image/jpeg", "video/mp4", "video/quicktime"] },
+    "chat media: a private bucket (never a public link) for photos and clips, capped at 50 MB");
+
+  // Writing.
+  const mine = `dm/${pair}/${A}/one.jpg`;
+  eq(await put(A, mine), null, "chat media: I put a photo in my own folder of our conversation");
+  eq(refused(await put(A, `dm/${pair}/${B}/two.jpg`)), true, "chat media: never in the other person's folder");
+  eq(refused(await put(A, `dm/${[A, B].sort().reverse().join("_")}/${A}/three.jpg`)), true, "chat media: never under the pair out of order");
+  eq(refused(await put(D, `dm/${[A, D].sort().join("_")}/${D}/four.jpg`)), true, "chat media: never to someone I'm not connected with");
+  eq(refused(await put(A, `dm/${pair}/five.jpg`)), true, "chat media: never outside a sender's folder");
+  eq(refused(await put(A, `group/not-an-id/${A}/six.jpg`)), true, "chat media: never under a folder that isn't a group");
+  const groupFile = `group/${G}/${C}/seven.jpg`;
+  eq(await put(C, groupFile), null, "chat media: a member puts a photo in their folder of the group");
+  eq(refused(await put(D, `group/${G}/${D}/eight.jpg`)), true, "chat media: someone outside the group can't");
+
+  // Reading.
+  eq([await sees(A, mine), await sees(B, mine), await sees(C, mine), await sees(D, mine)], [true, true, false, false],
+    "chat media: our conversation's photo is ours to read, nobody else's");
+  eq([await sees(A, groupFile), await sees(B, groupFile), await sees(D, groupFile)], [true, true, false],
+    "chat media: a group's, everyone in it, nobody outside");
+
+  // Removing.
+  eq(await removes(B, mine), 0, "chat media: the other person can't remove my photo");
+  eq(await removes(B, groupFile), 1, "chat media: the group's owner removes a member's (a reported message's)");
+  eq(await removes(A, mine), 1, "chat media: I remove my own (deleting the message for everyone)");
+
+  // What a message may carry.
+  const media = (path: string, kind: "image" | "video" = "image", thumb?: string) =>
+    JSON.stringify({ kind, path, ...(thumb ? { thumb } : {}), width: 1080, height: 1350 });
+  const dmWith = (uid: string, to: string, att: string) => run("authenticated", uid,
+    `insert into public.messages (sender_id, recipient_id, body, attachment) values (auth.uid(), $1, 'Sent a photo', $2::jsonb)`, [to, att]);
+  const groupWith = (uid: string, att: string) => run("authenticated", uid,
+    `insert into public.group_messages (group_id, sender_id, body, attachment) values ($1, auth.uid(), 'Sent a photo', $2::jsonb)`, [G, att]);
+  eq((await dmWith(A, B, media(`dm/${pair}/${A}/nine.jpg`))).error, null, "chat media: I send a photo from my folder of our conversation");
+  eq(/not a file sent in this conversation/.test((await dmWith(A, B, media(`dm/${pair}/${B}/nine.jpg`))).error ?? ""), true,
+    "chat media: never one from the other person's folder");
+  eq(/not a file sent in this conversation/.test((await dmWith(A, B, media(`dm/${pair}/${A}/`))).error ?? ""), true,
+    "chat media: never the folder itself");
+  eq(/not a file sent in this conversation/.test((await dmWith(A, B, media(`dm/${pair}/${A}/clip.mp4`, "video", `group/${G}/${A}/f.jpg`))).error ?? ""), true,
+    "chat media: a video's first frame from its folder too");
+  eq((await groupWith(A, media(`group/${G}/${A}/ten.mp4`, "video", `group/${G}/${A}/ten.jpg`))).error, null,
+    "chat media: a member sends the group a video");
+  eq(/not a file sent in this group/.test((await groupWith(A, media(`dm/${pair}/${A}/nine.jpg`))).error ?? ""), true,
+    "chat media: never a file of another conversation, in a group");
+
+  // Mine, for deleting my account.
+  await put(A, `group/${G}/${A}/eleven.jpg`);
+  await put(B, `dm/${pair}/${B}/twelve.jpg`);
+  eq((await run("authenticated", A, `select * from public.my_chat_media() as name order by 1`)).rows.map(r => r.name),
+    [`group/${G}/${A}/eleven.jpg`], "chat media: my_chat_media lists my own files, nobody else's");
+
+  // Who may call what.
+  for (const fn of ["public.chat_media_folder_ok(text, boolean)", "public.chat_media_group_owner(text)", "public.my_chat_media()"]) {
+    await db.exec(`grant execute on function ${fn} to anon`);
+  }
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0074"))!));
+  for (const fn of ["public.chat_media_folder_ok(text, boolean)", "public.chat_media_group_owner(text)", "public.my_chat_media()"]) {
+    eq((await db.query<{ anon: boolean; authed: boolean }>(
+      `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+    { anon: false, authed: true }, `chat media: given Supabase's grant to anon, the migration (run again) takes ${fn} back`);
+  }
+  await as(null);
+}
+
+/**
+ * A program sent in a chat (0073): send_program_message makes the send and
+ * its message together or neither, with the caller's own rights (the sends'
+ * rules and the messages'); it rings once, the message's push naming the
+ * program, never the program's own as well, while a program sent anywhere
+ * else still rings as before. A message carries only a program its sender
+ * sent in that conversation; deleting it takes the card and leaves the
+ * program sent. The migration runs again cleanly and takes back Supabase's
+ * grant to anon.
+ */
+async function programMessages(db: PGlite, as: (uid: string | null) => Promise<unknown>) {
+  // The sections before this one run 0068 and 0072 again (to check their
+  // grants), which puts back their versions of notify_shared_program and the
+  // delete functions; 0073's are the ones a database has, so they go back.
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0073"))!));
+  const id = (n: number) => `c8c8c8c8-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const COACH = id(1);     // trainer account; owns the group
+  const CLIENT = id(2);    // gym user, connected to the coach, in the group
+  const MEMBER = id(3);    // gym user in the group, connected to nobody
+  const STRANGER = id(4);  // trainer the client doesn't know
+  for (const [uid, type] of [[COACH, "pt"], [CLIENT, "user"], [MEMBER, "user"], [STRANGER, "pt"]] as const) {
+    await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [uid, `${uid}@example.com`]);
+    await db.query(`update public.profiles set account_type = $2, name = $3 where id = $1`, [uid, type, `P ${uid.slice(-2)}`]);
+    await db.query(`insert into public.push_tokens (user_id, token) values ($1, $2)`, [uid, `tok-${uid}`]);
+  }
+  await db.query(`insert into public.connections (requester_id, addressee_id, status) values ($1, $2, 'accepted')`, [COACH, CLIENT]);
+  const G = (await db.query<{ id: string }>(`insert into public.groups (owner_id, name) values ($1, 'Block 2') returning id`, [COACH])).rows[0].id;
+  for (const uid of [COACH, CLIENT, MEMBER]) {
+    await db.query(`insert into public.group_members (group_id, user_id, accepted_at) values ($1, $2, now())`, [G, uid]);
+  }
+
+  /** As an API role: the rows, or the error. */
+  const run = async (role: "authenticated" | "anon", uid: string | null, sql: string, params: unknown[] = []) => {
+    await as(uid);
+    await db.exec(`set role ${role}`);
+    try {
+      const r = await db.query<Record<string, unknown>>(sql, params);
+      return { rows: r.rows, changed: r.affectedRows ?? 0, error: null as string | null };
+    } catch (e) {
+      return { rows: [] as Record<string, unknown>[], changed: 0, error: (e as Error).message };
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  const pushed = async () => {
+    const rows = (await db.query<{ to: string; category: string; title: string; body: string }>(
+      `select e->>'to' as to, e->'data'->>'category' as category, e->>'title' as title, e->>'body' as body
+         from public._pushes p, jsonb_array_elements(p.body) e`)).rows;
+    await db.query(`delete from public._pushes`);
+    return rows.map(r => ({ ...r, to: r.to.replace(/^tok-/, "") })).sort((a, b) => a.to.localeCompare(b.to));
+  };
+  let key = 0;
+  /** One send's rows and its card, as the app builds them. */
+  const sendOf = (recipients: string[], kind: "share" | "review" = "share", name = "PPL") => {
+    const sentKey = `2026-12-02T10:00:00.${String(++key).padStart(3, "0")}Z`;
+    return {
+      sentKey,
+      rows: recipients.map(r => ({
+        recipient_id: r, kind, sender_program_id: "prog-1", program_name: name, snapshot: { name }, sent_key: sentKey,
+      })),
+      attachment: { kind: "program", mode: kind, programId: "prog-1", sentKey, name, weeks: 8, days: 4, cycleDays: 7 },
+    };
+  };
+  const send = (uid: string | null, peer: string | null, group: string | null, s: ReturnType<typeof sendOf>, body: string) =>
+    run("authenticated", uid, `select public.send_program_message($1, $2, $3::jsonb, $4, $5::jsonb) as r`,
+      [peer, group, JSON.stringify(s.rows), body, JSON.stringify(s.attachment)]);
+  const sharesOf = async (sentKey: string) =>
+    (await db.query<{ recipient_id: string; kind: string; group_id: string | null }>(
+      `select recipient_id, kind, group_id from public.shared_programs where sent_key = $1 order by recipient_id`, [sentKey])).rows;
+  const dmsWith = async (sentKey: string) =>
+    Number((await db.query<{ n: number }>(`select count(*)::int as n from public.messages where attachment->>'sentKey' = $1`, [sentKey])).rows[0].n);
+  await pushed();
+
+  // ── One to one: a trainer's program ──
+  const s1 = sendOf([CLIENT]);
+  const r1 = await send(COACH, CLIENT, null, s1, 'Sent a program: "PPL"\nYour next block');
+  const out1 = r1.rows[0]?.r as { message?: { attachment?: { sentKey?: string } }; shares?: { recipient_id: string }[] } | undefined;
+  eq([r1.error, out1?.message?.attachment?.sentKey, out1?.shares?.map(s => s.recipient_id)], [null, s1.sentKey, [CLIENT]],
+    "program messages: a trainer sends their client a program in the chat, and is answered the message and the send");
+  eq(await sharesOf(s1.sentKey), [{ recipient_id: CLIENT, kind: "share", group_id: null }],
+    "program messages: ...which is a program send like any other, on their Programs page");
+  eq(await pushed(), [{ to: CLIENT, category: "coachMessages", title: `P ${COACH.slice(-2)}`, body: 'Sent a program: "PPL"\nYour next block' }],
+    "program messages: one notification, the message's, naming the program: never the program's as well");
+  await run("authenticated", COACH,
+    `insert into public.shared_programs (sender_id, recipient_id, kind, sender_program_id, program_name, snapshot, sent_key)
+     values (auth.uid(), $1, 'share', 'prog-2', 'Deload', '{}'::jsonb, 'plain-send')`, [CLIENT]);
+  eq((await pushed()).map(p => [p.to, p.category]), [[CLIENT, "programShared"]],
+    "program messages: a program sent anywhere else still rings as it always has, with no message");
+
+  // ── One to one: a client's program for review ──
+  const s2 = sendOf([COACH], "review", "My plan");
+  eq((await send(CLIENT, COACH, null, s2, 'Sent "My plan" for review')).error, null, "program messages: a client sends their trainer a program for review");
+  eq([await sharesOf(s2.sentKey), (await pushed()).map(p => [p.to, p.category])],
+    [[{ recipient_id: COACH, kind: "review", group_id: null }], [[COACH, "coachMessages"]]],
+    "program messages: ...a review request like any other, and one notification");
+
+  // ── In a group ──
+  const s3 = sendOf([CLIENT, MEMBER]);
+  eq((await send(COACH, null, G, s3, 'Sent a program: "PPL"')).error, null, "program messages: the group's owner sends the group a program");
+  eq(await sharesOf(s3.sentKey), [CLIENT, MEMBER].sort().map(r => ({ recipient_id: r, kind: "share", group_id: G })),
+    "program messages: ...one for each of them, under the group, so it's on the group's Programs page");
+  eq((await pushed()).map(p => [p.to, p.category, p.title, p.body]),
+    [CLIENT, MEMBER].sort().map(r => [r, "coachMessages", "Block 2", `P ${COACH.slice(-2)}: Sent a program: "PPL"`]),
+    "program messages: each member is told once, by the group's message");
+
+  // ── Refused, and then nothing at all ──
+  const s4 = sendOf([CLIENT]);
+  eq(/row-level security/.test((await send(STRANGER, CLIENT, null, s4, "Hi")).error ?? ""), true, "program messages: never to someone not connected");
+  eq([await sharesOf(s4.sentKey), await dmsWith(s4.sentKey), await pushed()], [[], 0, []],
+    "program messages: ...and nothing of it is left behind: no program, no message, no notification");
+  const s5 = sendOf([CLIENT]);
+  eq(/row-level security/.test((await send(MEMBER, null, G, s5, "Hi")).error ?? ""), true,
+    "program messages: a plain member can't send the group a program");
+  eq((await sharesOf(s5.sentKey)).length, 0, "program messages: ...and none goes");
+  const s6 = sendOf([CLIENT]);
+  eq(/one person or one group/.test((await send(COACH, CLIENT, G, s6, "Hi")).error ?? ""), true, "program messages: one person or one group, never both");
+  eq(/not authenticated/.test((await send(null, CLIENT, null, sendOf([CLIENT]), "Hi")).error ?? ""), true, "program messages: nobody signed out");
+  eq(/permission denied/.test((await run("anon", null, `select public.send_program_message($1, null, '[]'::jsonb, 'x', '{}'::jsonb)`, [CLIENT])).error ?? ""), true,
+    "program messages: ...nor the signed-out role at all");
+
+  // ── What a message may carry ──
+  const card = (sentKey: string) => JSON.stringify({ kind: "program", mode: "share", programId: "prog-1", sentKey, name: "PPL" });
+  eq(/not a program sent in this conversation/.test((await run("authenticated", COACH,
+    `insert into public.messages (sender_id, recipient_id, body, attachment) values (auth.uid(), $1, 'x', $2::jsonb)`,
+    [CLIENT, card("never-sent")])).error ?? ""), true, "program messages: never a card for a program that wasn't sent");
+  eq(/not a program sent in this conversation/.test((await run("authenticated", COACH,
+    `insert into public.messages (sender_id, recipient_id, body, attachment) values (auth.uid(), $1, 'x', $2::jsonb)`,
+    [CLIENT, card(s3.sentKey)])).error ?? ""), true, "program messages: ...nor one sent to the group, in a chat with one of them");
+  eq(/not a program sent in this group/.test((await run("authenticated", COACH,
+    `insert into public.group_messages (group_id, sender_id, body, attachment) values ($1, auth.uid(), 'x', $2::jsonb)`,
+    [G, card(s1.sentKey)])).error ?? ""), true, "program messages: ...nor one sent to one person, in the group");
+  eq(/not one this app sends/.test((await run("authenticated", COACH,
+    `insert into public.messages (sender_id, recipient_id, body, attachment) values (auth.uid(), $1, 'x', '{"kind":"sticker"}'::jsonb)`,
+    [CLIENT])).error ?? ""), true, "program messages: nothing of a kind the app doesn't send");
+  eq(/not one this app sends/.test((await run("authenticated", COACH,
+    `insert into public.messages (sender_id, recipient_id, body, attachment) values (auth.uid(), $1, 'x', $2::jsonb)`,
+    [CLIENT, JSON.stringify({ kind: "program", junk: "x".repeat(5000) })])).error ?? ""), true, "program messages: nothing too big");
+  await pushed();
+
+  // ── Deleting the message ──
+  const msgId = (await db.query<{ id: string }>(`select id from public.messages where attachment->>'sentKey' = $1`, [s1.sentKey])).rows[0].id;
+  eq((await run("authenticated", COACH, `select public.delete_message($1)`, [msgId])).error, null, "program messages: the trainer deletes the message for everyone");
+  eq([(await db.query<{ a: unknown }>(`select attachment as a from public.messages where id = $1`, [msgId])).rows[0].a,
+    (await sharesOf(s1.sentKey)).length], [null, 1], "program messages: ...its card goes with its words, and the program stays sent");
+
+  // ── Who may call what ──
+  for (const fn of ["public.check_message_attachment()", "public.check_group_message_attachment()"]) {
+    eq((await db.query<{ anon: boolean; authed: boolean }>(
+      `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+    { anon: false, authed: false }, `program messages: ${fn} is the triggers' own`);
+  }
+  const fn = "public.send_program_message(uuid, uuid, jsonb, text, jsonb)";
+  await db.exec(`grant execute on function ${fn} to anon`);
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0073"))!));
+  eq((await db.query<{ anon: boolean; authed: boolean }>(
+    `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+  { anon: false, authed: true }, "program messages: given Supabase's grant to anon, the migration (run again) takes it back");
+  await as(null);
+}
+
+/**
+ * Holding a chat message (0072). A reaction goes on (or changes, or comes off)
+ * only through react_to_message / react_to_group_message: by someone in the
+ * conversation (still connected, one to one; a joined member, in a group),
+ * never on a deleted message, and only an emoji. It tells the message's
+ * author and nobody else (never the rest of a group, never the one reacting),
+ * never across a block or a mute, never for taking one off. A reply answers a
+ * message in its own conversation, and loses it when that one is removed
+ * outright. Delete for you is each account's own: written only through
+ * hide_messages, only messages it can see, read by nobody else. Deleting a
+ * message takes its reactions. The migration runs again cleanly and takes
+ * back Supabase's grant to anon.
+ */
+async function messageReactions(db: PGlite, as: (uid: string | null) => Promise<unknown>) {
+  const id = (n: number) => `b7b7b7b7-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const ME = id(1);        // gym user
+  const PAL = id(2);       // trainer, connected to me; owns the group
+  const PEER = id(3);      // in the group with me, not connected
+  const LURKER = id(4);    // invited to the group, never joined
+  const STRANGER = id(5);  // trainer I don't know; owns a group of their own
+  const NOWHERE = id(99);  // no such message
+  for (const [uid, type] of [[ME, "user"], [PAL, "pt"], [PEER, "user"], [LURKER, "user"], [STRANGER, "pt"]] as const) {
+    await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [uid, `${uid}@example.com`]);
+    await db.query(`update public.profiles set account_type = $2, name = $3 where id = $1`, [uid, type, `R ${uid.slice(-2)}`]);
+    await db.query(`insert into public.push_tokens (user_id, token) values ($1, $2)`, [uid, `tok-${uid}`]);
+  }
+  await db.query(`insert into public.connections (requester_id, addressee_id, status) values ($1, $2, 'accepted')`, [ME, PAL]);
+  const groupOf = async (owner: string, name: string, members: string[], invited: string[] = []) => {
+    const gid = (await db.query<{ id: string }>(`insert into public.groups (owner_id, name) values ($1, $2) returning id`, [owner, name])).rows[0].id;
+    for (const uid of [owner, ...members]) {
+      await db.query(`insert into public.group_members (group_id, user_id, accepted_at) values ($1, $2, now())`, [gid, uid]);
+    }
+    for (const uid of invited) {
+      await db.query(`insert into public.group_members (group_id, user_id) values ($1, $2)`, [gid, uid]);
+    }
+    return gid;
+  };
+  const G = await groupOf(PAL, "Reactions", [ME, PEER], [LURKER]);
+  const G_OTHER = await groupOf(STRANGER, "Elsewhere", []);
+
+  /** As an API role: the rows, how many changed, or the error. */
+  const run = async (role: "authenticated" | "anon", uid: string | null, sql: string, params: unknown[] = []) => {
+    await as(uid);
+    await db.exec(`set role ${role}`);
+    try {
+      const r = await db.query<Record<string, unknown>>(sql, params);
+      return { rows: r.rows, changed: r.affectedRows ?? 0, error: null as string | null };
+    } catch (e) {
+      return { rows: [] as Record<string, unknown>[], changed: 0, error: (e as Error).message };
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  /** Who a push went to since the last call, and what it said. */
+  const pushed = async () => {
+    const rows = (await db.query<{ to: string; category: string; title: string; body: string }>(
+      `select e->>'to' as to, e->'data'->>'category' as category, e->>'title' as title, e->>'body' as body
+         from public._pushes p, jsonb_array_elements(p.body) e`)).rows;
+    await db.query(`delete from public._pushes`);
+    return rows.map(r => ({ ...r, to: r.to.replace(/^tok-/, "") }));
+  };
+  const pushedTo = async () => (await pushed()).map(p => p.to).sort();
+  /** Straight in, past the API (the reply check still runs). */
+  const dm = async (from: string, to: string, body: string, replyTo: string | null = null) =>
+    (await db.query<{ id: string }>(
+      `insert into public.messages (sender_id, recipient_id, body, reply_to) values ($1, $2, $3, $4) returning id`,
+      [from, to, body, replyTo])).rows[0].id;
+  const gm = async (groupId: string, from: string, body: string, replyTo: string | null = null) =>
+    (await db.query<{ id: string }>(
+      `insert into public.group_messages (group_id, sender_id, body, reply_to) values ($1, $2, $3, $4) returning id`,
+      [groupId, from, body, replyTo])).rows[0].id;
+  const react = (uid: string | null, msgId: string, emoji: string | null) =>
+    run("authenticated", uid, `select public.react_to_message($1, $2) as r`, [msgId, emoji]);
+  const reactG = (uid: string | null, msgId: string, emoji: string | null) =>
+    run("authenticated", uid, `select public.react_to_group_message($1, $2) as r`, [msgId, emoji]);
+  const reactionsOf = async (table: "messages" | "group_messages", msgId: string) =>
+    (await db.query<{ r: Record<string, string> }>(`select reactions as r from public.${table} where id = $1`, [msgId])).rows[0].r;
+  const mute = (uid: string, person: string | null, group: string | null, muted: boolean) =>
+    run("authenticated", uid, `select public.set_notification_mute($1, $2, $3)`, [person, group, muted]);
+
+  // ── One to one ──
+  const m1 = await dm(PAL, ME, "Leg day tomorrow");
+  await pushed();
+  const first = await react(ME, m1, "❤️");
+  eq([first.error, first.rows[0]?.r], [null, { [ME]: "❤️" }], "reactions: I react to a message from someone I'm connected with, and get its reactions back");
+  eq(await pushed(), [{ to: PAL, category: "coachMessages", title: `R ${ME.slice(-2)}`, body: `Reacted ❤️ to your message: "Leg day tomorrow"` }],
+    "reactions: its author is told who and what, under their message switch, and nobody else");
+  await react(ME, m1, "❤️");
+  eq(await pushedTo(), [], "reactions: the same reaction again tells nobody");
+  eq((await react(ME, m1, "😂")).rows[0]?.r, { [ME]: "😂" }, "reactions: one each: a new one takes the last one's place");
+  eq(await pushedTo(), [PAL], "reactions: ...and its author is told of the change");
+  eq((await react(PAL, m1, "👍")).rows[0]?.r, { [ME]: "😂", [PAL]: "👍" }, "reactions: the author reacts to their own message too...");
+  eq(await pushedTo(), [], "reactions: ...and isn't told of their own");
+  eq((await react(ME, m1, null)).rows[0]?.r, { [PAL]: "👍" }, "reactions: I take mine off, and theirs stays");
+  eq(await pushedTo(), [], "reactions: taking one off tells nobody");
+  eq(/no such message/.test((await react(STRANGER, m1, "❤️")).error ?? ""), true, "reactions: not on a message of someone else's conversation");
+  eq((await react(STRANGER, m1, "❤️")).error === (await react(STRANGER, NOWHERE, "❤️")).error, true,
+    "reactions: ...the same refusal as for no message at all, so a call can't find one out");
+  for (const word of ["hello", "1", "#", "❤️ love", "Ж"]) {
+    eq(/not an emoji/.test((await react(ME, m1, word)).error ?? ""), true, `reactions: "${word}" isn't an emoji, so it isn't a reaction`);
+  }
+  for (const emoji of ["1️⃣", "🇦🇺", "👍🏽", "👩‍👩‍👧", "🫶", "©️"]) {
+    eq((await react(ME, m1, emoji)).error, null, `reactions: ${emoji} is`);
+  }
+  await react(ME, m1, null);
+  await pushed();
+  eq(/not authenticated/.test((await react(null, m1, "❤️")).error ?? ""), true, "reactions: nobody signed out");
+  eq(/permission denied/.test((await run("anon", null, `select public.react_to_message($1, '❤️')`, [m1])).error ?? ""), true,
+    "reactions: ...nor the signed-out role at all");
+  eq([(await run("authenticated", ME, `update public.messages set reactions = '{"x":"y"}'::jsonb where id = $1`, [m1])).changed,
+    await reactionsOf("messages", m1)], [0, { [PAL]: "👍" }], "reactions: nobody writes them past the function");
+
+  // A mute and a deletion.
+  eq((await mute(PAL, ME, null, true)).error, null, "reactions: (they mute me)");
+  await react(ME, m1, "🔥");
+  eq(await pushedTo(), [], "reactions: a muted person's reaction tells nobody");
+  await mute(PAL, ME, null, false);
+  await run("authenticated", PAL, `select public.delete_message($1)`, [m1]);
+  eq(await reactionsOf("messages", m1), {}, "reactions: deleting a message takes its reactions");
+  eq(/message deleted/.test((await react(ME, m1, "❤️")).error ?? ""), true, "reactions: and a deleted message takes none");
+
+  // ── Replies ──
+  const m2 = await dm(PAL, ME, "Squat or deadlift?");
+  const r1 = await run("authenticated", ME,
+    `insert into public.messages (sender_id, recipient_id, body, reply_to) values (auth.uid(), $1, 'Squat', $2) returning id`, [PAL, m2]);
+  eq(r1.error, null, "replies: I answer their message");
+  const r1Id = String(r1.rows[0]?.id);
+  eq((await run("authenticated", ME,
+    `insert into public.messages (sender_id, recipient_id, body, reply_to) values (auth.uid(), $1, 'And then deadlift', $2)`, [PAL, r1Id])).error,
+  null, "replies: ...and my own");
+  const elsewhere = await dm(STRANGER, PAL, "Not yours to quote");
+  eq(/not a message in this conversation/.test((await run("authenticated", ME,
+    `insert into public.messages (sender_id, recipient_id, body, reply_to) values (auth.uid(), $1, 'Ha', $2)`, [PAL, elsewhere])).error ?? ""),
+  true, "replies: never a message from another conversation");
+  const gElsewhere = await gm(G_OTHER, STRANGER, "Group words");
+  eq(/not a message in this conversation/.test((await run("authenticated", ME,
+    `insert into public.messages (sender_id, recipient_id, body, reply_to) values (auth.uid(), $1, 'Ha', $2)`, [PAL, gElsewhere])).error ?? ""),
+  true, "replies: ...nor a group's");
+  await db.query(`delete from public.messages where id = $1`, [m2]);
+  eq((await db.query<{ reply_to: string | null }>(`select reply_to from public.messages where id = $1`, [r1Id])).rows[0].reply_to, null,
+    "replies: a message removed outright leaves its replies answering nothing");
+  await pushed();
+
+  // ── In a group ──
+  const g1 = await gm(G, PEER, "Who's in Saturday?");
+  await pushed();
+  eq((await reactG(ME, g1, "🔥")).rows[0]?.r, { [ME]: "🔥" }, "group reactions: a member reacts");
+  const told = await pushed();
+  eq(told.map(p => [p.to, p.title, p.body]), [[PEER, "Reactions", `R ${ME.slice(-2)} reacted 🔥 to your message: "Who's in Saturday?"`]],
+    "group reactions: its author is told, in the group's name, and nobody else in the group");
+  eq(/no such message/.test((await reactG(LURKER, g1, "❤️")).error ?? ""), true, "group reactions: not someone only invited");
+  eq(/no such message/.test((await reactG(STRANGER, g1, "❤️")).error ?? ""), true, "group reactions: nor someone outside it");
+  await mute(PEER, null, G, true);
+  await reactG(PAL, g1, "👍");
+  eq(await pushedTo(), [], "group reactions: a muted group's tell nobody");
+  await mute(PEER, null, G, false);
+  await reactG(ME, g1, null);
+  eq([await reactionsOf("group_messages", g1), await pushedTo()], [{ [PAL]: "👍" }, []], "group reactions: taken off, telling nobody");
+  eq((await run("authenticated", ME,
+    `insert into public.group_messages (group_id, sender_id, body, reply_to) values ($1, auth.uid(), 'Me!', $2)`, [G, g1])).error,
+  null, "group replies: a member answers a message in the group");
+  eq(/not a message in this group/.test((await run("authenticated", ME,
+    `insert into public.group_messages (group_id, sender_id, body, reply_to) values ($1, auth.uid(), 'Me!', $2)`, [G, gElsewhere])).error ?? ""),
+  true, "group replies: never one from another group");
+  await pushed();
+  await db.query(`insert into public.blocks (blocker_id, blocked_id) values ($1, $2)`, [PEER, ME]);
+  eq([(await reactG(ME, g1, "😮")).error, await pushedTo()], [null, []],
+    "group reactions: blocked by its author (not the group's owner), I still react, and they aren't told");
+  await run("authenticated", PEER, `select public.delete_group_message($1)`, [g1]);
+  eq(await reactionsOf("group_messages", g1), {}, "group reactions: deleting the message takes them");
+
+  // ── Delete for you ──
+  const m3 = await dm(PAL, ME, "Keep this one");
+  const g2 = await gm(G, PAL, "And this");
+  const hide = (uid: string | null, ids: string[]) =>
+    run("authenticated", uid, `select public.hide_messages($1::uuid[]) as h`, [ids]);
+  const hid = await hide(ME, [m3, g2, elsewhere, gElsewhere, NOWHERE]);
+  eq([hid.error, [...(hid.rows[0]?.h as string[] ?? [])].sort()], [null, [g2, m3].sort()],
+    "delete for you: I hide messages I can see, and only those, and am told which");
+  eq((await run("authenticated", ME, `select message_id from public.hidden_messages order by 1`)).rows.map(r => r.message_id),
+    [g2, m3].sort(), "delete for you: I read my own list");
+  eq((await run("authenticated", PAL, `select message_id from public.hidden_messages`)).rows, [], "delete for you: nobody else reads it");
+  eq((await hide(ME, [m3])).error, null, "delete for you: hiding one again is harmless");
+  eq(/row-level security/.test((await run("authenticated", ME,
+    `insert into public.hidden_messages (user_id, message_id) values (auth.uid(), $1)`, [elsewhere])).error ?? ""), true,
+  "delete for you: nobody writes the list past the function");
+  eq((await run("authenticated", PAL, `delete from public.hidden_messages`)).changed, 0, "delete for you: nor empties someone's");
+  eq(/not authenticated/.test((await hide(null, [m3])).error ?? ""), true, "delete for you: nobody signed out");
+  eq(/too many/.test((await hide(ME, Array.from({ length: 501 }, () => m3))).error ?? ""), true, "delete for you: at most 500 a call");
+
+  // ── A block severs, and then no reactions ──
+  const m4 = await dm(PAL, ME, "See you there");
+  await db.query(`insert into public.blocks (blocker_id, blocked_id) values ($1, $2)`, [PAL, ME]);
+  eq(/not connected/.test((await react(ME, m4, "❤️")).error ?? ""), true, "reactions: once they've blocked me (and so cut us off), I can't react");
+  await pushed();
+
+  // ── Who may call what ──
+  for (const fn of ["public.is_reaction(text)", "public.check_message_reply()", "public.check_group_message_reply()"]) {
+    eq((await db.query<{ anon: boolean; authed: boolean }>(
+      `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+    { anon: false, authed: false }, `reactions: ${fn} is the functions' and triggers' own`);
+  }
+  const fns = ["public.react_to_message(uuid, text)", "public.react_to_group_message(uuid, text)", "public.hide_messages(uuid[])",
+    "public.delete_message(uuid)", "public.delete_group_message(uuid)"];
+  for (const fn of fns) await db.exec(`grant execute on function ${fn} to anon`);
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0072"))!));
+  for (const fn of fns) {
+    eq((await db.query<{ anon: boolean; authed: boolean }>(
+      `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+    { anon: false, authed: true }, `reactions: given Supabase's grant to anon, the migration (run again) takes ${fn} back`);
+  }
+  eq(await reactionsOf("group_messages", g2), {}, "reactions: running the migration again changes nothing already there");
+  await as(null);
 }
 
 /**

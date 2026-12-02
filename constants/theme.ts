@@ -579,6 +579,15 @@ export const BTN_SLATE_DARK = APP_DARK.tp; // dark mode: app's existing off-whit
 // slate), in both themes. On the dark mode slate they're APP_DARK.bg instead.
 export const ON_FILL = "#ffffff";
 
+// Behind a chat's photo or video opened full screen (components/trainer/
+// MediaViewer.tsx), in both themes: black, as every photo viewer's, so the
+// picture is all there is. Its words and icons are ON_FILL.
+export const MEDIA_BACKDROP = "#000000";
+// Over a photo or video in the thread, under what's drawn on it (a video's
+// play mark and length, one still sending): dark enough for ON_FILL to read
+// on any picture.
+export const MEDIA_SCRIM = "rgba(0,0,0,0.45)";
+
 // ─── Legacy colours (pre-design-token era) ────────────────────────────────────
 export const Colors = {
   // Main backgrounds
