@@ -11,7 +11,7 @@
 // buttons on it.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Alert, AppState, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -44,7 +44,9 @@ import MutedBell from "../MutedBell";
 import { useUnreadMessages } from "../../hooks/useUnreadMessages";
 import { useConnectionPresence } from "../../hooks/useConnectionPresence";
 import { useNotificationMutes } from "../../hooks/useNotificationMutes";
+import { useReadMarks } from "../../hooks/useReadMarks";
 import { setMuted } from "../../utils/notificationMutes";
+import { groupMark, unreadNow } from "../../utils/readMarks";
 import { isCloudContactId } from "../../lib/chat";
 import { acceptGroupInvite, declineGroupInvite, fetchGroupMembers, fetchMyGroupInvites, isGroupLimitError } from "../../lib/groups";
 import { loadGroupRows } from "../../utils/groupStore";
@@ -92,6 +94,9 @@ export default function MyPTHome() {
   // tab remounts it when the account changes (app/(tabs)/trainer-hub.tsx).
   const { userId } = useAuth();
   const owner = userId ?? "";
+  // This phone's read marks: a group's count kept on this page clears the
+  // moment its chat is read (utils/readMarks.ts).
+  const marks = useReadMarks(owner);
 
   /**
    * Everything on this page, as ONE value (utils/trainerHub.ts). It starts on
@@ -156,7 +161,13 @@ export default function MyPTHome() {
     const held = peekGymHub(owner);
     if (held) setHub(held);
     void fetchGymHub(owner).then(next => { if (!cancelled) setHub(next); });
-    return () => { cancelled = true; };
+    // Back in the app with this page on screen: what came in meanwhile (a
+    // message's badge), as arriving at the page does. A focus doesn't come
+    // with it, so the page kept what it had when the app was left.
+    const sub = AppState.addEventListener("change", s => {
+      if (s === "active") void fetchGymHub(owner).then(next => { if (!cancelled) setHub(next); });
+    });
+    return () => { cancelled = true; sub.remove(); };
   }, [owner]));
 
   /** Pull down to re-read: a program your trainer sent or sent back, a group
@@ -215,7 +226,12 @@ export default function MyPTHome() {
    *  a badge means the same thing on both sides. */
   const groupAlerts = useMemo(
     () => groupAlertCounts({
-      unreadByGroup: Object.fromEntries(groups.map(g => [g.group.id, g.unreadCount])),
+      // A group's chat read since its count was kept (a chat read, then back
+      // here) clears at once, before the reload (utils/readMarks.ts).
+      unreadByGroup: Object.fromEntries(groups.map(g => [
+        g.group.id,
+        unreadNow(g.unreadCount, g.lastInAtISO, marks[groupMark(g.group.id)]),
+      ])),
       shares,
       // Review requests waiting on me, in groups where the owner has made me a
       // trainer. A gym user can hold that role, and then picks reviews up like
@@ -224,7 +240,7 @@ export default function MyPTHome() {
       reviews: groupReviewsToDo,
       myUid,
     }),
-    [groups, shares, groupReviewsToDo, myUid],
+    [groups, shares, groupReviewsToDo, myUid, marks],
   );
 
   // The joining limit is checked against this list before anything is sent:

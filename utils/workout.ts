@@ -11,7 +11,7 @@
 
 import { parseStoredDate, toYMD, todayYMD } from "./dates";
 import { cycleDrift, realignedFrom } from "./cycleDrift";
-import { heldOn, programAsOf } from "./programHolds";
+import { cycleOn, heldOn, programAsOf } from "./programHolds";
 import { dayIdAt, indexOfDayId, normalizeDayName, programDays, workoutKey } from "./programDays";
 import { exerciseIdentity, sameExercise, type ExerciseRef } from "./exerciseNames";
 import type { RowKind } from "./setRows";
@@ -115,6 +115,22 @@ export function cycleIndexForDate(program: SavedProgram, dateYMD: string): numbe
   // shift over the whole timeline, which re-labelled days BEFORE the change and
   // swallowed a completed workout. See utils/cycleDrift.ts.
   return slotFor(asOf, daysPassed - cycleDrift(asOf, dateYMD));
+}
+
+/**
+ * The day `program`'s cycle had on `dateYMD`, as cycleIndexForDate reads it:
+ * its place, name and id in the cycle the program ran with that day, which is
+ * the one it has now unless its days were changed since (SavedProgram.cycles,
+ * programAsOf; user request, 2026-12-03). Anything reading a date's day by
+ * its place reads it here, never `program.cyclePattern[cycleIndexForDate(...)]`:
+ * a place in the cycle before a change is no place in the one after. Null as
+ * cycleIndexForDate is (no hold, mark or end is read; resolveDayIndex does).
+ */
+export function cycleDayOn(program: SavedProgram, dateYMD: string): { index: number; name: string; dayId: string } | null {
+  const asOf = programAsOf(program, dateYMD);
+  const index = cycleIndexForDate(asOf, dateYMD);
+  if (index === null) return null;
+  return { index, name: asOf.cyclePattern[index] ?? "", dayId: dayIdAt(asOf, index) };
 }
 
 /**
@@ -232,10 +248,10 @@ export function normalizeDriftDates(program: SavedProgram): SavedProgram {
       // Re-targeting must not LAND a pull on a skipped day; a pull that was
       // already there when the day got skipped stays put.
       if (candidate !== ymd && skipped.has(candidate)) continue;
-      const slot = cycleIndexForDate(asIs, candidate);
-      if (slot === null) continue;
-      const name = program.cyclePattern[slot];
-      if (!name || name === "Rest") { target = candidate; break; }
+      // The day as the cycle had it then (a change of days since keeps it).
+      const day = cycleDayOn(asIs, candidate);
+      if (day === null) continue;
+      if (!day.name || day.name === "Rest") { target = candidate; break; }
     }
     if (target === null) { changed = true; continue; }
     if (target !== ymd) changed = true;
@@ -257,12 +273,16 @@ function addDaysYMD(ymd: string, days: number): string | null {
 /** The program's scheduled workout for `dateYMD`, or null for Rest/empty days,
  *  pre-start dates, or unparseable startDate. */
 export function getWorkoutForDate(program: SavedProgram, dateYMD: string): ResolvedWorkout | null {
-  const dayIndex = resolveDayIndex(program, dateYMD);
-  if (dayIndex === null) return null;
-  const name = program.cyclePattern[dayIndex];
-  if (!name || name === "Rest") return null;
-  const exercises = program.workouts[workoutKey(dayIndex, name)] ?? [];
-  return { dayIndex, name, exercises, programId: program.id, dayId: dayIdAt(program, dayIndex) };
+  if (resolveDayIndex(program, dateYMD) === null) return null;
+  // The day the cycle had on the date: before a change of the program's days,
+  // the day it had then (cycleDayOn).
+  const day = cycleDayOn(program, dateYMD);
+  if (!day || !day.name || day.name === "Rest") return null;
+  // Its exercises as the program has the day now, found by its id; none when
+  // the day's gone since.
+  const now = cycleOn(program, dateYMD) ? indexOfDayId(program, day.dayId) : day.index;
+  const exercises = now >= 0 ? program.workouts[workoutKey(now, program.cyclePattern[now])] ?? [] : [];
+  return { dayIndex: now >= 0 ? now : day.index, name: day.name, exercises, programId: program.id, dayId: day.dayId };
 }
 
 /** The program's scheduled workout for today (local date). */

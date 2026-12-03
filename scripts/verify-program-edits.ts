@@ -558,7 +558,7 @@ function checkUpperB(label: string, after: SavedProgram, slot: number, expectAtt
   };
   const finishOf = (p: SavedProgram) => toYMD(programFinishDate(p)!);
   // The builder's save of a new length (new-program.tsx doUpdate).
-  const lengthen = (p: SavedProgram, weeks: number) => marksAfterEdit(p, { ...withTotalWeeks(p, weeks) });
+  const lengthen = (p: SavedProgram, weeks: number) => marksAfterEdit(p, { ...withTotalWeeks(p, weeks) }, TODAY);
   const numbers = (p: SavedProgram, h: CompletedWorkout[]) => {
     const tracks = buildSessionTracks(h, [p], TODAY);
     return h.map(w => tracks.numberById[w.id]);

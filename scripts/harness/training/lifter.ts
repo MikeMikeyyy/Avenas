@@ -40,7 +40,8 @@ import { completeIfFinished, reopenIfUnfinished } from "../../../utils/programFi
 import { customPick } from "../../../utils/customWorkout";
 import { awardProgramAchievement, awardWorkoutAchievements } from "../../../utils/achievementStore";
 import { stampSession, timeValFromDate } from "../../../utils/sessionTime";
-import { programDays } from "../../../utils/programDays";
+import { canonicalizeWorkouts, normalizeDayIds, programDays, reorderCycleSlots, workoutKey } from "../../../utils/programDays";
+import { marksAfterEdit } from "../../../utils/skippedDates";
 import { takesSessionOn } from "../../../utils/programRuns";
 import { toCsv } from "../../../utils/csv";
 import { planImport, programOffers, readWorkoutCsv, type ExerciseChoice } from "../../../utils/workoutImport";
@@ -710,7 +711,64 @@ export class Lifter {
       });
       this.note(date, `shelves ${active.name}`);
       await this.activateNext(date, "shelved");
+      return;
     }
+    // Now and then its days are changed partway (user request, 2026-12-03),
+    // which never changes how a day gone by reads (utils/programCycles.ts).
+    const week = getCurrentWeek(active);
+    if (week >= 2 && week < active.totalWeeks && this.chance(0.008)) await this.changeDays(date, programs, active);
+  }
+
+  /** The builder's Update of the program being run (new-program.tsx
+   *  doUpdate), changing its days: a rest day made a workout (one of its days'
+   *  exercises, under a name of its own), a workout made a rest day, or two
+   *  days swapped (the builder's drag, reorderCycleSlots). */
+  private async changeDays(date: string, programs: SavedProgram[], active: SavedProgram) {
+    const history = await this.readHistory();
+    const names = active.cyclePattern;
+    const training = names.flatMap((n, i) => (n !== "Rest" ? [i] : []));
+    const rests = names.flatMap((n, i) => (n === "Rest" ? [i] : []));
+    const dayIds = normalizeDayIds(active.dayIds, names.length);
+    const r = this.rand();
+    let cycle: { cyclePattern: string[]; dayIds: string[]; workouts: SavedProgram["workouts"] };
+    let what: string;
+    if (r < 0.4 && rests.length > 0) {
+      const at = this.pick(rests)!;
+      const from = this.pick(training)!;
+      const name = `${names[from]} 2`;
+      cycle = {
+        cyclePattern: names.map((n, i) => (i === at ? name : n)),
+        dayIds: dayIds.map((id, i) => (i === at ? `day_${active.id}_${date}` : id)),
+        workouts: { ...active.workouts, [workoutKey(at, name)]: active.workouts[workoutKey(from, names[from])] ?? [] },
+      };
+      what = `day ${at + 1} a workout, ${name}`;
+    } else if (r < 0.7 && training.length > 1) {
+      const at = this.pick(training)!;
+      cycle = {
+        cyclePattern: names.map((n, i) => (i === at ? "Rest" : n)),
+        dayIds,
+        workouts: Object.fromEntries(Object.entries(active.workouts).filter(([key]) => !key.startsWith(`${at}:`))),
+      };
+      what = `${names[at]} (day ${at + 1}) a rest day`;
+    } else {
+      const at = this.between(0, names.length - 2);
+      const moved = reorderCycleSlots(at, at + 1, {
+        cyclePattern: names, isTrainingDay: names.map(n => n !== "Rest"), dayIds, workouts: active.workouts,
+      });
+      cycle = { cyclePattern: moved.cyclePattern, dayIds: moved.dayIds, workouts: moved.workouts };
+      what = `days ${at + 1} and ${at + 2} swapped`;
+    }
+    const isTraining = cycle.cyclePattern.map(n => n !== "Rest");
+    const edited: SavedProgram = {
+      ...active, ...cycle,
+      workouts: canonicalizeWorkouts(cycle.workouts, cycle.cyclePattern, isTraining),
+      trainingDays: isTraining.filter(Boolean).length,
+    };
+    const today = getEffectiveToday(active, history);
+    await this.run(async () => {
+      await setJSON(PROGRAMS_KEY, programs.map(p => (p.id === active.id ? marksAfterEdit(p, edited, today) : p)));
+    });
+    this.note(date, `changes ${active.name}'s days: ${what}`);
   }
 
   /** A day the program has a workout on. */

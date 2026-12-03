@@ -10,6 +10,13 @@ export const CHATS_KEY = "@avenas/chats";
 /** Read receipts that drive the messages-list unread badges (green dot + bold). */
 export const CHAT_READS_KEY = "@avenas/chat_reads";
 
+/** How far each conversation has been seen on this phone, by account: owner id
+ *  → ("p:" person id | "g:" group id) → the newest message on screen when it
+ *  was read, in server time (utils/readMarks.ts). It clears a badge the moment
+ *  a chat is read, wherever the count was kept, and stands in for a read the
+ *  server hasn't taken yet. */
+export const CHAT_SEEN_KEY = "@avenas/chat_seen";
+
 // ─── Moderation (Apple Guideline 1.2 — Safety / User-Generated Content) ───────
 
 /** Users the current account has blocked — hidden from the conversation list. */
@@ -79,8 +86,23 @@ export type MediaAttachment = {
   local?: { uri: string; thumb?: string };
 };
 
+/** A voice message (0076): its recording (AAC, .m4a) in the private
+ *  chat-media bucket, in the conversation's folder and the sender's own, as a
+ *  photo's, played through a signed link (lib/voicePlayback.ts). */
+export type VoiceAttachment = {
+  kind: "voice";
+  path: string;
+  /** How long it is: what its message shows before it's played. */
+  durationMs: number;
+  /** Never any words: a voice message has none to copy or put under it. */
+  note?: undefined;
+  /** On its way: the recording still on this phone, played while it
+   *  uploads. Never sent. */
+  local?: { uri: string };
+};
+
 /** What a message may carry beside its words. */
-export type MessageAttachment = ProgramAttachment | MediaAttachment;
+export type MessageAttachment = ProgramAttachment | MediaAttachment | VoiceAttachment;
 
 /** A message as a reply quotes it (0072), in a chat with one person or a
  *  group's. */

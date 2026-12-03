@@ -47,6 +47,11 @@ interface Props {
    *  sheet away and then runs this, after `onClose`, so the step before opens
    *  once this one has gone (one RN Modal at a time). */
   onBack?: () => void;
+  /** A step of THIS sheet after another (a chat's Send a Program, after its
+   *  program's picked): the same glass back chevron, top left, running this
+   *  straight away, the sheet staying up while its content goes back a step.
+   *  Never a Back pill in the footer (user request, 2026-12-03). */
+  onStepBack?: () => void;
   /** Or a function of the sheet's own close, for content that leaves through
    *  it: the sheet slides away, then `onClose` runs. A button that opens
    *  another sheet can so wait for this one to go first (one RN Modal at a
@@ -69,7 +74,7 @@ interface Props {
   keyboardKey?: boolean;
 }
 
-export default function SimpleSheet({ visible, onClose, onBack, children, footer, scrollEnabled = true, over, keyboardKey = true }: Props) {
+export default function SimpleSheet({ visible, onClose, onBack, onStepBack, children, footer, scrollEnabled = true, over, keyboardKey = true }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
@@ -164,7 +169,7 @@ export default function SimpleSheet({ visible, onClose, onBack, children, footer
               {typeof children === "function" ? children(dismiss) : children}
             </ScrollView>
             {typeof footer === "function" ? footer(dismiss) : footer}
-            {onBack ? <SheetBackButton onPress={back} /> : null}
+            {onBack ? <SheetBackButton onPress={back} /> : onStepBack ? <SheetBackButton onPress={onStepBack} /> : null}
             <SheetCloseButton onPress={dismiss} />
           </Animated.View>
         </View>

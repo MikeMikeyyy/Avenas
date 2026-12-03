@@ -1,11 +1,20 @@
 // utils/chatMedia.ts
 //
-// A photo or video sent in a chat (user request, 2026-12-02; migration 0074):
+// A photo or video sent in a chat (user request, 2026-12-02; migration 0074),
+// and a voice message (2026-12-03; 0076):
 // where its files go, what its message says, how big it's drawn, and what the
 // server's attachment is read as. Pure, no React and no server: the upload and
 // the signed links are lib/chatMedia.ts, the send utils/chatMediaSend.ts.
 
-import type { MediaAttachment, MessageAttachment } from "../constants/chat";
+import type { MediaAttachment, MessageAttachment, VoiceAttachment } from "../constants/chat";
+
+/** A voice message's longest (user pick, 2026-12-03): recording stops there. */
+export const VOICE_MAX_SECONDS = 60;
+/** Shorter than this and it's a tap, not a message: nothing to send. */
+export const VOICE_MIN_MS = 600;
+/** What a voice message says in words: what a build without them shows, its
+ *  preview and its one notification. */
+export const VOICE_MESSAGE_BODY = "Sent a voice message";
 
 /** A video's longest, as a custom exercise's demo (constants/exercises.ts). */
 export const CHAT_VIDEO_MAX_SECONDS = 60;
@@ -55,6 +64,22 @@ export function mediaAttachmentOf(raw: unknown): MediaAttachment | undefined {
   };
 }
 
+/** A voice message as the server holds it (0076), or nothing for one that
+ *  isn't. Never trusts its shape. */
+export function voiceAttachmentOf(raw: unknown): VoiceAttachment | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const a = raw as Record<string, unknown>;
+  if (a.kind !== "voice" || typeof a.path !== "string" || !a.path) return undefined;
+  const ms = typeof a.durationMs === "number" && Number.isFinite(a.durationMs) && a.durationMs > 0 ? a.durationMs : 0;
+  return { kind: "voice", path: a.path, durationMs: ms };
+}
+
+/** Whether an attachment is a photo or video (drawn as a picture, opened
+ *  full screen), never a program or a voice message. */
+export function isPictureAttachment(a: MessageAttachment | undefined): a is MediaAttachment {
+  return !!a && (a.kind === "image" || a.kind === "video");
+}
+
 /** How big a photo or video is drawn in the thread: its own shape, inside
  *  `maxW` by `maxH`; a square when it doesn't say. */
 export function fitMedia(width: number, height: number, maxW: number, maxH: number): { width: number; height: number } {
@@ -69,7 +94,8 @@ export function fitMedia(width: number, height: number, maxW: number, maxH: numb
 export function reportTextOf(m: { text: string; attachment?: MessageAttachment }): string {
   const a = m.attachment;
   if (!a || a.kind === "program") return m.text;
-  return `${m.text}\n[${a.kind === "video" ? "video" : "photo"}: chat-media/${a.path}]`;
+  const what = a.kind === "voice" ? "voice message" : a.kind === "video" ? "video" : "photo";
+  return `${m.text}\n[${what}: chat-media/${a.path}]`;
 }
 
 /** A video's length on its frame: "0:42", "1:05". */

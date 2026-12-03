@@ -88,6 +88,14 @@ async function uploadFile(uid: string, saved: string): Promise<string | null> {
   const path = `${uid}/${name}`;
   const res = await FileSystem.uploadAsync(`${SUPABASE_URL}/storage/v1/object/${BUCKET}/${path}`, localUri, {
     httpMethod: "POST",
+    // A foreground session, never the default background one (user report,
+    // 2026-12-03, build 68 on iOS 27: Send on a photo, or on a program with a
+    // custom exercise's photo, closed the app). expo-file-system's legacy
+    // module makes its background session lazily on its own queue, and making
+    // it calls a main-actor API (ExpoAppDelegateSubscriberRepository), which
+    // the Swift runtime stops the app for. Nothing here outlives the app
+    // being open anyway: a send waits on it.
+    sessionType: FileSystem.FileSystemSessionType.FOREGROUND,
     uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
     headers: {
       Authorization: `Bearer ${session.access_token}`,

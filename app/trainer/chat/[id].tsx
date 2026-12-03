@@ -40,13 +40,13 @@ import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../../constants/theme"
 import { useTheme } from "../../../contexts/ThemeContext";
 import { useAccountType } from "../../../contexts/AccountTypeContext";
 import { loadThread, appendMessage, markThreadRead, deleteMessage, reactToMessage, canReactIn } from "../../../utils/chatStore";
-import { getMyUid, isCloudContactId, subscribeToInbound } from "../../../lib/chat";
+import { fetchPeerRead, getMyUid, isCloudContactId, subscribeToInbound, subscribeToPeerRead } from "../../../lib/chat";
 import { getMyConnections } from "../../../lib/connections";
 import { makeInitials } from "../../../utils/trainerStore";
 import {
   loadHiddenMessageIds, syncHiddenMessages, deleteForMe, loadBlockedIds, blockContact, unaddContact, reportPerson, reportMessage,
 } from "../../../utils/moderation";
-import { withHiddenQuotes, withReaction } from "../../../utils/chatMessages";
+import { seenMessageId, withHiddenQuotes, withReaction } from "../../../utils/chatMessages";
 import { programOptionsWith } from "../../../utils/chatPrograms";
 import { sendProgramToPerson } from "../../../utils/chatProgramSend";
 import { filesOf, keepSending, pickChatMedia, sendMediaToPerson, sendingMessage, withSent } from "../../../utils/chatMediaSend";
@@ -54,6 +54,8 @@ import { removeChatFiles, type ReadyMedia } from "../../../lib/chatMedia";
 import { MediaSendStep } from "../../../components/trainer/MediaSendStep";
 import { reportTextOf } from "../../../utils/chatMedia";
 import { useChatPrograms } from "../../../hooks/useChatPrograms";
+import { sendingVoiceMessage, sendVoiceToPerson } from "../../../utils/voiceSend";
+import type { RecordedVoice } from "../../../lib/voiceAudio";
 import { loadConnectionRoles } from "../../../lib/connectionRoles";
 import { getJSON } from "../../../utils/storage";
 import { PROGRAMS_KEY, type SavedProgram } from "../../../constants/programs";
@@ -106,6 +108,10 @@ export default function ChatThreadScreen() {
   const contact = { id: contactId, name: displayName, initials: displayInitials };
 
   const [messages, setMessages] = useState<ChatMessage[]>([]); // newest-first
+  /** How far they've read our thread (0075): "Seen" under my last message
+   *  once it reaches it. A real connection's only. */
+  const [peerRead, setPeerRead] = useState<string | null>(null);
+  const seenId = seenMessageId(messages, peerRead);
   /** The one sheet, and which step it's on. null = closed. */
   const [sheet, setSheet] = useState<
     | { step: "menu" }
@@ -227,7 +233,9 @@ export default function ChatThreadScreen() {
     // newest-first for the inverted list; messages deleted for me or reported
     // filtered out, and a reply to one says it's unavailable
     setMessages(prev => keepSending(prev, withHiddenQuotes([...thread].reverse().filter(m => !hidden.has(m.id)), q => hidden.has(q.id))));
-    if (contactId) markThreadRead(contactId); // viewing clears the unread badge
+    // Viewing clears the unread badge: seen up to the newest message loaded,
+    // which every badge kept from before hears at once (utils/readMarks.ts).
+    if (contactId) void markThreadRead(contactId, thread[thread.length - 1]?.sentAtISO);
   }, [contactId]);
 
   useFocusEffect(
@@ -260,8 +268,12 @@ export default function ChatThreadScreen() {
         const unsub = subscribeToInbound(uid, peerId => {
           if (peerId === contactId) refresh();
         });
-        if (cancelled) unsub();
-        else unsubscribe = unsub;
+        // How far they've read, for "Seen" under my last message (0075),
+        // and live while the chat is open.
+        const unsubRead = subscribeToPeerRead(uid, contactId, iso => setPeerRead(iso));
+        void fetchPeerRead(uid, contactId).then(iso => { if (!cancelled) setPeerRead(iso); });
+        if (cancelled) { unsub(); unsubRead(); }
+        else unsubscribe = () => { unsub(); unsubRead(); };
       })();
       return () => {
         cancelled = true;
@@ -446,6 +458,21 @@ export default function ChatThreadScreen() {
     setMessages(prev => [msg, ...prev]); // prepend → bottom of inverted list
   }, [contactId]);
 
+  /** A voice message (0076): shown at once, played from this phone while it
+   *  uploads, then the message as sent; gone again if it didn't go, and the
+   *  thread hands the recording back to send again. */
+  const sendVoice = useCallback(async (voice: RecordedVoice, replyTo: QuotedMessage | null) => {
+    const pending = sendingVoiceMessage(voice, replyTo);
+    setMessages(prev => [pending, ...prev]);
+    try {
+      const msg = await sendVoiceToPerson(contactId, voice, replyTo);
+      setMessages(prev => withSent(prev, pending.id, msg));
+    } catch (e) {
+      setMessages(prev => prev.filter(m => m.id !== pending.id));
+      throw e;
+    }
+  }, [contactId]);
+
   // Who reacted with what to the message whose reactions were tapped.
   const reactionsMsg = sheet?.step === "reactions" ? messages.find(m => m.id === sheet.id) : undefined;
   const reactors: Reactor[] = Object.entries(reactionsMsg?.reactions ?? {}).map(([uid, emoji]) => (uid === owner
@@ -519,11 +546,17 @@ export default function ChatThreadScreen() {
           onReport: msg => setSheet({ step: "reasons", target: { kind: "message", msg } }),
         }}
         attach={attach}
+        seenId={seenId}
+        // A real connection's chat: a mock contact's has nowhere to keep one.
+        onSendVoice={isCloudContactId(contactId) ? sendVoice : undefined}
       />
 
       <SimpleSheet
         visible={sheet !== null}
         onClose={closeSheet}
+        // Back to the programs from the one picked: the glass chevron, top
+        // left, never a pill under Send (user request, 2026-12-03).
+        onStepBack={sheet?.step === "sendProgram" ? () => setSheet({ step: "programs", mode: sheet.mode }) : undefined}
         footer={sheet?.step === "sendProgram" ? (
           <View style={styles.footer}>
             <SheetPill
@@ -533,7 +566,6 @@ export default function ChatThreadScreen() {
               onPress={() => { void sendProgram(); }}
               needsConnection
             />
-            <SheetPill label="Back" variant="cancel" onPress={() => setSheet({ step: "programs", mode: sheet.mode })} />
           </View>
         ) : sheet?.step === "sendMedia" ? (
           <View style={styles.footer}>
@@ -568,7 +600,6 @@ export default function ChatThreadScreen() {
             title={sheet.mode === "review" ? "Send for Review" : "Send a Program"}
             to={`To ${displayName}`}
             program={sheet.program}
-            tone="green"
             note={programNote}
             onNoteChange={setProgramNote}
           />

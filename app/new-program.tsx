@@ -48,6 +48,7 @@ import ProgramStartSheet from "../components/ProgramStartSheet";
 import { ALERT_SETTLE_MS } from "../lib/photoPicker";
 import { getJSON } from "../utils/storage";
 import { marksAfterEdit } from "../utils/skippedDates";
+import { getEffectiveToday } from "../utils/workout";
 import { scheduleCloudPush } from "../lib/syncManager";
 import { awardProgramAchievement } from "../utils/achievementStore";
 import { batchKeyOf, loadGroupReviewPrograms, loadSentPrograms, loadSharedPrograms, reviewTakenBack, ReviewWithdrawnError, updateSentProgram, updateSharedProgramBatch, type SentProgram } from "../utils/trainerStore";
@@ -2021,6 +2022,10 @@ export default function NewProgramScreen() {
   // the weeks say under the stepper. Null for a new program and for someone
   // else's (a review, a send), whose run isn't on this phone.
   const [editedRun, setEditedRun] = useState<SavedProgram | null>(null);
+  // The app's today as it opened (before 3am, still yesterday): saving reads
+  // the moves from the next day, and the finish under the stepper reads it
+  // the same way.
+  const [editToday, setEditToday] = useState<string | null>(null);
   // As short as it already was, for a program saved shorter than its run
   // before there was a floor, so opening it isn't an edit.
   const minWeeks = editedRun ? Math.min(minTotalWeeks(editedRun), editedRun.totalWeeks) : 1;
@@ -2036,12 +2041,12 @@ export default function NewProgramScreen() {
     if (editedRun.pausedAt) return atFloor ? `It's on hold in week ${minWeeks}, so it can't be any shorter.` : null;
     // Where the finish lands at this length, rest days and moves settled as
     // saving settles them (marksAfterEdit).
-    const finish = programFinishDate(marksAfterEdit(editedRun, { ...editedRun, totalWeeks }));
+    const finish = editToday ? programFinishDate(marksAfterEdit(editedRun, { ...editedRun, totalWeeks }, editToday)) : null;
     return [
       finish ? `Finishes ${formatStoredDate(finish)}.` : null,
       atFloor ? `It's in week ${minWeeks}, so it can't be any shorter.` : null,
     ].filter(Boolean).join(" ") || null;
-  }, [editedRun, totalWeeks, minWeeks]);
+  }, [editedRun, editToday, totalWeeks, minWeeks]);
 
   const hasChanges = useMemo(() => {
     if (!isEditMode && !isReviewMode && !isSharedEditMode) return false;
@@ -2262,6 +2267,8 @@ export default function NewProgramScreen() {
               const floor = Math.min(minTotalWeeks(program), program.totalWeeks);
               setTotalWeeks(w => Math.max(w, floor));
             }
+            const logged = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
+            setEditToday(getEffectiveToday(programs.find(p => p.status === "active") ?? null, Array.isArray(logged) ? logged : []));
             setEditedRun(program);
             // The saved program's ids are the ones its logged sessions point at,
             // so they win unless the draft carried its own (a cycle resize mid-
@@ -2923,8 +2930,10 @@ export default function NewProgramScreen() {
       // Its rest days and moves kept legal for the cycle as edited
       // (marksAfterEdit), as every save of a program must; and never shorter
       // than its run has reached, read again as it saves since the week can
-      // have moved on with the builder open (withTotalWeeks).
-      const edit = (p: SavedProgram): SavedProgram => marksAfterEdit(p, {
+      // have moved on with the builder open (withTotalWeeks). A change of its
+      // days keeps the cycle it ran with for the days gone by, before `today`,
+      // the app's today (utils/programCycles.ts; user request, 2026-12-03).
+      const edit = (p: SavedProgram, today: string): SavedProgram => marksAfterEdit(p, {
         ...withTotalWeeks(p, totalWeeks),
         name: programName,
         trainingDays,
@@ -2932,7 +2941,7 @@ export default function NewProgramScreen() {
         cyclePattern: savedCyclePattern,
         dayIds: savedDayIds,
         workouts: savedWorkouts,
-      });
+      }, today);
       const write = async (updated: SavedProgram[]) => {
         await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
         draftDeleted.current = true;
@@ -2955,8 +2964,13 @@ export default function NewProgramScreen() {
           void confirmCarryOn(existing, stored);
           return;
         }
+        // The app's today (before 3am, still yesterday): the days gone by end
+        // the day before it, and the moves are paired again from the next.
+        const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
+        const logged = Array.isArray(history) ? history : [];
+        const today = getEffectiveToday(existing.find(p => p.status === "active") ?? null, logged);
         try {
-          await write(existing.map(p => (p.id === editId ? edit(p) : p)));
+          await write(existing.map(p => (p.id === editId ? edit(p, today) : p)));
         } catch (e) {
           Alert.alert("Save failed", alertMessage(e, "Please try again."));
           return;
@@ -2968,13 +2982,14 @@ export default function NewProgramScreen() {
       // Cancel leaves the builder as it is, nothing saved.
       const confirmCarryOn = async (existing: SavedProgram[], stored: SavedProgram) => {
         const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
+        const logged = Array.isArray(history) ? history : [];
         // The edit made by carryOnProgram, which reads where the run left off
         // from the program as it finished.
         const { programs: carried, finished } = carryOnProgram(
           existing,
           stored.id,
-          edit,
-          Array.isArray(history) ? history : [],
+          p => edit(p, todayYMD()),
+          logged,
           todayYMD(),
         );
         const resumed = carried.find(p => p.id === stored.id);

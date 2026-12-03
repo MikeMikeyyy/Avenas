@@ -17,8 +17,11 @@
 // Exits non-zero if any assertion fails.
 
 import { buildSessionTrack, buildSessionTracks, occurrencesOfDay, trackDots } from "../utils/sessionTrack";
-import { activateProgram, deactivateProgram } from "../utils/programLifecycle";
-import { pushDate, skipDate } from "../utils/skippedDates";
+import { activateProgram, completeProgram, deactivateProgram, resumedFrom } from "../utils/programLifecycle";
+import { marksAfterEdit, pushDate, skipDate } from "../utils/skippedDates";
+import { cycleKeptThrough, withCycleKept } from "../utils/programCycles";
+import { cycleDayOn, getWorkoutForDate } from "../utils/workout";
+import { addDaysYMD } from "../utils/dates";
 import type { CompletedWorkout, SavedProgram } from "../constants/programs";
 
 let passed = 0;
@@ -528,6 +531,87 @@ const MON_W4 = "2026-09-28", MON_W5 = "2026-10-05", MON_W6 = "2026-10-12";
   eq(after("late", "2026-09-23"), 2, "after the stop: a Wednesday, later in the cycle than Upper, is late for the last one come round");
   eq(after("ahead", "2026-09-28"), 3, "after the stop: a Monday is done ahead of the next one, never one past it");
   eq(after("on", "2026-09-21"), 3, "after the stop: on the next one's own date, it's that one");
+}
+
+// ─── its days changed partway (user request, 2026-12-03) ────────────────────
+// Push Pull Legs from Mon 5 Oct: Push Mondays, Pull Wednesdays, Legs Fridays.
+// On Mon 26 Oct, before training, the builder makes Legs a rest day and puts
+// Arms on Saturday's rest day (a new day). The cycle it leaves is kept for the
+// days gone by (utils/programCycles.ts): before it, Arms read as missed in
+// weeks 1 to 3, its first session its 4th, and the three Legs sessions each
+// read as a 1st.
+{
+  const before: SavedProgram = {
+    id: "C", name: "PPL", totalWeeks: 10, currentWeek: 4, status: "active",
+    startDate: "05 Oct 2026", trainingDays: 3, cycleDays: 7,
+    cyclePattern: ["Push", "Rest", "Pull", "Rest", "Legs", "Rest", "Rest"],
+    dayIds: ["c0", "c1", "c2", "c3", "c4", "c5", "c6"],
+    workouts: {},
+  };
+  const edited: SavedProgram = {
+    ...before, cyclePattern: ["Push", "Rest", "Pull", "Rest", "Rest", "Arms", "Rest"],
+    dayIds: ["c0", "c1", "c2", "c3", "c4", "c7", "c6"],
+  };
+  const sess = (id: string, date: string, dayId: string): CompletedWorkout => ({
+    id, date, completedAt: `${date}T08:00:00.000Z`, workoutName: id, durationSeconds: 3600, exercises: [], programId: "C", dayId,
+  });
+  const lived = [
+    sess("push1", "2026-10-05", "c0"), sess("pull1", "2026-10-07", "c2"), sess("legs1", "2026-10-09", "c4"),
+    sess("push2", "2026-10-12", "c0"), sess("pull2", "2026-10-14", "c2"), sess("legs2", "2026-10-16", "c4"),
+    sess("push3", "2026-10-19", "c0"), sess("pull3", "2026-10-21", "c2"), sess("legs3", "2026-10-23", "c4"),
+  ];
+  const through = cycleKeptThrough("2026-10-26");
+  eq(through, "2026-10-25", "the days gone by reach the day before the change");
+  const saved = marksAfterEdit(before, edited, "2026-10-26");
+  eq(saved.cycles, [{ until: "2026-10-25", cycleDays: 7, cyclePattern: before.cyclePattern, dayIds: before.dayIds, holdsThen: 0 }],
+    "the cycle it left is kept, to the day before");
+
+  const h = [
+    ...lived, sess("push4", "2026-10-26", "c0"), sess("pull4", "2026-10-28", "c2"), sess("arms1", "2026-10-31", "c7"),
+    sess("push5", "2026-11-02", "c0"), sess("arms2", "2026-11-07", "c7"),
+  ];
+  const day = (p: SavedProgram, d: string) => getWorkoutForDate(p, d)?.name ?? null;
+  eq([day(saved, "2026-10-09"), day(saved, "2026-10-10"), day(saved, "2026-10-30"), day(saved, "2026-10-31")], ["Legs", null, null, "Arms"],
+    "each day reads the cycle it had: Legs on Fridays and Saturdays rest before the change, the other way round after");
+  const cards = buildSessionTracks(h, [saved], "2026-11-09");
+  eq(["legs1", "legs2", "legs3"].map(id => cards.numberById[id]), [1, 2, 3], "the Legs sessions keep their numbers, the day taken out since");
+  eq([cards.numberById.arms1, cards.numberById.arms2, cards.missedById.arms1], [1, 2, []], "Arms starts at its 1st session, nothing missed before it was there");
+  eq(cards.numberById.push5, 5, "a day kept through the change counts straight on");
+  eq(buildSessionTracks(h, [{ ...saved, cycles: undefined }], "2026-11-09").numberById.arms1, 4,
+    "(without the cycle kept, Arms' first read as its 4th, weeks 1 to 3 re-labelled)");
+  let same = true;
+  for (let d = "2026-10-26"; d <= "2026-12-31"; d = addDaysYMD(d, 1)) {
+    if (getWorkoutForDate(saved, d)?.dayId !== getWorkoutForDate({ ...saved, cycles: undefined }, d)?.dayId) same = false;
+  }
+  eq(same, true, "from the change on, every day reads as the program has it now");
+
+  const again = marksAfterEdit(saved, { ...saved, cyclePattern: ["Push", "Arms", "Pull", "Rest", "Rest", "Rest", "Rest"] }, "2026-10-26");
+  eq(again.cycles, saved.cycles, "changed again the same day: the cycle between was never lived on, nothing more kept");
+  eq(withCycleKept({ ...before, status: "created" }, edited, through).cycles, undefined, "never run: nothing to keep");
+  eq(withCycleKept({ ...before, startDate: "02 Nov 2026" }, edited, through).cycles, undefined, "set to start later: nothing lived yet");
+
+  // A longer cycle and a hold resumed since, picking up today (which moves
+  // the offset on): the days before the change still read as they did.
+  const offset: SavedProgram = { ...before, cycleOffset: 2 };
+  const longer = marksAfterEdit(offset, {
+    ...offset, cycleDays: 8, cyclePattern: [...offset.cyclePattern, "Rest"], dayIds: [...offset.dayIds!, "c8"],
+  }, "2026-10-26");
+  // On hold from the day after Monday's Push (programPause.ts pauseProgram),
+  // picked back up on Thursday (resumeProgram's own resumedFrom).
+  const resumed = resumedFrom({ ...longer, pausedAt: "2026-11-03" }, "2026-11-03", "today", "2026-11-05");
+  eq(resumed.holds?.length, 1, "(the hold it came back from is kept)");
+  let kept = true;
+  for (let d = "2026-10-05"; d <= "2026-10-25"; d = addDaysYMD(d, 1)) {
+    if (cycleDayOn(resumed, d)?.dayId !== cycleDayOn(offset, d)?.dayId) kept = false;
+  }
+  eq(kept, true, "a cycle made longer, then a hold picked up today: every day before the change reads as it did");
+
+  // Started again: the run ending keeps its cycles and the new run has none.
+  const done = completeProgram([saved], "C", "09 Nov 2026").programs;
+  const rerun = activateProgram(done, "C", "16 Nov 2026", h).programs[0];
+  eq([rerun.runs?.[0]?.cycles, rerun.cycles], [saved.cycles, undefined], "started again: the run ending keeps its cycles, the new one starts on its days");
+  eq(["legs1", "legs2", "legs3", "arms1"].map(id => buildSessionTracks(h, [rerun], "2026-11-20").numberById[id]), [1, 2, 3, 1],
+    "and the earlier run's sessions keep their numbers");
 }
 
 if (failures.length > 0) {

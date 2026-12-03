@@ -46,6 +46,8 @@ export function endingRun(program: SavedProgram, startStr: string): ProgramRun |
   if (endDate < start) return null;
   return {
     startDate: program.startDate,
+    // The cycles it ran with before its days were last changed go with it.
+    ...(program.cycles?.length ? { cycles: program.cycles } : {}),
     ...(program.cycleOffset !== undefined ? { cycleOffset: program.cycleOffset } : {}),
     ...(program.holds?.length ? { holds: program.holds } : {}),
     ...(program.skippedDates?.length ? { skippedDates: program.skippedDates } : {}),
@@ -101,6 +103,8 @@ export function programAsRun(program: SavedProgram, run: ProgramRun): SavedProgr
     cycleDays: run.cycleDays,
     cyclePattern: run.cyclePattern,
     dayIds: run.dayIds,
+    // Its own cycles from before its days were changed, never the latest run's.
+    cycles: run.cycles,
     currentWeek: run.currentWeek,
     status: run.status,
     completedDate: run.status === "completed" ? formatStoredDate(new Date(`${run.endDate}T12:00:00`)) : undefined,
@@ -218,6 +222,8 @@ export function earlierRun(program: SavedProgram, history: readonly CompletedWor
       completedDate: formatStoredDate(new Date(`${endYMD}T12:00:00`)),
       pausedAt: undefined,
       runs: undefined,
+      // The latest run's cycles are its own; this one kept none.
+      cycles: undefined,
     },
     startYMD,
     endYMD,

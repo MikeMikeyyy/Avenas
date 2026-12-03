@@ -52,9 +52,10 @@
 
 import { programFinishDate, type SavedProgram } from "../constants/programs";
 import { toYMD } from "./dates";
-import { cycleIndexForDate, getWorkoutForDate, normalizeDriftDates, type DayOverride } from "./workout";
+import { cycleDayOn, getWorkoutForDate, normalizeDriftDates, type DayOverride } from "./workout";
 import { heldOn } from "./programHolds";
 import { realignedFrom } from "./cycleDrift";
+import { cycleKeptThrough, withCycleKept } from "./programCycles";
 
 type SkipFields = Pick<SavedProgram, "skippedDates" | "pushedDates" | "pulledDates">;
 
@@ -232,11 +233,38 @@ export function repairMoves(program: SavedProgram): SavedProgram {
  * moves changed too, so they're paired with rest days again (repairMoves), as
  * after a back-dated start. An edit that changes neither (exercises, names, a
  * day moved between training slots) leaves them be.
+ *
+ * A change of its days keeps the cycle it's leaving for the days gone by
+ * (utils/programCycles.ts withCycleKept, to the day before `today`, the app's
+ * today; user request, 2026-12-03), so they keep the days they had. Today and
+ * the days gone by keep their moves too: the moves are paired again only from
+ * tomorrow (reabsorbFrom), every rest day taken up to today staying where it
+ * was. Paired again from the first move, one owed since before took a rest
+ * day gone by, and every day after it read differently, or today's rest day,
+ * which changed today's workout: made a week shorter on the day a hold picked
+ * up, it took the resume day the hold had kept clear (both found by the solo
+ * flows, 2026-12-03).
  */
-export function marksAfterEdit(before: SavedProgram, edited: SavedProgram): SavedProgram {
+export function marksAfterEdit(before: SavedProgram, edited: SavedProgram, today: string): SavedProgram {
+  const kept = withCycleKept(before, edited, cycleKeptThrough(today));
   const rests = (p: SavedProgram) => p.cyclePattern.map(n => !n || n === "Rest").join();
-  const redated = before.cycleDays !== edited.cycleDays || before.totalWeeks !== edited.totalWeeks || rests(before) !== rests(edited);
-  return redated ? repairMoves(edited) : normalizeDriftDates(edited);
+  const redated = before.cycleDays !== kept.cycleDays || before.totalWeeks !== kept.totalWeeks || rests(before) !== rests(kept);
+  if (!redated) return normalizeDriftDates(kept);
+  const tomorrow = addDays(today, 1);
+  return tomorrow ? repairMovesFrom(kept, tomorrow) : normalizeDriftDates(kept);
+}
+
+/**
+ * `program`'s moves paired with rest days again from `fromYMD`
+ * (reabsorbFrom): the rest days taken before it stay where they are, and each
+ * move still owed one, oldest first, takes the next free rest day from it on,
+ * never one past the program's last day. What an edit does from tomorrow
+ * (marksAfterEdit) and a hold taken off as if never put on does from the day
+ * it began (utils/programFinish.ts liftAutoHold).
+ */
+export function repairMovesFrom(program: SavedProgram, fromYMD: string): SavedProgram {
+  const first = [...(program.pushedDates ?? [])].sort()[0];
+  return first ? normalizeDriftDates(reabsorbFrom(program, first > fromYMD ? first : fromYMD)) : normalizeDriftDates(program);
 }
 
 /**
@@ -348,11 +376,11 @@ function freeRestDate(program: SavedProgram, fromYMD: string, allowed: ReadonlyS
     left--;
     if (isDatePulled(program, ymd)) continue;
     if (isDateSkipped(program, ymd) && !allowed.has(ymd)) continue;
-    // The cycle's own slot: a day marked off still rests or trains underneath.
-    const idx = cycleIndexForDate(program, ymd);
-    if (idx === null) continue;
-    const name = program.cyclePattern[idx];
-    if (!name || name === "Rest") return ymd;
+    // The cycle's own slot: a day marked off still rests or trains underneath,
+    // as the cycle had it that day (cycleDayOn).
+    const day = cycleDayOn(program, ymd);
+    if (day === null) continue;
+    if (!day.name || day.name === "Rest") return ymd;
   }
   return null;
 }
@@ -384,28 +412,46 @@ export type MovePlan =
  * Plan "Move to Tomorrow" for the workout on `ymd`: push it, then spend the next
  * rest day so the shift ends there.
  *
- * The rest day to spend is found against the schedule AS IT WILL BE once the
- * push lands, so it's a genuine rest day and not one the push is about to move
- * a workout onto.
+ * The push slides the cycle under every day after it, the rest days earlier
+ * moves took after it included, so the moves from it on are paired with rest
+ * days again as moves always are (reabsorbFrom: oldest first, each the next
+ * free rest day after it, against the schedule as it will be, never one past
+ * the program's last day). Found for the new move alone, an earlier move's
+ * rest day was left where a workout now landed, and putting it right pushed it
+ * on past the last day: the finish moved though the move had said a rest day
+ * took it (found by the solo flows, 2026-12-03). The same pairing as undoing a
+ * move, a hold's resume and an edit, so a move and its undo come back to where
+ * they were.
+ *
+ * Absorbed when the program still finishes when it did; otherwise a rest day
+ * after the program's last day absorbs nothing, the last workout still lands
+ * later, so near the end a move ENDS the program later, and the prompt says so
+ * rather than promising the rest of the week.
  */
 export function planDoItTomorrow(program: SavedProgram, ymd: string): MovePlan {
-  const pushed = pushDate(program, ymd);
+  const moved = normalizeDriftDates(reabsorbFrom(pushDate(program, ymd), ymd));
+  const finishOf = (p: SavedProgram): string | null => {
+    const end = programFinishDate(p);
+    return end ? toYMD(end) : null;
+  };
+  const finish = finishOf(program);
   const from = addDays(ymd, 1);
-  // A rest day after the program's last day absorbs nothing: the last workout
-  // still lands a day later, so near the end a move ENDS the program a day
-  // later, and the prompt says so rather than promising the rest of the week.
-  const end = programFinishDate(program);
-  const found = from ? nextRestDate(pushed, from) : null;
-  const pull = found && (!end || found <= toYMD(end)) ? found : null;
-  if (!pull) return { kind: "extended", program: normalizeDriftDates(pushed) };
+  if (finishOf(moved) !== finish || !from) return { kind: "extended", program: moved };
 
-  const moved = normalizeDriftDates(pullDate(pushed, pull));
+  // Where the schedule as it will be meets the plan again: the day after the
+  // last day the two differ (the rest day spent last), up to the last day.
+  const last = finish ?? addDays(ymd, program.cycleDays * (2 + (moved.pulledDates?.length ?? 0)));
+  const dayOf = (p: SavedProgram, d: string) => getWorkoutForDate(p, d)?.dayId ?? null;
+  let meets: string = from;
+  for (let d: string | null = from; d !== null && last !== null && d <= last; d = addDays(d, 1)) {
+    if (dayOf(program, d) !== dayOf(moved, d)) meets = addDays(d, 1) ?? d;
+  }
 
-  // Walk forward from the day after the move to the pull, comparing what the
-  // user PLANNED against what they'll now see.
+  // Up to there, the first PLANNED rest day that now holds a workout: the one
+  // visibly lost, the rest day spent itself often a rest day still.
   let lostRestDay: string | null = null;
   let lostRestBecomes: string | null = null;
-  for (let d = from; d !== null && d <= pull; d = addDays(d, 1)) {
+  for (let d: string | null = from; d !== null && d < meets; d = addDays(d, 1)) {
     const planned = getWorkoutForDate(program, d);
     const now = getWorkoutForDate(moved, d);
     if (planned === null && now !== null && !isDateSkipped(program, d)) {
@@ -415,10 +461,10 @@ export function planDoItTomorrow(program: SavedProgram, ymd: string): MovePlan {
     }
   }
 
-  // Drift is back to zero from the pull onward, so the first planned workout
-  // from there matches the plan again.
+  // From there the days are the plan's, so the first planned workout is back
+  // on its usual day.
   let backOnPlan: string | null = null;
-  for (let i = 0, d: string | null = pull; i <= program.cycleDays && d !== null; i++, d = addDays(d, 1)) {
+  for (let i = 0, d: string | null = meets; i <= program.cycleDays && d !== null; i++, d = addDays(d, 1)) {
     if (getWorkoutForDate(program, d) !== null) { backOnPlan = d; break; }
   }
 

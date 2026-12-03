@@ -33,6 +33,7 @@ import { muscleCardOf, OTHER_MUSCLES } from "./allExercises";
 import { MUSCLE_ORDER } from "./exerciseFavourites";
 import { cycleDrift } from "./cycleDrift";
 import { addDaysYMD, daysBetweenYMD, MONTH_NAMES, parseStoredDate, toYMD } from "./dates";
+import { planForDay } from "./exerciseChanges";
 import { currentExerciseName, exerciseIdentity, type ExerciseRef } from "./exerciseNames";
 import { chartValue, drawsOn, hasTopWeight, percentChange } from "./exerciseChartLayout";
 import { dayIdAt, workoutKey } from "./programDays";
@@ -492,20 +493,59 @@ export function wholeGroupsShown(groups: readonly LiftMuscleGroup[], rows: numbe
   return groups.length;
 }
 
+/** Whether a day's exercises (a session's plan, or the program's now:
+ *  utils/exerciseChanges.ts planForDay) have the exercise `key`. */
+export function planHas(plan: readonly { name: string; customId?: string }[] | undefined, key: string): boolean {
+  return !!plan?.some(p => !!p.name && exerciseIdentity(p) === key);
+}
+
 /** A session's planned exercises: its plan when it saved one (0046), else
  *  what it swapped out (an exercise left out without a plan leaves no trace).
  *  `key` is the exercise's exerciseIdentity. */
 export function plannedIn(w: CompletedWorkout, key: string): boolean {
-  if (w.plan) return w.plan.some(p => !!p.name && exerciseIdentity(p) === key);
+  if (w.plan) return planHas(w.plan, key);
   return w.exercises.some(e => !!e.swappedFrom && exerciseIdentity({ name: e.swappedFrom, customId: e.swappedFromId }) === key);
+}
+
+/** Whether a session's day had the exercise `key` in it when it was trained:
+ *  its plan says; one saved before plans (0046), with nothing else to go by,
+ *  had it when it did it (`did`) or swapped it out. */
+export function plannedThen(w: CompletedWorkout, key: string, did: boolean): boolean {
+  return w.plan ? planHas(w.plan, key) : did || plannedIn(w, key);
+}
+
+/**
+ * Whether a time a program day came round with nothing logged in it missed an
+ * exercise: only when the day had it then, which nothing records for a day
+ * skipped, so it's read off the times either side of it the day was trained,
+ * the nearest before and the nearest after (past the last, the day as the
+ * program has it now, `heldNow`), both having it; with none trained before
+ * it, the one after says. Where the two differ, the program was changed
+ * somewhere between, and the day isn't called a miss (user report,
+ * 2026-12-03: changed a few weeks in, an exercise taken out was missed on
+ * every day skipped after it went, and one put in on every day skipped before
+ * it came). `held` is what each time the day was trained had (plannedThen),
+ * by its place among the times it came round; `at` is the skipped one's.
+ */
+export function plannedWhenSkipped(held: ReadonlyMap<number, boolean>, at: number, heldNow: boolean): boolean {
+  let before = -1;
+  let after = Infinity;
+  for (const k of held.keys()) {
+    if (k < at && k > before) before = k;
+    if (k > at && k < after) after = k;
+  }
+  const later = after === Infinity ? heldNow : held.get(after) === true;
+  return before < 0 ? later : held.get(before) === true && later;
 }
 
 /**
  * The days a run missed `name` on, oldest first: each time a day that has the
  * exercise came round in the run (occurrencesOfDay, the session track's
- * schedule) and it wasn't done: the day missed, trained without it while it
- * was planned (nothing ticked counts), or with something else in its place. A
- * day has it when the run did it there, or the program plans it there now. The
+ * schedule) and it wasn't done: the day missed while it had the exercise
+ * (plannedWhenSkipped: never a day skipped after it was taken out of the
+ * program, or before it was put in), trained without it while it was planned
+ * (nothing ticked counts), or with something else in its place. A day has it
+ * when the run did it there, or the program plans it there now. The
  * day's session is the one the workout cards put there (placeSessions), so a
  * session logged a day late still fills it, and one done ahead of it, its day
  * picked earlier in the week, does too. A day it was done on anyway, in
@@ -545,6 +585,13 @@ export function missedDates(
     const { dates } = occurrences;
     const sessions = view.sessions.filter(w => w.dayId === dayId);
     const placed = placeSessions(p, dayId, occurrences, sessions);
+    // What each time the day was trained had, for the times it was skipped.
+    const held = new Map<number, boolean>();
+    for (const w of sessions) {
+      const at = placed[w.id];
+      if (at !== undefined) held.set(at, held.get(at) === true || plannedThen(w, key, doneIds.has(w.id)));
+    }
+    const heldNow = planHas(planForDay(p, dayId), key);
     dates.forEach((o, i) => {
       if (o < view.startYMD || o > through) return;
       // Done in any session of the day there (a day trained twice in a week
@@ -553,6 +600,8 @@ export function missedDates(
       if (there.some(w => doneIds.has(w.id))) return;
       if (there.length > 0 && !there.some(w => plannedIn(w, key))) return;
       if (doneOn.has(o)) return;
+      // Skipped altogether: a miss only while the day had it.
+      if (there.length === 0 && !plannedWhenSkipped(held, i, heldNow)) return;
       missed.push(o);
     });
   }
@@ -625,17 +674,28 @@ export function liftChange(points: readonly ExerciseDataPoint[], upTo: number = 
   return pct !== null && last.isAssisted ? -pct : pct;
 }
 
+/** What a lift's little chart on the comparison's exercise list reads from a
+ *  session: its top set when the chart is drawn by weight (`weighted`: either
+ *  program lifted one), else its best set's reps, a hold's seconds; null with
+ *  nothing to read. Its line (utils/compareChartLayout.ts progressLine) and
+ *  the change beside it (lineChange) both read this. */
+export function lineValue(p: ExerciseDataPoint, weighted: boolean): number | null {
+  if (weighted) return hasTopWeight(p) ? p.topWeight : null;
+  const reps = bestReps(p);
+  return reps > 0 ? reps : null;
+}
+
 /**
  * A lift's change as its little chart on the comparison's exercise list draws
- * it, first session to last: its top set (liftChange) when the chart is drawn
- * by weight (`weighted`: either program lifted one), else its best set's reps,
- * a hold's seconds, which is what that chart's line is (user decision,
- * 2026-11-29: a bodyweight lift said "5 sessions", which the rows' number
- * column has no room for). Null with fewer than two sessions to read.
+ * it, first session to last (lineValue): its top set (liftChange) when the
+ * chart is drawn by weight, else its best set's reps, a hold's seconds, which
+ * is what that chart's line is (user decision, 2026-11-29: a bodyweight lift
+ * said "5 sessions", which the rows' number column has no room for). Where
+ * the line ends (progressLine). Null with fewer than two sessions to read.
  */
 export function lineChange(points: readonly ExerciseDataPoint[], weighted: boolean): number | null {
   if (weighted) return liftChange(points);
-  const reps = points.map(bestReps).filter(r => r > 0);
+  const reps = points.map(p => lineValue(p, false)).filter((r): r is number => r !== null);
   return reps.length < 2 ? null : percentChange(reps[0], reps[reps.length - 1]);
 }
 

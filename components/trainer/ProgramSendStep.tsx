@@ -1,7 +1,8 @@
 // A chat's Send a Program (or Send for Review), once the program's picked
 // (user request, 2026-12-02): who it's going to, the program, and a box for
-// a message to go with it, which may stay empty. Send and Back are the
-// sheet's footer, the screen's (one sheet per chat, its steps).
+// a message to go with it, which may stay empty. Send is the sheet's footer
+// and back to the programs its glass chevron, top left (SimpleSheet
+// onStepBack), the screen's (one sheet per chat, its steps).
 //
 // Content only, not a sheet: a step of the chat's one SimpleSheet, after
 // ProgramPickerList.
@@ -9,25 +10,22 @@
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
 import DumbbellIcon from "../DumbbellIcon";
-import { APP_DARK, APP_LIGHT, FontFamily, accentTextColor, chatOrchidText } from "../../constants/theme";
-import type { ChatTone } from "../../constants/chat";
+import { APP_DARK, APP_LIGHT, FontFamily } from "../../constants/theme";
 import type { SavedProgram } from "../../constants/programs";
 import { useTheme } from "../../contexts/ThemeContext";
 import { scheduleLine } from "../../utils/programSchedule";
 import { PROGRAM_NOTE_MAX } from "../../utils/chatPrograms";
 
-export function ProgramSendStep({ title, to, program, tone, note, onNoteChange }: {
+export function ProgramSendStep({ title, to, program, note, onNoteChange }: {
   title: string;
   /** Who it goes to, in words: "To Sam", "To everyone in Block 2". */
   to: string;
   program: SavedProgram;
-  tone: ChatTone;
   note: string;
   onNoteChange: (note: string) => void;
 }) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
-  const accent = tone === "orchid" ? chatOrchidText(isDark) : accentTextColor(isDark);
   return (
     <>
       <View style={styles.header}>
@@ -35,7 +33,9 @@ export function ProgramSendStep({ title, to, program, tone, note, onNoteChange }
         <Text style={[styles.to, { color: t.ts }]}>{to}</Text>
       </View>
       <View style={[styles.program, { borderColor: t.sheetLine }]}>
-        <DumbbellIcon size={20} color={accent} />
+        {/* Grey, the sheet's quiet ink, never the chat's colour (user
+            request, 2026-12-03: the group's orchid one stood out). */}
+        <DumbbellIcon size={20} color={t.ts} />
         <View style={styles.programWords}>
           {/* A program's name wraps, never cut short (CLAUDE.md). */}
           <Text style={[styles.name, { color: t.tp }]}>{program.name}</Text>

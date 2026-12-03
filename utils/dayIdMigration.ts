@@ -35,7 +35,7 @@ import {
   type SavedProgram,
 } from "../constants/programs";
 import { dayIdAt, ensureDayIds, normalizeDayName } from "./programDays";
-import { cycleIndexForDate } from "./workout";
+import { cycleDayOn } from "./workout";
 
 export const DAY_ID_MIGRATION_KEY = "@avenas/day_ids_migration_done";
 
@@ -69,9 +69,10 @@ export function resolveHistoricDayId(w: CompletedWorkout, program: SavedProgram)
 
   // Read the cycle math directly rather than resolveDayIndex: a hold placed on
   // the program AFTER this session was logged must not blank out which day it
-  // was performed on.
-  const idx = cycleIndexForDate(program, w.date);
-  const dated = idx === null ? undefined : slots.find(s => s.index === idx);
+  // was performed on. The day by its id, as the cycle had it that day: a
+  // change of the program's days since kept the cycle before (cycleDayOn).
+  const on = cycleDayOn(program, w.date);
+  const dated = on === null ? undefined : slots.find(s => s.dayId === on.dayId);
 
   if (named.length > 1) {
     // Same name on several slots: trust the date when it points at one of them,

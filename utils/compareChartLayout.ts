@@ -19,7 +19,7 @@
 // tall as its session before, and nothing is written.
 //
 // The little charts on the list above it draw a miss their own way: the line
-// carried on flat through it (carriedLine; user request, 2026-11-29), while
+// carried on flat through it (progressLine; user request, 2026-11-29), while
 // this chart keeps its dotted line and circles.
 //
 // Pure, and the path builders are worklets like the exercise chart's: the plot
@@ -27,8 +27,8 @@
 
 import type { ExerciseMetricKey } from "../constants/progress";
 import {
-  BLOCK_GAP, BLOCK_RADIUS, CHART_HEIGHT, PLOT_TOP, barAxis, chartValue, drawsOn, exerciseChartAxis, flippedAxis, slotX,
-  valueY, type ExerciseChartAxis, type ExerciseChartGeometry,
+  BLOCK_GAP, BLOCK_RADIUS, CHART_HEIGHT, PLOT_TOP, barAxis, chartValue, drawsOn, exerciseChartAxis, flippedAxis,
+  percentChange, slotX, valueY, type ExerciseChartAxis, type ExerciseChartGeometry,
 } from "./exerciseChartLayout";
 import type { LiftSlot } from "./programCompare";
 
@@ -138,26 +138,59 @@ export function missedOnLine(
 
 /**
  * One program's line in a lift's little chart on the comparison's exercise
- * list (components/progress/CompareLiftList.tsx), from `values`, the lift's
- * row place by place (null where nothing draws: a session missed, or one with
- * nothing to plot). From the first session on, every place is on the line, a
- * null carrying the session before it, so through a missed session the line
- * only goes flat, then on to the next (user request, 2026-11-29: "if we only
- * logged it twice, the line should just continue each session we miss it at
- * the previous"; it was dotted through a miss, with a dot on a session no
- * solid line reached). Nothing before the first session, there being nothing
- * to carry. The exercise's own chart keeps its dotted line and empty circles
- * (strengthLine, missedOnLine; user decision, the same day).
+ * list (components/progress/CompareLiftList.tsx): each place in the lift's row
+ * as its change from the first session logged, a % of it, so every line starts
+ * at 0 and goes from there (user request, 2026-12-03: drawn by weight, a
+ * program that started lighter started lower in its band, and a row's two
+ * lines began at different heights; "it should be the progression from the
+ * first logged session"). `values` is the row place by place, null where
+ * nothing draws (a session missed, or one with nothing to plot). A null
+ * carries the place before it, so through a missed session the line only goes
+ * flat, then on to the next (user request, 2026-11-29: "if we only logged it
+ * twice, the line should just continue each session we miss it at the
+ * previous"), and every place before the first session is at 0, so each line
+ * starts at the row's first place (the same request of 2026-12-03: "start at
+ * the same point"). An assisted lift's weight is help (`assisted`), which
+ * gains as it comes down, as its change says (lineChange). A first session
+ * with nothing to take a % of (an assisted lift done with no help) is level
+ * throughout. A line of one place is carried on to the next, so it's always a
+ * line, never a dot (user request, 2026-12-03). The exercise's own chart keeps
+ * its dotted line and empty circles (strengthLine, missedOnLine; user
+ * decision, 2026-11-29).
  */
-export function carriedLine(values: readonly (number | null)[]): { slot: number; v: number }[] {
-  const out: { slot: number; v: number }[] = [];
-  let last: number | null = null;
+export function progressLine(values: readonly (number | null)[], assisted: boolean): { slot: number; pct: number }[] {
+  const first = values.findIndex(v => v !== null);
+  if (first < 0) return [];
+  const base = values[first] as number;
+  const out: { slot: number; pct: number }[] = [];
+  let last = base;
   for (let slot = 0; slot < values.length; slot++) {
     const v = values[slot];
     if (v !== null) last = v;
-    if (last !== null) out.push({ slot, v: last });
+    const pct = percentChange(base, last) ?? 0;
+    out.push({ slot, pct: assisted && pct !== 0 ? -pct : pct });
   }
+  if (out.length === 1) out.push({ slot: 1, pct: out[0].pct });
   return out;
+}
+
+/**
+ * The scale a row's two lines share in its little chart (progressLine), lowest
+ * to highest, 0 always in it: both start level, each in its own band, at the
+ * foot of it unless a line dips below its start, and the bigger gain climbs
+ * further. With nothing but 0 (no change, or one session each), at the foot,
+ * where a climb starts.
+ */
+export function progressScale(lines: readonly (readonly { pct: number }[])[]): { lo: number; hi: number } {
+  let lo = 0;
+  let hi = 0;
+  for (const line of lines) {
+    for (const d of line) {
+      if (d.pct < lo) lo = d.pct;
+      if (d.pct > hi) hi = d.pct;
+    }
+  }
+  return hi > lo ? { lo, hi } : { lo, hi: lo + 1 };
 }
 
 /**

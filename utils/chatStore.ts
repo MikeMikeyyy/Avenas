@@ -22,6 +22,8 @@ import {
   type ChatMessage, type ChatThreads, type ChatReads, type ChatContact, type QuotedMessage,
 } from "../constants/chat";
 import type { AccountType } from "../contexts/AccountTypeContext";
+import { laterStamp, personMark } from "./readMarks";
+import { clearReadMarks, loadReadMarks, noteSeen } from "./readMarkStore";
 
 // ─── contacts (who you can message) ──────────────────────────────────────────
 
@@ -75,7 +77,7 @@ async function loadLocalThreads(): Promise<ChatThreads> {
  *  one account's conversations don't leak into the next (see clearLocalUserData).
  *  Cloud threads are untouched — they belong to the account, not the device. */
 export async function clearChatData(): Promise<void> {
-  await Promise.all([removeKey(CHATS_KEY), removeKey(CHAT_READS_KEY)]);
+  await Promise.all([removeKey(CHATS_KEY), removeKey(CHAT_READS_KEY), clearReadMarks()]);
 }
 
 // ─── threads (merged local + cloud) ──────────────────────────────────────────
@@ -123,23 +125,34 @@ export async function loadThread(contactId: string): Promise<ChatMessage[]> {
 // ─── read receipts (unread badges) ───────────────────────────────────────────
 
 /** contactId → ISO time the thread was last opened ({} if none). Cloud stamps
- *  (which survive account switches) are merged in; newest stamp wins. */
+ *  (which survive account switches) are merged in, and this phone's read marks
+ *  (utils/readMarks.ts), read last so one made while the cloud's were on their
+ *  way counts; newest stamp wins. */
 export async function loadReads(): Promise<ChatReads> {
   const local = await getJSON<ChatReads>(CHAT_READS_KEY, {});
   const uid = await getMyUid();
-  if (!uid) return local;
-  try {
-    const cloud = await fetchCloudReads(uid);
-    const merged: ChatReads = { ...local };
-    for (const [peer, iso] of Object.entries(cloud)) {
-      const l = merged[peer];
-      if (!l || new Date(iso).getTime() > new Date(l).getTime()) merged[peer] = iso;
+  let merged: ChatReads = local;
+  if (uid) {
+    try {
+      const cloud = await fetchCloudReads(uid);
+      merged = { ...local };
+      for (const [peer, iso] of Object.entries(cloud)) {
+        const l = merged[peer];
+        if (!l || new Date(iso).getTime() > new Date(l).getTime()) merged[peer] = iso;
+      }
+    } catch (err) {
+      if (__DEV__) console.warn("[avenas] load cloud reads", err);
     }
-    return merged;
-  } catch (err) {
-    if (__DEV__) console.warn("[avenas] load cloud reads", err);
-    return local;
   }
+  const marks = await loadReadMarks(uid ?? "");
+  const out: ChatReads = { ...merged };
+  for (const [key, iso] of Object.entries(marks)) {
+    if (!key.startsWith("p:")) continue;
+    const peer = key.slice(2);
+    const later = laterStamp(out[peer], iso);
+    if (later) out[peer] = later;
+  }
+  return out;
 }
 
 /**
@@ -147,14 +160,21 @@ export async function loadReads(): Promise<ChatReads> {
  * in the messages list. A later inbound message (sentAtISO after this stamp)
  * would surface as unread again. The cloud stamp is best-effort: a failure only
  * costs badge accuracy on the next device, never blocks the UI.
+ *
+ * `seenUpToISO` is the newest message on screen: it marks the thread seen on
+ * this phone first (utils/readMarks.ts), which clears every badge kept from
+ * before at once, the Messages button's, the Trainer tab's, the list's; and it
+ * is the server's stamp, so the other side's "Seen" (0075) goes by what was on
+ * screen, never this phone's clock.
  */
-export async function markThreadRead(contactId: string): Promise<void> {
+export async function markThreadRead(contactId: string, seenUpToISO?: string): Promise<void> {
+  const uid = await getMyUid();
+  await noteSeen(uid ?? "", personMark(contactId), seenUpToISO);
   const local = await getJSON<ChatReads>(CHAT_READS_KEY, {});
   local[contactId] = new Date().toISOString();
   await setJSON(CHAT_READS_KEY, local);
-  const uid = await getMyUid();
   if (uid && isCloudContactId(contactId)) {
-    markCloudThreadRead(uid, contactId).catch(err => {
+    markCloudThreadRead(uid, contactId, seenUpToISO).catch(err => {
       if (__DEV__) console.warn("[avenas] mark cloud read", contactId, err);
     });
   }

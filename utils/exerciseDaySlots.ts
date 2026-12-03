@@ -12,10 +12,12 @@
 // gaps, and a missed week left it a number behind the cards.
 //
 // A miss is read as Program Compare reads one (utils/programCompare.ts
-// missedDates), on this day's track: the day came round and nothing was done,
-// it was trained without the exercise while the exercise was planned, or the
-// exercise was swapped out, unless the program did it anyway that day in
-// another session. Today's isn't missed yet. Each run counts from 1, as its
+// missedDates), on this day's track: the day came round and nothing was done
+// while the day had the exercise (plannedWhenSkipped: never a day skipped after
+// it was taken out of the program, or before it was put in), it was trained
+// without the exercise while the exercise was planned, or the exercise was
+// swapped out, unless the program did it anyway that day in another session.
+// Today's isn't missed yet. Each run counts from 1, as its
 // cards do. A session the schedule can't place (a custom workout added to the
 // program has no slot) is counted within its run, as its card is.
 //
@@ -24,11 +26,11 @@
 //
 // Pure, so the verify scripts and the training simulation run it.
 
-import type { CompletedWorkout, SavedProgram } from "../constants/programs";
+import type { CompletedWorkout, PlannedExercise, SavedProgram } from "../constants/programs";
 import type { ExerciseDataPoint } from "../constants/progress";
 import { exerciseIdentity, type ExerciseRef } from "./exerciseNames";
 import { sessionProgramName } from "./exerciseHistory";
-import { plannedIn, type LiftSlot } from "./programCompare";
+import { planHas, plannedIn, plannedThen, plannedWhenSkipped, type LiftSlot } from "./programCompare";
 import { displayWorkoutName } from "./programDays";
 import type { DayTrack, SessionTracks } from "./sessionTrack";
 
@@ -53,21 +55,25 @@ const dateOf = (s: LiftSlot): string => s.point?.date ?? s.missed ?? "";
  * order, the sessions the schedule couldn't place counted among them by date.
  * `points` are the chart's sessions (this exercise on this day, oldest first),
  * `programPoints` the exercise in every session of the program, which says
- * whether a day it came round on had it done anyway in another session, and
+ * whether a day it came round on had it done anyway in another session,
  * `tracks` what the workout cards read (buildSessionTracks over the same
- * history, the same day).
+ * history, the same day), and `planNow` the day's exercises as its program has
+ * them now (utils/exerciseChanges.ts planForDay), which a day skipped after
+ * its last session reads.
  */
-export function exerciseDaySlots({ exercise, points, programPoints, history, tracks, todayYMD }: {
+export function exerciseDaySlots({ exercise, points, programPoints, history, tracks, todayYMD, planNow }: {
   exercise: string | ExerciseRef;
   points: readonly ExerciseDataPoint[];
   programPoints: readonly ExerciseDataPoint[];
   history: readonly CompletedWorkout[];
   tracks: SessionTracks;
   todayYMD: string;
+  planNow: readonly PlannedExercise[] | undefined;
 }): ChartSlot[] {
   const key = exerciseIdentity(typeof exercise === "string" ? { name: exercise } : exercise);
   const byId = new Map(history.map(w => [w.id, w]));
   const doneOn = new Set(programPoints.map(p => p.date));
+  const heldNow = planHas(planNow, key);
 
   // A group per run of the track, and per run, what it couldn't place.
   const groups = new Map<DayTrack | string, ExerciseDataPoint[]>();
@@ -104,6 +110,9 @@ export function exerciseDaySlots({ exercise, points, programPoints, history, tra
       if (list) list.push(w);
       else filledBy.set(n, [w]);
     }
+    // What each time the day was trained had, for the times it was skipped.
+    const held = new Map<number, boolean>();
+    for (const [n, ws] of filledBy) held.set(n - 1, ws.some(w => plannedThen(w, key, charted.has(w.id))));
     for (let i = 0; i < track.occurrences; i++) {
       const date = track.dates[i];
       if (date >= todayYMD) continue;
@@ -111,6 +120,7 @@ export function exerciseDaySlots({ exercise, points, programPoints, history, tra
       if (there.some(w => charted.has(w.id))) continue;
       if (there.length > 0 && !there.some(w => plannedIn(w, key))) continue;
       if (doneOn.has(date)) continue;
+      if (there.length === 0 && !plannedWhenSkipped(held, i, heldNow)) continue;
       slots.push({ missed: date, number: i + 1, run });
     }
     blocks.push(slots.sort((a, b) => a.number - b.number || dateOf(a).localeCompare(dateOf(b))));

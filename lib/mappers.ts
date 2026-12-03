@@ -18,6 +18,7 @@ import type {
   CompletedWorkout,
   Exercise,
   PlannedExercise,
+  ProgramCycle,
   ProgramRun,
   SavedProgram,
   SavedWorkout,
@@ -80,6 +81,7 @@ export function programToRow(p: SavedProgram, userId: string): ProgramInsert {
     pulled_dates: p.pulledDates ?? [],
     holds: p.holds && p.holds.length > 0 ? p.holds : null,
     runs: p.runs && p.runs.length > 0 ? p.runs : null,
+    cycles: p.cycles && p.cycles.length > 0 ? p.cycles : null,
     workouts: p.workouts as Record<string, unknown>,
     extra_workouts: p.extraWorkouts ?? [],
   };
@@ -119,6 +121,9 @@ export function programFromRow(r: ProgramRow): SavedProgram {
     holds: Array.isArray(r.holds) && r.holds.length > 0 ? r.holds : undefined,
     // Absent on a row from a server without 0047: no earlier runs recorded.
     ...(Array.isArray(r.runs) && r.runs.length > 0 ? { runs: r.runs as ProgramRun[] } : {}),
+    // Absent on a row from a server without 0077: no cycles kept from before a
+    // change of days, which is how every program read before it.
+    ...(Array.isArray(r.cycles) && r.cycles.length > 0 ? { cycles: r.cycles as ProgramCycle[] } : {}),
     workouts: r.workouts as unknown as WorkoutMap,
     extraWorkouts: r.extra_workouts,
   };

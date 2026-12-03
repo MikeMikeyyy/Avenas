@@ -47,6 +47,7 @@ import {
 import { fetchAllGroupMemberships, fetchGroupMembers, fetchMyGroupInvites } from "../lib/groups";
 import { fetchConnectionNotices, type ConnectionNotice } from "../lib/connectionRoles";
 import { getMyUid } from "../lib/chat";
+import { hydrateReadMarks } from "./readMarkStore";
 import { memberFaces, type Group, type GroupInvite, type MemberFace } from "../constants/groups";
 import type { SavedProgram } from "../constants/programs";
 import type { AccountType } from "../contexts/AccountTypeContext";
@@ -102,6 +103,10 @@ export type PTHubData = {
   coachedGroupIds?: string[];
   /** groupId → unread messages in its thread, one half of a group's badge. */
   unreadByGroup: Record<string, number>;
+  /** groupId → when its newest message from someone else came, so a count
+   *  kept here clears the moment the chat is read (utils/readMarks.ts
+   *  groupUnreadNow). Absent on a copy saved before it was kept. */
+  lastInByGroup?: Record<string, string>;
   /** groupId → the faces on its card (loadGroupFaces). Absent on a copy saved
    *  before they existed, and for a group just joined until the next load: its
    *  card says how many members instead. */
@@ -132,12 +137,22 @@ export const EMPTY_PT_HUB: PTHubData = {
   groupMemberships: {},
   coachedGroupIds: [],
   unreadByGroup: {},
+  lastInByGroup: {},
   groupFaces: {},
   favouriteGroupIds: [],
   favouriteMemberIds: [],
   myUid: null,
   notices: [],
 };
+
+/** groupId → its unread count, and → when its newest message from someone
+ *  else came: the trainer hub's two halves of a group's chat badge. */
+export function groupUnreadOf(rows: GroupChatRow[]): Pick<PTHubData, "unreadByGroup" | "lastInByGroup"> {
+  return {
+    unreadByGroup: Object.fromEntries(rows.map(r => [r.group.id, r.unreadCount])),
+    lastInByGroup: Object.fromEntries(rows.map(r => [r.group.id, r.lastInAtISO ?? ""])),
+  };
+}
 
 /** My notes, or null when the read FAILED (so the last-known ones stay). */
 const loadNotices = (): Promise<ConnectionNotice[] | null> =>
@@ -256,9 +271,9 @@ async function loadPTHub(owner: string): Promise<PTHubData> {
     groupInvites: coachGroups ? coachGroups.invites : prev?.groupInvites ?? [],
     groupMemberships: coachGroups ? coachGroups.memberships : prev?.groupMemberships ?? {},
     coachedGroupIds: coachGroups ? coachGroups.coached : prev?.coachedGroupIds,
-    unreadByGroup: coachGroups
-      ? Object.fromEntries(coachGroups.rows.map(r => [r.group.id, r.unreadCount]))
-      : prev?.unreadByGroup ?? {},
+    ...(coachGroups
+      ? groupUnreadOf(coachGroups.rows)
+      : { unreadByGroup: prev?.unreadByGroup ?? {}, lastInByGroup: prev?.lastInByGroup }),
     groupFaces: coachGroups ? coachGroups.faces : prev?.groupFaces ?? {},
     favouriteGroupIds: [...favGroups],
     favouriteMemberIds: [...favMembers],
@@ -515,8 +530,12 @@ export const peekGymHub = (owner: string) => peekSnapshot<GymHubData>(HUB_KEYS.g
 export const savePTHub = (owner: string, data: PTHubData) => saveSnapshot(HUB_KEYS.pt, owner, data, ptForDisk);
 /** Record what the gym user's hub shows, so it opens on it next time. */
 export const saveGymHub = (owner: string, data: GymHubData) => saveSnapshot(HUB_KEYS.gym, owner, data, gymForDisk);
-/** Read a hub's saved copy off the device, so its first render can have it. */
-export const hydrateTrainerHub = (kind: HubKind, owner: string) => hydrateSnapshot(HUB_KEYS[kind], owner);
+/** Read a hub's saved copy off the device, so its first render can have it,
+ *  and this phone's read marks with it, so a count in the copy that a chat
+ *  read since has cleared is clear in that first render too. */
+export const hydrateTrainerHub = async (kind: HubKind, owner: string) => {
+  await Promise.all([hydrateSnapshot(HUB_KEYS[kind], owner), hydrateReadMarks()]);
+};
 
 /**
  * Put `trainer` on a gym user's Trainer tab: they become the primary trainer

@@ -85,6 +85,7 @@ import { toDisplayWeight } from "../../utils/units";
 import { carriedExercises, knownCustomExercises } from "../../utils/customExerciseDetails";
 import { getEffectiveToday } from "../../utils/workout";
 import { exerciseDateSlots, exerciseDaySlots } from "../../utils/exerciseDaySlots";
+import { planForDay } from "../../utils/exerciseChanges";
 import { findRunView, programRunViews, sameRun, type ProgramRunView, type RunRef } from "../../utils/programRuns";
 import {
   compareCandidates, compareFirstPicks, compareLifts, compareReadiness, compareStartGreen, glanceStats, liftSlots, missedDates, muscleStatsPerWeek, runDates, runName, runStatus,
@@ -566,6 +567,9 @@ function ProgressBody({
       history,
       tracks: sessionTracks,
       todayYMD,
+      // A day skipped after its last session misses it only while the day
+      // has it now.
+      planNow: planForDay(program, selectedDay.dayId),
     });
   }, [selectedExercise, selectedDay, programs, displayExerciseHistory, history, sessionTracks, todayYMD]);
   const startGreen = useMemo(() => compareStartGreen(scope, programs, history), [scope, programs, history]);

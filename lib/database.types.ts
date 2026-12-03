@@ -240,6 +240,10 @@ export type ProgramRow = {
   /** The program's earlier runs (migration 0047), oldest first; null for none,
    *  and on a row written before the column. See SavedProgram.runs. */
   runs: unknown[] | null;
+  /** The cycles this run ran with before its days were changed (migration
+   *  0077), oldest first; null for none, and on a row written before the
+   *  column. See SavedProgram.cycles. */
+  cycles: unknown[] | null;
   workouts: Record<string, unknown>;  // WorkoutMap — Exercise[] per "idx:Name" key
   extra_workouts: string[];
   created_at: string;

@@ -74,7 +74,7 @@ import { countMarks, marksFor } from "./setMarks";
 import { indexOfDayId, normalizeDayName, programDays } from "./programDays";
 import { planForDay } from "./exerciseChanges";
 import { runStartYMD } from "./programHolds";
-import { resolveWorkoutForDate } from "./workout";
+import { cycleDayOn, resolveWorkoutForDate } from "./workout";
 
 export type ImportSource = "hevy" | "strong" | "avenas";
 
@@ -717,16 +717,29 @@ export function programOffers(parsed: ParsedImport, history: readonly CompletedW
     .map(w => ({ key: importKey(w), date: w.date, title: w.title || "Workout", suggested: suggestedDay(program, training, w) }));
 }
 
+/** The name a session of `program`'s day `dayId` dated `ymd` goes by: the
+ *  day's as the program had it that day when it's the day it had then (a
+ *  change of its days since keeps the cycle before, utils/workout.ts
+ *  cycleDayOn; user request, 2026-12-03), else the day's name now.
+ *  Undefined when it's a training day neither way. */
+export function programDayNameOn(program: SavedProgram, dayId: string, ymd: string): string | undefined {
+  const then = cycleDayOn(program, ymd);
+  if (then && then.dayId === dayId && then.name && normalizeDayName(then.name) !== "rest") return then.name;
+  const slot = indexOfDayId(program, dayId);
+  const now = slot >= 0 ? program.cyclePattern[slot] : undefined;
+  return now && normalizeDayName(now) !== "rest" ? now : undefined;
+}
+
 /** `s` from the file as a session of `program`'s day `dayId`, as Log Workout
  *  saves one on a program day: its program, the day, the day's plan as it is
- *  now and its name; each exercise on the plan's place for it, as a Replace
- *  puts one (inPlaceOf). Null when the program can't take it there: not the
- *  active program, a date before its run, or no such training day. */
+ *  now and its name (programDayNameOn); each exercise on the plan's place for
+ *  it, as a Replace puts one (inPlaceOf). Null when the program can't take it
+ *  there: not the active program, a date before its run, or no such training
+ *  day, then or now. */
 export function onProgramDay(s: CompletedWorkout, program: SavedProgram, dayId: string): CompletedWorkout | null {
   const from = runOpenFrom(program);
-  const slot = indexOfDayId(program, dayId);
-  const label = slot >= 0 ? program.cyclePattern[slot] : undefined;
-  if (!from || s.date < from || !label || normalizeDayName(label) === "rest") return null;
+  const label = programDayNameOn(program, dayId, s.date);
+  if (!from || s.date < from || !label) return null;
   const plan = planForDay(program, dayId);
   return inPlaceOf(s, {
     id: s.id, date: s.date, completedAt: s.completedAt, durationSeconds: s.durationSeconds, exercises: [],

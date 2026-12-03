@@ -153,6 +153,9 @@ export function activateProgram(
         pushedDates: undefined,
         pulledDates: undefined,
         runs: runs.length > 0 ? runs : undefined,
+        // The cycles kept from before a change of days went with the run
+        // ending (endingRun): this one starts on the days it has.
+        cycles: undefined,
       };
     }
     if (p.status === "active") {

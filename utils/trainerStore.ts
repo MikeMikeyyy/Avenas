@@ -18,7 +18,8 @@ import { formatStoredDate } from "./dates";
 import { forkChangedDayIds, normalizeDayIds } from "./programDays";
 import { marksAfterEdit } from "./skippedDates";
 import { sentTotalWeeks } from "./programLifecycle";
-import { PROGRAMS_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
+import { PROGRAMS_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
+import { getEffectiveToday } from "./workout";
 import type { JournalEntry } from "../constants/journal";
 import type { CustomExercise } from "../constants/exercises";
 import { UNIT_KEY, stampWeightUnits, type WeightUnit } from "./units";
@@ -560,6 +561,15 @@ async function fetchCloudRowsSafe(): Promise<{ uid: string; rows: SharedProgramR
  * write paths must not disagree, or the same change would split the Progress
  * page one way when you make it and another way when your trainer does.
  */
+/** The app's today (before 3am, still yesterday: it reads the workouts
+ *  logged), which a change of a program's days is saved against
+ *  (marksAfterEdit): the days gone by before it keep the cycle they had. */
+async function appToday(programs: readonly SavedProgram[]): Promise<string> {
+  const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
+  const logged = Array.isArray(history) ? history : [];
+  return getEffectiveToday(programs.find(p => p.status === "active") ?? null, logged);
+}
+
 function mergedDayIds(local: SavedProgram, snap: SavedProgram): string[] {
   return forkChangedDayIds(
     {
@@ -586,7 +596,9 @@ async function materialiseSnapshot(snap: SavedProgram, priorId?: string, origin?
   const existing = priorId ? programs.find(p => p.id === priorId) : undefined;
   if (existing) {
     // The copy keeps its own run (start, rest days, moves), kept legal for the
-    // cycle as sent (marksAfterEdit), as the builder's own edit is.
+    // cycle as sent (marksAfterEdit), as the builder's own edit is, the cycle
+    // it ran with kept for the days gone by when the days changed.
+    const today = await appToday(programs);
     const updated = programs.map(p => p.id === existing.id ? marksAfterEdit(p, {
       ...p,
       // A copy from before origins were kept learns its own here.
@@ -608,7 +620,7 @@ async function materialiseSnapshot(snap: SavedProgram, priorId?: string, origin?
       // Accepting a trainer's new version is asking for the program, so an
       // archived copy comes back to My Programs rather than updating unseen.
       archivedAt: undefined,
-    }) : p);
+    }, today) : p);
     await setJSON(PROGRAMS_KEY, updated);
     // The exercises it carries, assisted or not (utils/assisted.ts).
     await refreshAssisted();
@@ -637,6 +649,7 @@ async function materialiseSnapshot(snap: SavedProgram, priorId?: string, origin?
     archivedAt: undefined,
     // A new copy has run nothing yet.
     runs: undefined,
+    cycles: undefined,
     // Whose program this copy is, so an update or re-send of it lands here
     // (copyToUpdate), restored from a backup or not.
     shareOrigin: origin,
@@ -1058,10 +1071,11 @@ async function prepareSnapshot(snapshot: SavedProgram, unit: WeightUnit): Promis
 /** A program as it leaves this phone: its programming, without this phone's
  *  record of whose program it was (shareOrigin), which would hand another
  *  person's account id to the recipient and is set afresh by their accept, and
- *  without its earlier runs (runs), which are the sender's own history. */
+ *  without its earlier runs (runs) or the cycles it ran with before its days
+ *  were changed (cycles), which are the sender's own history. */
 function outgoing(snapshot: SavedProgram): SavedProgram {
-  if (snapshot.shareOrigin === undefined && snapshot.runs === undefined) return snapshot;
-  const { shareOrigin: _origin, runs: _runs, ...rest } = snapshot;
+  if (snapshot.shareOrigin === undefined && snapshot.runs === undefined && snapshot.cycles === undefined) return snapshot;
+  const { shareOrigin: _origin, runs: _runs, cycles: _cycles, ...rest } = snapshot;
   return rest;
 }
 
@@ -2173,7 +2187,9 @@ async function materialiseSnapshotOverExisting(snap: SavedProgram, candidates: s
   let writtenId = programId;
   if (original) {
     // As materialiseSnapshot: the original's own run, kept legal for the cycle
-    // as returned (marksAfterEdit).
+    // as returned (marksAfterEdit), the cycle it ran with kept for the days
+    // gone by.
+    const today = await appToday(programs);
     nextPrograms = programs.map(p => p.id === programId ? marksAfterEdit(p, {
       ...p,
       name: snap.name,
@@ -2191,7 +2207,7 @@ async function materialiseSnapshotOverExisting(snap: SavedProgram, candidates: s
       workouts: snap.workouts,
       // Taking the trainer's changes brings an archived original back.
       archivedAt: undefined,
-    }) : p);
+    }, today) : p);
   } else {
     const imported: SavedProgram = {
       ...snap,
@@ -2215,6 +2231,7 @@ async function materialiseSnapshotOverExisting(snap: SavedProgram, candidates: s
       pulledDates: undefined,
       // A new copy has run nothing yet.
       runs: undefined,
+      cycles: undefined,
       // Your own program, reviewed and made again because the original is
       // gone: which program it stands in for, so the next accept of this
       // review lands here, restored from a backup or not. One saved apart

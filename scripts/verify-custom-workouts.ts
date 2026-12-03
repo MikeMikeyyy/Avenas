@@ -164,7 +164,7 @@ const points = collectExerciseHistory(custom, "Barbell Bench Press", customPush)
 eq(points.map(p => [p.date, p.topWeight]), [["2026-06-01", 70], ["2026-06-08", 72.5]], "chart: its sessions, oldest first");
 const tracks = buildSessionTracks(history, programs, "2026-09-10");
 const slots = exerciseDaySlots({
-  exercise: "Barbell Bench Press", points, programPoints: [], history, tracks, todayYMD: "2026-09-10",
+  exercise: "Barbell Bench Press", points, programPoints: [], history, tracks, todayYMD: "2026-09-10", planNow: undefined,
 });
 eq(slots.map(s => [s.point?.date ?? null, s.missed ?? null, s.number]), [["2026-06-01", null, 1], ["2026-06-08", null, 2]],
   "chart: numbered 1, 2 as their cards are, nothing missed");

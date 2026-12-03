@@ -647,7 +647,8 @@ const asDate = (ymd: string) => { const [y, m, d] = ymd.split("-").map(Number); 
   const arms = { ...moved, cyclePattern: ["Upper", "Lower", "Arms", "Upper", "Lower", "Rest"], trainingDays: 5 };
   eq(getWorkoutForDate({ ...arms, pulledDates: undefined }, THU)?.name, "Arms", "edit setup: Thursday now holds Arms");
   eq(getWorkoutForDate(arms, THU)?.name === "Arms", false, "edit setup: ...which the stale rest day took out of the plan");
-  const saved = marksAfterEdit(moved, arms);
+  // Edited the Tuesday it was moved.
+  const saved = marksAfterEdit(moved, arms, TUE);
   eq(getWorkoutForDate(saved, THU)?.name, "Arms", "edit: Arms stays on Thursday");
   for (const d of saved.pulledDates ?? []) {
     const idx = cycleIndexForDate({ ...saved, pulledDates: (saved.pulledDates ?? []).filter(x => x !== d) }, d);
@@ -655,7 +656,7 @@ const asDate = (ymd: string) => { const [y, m, d] = ymd.split("-").map(Number); 
   }
   eq(programFinishDate(saved)!.getTime(), programFinishDate({ ...arms, skippedDates: undefined, pushedDates: undefined, pulledDates: undefined })!.getTime(),
     "edit: the move is still absorbed, so it finishes on time");
-  const renamed = marksAfterEdit(moved, { ...moved, name: "Renamed", workouts: { "0:Upper": [] } });
+  const renamed = marksAfterEdit(moved, { ...moved, name: "Renamed", workouts: { "0:Upper": [] } }, TUE);
   eq(renamed.pulledDates, moved.pulledDates, "edit: changing what's in the days leaves the moves alone");
 }
 

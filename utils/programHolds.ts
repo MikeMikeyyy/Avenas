@@ -7,7 +7,7 @@
 // re-labels every day before the hold. These undo that for a past date. Pure,
 // so the program page and the verify scripts can use them.
 
-import type { ProgramHold, SavedProgram } from "../constants/programs";
+import type { ProgramCycle, ProgramHold, SavedProgram } from "../constants/programs";
 import { daysBetweenYMD, formatStoredDate, parseStoredDate, todayYMD, toYMD } from "./dates";
 
 /** The day this run began, as a Date, or null when startDate can't be read. */
@@ -103,7 +103,13 @@ export function heldOn(program: SavedProgram, ymd: string): boolean {
  * still count for the days before it, utils/cycleDrift.ts realignedFrom).
  */
 export function programAsOf(program: SavedProgram, ymd: string): SavedProgram {
-  return withHoldsUndone(program, h => h.from > ymd);
+  return timelineOn(program, ymd, h => h.from > ymd);
+}
+
+/** The cycle `program` ran with on `ymd`, kept from before its days were
+ *  changed (SavedProgram.cycles), or null when it's the one it has now. */
+export function cycleOn(program: Pick<SavedProgram, "cycles">, ymd: string): ProgramCycle | null {
+  return program.cycles?.find(c => ymd <= c.until) ?? null;
 }
 
 /**
@@ -117,25 +123,37 @@ export function programAsOf(program: SavedProgram, ymd: string): SavedProgram {
  * the solo flows, 2026-11-21). For a day in no hold it's programAsOf.
  */
 export function programAsLogged(program: SavedProgram, ymd: string): SavedProgram {
-  return withHoldsUndone(program, h => h.to > ymd);
+  return timelineOn(program, ymd, h => h.to > ymd);
 }
 
-/** `program` with the holds `undone` picks taken back off: startDate (and
- *  cycleOffset) as before they were resumed, the rest kept on the copy. */
-function withHoldsUndone(program: SavedProgram, undone: (h: ProgramHold) => boolean): SavedProgram {
+/**
+ * `program` with the holds `undone` picks taken back off (startDate, and
+ * cycleOffset, as before they were resumed; the rest kept on the copy), on the
+ * cycle it ran with on `ymd` (cycleOn): a day before its days were changed
+ * reads the days it had then (user request, 2026-12-03). That cycle's offset
+ * is the one it had, so only the holds there were then come off it; every
+ * hold since still moved startDate.
+ */
+function timelineOn(program: SavedProgram, ymd: string, undone: (h: ProgramHold) => boolean): SavedProgram {
+  const cycle = cycleOn(program, ymd);
   const holds = program.holds ?? [];
   const later = holds.filter(undone);
-  if (later.length === 0) return program;
+  if (later.length === 0 && !cycle) return program;
   const start = parseStoredDate(program.startDate);
   if (!start) return program;
   start.setDate(start.getDate() - later.reduce((n, h) => n + h.shift, 0));
-  const back = later.reduce((n, h) => n + h.offsetShift, 0);
-  const offset = ((((program.cycleOffset ?? 0) - back) % program.cycleDays) + program.cycleDays) % program.cycleDays;
+  const days = cycle ? cycle.cycleDays : program.cycleDays;
+  const from = cycle ? cycle.cycleOffset ?? 0 : program.cycleOffset ?? 0;
+  const back = (cycle ? holds.slice(0, cycle.holdsThen) : holds).filter(undone).reduce((n, h) => n + h.offsetShift, 0);
+  const offset = (((from - back) % days) + days) % days;
   const earlier = holds.filter(h => !undone(h));
   return {
     ...program,
+    ...(cycle ? { cycleDays: cycle.cycleDays, cyclePattern: cycle.cyclePattern, dayIds: cycle.dayIds } : {}),
     startDate: formatStoredDate(start),
     cycleOffset: offset === 0 ? undefined : offset,
     holds: earlier.length > 0 ? earlier : undefined,
+    // Read again for the same day, the copy is already on its cycle.
+    cycles: undefined,
   };
 }

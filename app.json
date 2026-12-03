@@ -2,7 +2,7 @@
   "expo": {
     "name": "avenas",
     "slug": "avenas",
-    "version": "2.14.2",
+    "version": "2.14.3",
     "orientation": "portrait",
     "icon": "./assets/images/icon-transparent.png",
     "scheme": "avenas",
@@ -26,7 +26,7 @@
       },
       "bundleIdentifier": "com.avenas.app",
       "appleTeamId": "8X55YH783A",
-      "buildNumber": "68",
+      "buildNumber": "69",
       "usesAppleSignIn": true
     },
     "android": {
@@ -82,11 +82,15 @@
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "Avenas uses the microphone so you can speak a message and see it typed out for you.",
+          "microphonePermission": "Avenas uses the microphone to record voice messages in your chats, and so you can speak to the AI and see it typed out.",
           "speechRecognitionPermission": "Avenas turns what you say into text for your message. Your iPhone does this itself where it can, and the recording is never sent to Avenas."
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-audio",
+        { "microphonePermission": "Avenas uses the microphone to record voice messages in your chats, and so you can speak to the AI and see it typed out." }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

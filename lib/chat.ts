@@ -184,12 +184,58 @@ export async function fetchCloudReads(uid: string): Promise<ChatReads> {
   return out;
 }
 
-/** Stamp a thread read as of now (upsert on (user, peer)). */
-export async function markCloudThreadRead(uid: string, peerId: string): Promise<void> {
+/**
+ * Stamp a thread read (upsert on (user, peer)). Pass `upToISO`, the newest
+ * message on screen: a SERVER time, the clock its created_at is on, so the
+ * other side's "Seen" (0075) means exactly "read up to here" and isn't moved by
+ * this phone's clock (one running fast showed a message sent after the read as
+ * seen; one running slow held "Seen" back). Falls back to now for an empty
+ * thread, and older builds always stamped now.
+ */
+export async function markCloudThreadRead(uid: string, peerId: string, upToISO?: string): Promise<void> {
   const { error } = await supabase
     .from("chat_reads")
-    .upsert({ user_id: uid, peer_id: peerId, last_read_at: new Date().toISOString() });
+    .upsert({ user_id: uid, peer_id: peerId, last_read_at: upToISO ?? new Date().toISOString() });
   if (error) throw new Error(`mark thread read: ${error.message}`);
+}
+
+/**
+ * How far `peerId` has read our thread (their chat_reads row for it, 0075):
+ * what "Seen" under my last message goes by. Null when they never have, we're
+ * no longer connected, or the server can't be asked (no "Seen" then, never an
+ * error: it's a nicety).
+ */
+export async function fetchPeerRead(uid: string, peerId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("chat_reads")
+    .select("last_read_at")
+    .eq("user_id", peerId)
+    .eq("peer_id", uid)
+    .maybeSingle();
+  if (error) {
+    if (__DEV__) console.warn("[avenas] load peer read", peerId, error.message);
+    return null;
+  }
+  return (data as Pick<ChatReadRow, "last_read_at"> | null)?.last_read_at ?? null;
+}
+
+/** Makes every peer-read channel name unique; see subscribeToInbound. */
+let peerReadSeq = 0;
+
+/** Live: `peerId` reading our thread, with how far (0075), so "Seen" appears
+ *  while the chat is open. Only their stamp of a thread with me reaches here
+ *  (the policy). Returns an unsubscribe. */
+export function subscribeToPeerRead(uid: string, peerId: string, onRead: (lastReadISO: string) => void): () => void {
+  const handle = (row: ChatReadRow) => {
+    if (row.peer_id === uid && row.last_read_at) onRead(row.last_read_at);
+  };
+  const filter = `user_id=eq.${peerId}`;
+  const channel = supabase
+    .channel(`peer_read_${uid}_${peerId}_${++peerReadSeq}`)
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "chat_reads", filter }, payload => handle(payload.new as ChatReadRow))
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "chat_reads", filter }, payload => handle(payload.new as ChatReadRow))
+    .subscribe();
+  return () => { supabase.removeChannel(channel); };
 }
 
 /** Makes every inbound channel name unique; see subscribeToInbound. */

@@ -78,8 +78,10 @@ export type ProgramPart = "name" | "plan" | "schedule" | "archive";
 export const PROGRAM_PARTS: Record<ProgramPart, { fields: (keyof SavedProgram)[]; columns: string[] }> = {
   name: { fields: ["name"], columns: ["name"] },
   plan: {
-    fields: ["cyclePattern", "dayIds", "workouts", "trainingDays", "cycleDays", "extraWorkouts", "shareOrigin"],
-    columns: ["cycle_pattern", "day_ids", "workouts", "training_days", "cycle_days", "extra_workouts", "share_origin"],
+    // The cycles kept from before a change of days (0077) go with the days,
+    // so a merge never pairs one phone's days with the other's old cycles.
+    fields: ["cyclePattern", "dayIds", "workouts", "trainingDays", "cycleDays", "extraWorkouts", "shareOrigin", "cycles"],
+    columns: ["cycle_pattern", "day_ids", "workouts", "training_days", "cycle_days", "extra_workouts", "share_origin", "cycles"],
   },
   schedule: {
     fields: [

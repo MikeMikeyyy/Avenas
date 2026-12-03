@@ -48,6 +48,7 @@ import { useTheme } from "../../contexts/ThemeContext";
 import { clockTime, reactionSummary } from "../../utils/chatMessages";
 import ProgramMessageCard, { type ProgramCardStatus } from "./ProgramMessageCard";
 import MediaMessageBubble from "./MediaMessageBubble";
+import VoiceMessageBubble from "./VoiceMessageBubble";
 import type { RunPlace } from "./ChatThreadView";
 
 /** A bubble's corners: round, but tucked in on the sender's side, below the
@@ -195,6 +196,9 @@ export default function ChatBubble({
       otherName={program?.otherName ?? authorName ?? senderName ?? ""}
       {...program}
     />
+  ) : attachment?.kind === "voice" ? (
+    // A voice message (0076): play, how far through, its length.
+    <VoiceMessageBubble id={msg.id} attachment={attachment} mine={msg.mine} tone={tone} sending={msg.sending} style={corners} />
   ) : attachment ? (
     // A photo or video (0074), the note sent with it in words under it.
     <View style={[styles.mediaStack, { alignItems: msg.mine ? "flex-end" : "flex-start" }]}>
@@ -325,12 +329,13 @@ const styles = StyleSheet.create({
   theirsText: { fontFamily: FontFamily.regular, fontSize: 15, lineHeight: 21 },
   time:       { fontFamily: FontFamily.regular, fontSize: 10, marginTop: 3, marginHorizontal: 4 },
 
-  // A reply's quote: its line, then the words answered in a faded bubble that
-  // the reply's own tucks under the foot of.
-  quoteWrap:     { marginBottom: -6 },
+  // A reply's quote: its line, then the words answered in a faded bubble, a
+  // little apart from the reply under it (user request, 2026-12-03: it used
+  // to tuck under the reply's top, the two reading as one).
+  quoteWrap:     { marginBottom: 4 },
   quoteLabelRow: { flexDirection: "row", alignItems: "center", gap: 4, marginHorizontal: 4, marginBottom: 3 },
   quoteLabel:    { flexShrink: 1, fontFamily: FontFamily.semibold, fontSize: 11 },
-  quoteBox:      { borderWidth: 1, paddingHorizontal: 12, paddingTop: 7, paddingBottom: 13 },
+  quoteBox:      { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 7 },
   quoteText:     { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18 },
 
   // The reactions pill, over the bubble's foot on its inner side.

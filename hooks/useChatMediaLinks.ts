@@ -21,7 +21,8 @@ export function useChatMediaLinks(messages: { attachment?: MessageAttachment }[]
   const key = messages
     .flatMap(m => {
       const a = m.attachment;
-      if (!a || a.kind === "program" || a.local) return [];
+      // A voice message gets its link as it's played (lib/voicePlayback.ts).
+      if (!a || a.kind === "program" || a.kind === "voice" || a.local) return [];
       const shown = a.kind === "video" ? a.thumb : a.path;
       return shown ? [shown] : [];
     })

@@ -9,13 +9,16 @@
 // Run: npx tsx scripts/verify-chat-messages.ts
 
 import {
-  clockTime, quoteOf, quoteText, reactionSummary, reactionsWithout, replyLabel, sentLabel, withHiddenQuotes, withReaction,
+  clockTime, quoteOf, quoteText, reactionSummary, reactionsWithout, replyLabel, seenMessageId, sentLabel, withHiddenQuotes, withReaction,
 } from "../utils/chatMessages";
 import {
   attachmentOf, chatProgramKey, declineWords, programAttachment, programMessageBody, programOptionsWith,
 } from "../utils/chatPrograms";
 import { scheduleLine } from "../utils/programSchedule";
-import { chatMediaFolder, durationLabel, fitMedia, mediaAttachmentOf, mediaMessageBody, reportTextOf } from "../utils/chatMedia";
+import {
+  chatMediaFolder, durationLabel, fitMedia, isPictureAttachment, mediaAttachmentOf, mediaMessageBody, reportTextOf,
+  VOICE_MAX_SECONDS, VOICE_MESSAGE_BODY, voiceAttachmentOf,
+} from "../utils/chatMedia";
 import type { QuotedMessage } from "../constants/chat";
 import type { SavedProgram } from "../constants/programs";
 
@@ -151,6 +154,79 @@ eq([durationLabel(42_000), durationLabel(65_400), durationLabel(0)], ["0:42", "1
 eq(reportTextOf({ text: "Sent a photo", attachment: { kind: "image", path: "dm/a_b/a/1.jpg", width: 1, height: 1 } }),
   "Sent a photo\n[photo: chat-media/dm/a_b/a/1.jpg]", "a report keeps where a reported photo is");
 eq(reportTextOf({ text: "hi" }), "hi", "...and a message's words alone when that's all it is");
+
+// ── Voice messages (0076) ──
+{
+  const note = { kind: "voice", path: "dm/a_b/a/1.m4a", durationMs: 12_400 };
+  eq(voiceAttachmentOf(note), note, "voice: read back from the server as sent");
+  eq(attachmentOf(note), note, "voice: ...as any attachment is read");
+  eq([voiceAttachmentOf({ kind: "voice", path: "" }), voiceAttachmentOf({ kind: "audio", path: "x.m4a" }), voiceAttachmentOf(null)],
+    [undefined, undefined, undefined], "voice: one without a file, or of a kind the app doesn't send, isn't drawn");
+  eq(voiceAttachmentOf({ kind: "voice", path: "x.m4a", durationMs: "long" }), { kind: "voice", path: "x.m4a", durationMs: 0 },
+    "voice: a length that isn't one reads as unknown");
+  eq([isPictureAttachment(note as never), isPictureAttachment(photo as never), isPictureAttachment(undefined)], [false, true, false],
+    "voice: never drawn as a picture or opened full screen");
+  eq(reportTextOf({ text: VOICE_MESSAGE_BODY, attachment: note as never }), "Sent a voice message\n[voice message: chat-media/dm/a_b/a/1.m4a]",
+    "voice: a report keeps where a reported voice message is");
+  eq(VOICE_MAX_SECONDS, 60, "voice: a minute at most (user pick)");
+}
+
+// ── "Seen" in a chat with one person (0075) ──
+{
+  const at = (s: number) => `2026-12-03T10:00:${String(s).padStart(2, "0")}.000Z`;
+  const mineLast = [
+    { id: "m3", mine: true, sentAtISO: at(30) },
+    { id: "m2", mine: false, sentAtISO: at(20) },
+  ];
+  eq(seenMessageId(mineLast, at(30)), "m3", "Seen: under my last message once they've read up to it");
+  eq(seenMessageId(mineLast, at(45)), "m3", "...or past it");
+  eq(seenMessageId(mineLast, at(29)), null, "...not before they have");
+  eq(seenMessageId(mineLast, null), null, "...nor when they never have");
+  eq(seenMessageId([{ id: "m4", mine: false, sentAtISO: at(40) }, ...mineLast], at(50)), null,
+    "...never when the last message is theirs: their reply says they saw it");
+  eq(seenMessageId([{ ...mineLast[0], deleted: true }, mineLast[1]], at(50)), null, "...nor under a message I deleted");
+  eq(seenMessageId([{ ...mineLast[0], sending: true }, mineLast[1]], at(50)), null, "...nor one still on its way");
+  eq(seenMessageId([], at(50)), null, "...nor in an empty thread");
+  eq(seenMessageId([{ id: "m5", mine: true, sentAtISO: "2026-12-03T10:03:21.123456+00:00" }], "2026-12-03T10:03:21.123456+00:00"), "m5",
+    "...a read stamped with the message's own server time (microseconds) reaches it");
+}
+
+// ── Uploads never open expo-file-system's background session ──
+// (user report, 2026-12-03, build 68 on iOS 27: Send on a photo, or on a
+// program carrying a custom exercise's photo, closed the app. The legacy
+// module makes that session off the main thread through a main-actor API,
+// and the Swift runtime stops the app for it: lib/exerciseMedia.ts uploadFile.)
+/* eslint-disable @typescript-eslint/no-require-imports -- Node built-ins, no @types/node (see ./harness/db.ts) */
+const fs = require("node:fs") as {
+  readdirSync(dir: string, opts: { withFileTypes: true }): { name: string; isDirectory(): boolean }[];
+  readFileSync(file: string, enc: "utf8"): string;
+};
+const nodePath = require("node:path") as { join(...parts: string[]): string };
+/* eslint-enable @typescript-eslint/no-require-imports */
+declare const __dirname: string;
+const ROOT = nodePath.join(__dirname, "..");
+function sourcesIn(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
+    const full = nodePath.join(dir, e.name);
+    if (e.isDirectory()) return sourcesIn(full);
+    return /\.tsx?$/.test(e.name) ? [full] : [];
+  });
+}
+const NETWORK_CALL = /FileSystem\.(uploadAsync|downloadAsync|createUploadTask|createDownloadResumable)\(/g;
+let networkCalls = 0;
+for (const dir of ["app", "components", "contexts", "hooks", "lib", "utils"]) {
+  for (const file of sourcesIn(nodePath.join(ROOT, dir))) {
+    const source = fs.readFileSync(file, "utf8");
+    for (const m of source.matchAll(NETWORK_CALL)) {
+      networkCalls++;
+      // The call's options: up to its closing "});".
+      const call = source.slice(m.index, source.indexOf("});", m.index));
+      eq(call.includes("FileSystemSessionType.FOREGROUND"), true,
+        `${file.slice(ROOT.length + 1)}: FileSystem.${m[1]} asks for the foreground session`);
+    }
+  }
+}
+eq(networkCalls >= 2, true, "the check found the app's uploads (a chat's photo, a custom exercise's media)");
 
 console.log(`${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;

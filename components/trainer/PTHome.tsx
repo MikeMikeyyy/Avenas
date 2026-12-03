@@ -9,7 +9,7 @@
 // with the gold star; connecting someone is the connect button on Clients.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Alert, AppState, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../../constants/floatingBars";
@@ -41,13 +41,15 @@ import MemberStack from "./MemberStack";
 import { useUnreadMessages } from "../../hooks/useUnreadMessages";
 import { useConnectionPresence } from "../../hooks/useConnectionPresence";
 import { useNotificationMutes } from "../../hooks/useNotificationMutes";
+import { useReadMarks } from "../../hooks/useReadMarks";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily, NEU_BG, NEU_BG_DARK } from "../../constants/theme";
 import { PILL_SHADOW } from "../../constants/buttons";
 import { CARD_META, CARD_TITLE, SUMMARY_ROW } from "../../constants/cards";
 import { GROUP_LIMIT_TITLE, MAX_JOINED_GROUPS, MAX_OWNED_GROUPS, groupLimitMessage, memberFaces, type Group, type GroupInvite } from "../../constants/groups";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useAuth } from "../../contexts/AuthContext";
-import { EMPTY_PT_HUB, fetchPTHub, peekPTHub, savePTHub, type PTHubData } from "../../utils/trainerHub";
+import { EMPTY_PT_HUB, fetchPTHub, groupUnreadOf, peekPTHub, savePTHub, type PTHubData } from "../../utils/trainerHub";
+import { groupUnreadNow } from "../../utils/readMarks";
 import { hydrateGroupPages } from "../../utils/groupPage";
 import { loadGroupRows } from "../../utils/groupStore";
 import { inviteFrom } from "../../utils/groupInvites";
@@ -99,12 +101,20 @@ export default function PTHome() {
     activeProgramByClient,
     groups,
     groupInvites,
-    unreadByGroup,
+    unreadByGroup: keptUnreadByGroup,
+    lastInByGroup,
     groupFaces,
     favouriteGroupIds,
     favouriteMemberIds,
     myUid,
   } = hub ?? EMPTY_PT_HUB;
+  // A group's chat read since its count was kept (a chat read, then back
+  // here) clears at once, before the reload (utils/readMarks.ts).
+  const marks = useReadMarks(owner);
+  const unreadByGroup = useMemo(
+    () => groupUnreadNow(keptUnreadByGroup, lastInByGroup, marks),
+    [keptUnreadByGroup, lastInByGroup, marks],
+  );
   const favourites = useMemo(() => new Set(favouriteGroupIds), [favouriteGroupIds]);
   const favouriteMembers = useMemo(() => new Set(favouriteMemberIds), [favouriteMemberIds]);
 
@@ -139,7 +149,13 @@ export default function PTHome() {
     const held = peekPTHub(owner);
     if (held) setHub(held);
     void fetchPTHub(owner).then(next => { if (!cancelled) setHub(next); });
-    return () => { cancelled = true; };
+    // Back in the app with this page on screen: what came in meanwhile (a
+    // message's badge), as arriving at the page does. A focus doesn't come
+    // with it, so the page kept what it had when the app was left.
+    const sub = AppState.addEventListener("change", s => {
+      if (s === "active") void fetchPTHub(owner).then(next => { if (!cancelled) setHub(next); });
+    });
+    return () => { cancelled = true; sub.remove(); };
   }, [owner]));
 
   /**
@@ -234,7 +250,7 @@ export default function PTHome() {
     setHub(h => h && {
       ...h,
       groups: sortByFavourite(rows.map(r => r.group), new Set(h.favouriteGroupIds)),
-      unreadByGroup: Object.fromEntries(rows.map(r => [r.group.id, r.unreadCount])),
+      ...groupUnreadOf(rows),
       groupFaces: joined
         ? { ...h.groupFaces, [invite.groupId]: memberFaces(joined) }
         : h.groupFaces,

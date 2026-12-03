@@ -87,6 +87,8 @@ import { useNotificationMutes } from "../../../../hooks/useNotificationMutes";
 import { useTheme } from "../../../../contexts/ThemeContext";
 import { useAccountType } from "../../../../contexts/AccountTypeContext";
 import { useAuth } from "../../../../contexts/AuthContext";
+import { useReadMarks } from "../../../../hooks/useReadMarks";
+import { groupMark, unreadNow } from "../../../../utils/readMarks";
 import { useUnit } from "../../../../contexts/UnitContext";
 import WinRow from "../../../../components/trainer/WinRow";
 import { WINS_ON_CARD, shownWins } from "../../../../utils/groupWins";
@@ -165,7 +167,8 @@ export default function GroupPageScreen() {
     members,
     clients,
     activeProgramByClient,
-    unread,
+    unread: keptUnread,
+    unreadLastInAtISO,
     isFavourite,
     favouriteMemberIds,
     groupShares,
@@ -218,6 +221,11 @@ export default function GroupPageScreen() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
+  // Back from the chat, its count clears at once, before the page reloads
+  // (utils/readMarks.ts). Below the page's own state: above it, the React
+  // Compiler stopped taking those setters for setters and skipped the page.
+  const marks = useReadMarks(owner);
+  const unread = unreadNow(keptUnread, unreadLastInAtISO, marks[groupMark(groupId)]);
   // Local, and only the program picker and my own row read it, so it's not
   // part of the page's saved copy.
   const [myPrograms, setMyPrograms] = useState<SavedProgram[]>([]);
@@ -309,8 +317,8 @@ export default function GroupPageScreen() {
     const unsubscribe = subscribeToGroup(groupId, async senderId => {
       const uid = await getMyUid();
       if (!active || senderId === uid) return;
-      const count = await loadGroupUnread(groupId);
-      if (active) setPage(p => p && { ...p, unread: count });
+      const next = await loadGroupUnread(groupId);
+      if (active) setPage(p => p && { ...p, unread: next.count, unreadLastInAtISO: next.lastInAtISO });
     }, "page");
     return () => { active = false; unsubscribe(); };
   }, [groupId]));

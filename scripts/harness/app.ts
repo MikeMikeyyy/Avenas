@@ -143,14 +143,16 @@ const MAX_ROWS = 1000;
 
 /** The part of supabase-js's query builder the app uses, turned into SQL. */
 class Query implements PromiseLike<Result> {
-  private op: "select" | "insert" | "update" | "delete" = "select";
+  private op: "select" | "insert" | "upsert" | "update" | "delete" = "select";
+  /** An upsert's conflict target: its columns, or the table's primary key. */
+  private onConflict: string | null = null;
   private cols = "*";
   private returning = false;
   private filters: Filter[] = [];
   private orderBy: string[] = [];
   private limitN: number | null = null;
   private offsetN = 0;
-  private single: "maybe" | "one" | null = null;
+  private singleMode: "maybe" | "one" | null = null;
   private payload: Record<string, unknown>[] | Record<string, unknown> | null = null;
   /** `select(cols, { count: "exact", head: true })`: how many rows, not the rows. */
   private countOnly = false;
@@ -165,10 +167,19 @@ class Query implements PromiseLike<Result> {
     return this;
   }
   insert(rows: Record<string, unknown> | Record<string, unknown>[]) { this.op = "insert"; this.payload = Array.isArray(rows) ? rows : [rows]; return this; }
+  /** PostgREST's upsert: on the primary key, or `onConflict`'s columns, the
+   *  row's values replace the one there (a read stamp, lib/groups.ts). */
+  upsert(rows: Record<string, unknown> | Record<string, unknown>[], opts: { onConflict?: string } = {}) {
+    this.op = "upsert";
+    this.payload = Array.isArray(rows) ? rows : [rows];
+    this.onConflict = opts.onConflict ?? null;
+    return this;
+  }
   update(patch: Record<string, unknown>) { this.op = "update"; this.payload = patch; return this; }
   delete() { this.op = "delete"; return this; }
   eq(col: string, v: unknown) { this.filters.push({ sql: n => `${ident(col)} = ${n(v)}` }); return this; }
   neq(col: string, v: unknown) { this.filters.push({ sql: n => `${ident(col)} <> ${n(v)}` }); return this; }
+  gt(col: string, v: unknown) { this.filters.push({ sql: n => `${ident(col)} > ${n(v)}` }); return this; }
   in(col: string, vs: unknown[]) { this.filters.push({ sql: n => `${ident(col)} = any(${n(vs)})` }); return this; }
   is(col: string, v: null) {
     if (v !== null) throw new Error("harness: is() only takes null");
@@ -194,10 +205,41 @@ class Query implements PromiseLike<Result> {
   limit(n: number) { this.limitN = n; return this; }
   /** Rows `from` to `to`, both counted from 0 and included, as PostgREST's. */
   range(from: number, to: number) { this.offsetN = from; this.limitN = to - from + 1; return this; }
-  maybeSingle() { this.single = "maybe"; return this; }
+  maybeSingle() { this.singleMode = "maybe"; return this; }
+  /** Exactly one row, or an error, as supabase-js's single(). */
+  single() { this.singleMode = "one"; return this; }
 
   then<A, B>(ok?: ((r: Result) => A | PromiseLike<A>) | null, fail?: ((e: unknown) => B | PromiseLike<B>) | null) {
     return this.run().then(ok, fail);
+  }
+
+  /**
+   * A read's columns, as PostgREST takes them: "*", named columns, and a table
+   * embedded by name, `group_members(user_id)`: the rows of it that point at
+   * this one by `<this table, singular>_id`, as an array of just those columns
+   * (lib/groups.ts fetchMyGroups). Read as the phone's account, so Row Level
+   * Security decides those rows too.
+   */
+  private selectList(): string {
+    const parts: string[] = [];
+    let depth = 0;
+    let cur = "";
+    for (const ch of this.cols) {
+      if (ch === "(") depth++;
+      if (ch === ")") depth--;
+      if (ch === "," && depth === 0) { parts.push(cur.trim()); cur = ""; } else cur += ch;
+    }
+    if (cur.trim()) parts.push(cur.trim());
+    const fk = `${this.table.replace(/s$/, "")}_id`;
+    return parts.map(p => {
+      if (p === "*") return "*";
+      const embed = /^([a-z_][a-z0-9_]*)\((.*)\)$/.exec(p);
+      if (!embed) return ident(p);
+      const [, rel, inner] = embed;
+      const fields = inner.split(",").map(c => ident(c.trim()));
+      return `coalesce((select json_agg(json_build_object(${fields.map(f => `'${f}', e.${f}`).join(", ")})) ` +
+        `from public.${ident(rel)} e where e.${ident(fk)} = ${ident(this.table)}.id), '[]'::json) as ${ident(rel)}`;
+    }).join(", ");
   }
 
   private async run(): Promise<Result> {
@@ -205,7 +247,7 @@ class Query implements PromiseLike<Result> {
     const n = (v: unknown) => { params.push(v); return `$${params.length}`; };
     const where = this.filters.length ? ` where ${this.filters.map(f => f.sql(n)).join(" and ")}` : "";
     const table = `public.${ident(this.table)}`;
-    const cols = this.cols === "*" ? "*" : this.cols.split(",").map(c => ident(c.trim())).join(", ");
+    const cols = this.op === "select" ? this.selectList() : this.cols === "*" ? "*" : this.cols.split(",").map(c => ident(c.trim())).join(", ");
     let sql: string;
     if (this.op === "select" && this.countOnly) {
       try {
@@ -219,10 +261,14 @@ class Query implements PromiseLike<Result> {
       // or are asked for, and says nothing about the rest.
       const limit = Math.min(this.limitN ?? MAX_ROWS, MAX_ROWS);
       sql = `select ${cols} from ${table}${where}${this.orderBy.length ? ` order by ${this.orderBy.join(", ")}` : ""} limit ${limit}${this.offsetN ? ` offset ${this.offsetN}` : ""}`;
-    } else if (this.op === "insert") {
+    } else if (this.op === "insert" || this.op === "upsert") {
       const rows = this.payload as Record<string, unknown>[];
       const keys = [...new Set(rows.flatMap(r => Object.keys(r)))];
-      sql = `insert into ${table} (${keys.map(ident).join(", ")}) values ${rows.map(r => `(${keys.map(k => (k in r ? n(r[k]) : "default")).join(", ")})`).join(", ")}${this.returning ? ` returning ${cols}` : ""}`;
+      const conflict = this.op !== "upsert" ? ""
+        : ` on conflict ${this.onConflict
+          ? `(${this.onConflict.split(",").map(c => ident(c.trim())).join(", ")})`
+          : `on constraint ${ident(`${this.table}_pkey`)}`} do update set ${keys.map(k => `${ident(k)} = excluded.${ident(k)}`).join(", ")}`;
+      sql = `insert into ${table} (${keys.map(ident).join(", ")}) values ${rows.map(r => `(${keys.map(k => (k in r ? n(r[k]) : "default")).join(", ")})`).join(", ")}${conflict}${this.returning ? ` returning ${cols}` : ""}`;
     } else if (this.op === "update") {
       const patch = this.payload as Record<string, unknown>;
       sql = `update ${table} set ${Object.keys(patch).map(k => `${ident(k)} = ${n(patch[k])}`).join(", ")}${where}${this.returning ? ` returning ${cols}` : ""}`;
@@ -231,8 +277,9 @@ class Query implements PromiseLike<Result> {
     }
     try {
       const rows = await request(sql, params);
-      if (this.single) {
+      if (this.singleMode) {
         if (rows.length > 1) return { data: null, error: { message: "multiple rows" } };
+        if (this.singleMode === "one" && rows.length === 0) return { data: null, error: { message: "no rows" } };
         return { data: rows[0] ?? null, error: null };
       }
       return { data: this.op === "select" || this.returning ? rows : null, error: null };
@@ -301,6 +348,7 @@ const byRequest: Record<string, unknown> = {
     getInfoAsync: async () => ({ exists: false }),
     uploadAsync: async () => ({ status: 500, body: "harness: no uploads" }),
     FileSystemUploadType: { BINARY_CONTENT: 0 },
+    FileSystemSessionType: { BACKGROUND: 0, FOREGROUND: 1 },
   },
 };
 const byFile: Record<string, unknown> = {

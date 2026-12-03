@@ -82,7 +82,7 @@ const tomb = (k: Tombstone["k"], id: string, at = "2026-11-07T10:00:00.000Z", ke
   const full: Required<SavedProgram> = {
     id: "p", name: "n", totalWeeks: 1, currentWeek: 1, status: "active", startDate: "01 Nov 2026", completedDate: "02 Nov 2026",
     cycleOffset: 1, pausedAt: "2026-11-02", holds: [{ from: "2026-11-01", to: "2026-11-02", shift: 1, offsetShift: 0 }],
-    archivedAt: "2026-11-03", shareOrigin: "a|b", runs: [], trainingDays: 1, cycleDays: 1, cyclePattern: ["A"], dayIds: ["d0"],
+    archivedAt: "2026-11-03", shareOrigin: "a|b", runs: [], cycles: [], trainingDays: 1, cycleDays: 1, cyclePattern: ["A"], dayIds: ["d0"],
     skippedDates: ["2026-11-01"], pushedDates: ["2026-11-01"], pulledDates: ["2026-11-02"], workouts: {}, extraWorkouts: ["X"],
   };
   const fields = Object.values(PROGRAM_PARTS).flatMap(p => p.fields).sort();

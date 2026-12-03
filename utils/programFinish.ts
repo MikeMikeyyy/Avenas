@@ -19,6 +19,7 @@ import {
   type CompletedWorkout, type SavedProgram,
 } from "../constants/programs";
 import { autoPauseWasStale } from "./programHolds";
+import { repairMovesFrom } from "./skippedDates";
 import { clearAutoPause, noteAutoPause, readAutoPause } from "./syncLocal";
 import { scheduleCloudPush } from "../lib/syncManager";
 import { awardProgramAchievement } from "./achievementStore";
@@ -150,11 +151,21 @@ export async function staleAutoHold(dates: readonly string[]): Promise<SavedProg
   return held && autoPauseWasStale(held, marker, dates) ? held : null;
 }
 
-/** `held` with its hold off. Still on, the hold has moved nothing (a resume
- *  moves the dates; the week it froze at, currentWeek, is read only while
- *  held), so off, the program is as it was before it: on the go, its days as
- *  they were. */
-const withoutHold = (held: SavedProgram): SavedProgram => ({ ...held, pausedAt: undefined });
+/** `held` with its hold off, as if it was never put on. Still on, the hold
+ *  has moved no date (a resume moves the dates; the week it froze at,
+ *  currentWeek, is read only while held), so off, the program is on the go,
+ *  its days as they were. But nothing found a rest day in it for a move (the
+ *  search stops at a hold, utils/skippedDates.ts freeRestDate), so the moves
+ *  still owed one are paired from the day it began (repairMovesFrom), as a
+ *  resume pairs them from its own day (marksAfterHold): a change of the
+ *  program's days while held left two moves with none, though the days it
+ *  gave them rest days, and the next move paired them, bringing the finish
+ *  forward though it said it was moved a day on (found by the solo flows,
+ *  2026-12-03). */
+const withoutHold = (held: SavedProgram): SavedProgram => {
+  const lifted: SavedProgram = { ...held, pausedAt: undefined };
+  return held.pausedAt ? repairMovesFrom(lifted, held.pausedAt) : lifted;
+};
 
 /** Take that hold off (`held`: the program as staleAutoHold found it). */
 export async function liftAutoHold(held: SavedProgram): Promise<void> {

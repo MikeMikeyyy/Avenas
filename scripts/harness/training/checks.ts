@@ -50,7 +50,7 @@ import {
 import { groupByMuscle, searchLoggedExercises } from "../../../utils/allExercises";
 import { MUSCLE_GROUPS } from "../../../constants/exercises";
 import { programFinishDate, type CompletedWorkout, type PlannedExercise, type ProgramDayRef, type SavedProgram } from "../../../constants/programs";
-import { lastTimeCues, sessionChanges } from "../../../utils/exerciseChanges";
+import { lastTimeCues, planForDay, sessionChanges } from "../../../utils/exerciseChanges";
 import type { ExerciseDataPoint, ExerciseMetricKey, MetricKey, ProgramScope, RangeKey } from "../../../constants/progress";
 import { EXERCISE_METRIC_OPTIONS } from "../../../constants/progress";
 import { EXERCISES } from "../../../constants/exerciseData";
@@ -415,6 +415,7 @@ export function checkProgressDays(l: Lifter, snap: Snapshot): { problems: Proble
           history: snap.history,
           tracks: cards,
           todayYMD: snap.today,
+          planNow: planForDay(snap.programs.find(p => p.id === day.programId), day.dayId),
         });
         charts.push({ day, name: r.name, points, slots, scopeLabel: label });
         out.push(...checkChart(l, snap, scoped, day, r.name, points, logged, where));

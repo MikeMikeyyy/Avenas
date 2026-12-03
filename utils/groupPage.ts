@@ -53,6 +53,10 @@ export type GroupPageData = {
   activeProgramByClient: Record<string, string>;
   /** Unread messages in the group's chat, the Group Chat button's badge. */
   unread: number;
+  /** When its newest message from someone else came, so the badge clears the
+   *  moment the chat is read (utils/readMarks.ts unreadNow). Absent on a copy
+   *  saved before it was kept. */
+  unreadLastInAtISO?: string;
   /** Whether I've starred this group. */
   isFavourite: boolean;
   /** Starred PEOPLE, oldest star first: the order they're pinned in. */
@@ -171,7 +175,8 @@ export async function loadGroupPage(owner: string, groupId: string): Promise<Gro
       members,
       clients: roster.clients.filter(c => memberIds.has(c.id)),
       activeProgramByClient,
-      unread,
+      unread: unread.count,
+      unreadLastInAtISO: unread.lastInAtISO,
       isFavourite: favGroups.has(groupId),
       favouriteMemberIds: [...favMembers],
       groupShares,

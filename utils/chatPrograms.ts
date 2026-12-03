@@ -19,7 +19,7 @@ import type { AccountType } from "../contexts/AccountTypeContext";
 import type { MessageAttachment, ProgramAttachment } from "../constants/chat";
 import type { SavedProgram } from "../constants/programs";
 import { placeConnection } from "./rosterPlace";
-import { mediaAttachmentOf } from "./chatMedia";
+import { mediaAttachmentOf, voiceAttachmentOf } from "./chatMedia";
 
 /** The most a note sent with a program may run to: the message's body (the
  *  line before it included) stays inside the server's 4000, and its card
@@ -56,10 +56,10 @@ export function programMessageBody(a: Pick<ProgramAttachment, "mode" | "name" | 
 }
 
 /** A message's attachment as the server holds it: a program (0073), a photo
- *  or video (0074), or nothing for one this app can't draw. Never trusts its
- *  shape. */
+ *  or video (0074), a voice message (0076), or nothing for one this app can't
+ *  draw. Never trusts its shape. */
 export function attachmentOf(raw: unknown): MessageAttachment | undefined {
-  return programAttachmentOf(raw) ?? mediaAttachmentOf(raw);
+  return programAttachmentOf(raw) ?? mediaAttachmentOf(raw) ?? voiceAttachmentOf(raw);
 }
 
 /** A program as the server holds it, or nothing for anything else. */

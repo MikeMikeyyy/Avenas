@@ -2,7 +2,8 @@
 //
 // What holding a chat message works with (0072), worked out one way for a
 // chat with one person and a group's: the reactions on it, a reply's quote
-// and the words over it, and when it was sent. Pure, no React.
+// and the words over it, and when it was sent; and, in a chat with one
+// person, which message "Seen" goes under. Pure, no React.
 
 import { relativeDayLabel } from "./dates";
 import type { QuotedMessage } from "../constants/chat";
@@ -106,4 +107,24 @@ export function sentLabel(iso: string): string {
   if (Number.isNaN(d.getTime())) return "";
   const day = relativeDayLabel(d);
   return day === "Today" ? clockTime(iso) : `${day} at ${clockTime(iso)}`;
+}
+
+/**
+ * The message "Seen" goes under in a chat with one person (0075; user request,
+ * 2026-12-03, never a group's chat): the thread's newest message, when it's
+ * mine and they've read up to it (`peerReadISO`, their read stamp of our
+ * thread). Nothing when the newest is theirs (their reply says they saw it),
+ * deleted, still on its way, or not read yet. Newest first, as the thread
+ * holds them.
+ */
+export function seenMessageId(
+  messages: readonly { id: string; mine: boolean; sentAtISO: string; deleted?: boolean; sending?: boolean }[],
+  peerReadISO: string | null | undefined,
+): string | null {
+  const last = messages[0];
+  if (!last || !last.mine || last.deleted || last.sending || !peerReadISO) return null;
+  const read = new Date(peerReadISO).getTime();
+  const sent = new Date(last.sentAtISO).getTime();
+  if (!Number.isFinite(read) || !Number.isFinite(sent)) return null;
+  return read >= sent ? last.id : null;
 }

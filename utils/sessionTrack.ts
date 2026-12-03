@@ -41,12 +41,12 @@
 // Pure and RN-free (verified by scripts/verify-session-track.ts).
 
 import { addDaysYMD, parseStoredDate, toYMD } from "./dates";
-import { cycleIndexForDate } from "./workout";
+import { cycleDayOn, cycleIndexForDate } from "./workout";
 import { heldOn, programAsLogged, runStartYMD } from "./programHolds";
 import { programAsRun } from "./programRuns";
 import { isDatePushed } from "./skippedDates";
 import { workoutBelongsToProgram } from "./progressStats";
-import { customDayKeyer, dayIdAt, indexOfDayId, normalizeDayName } from "./programDays";
+import { customDayKeyer, indexOfDayId, normalizeDayName } from "./programDays";
 import { programFinishDate, type CompletedWorkout, type SavedProgram } from "../constants/programs";
 
 /** A program can't run forever; this bounds the walk if a finish date can't be
@@ -77,15 +77,30 @@ const MAX_WALK_DAYS = 800;
  *   could have trained.
  */
 export function occurrencesOfDay(program: SavedProgram, dayId: string, throughYMD: string): string[] {
-  // The slot is resolved ONCE, and every date is compared against that index.
-  // Checking the day's name per date instead would also have to agree with
-  // whichever "is this a Rest" spelling the rest of the app uses; and a slot the
-  // user has since edited into a Rest day would come back with zero occurrences
-  // rather than saying plainly "there is nothing here to count".
+  // A program whose days were changed (SavedProgram.cycles) reads each date
+  // on the cycle it had that day (cycleDayOn), so a day added since never came
+  // round before it was added, and a day taken out came round until it was
+  // (user request, 2026-12-03). It's a training day on one of them, or there's
+  // nothing to count.
+  const kept = program.cycles ?? [];
+  const trainsOn = (cycle: Pick<SavedProgram, "cyclePattern" | "dayIds">): boolean => {
+    const at = indexOfDayId(cycle as SavedProgram, dayId);
+    const name = at >= 0 ? cycle.cyclePattern[at] : undefined;
+    return !!name && normalizeDayName(name) !== "rest";
+  };
+  if (!trainsOn(program) && !kept.some(trainsOn)) return [];
+  // With one cycle, the slot is resolved ONCE, and every date is compared
+  // against that index. Checking the day's name per date instead would also
+  // have to agree with whichever "is this a Rest" spelling the rest of the app
+  // uses; and a slot the user has since edited into a Rest day would come back
+  // with zero occurrences rather than saying plainly "there is nothing here to
+  // count".
   const slot = indexOfDayId(program, dayId);
-  if (slot < 0) return [];
-  const label = program.cyclePattern[slot];
-  if (!label || normalizeDayName(label) === "rest") return [];
+  const isDay = (ymd: string): boolean => {
+    if (kept.length === 0) return cycleIndexForDate(program, ymd) === slot;
+    const day = cycleDayOn(program, ymd);
+    return !!day && day.dayId === dayId && !!day.name && normalizeDayName(day.name) !== "rest";
+  };
 
   // Null when startDate can't be read: no schedule to count, never a
   // fallback date.
@@ -101,7 +116,7 @@ export function occurrencesOfDay(program: SavedProgram, dayId: string, throughYM
   for (let i = 0; i < MAX_WALK_DAYS && ymd <= lastYMD; i++, ymd = addDaysYMD(ymd, 1)) {
     if (program.pausedAt && ymd >= program.pausedAt) break;
     if (isDatePushed(program, ymd) || heldOn(program, ymd)) continue;
-    if (cycleIndexForDate(program, ymd) !== slot) continue;
+    if (!isDay(ymd)) continue;
     out.push(ymd);
   }
   return out;
@@ -174,9 +189,11 @@ export function placeSessions(
   sessions: readonly Pick<CompletedWorkout, "id" | "date">[],
 ): Record<string, number> {
   const placed: Record<string, number> = {};
-  const slot = indexOfDayId(program, dayId);
   const startYMD = runStartYMD(program);
-  if (slot < 0 || !startYMD) return placed;
+  // A day gone from the cycle now is still placed on the cycles it was in
+  // before its program's days were changed (SavedProgram.cycles).
+  const onCycle = (c: Pick<SavedProgram, "cyclePattern" | "dayIds">) => indexOfDayId(c as SavedProgram, dayId) >= 0;
+  if (!startYMD || (!onCycle(program) && !(program.cycles ?? []).some(onCycle))) return placed;
   const { dates, cameRound } = occurrences;
   for (const w of sessions) {
     // The latest occurrence come round on or before its date.
@@ -190,8 +207,12 @@ export function placeSessions(
     // off): the day was still to come in this cycle. The slot its date had
     // that day (programAsLogged): on a held day, before the hold was resumed,
     // which otherwise moved it to another occurrence.
-    const at = w.date >= startYMD ? cycleIndexForDate(programAsLogged(program, w.date), w.date) : null;
-    if (at !== null && at <= slot) placed[w.id] = before + 1;
+    // Both read on the cycle the program had that day: a change of its days
+    // since moved the day's place (programAsLogged keeps the one before).
+    const asLogged = programAsLogged(program, w.date);
+    const at = w.date >= startYMD ? cycleIndexForDate(asLogged, w.date) : null;
+    const own = indexOfDayId(asLogged, dayId);
+    if (at !== null && own >= 0 && at <= own) placed[w.id] = before + 1;
     else if (before >= 0) placed[w.id] = before;
   }
   return placed;
@@ -565,12 +586,13 @@ export function buildSessionTracks(
     // Before every run, nothing was scheduled.
     if (run < 0 || runs[run].startYMD > w.date) continue;
     const p = runs[run].program;
-    const slot = cycleIndexForDate(p, w.date);
-    if (slot === null) continue;
-    const label = p.cyclePattern[slot];
+    // The day as the cycle had it that day (cycleDayOn).
+    const day = cycleDayOn(p, w.date);
+    if (day === null) continue;
+    const label = day.name;
     if (!label || normalizeDayName(label) === "rest") continue;
     // A pushed or held date isn't an occurrence, so it can't be in here.
-    if (trackFor(program, run, dayIdAt(p, slot)).replacedDates.includes(w.date)) {
+    if (trackFor(program, run, day.dayId).replacedDates.includes(w.date)) {
       insteadOfById[w.id] = label;
     }
   }

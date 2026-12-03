@@ -10,14 +10,17 @@
 // muscles until six exercises are in and the rest behind Show all, which
 // never splits a muscle; then each program's own, in a folded card saying how
 // many. A row is the exercise's name, a little chart of both lines, green over
-// blue, laid out by the times it came round as the full chart is, and each
-// program's change level with its line. A tap charts the exercise in full
-// below.
+// blue, laid out by the times it came round as the full chart is, each line
+// its change from its first session, so the two start level, and each
+// program's change level with its line, coming in as the lines draw out to
+// it. A tap charts the exercise in full below.
 
 import { useCallback, useMemo, useRef, type ReactNode } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from "react-native";
-import Reanimated, { useAnimatedStyle, useReducedMotion, useSharedValue, type SharedValue } from "react-native-reanimated";
-import Svg, { Circle, Polyline } from "react-native-svg";
+import Reanimated, {
+  Extrapolation, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, type SharedValue,
+} from "react-native-reanimated";
+import Svg, { Polyline } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import NeuCard from "../NeuCard";
@@ -33,9 +36,9 @@ import type { ExerciseDataPoint } from "../../constants/progress";
 import type { CustomExercise } from "../../constants/exercises";
 import { isDeletedExercise } from "../../utils/customExercises";
 import {
-  lineChange, liftSlots, liftsByMuscle, wholeGroupsShown, type CompareLift, type LiftMuscleGroup, type LiftSlot,
+  lineChange, lineValue, liftSlots, liftsByMuscle, wholeGroupsShown, type CompareLift, type LiftMuscleGroup, type LiftSlot,
 } from "../../utils/programCompare";
-import { carriedLine } from "../../utils/compareChartLayout";
+import { progressLine, progressScale } from "../../utils/compareChartLayout";
 import { fmtChange, hasTopWeight } from "../../utils/exerciseChartLayout";
 import { playEntrance } from "./chartEntrance";
 import { useRevealOnScroll } from "./revealOnScroll";
@@ -47,6 +50,9 @@ const PAD = 4;
 /** The pause between the first little chart coming into sight and all of
  *  them drawing out, so there's time to look. */
 const DRAW_PAUSE_MS = 1000;
+/** How far the lines have drawn out when the changes beside them start to
+ *  come in, so each arrives as its line reaches it. */
+const CHANGES_FROM = 0.7;
 /** Each program's band, green's over blue's, and the space between them. */
 const LANE_GAP = 6;
 const LANE_H = (H - 2 * PAD - LANE_GAP) / 2;
@@ -63,34 +69,31 @@ const FIRST_ROWS = 6;
 const CHANGE_W = 44;
 const NO_MISSES: { green: string[]; blue: string[] } = { green: [], blue: [] };
 
-/** What a lift's little chart plots at each place in its row: its top set, or
- *  at bodyweight the best set's reps; nothing where it was missed. */
+/** What a lift's little chart reads at each place in its row (lineValue):
+ *  nothing where it was missed. */
 function valuesOf(row: readonly LiftSlot[], weighted: boolean): (number | null)[] {
-  return row.map(({ point: p }) => {
-    if (!p) return null;
-    return weighted ? (hasTopWeight(p) ? p.topWeight : null) : p.sets.reduce((m, s) => (s.reps > m ? s.reps : m), 0);
-  });
+  return row.map(({ point: p }) => (p ? lineValue(p, weighted) : null));
 }
 
 /** A lift's two lines in a few points, laid out by its places as the chart is.
- *  Green's in a band over blue's, always (user request, 2026-10-14: at the same
- *  weight the two lines met, and blue's read as joined to green's dot), both
- *  bands on one scale, so the higher still sits higher in its own. Lines, with
- *  no dot for every session (user request, 2026-11-25: ten weeks of sessions
- *  made a row of dots crowded together), and through a missed session the
- *  line carries the one before it on, flat, to the next (carriedLine; user
- *  request, 2026-11-29: it went dotted there, with a dot on a session no solid
- *  line reached). Only a lone session with nothing after it has no line to
- *  draw, so it's a dot, blue's a ring. */
-function MiniChart({ lift, missed, weighted, isDark, card, shown, onSeen }: {
+ *  Each line is its change from its first session logged (progressLine; user
+ *  request, 2026-12-03: drawn by weight, a program that started lighter began
+ *  lower in its band, so a row's two lines started at different heights), so
+ *  both start at the row's first place, level in their bands, and go from
+ *  there on one scale (progressScale), the bigger gain climbing further.
+ *  Green's band is over blue's, always (user request, 2026-10-14: at the same
+ *  weight the two lines met, and blue's read as joined to green's dot), and a
+ *  lift only one program did is in a band in the middle. Lines only, never a
+ *  dot (user requests: 2026-11-25, ten weeks of sessions made a row of dots
+ *  crowded together; 2026-12-03, a lone session's dot standing out at the
+ *  start of its row), through a missed session carrying the one before it on,
+ *  flat, to the next (user request, 2026-11-29). */
+function MiniChart({ lift, missed, weighted, isDark, shown, onSeen }: {
   lift: CompareLift;
   missed: { green: string[]; blue: string[] };
   /** Drawn by weight (either program lifted one), else by reps. */
   weighted: boolean;
   isDark: boolean;
-  /** What it's drawn on, which a lone session's blue ring is filled with: the
-   *  card, or the wash of the row being charted. */
-  card: string;
   /** How far the whole list's lines have drawn out, 0 to 1. */
   shown: SharedValue<number>;
   /** It's been scrolled into sight. */
@@ -99,46 +102,36 @@ function MiniChart({ lift, missed, weighted, isDark, card, shown, onSeen }: {
   // Drawn out left to right with every other one in the list, once the
   // first of them is seen (CompareLiftList).
   const { ref, onLayout } = useRevealOnScroll(onSeen);
-  const revealStyle = useAnimatedStyle(() => ({ width: shown.value * W }));
+  const revealStyle = useAnimatedStyle(() => ({ width: shown.get() * W }));
 
   const gRow = liftSlots(lift.green, missed.green);
   const bRow = liftSlots(lift.blue, missed.blue);
-  const g = valuesOf(gRow, weighted);
-  const b = valuesOf(bRow, weighted);
   const n = Math.max(gRow.length, bRow.length, 2);
-  const all = [...g, ...b].filter((v): v is number => v !== null);
-  // Only one program's line to draw: it sits in the middle, not in its band.
-  const alone = g.every(v => v === null) || b.every(v => v === null);
-  if (all.length === 0) return <View style={{ width: W, height: H }} />;
-  let lo = Math.min(...all);
-  let hi = Math.max(...all);
-  if (!(hi > lo)) { hi += 1; lo -= 1; }
-  const x = (i: number) => PAD + (i * (W - 2 * PAD)) / (n - 1);
-  // A lone session's dot, smaller when the places crowd so it stays clear of
-  // the lines either side.
-  const r = Math.max(1.6, Math.min(3, (W - 2 * PAD) / (n - 1) / 3));
-
-  // An assisted lift's weights are help, less the stronger, so its lines are
-  // drawn the other way up, as its Strength chart is (utils/assisted.ts): up
-  // still means stronger. They climbed as the help went up.
-  const flipped = weighted && [...lift.green, ...lift.blue].some(p => p.isAssisted);
-  const lineOf = (vs: (number | null)[], color: string, side: "green" | "blue") => {
-    const top = alone ? ALONE_TOP : LANE_TOP[side];
-    const y = (v: number) => (flipped
-      ? top + ((v - lo) / (hi - lo)) * LANE_H
-      : top + LANE_H - ((v - lo) / (hi - lo)) * LANE_H);
-    const line = carriedLine(vs);
+  // An assisted lift's weights are help, less the stronger, so its line
+  // climbs as its help comes down, as its change says (utils/assisted.ts).
+  const assisted = weighted && [...lift.green, ...lift.blue].some(p => p.isAssisted);
+  // With neither to draw it's still watched, being seen starting the list's
+  // lines and the changes beside them (CompareLiftList), which wait for it.
+  const lines = {
+    green: progressLine(valuesOf(gRow, weighted), assisted),
+    blue: progressLine(valuesOf(bRow, weighted), assisted),
+  };
+  const { lo, hi } = progressScale([lines.green, lines.blue]);
+  // Only one program did it: its line in the middle, level with its change.
+  // Both did, each keeps its own band, a side with nothing to draw (at
+  // bodyweight in a chart by weight) leaving its band empty beside its
+  // change, so the other's line never jumps to the middle.
+  const alone = lift.green.length === 0 || lift.blue.length === 0;
+  const x = (slot: number) => PAD + (slot * (W - 2 * PAD)) / (n - 1);
+  const lineOf = (side: "green" | "blue", color: string) => {
+    const line = lines[side];
     if (line.length === 0) return null;
-    if (line.length === 1) {
-      const [d] = line;
-      return side === "green"
-        ? <Circle key={`${side}-lone`} cx={x(d.slot)} cy={y(d.v)} r={r} fill={color} />
-        : <Circle key={`${side}-lone`} cx={x(d.slot)} cy={y(d.v)} r={r - 0.4} fill={card} stroke={color} strokeWidth={1.6} />;
-    }
+    const top = alone ? ALONE_TOP : LANE_TOP[side];
+    const y = (pct: number) => top + LANE_H - ((pct - lo) / (hi - lo)) * LANE_H;
     return (
       <Polyline
-        key={`${side}-line`}
-        points={line.map(d => `${x(d.slot)},${y(d.v)}`).join(" ")}
+        key={side}
+        points={line.map(d => `${x(d.slot)},${y(d.pct)}`).join(" ")}
         fill="none"
         stroke={color}
         strokeWidth={2}
@@ -152,11 +145,31 @@ function MiniChart({ lift, missed, weighted, isDark, card, shown, onSeen }: {
     <View ref={ref} onLayout={onLayout} style={styles.mini}>
       <Reanimated.View style={[styles.miniReveal, revealStyle]}>
         <Svg width={W} height={H} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          {lineOf(g, ACCT, "green")}
-          {lineOf(b, compareBlue(isDark), "blue")}
+          {lineOf("green", ACCT)}
+          {lineOf("blue", compareBlue(isDark))}
         </Svg>
       </Reanimated.View>
     </View>
+  );
+}
+
+/** Each program's change beside its line, coming in as the lines draw out to
+ *  it (user request, 2026-12-03: scrolled to, the numbers were there a second
+ *  and more before the lines), there already once they have. */
+function Changes({ shown, paired, children }: {
+  shown: SharedValue<number>;
+  /** Both programs' changes, green's at the top and blue's at the foot, else
+   *  the one in the middle. */
+  paired: boolean;
+  children: ReactNode;
+}) {
+  const fadeStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(shown.get(), [CHANGES_FROM, 1], [0, 1], Extrapolation.CLAMP),
+  }));
+  return (
+    <Reanimated.View style={[styles.changes, { justifyContent: paired ? "space-between" : "center" }, fadeStyle]}>
+      {children}
+    </Reanimated.View>
   );
 }
 
@@ -293,13 +306,13 @@ export default function CompareLiftList({
             {lift.name}
             {deleted ? <Text style={[styles.deletedNote, { color: cue }]}>{" · Deleted"}</Text> : null}
           </Text>
-          <MiniChart lift={lift} missed={m} weighted={weighted} isDark={isDark} card={sel ? wash : card} shown={shown} onSeen={onSeen} />
+          <MiniChart lift={lift} missed={m} weighted={weighted} isDark={isDark} shown={shown} onSeen={onSeen} />
           {/* Green's change level with its band, blue's with its own; one
               program's, level with its line in the middle. */}
-          <View style={[styles.changes, { justifyContent: gc && bc ? "space-between" : "center" }]}>
+          <Changes shown={shown} paired={!!(gc && bc)}>
             {gc ? changeLine(gc, gInk) : null}
             {bc ? changeLine(bc, bInk) : null}
-          </View>
+          </Changes>
           <View style={styles.trail}>
             {sel
               ? <Ionicons name="checkmark-circle" size={18} color={ACCT} />

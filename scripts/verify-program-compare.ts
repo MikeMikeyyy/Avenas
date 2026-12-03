@@ -8,16 +8,21 @@
 //
 // Run: npx tsx scripts/verify-program-compare.ts
 
-import type { CompletedExercise, CompletedWorkout, SavedProgram } from "../constants/programs";
+import type { CompletedExercise, CompletedWorkout, PlannedExercise, SavedProgram } from "../constants/programs";
+import { planForDay } from "../utils/exerciseChanges";
+import { exerciseIdentity } from "../utils/exerciseNames";
 import { activateProgram, deactivateProgram } from "../utils/programLifecycle";
+import { marksAfterEdit } from "../utils/skippedDates";
 import { addDaysYMD, formatStoredDate, fromYMD, toYMD } from "../utils/dates";
 import { endingRun, programRunViews, sameRun, type RunRef } from "../utils/programRuns";
 import {
   aheadAtSamePoint, compareCandidates, compareFirstPicks, compareLifts, compareReadiness, compareStartGreen, glanceStats, greenRunFor, liftChange, liftSlots, missedDates, type LiftSlot,
-  lineChange, liftsByMuscle, muscleStatsPerWeek, programDayOf, runDates, runDays, runName, runStatus, runSummary, sessionsWithin, sharedStrength,
-  spanCaption, spanDays, weekOfDay, weeklyTotals, wholeGroupsShown, type CompareLift,
+  lineChange, lineValue, liftsByMuscle, muscleStatsPerWeek, plannedThen, plannedWhenSkipped, programDayOf, runDates, runDays, runName,
+  runStatus, runSummary, sessionsWithin, sharedStrength, spanCaption, spanDays, weekOfDay, weeklyTotals, wholeGroupsShown, type CompareLift,
 } from "../utils/programCompare";
-import { carriedLine, compareOpenX, compareWindowAxis, missedBarValue, missedBars, missedRuns, strengthLine } from "../utils/compareChartLayout";
+import {
+  compareOpenX, compareWindowAxis, missedBarValue, missedBars, missedRuns, progressLine, progressScale, strengthLine,
+} from "../utils/compareChartLayout";
 import { exerciseChartGeometry, slotX, visibleSlots } from "../utils/exerciseChartLayout";
 import { exerciseDaySlots } from "../utils/exerciseDaySlots";
 import { collectExerciseHistory } from "../utils/progressStats";
@@ -335,7 +340,11 @@ eq(sqB.map(s => (s.point ? "done" : "missed")), ["done", "done", "done", "done",
   eq(missedDates(g3, "Barbell Back Squat", sq3.green, TODAY), ["2026-09-30", "2026-10-07"], "trained without it while it was planned: missed");
   const g4 = greenRunFor({ kind: "current" }, programs, without(false))!;
   const sq4 = compareLifts(g4, blue).both[1];
-  eq(missedDates(g4, "Barbell Back Squat", sq4.green, TODAY), ["2026-09-30"], "trained without it when the day didn't plan it: not missed");
+  // And the Legs skipped before it, between a session with the squat and one
+  // whose day no longer had it, isn't either: the program was changed
+  // somewhere between (plannedWhenSkipped, 2026-12-03).
+  eq(missedDates(g4, "Barbell Back Squat", sq4.green, TODAY), [],
+    "trained without it when the day didn't plan it: not missed, nor the day skipped before, the change somewhere between");
   // Swapped out, before plans were saved: still missed.
   const swapped = [
     ...noToday.filter(w => !(w.programId === "PPL" && w.date === "2026-10-07")),
@@ -475,6 +484,7 @@ near(liftChange(bench.green), (87.5 / 80 - 1) * 100, "green's bench, first to la
     history: h,
     tracks: buildSessionTracks(h, all.map(q => (q.id === p.id ? p : q)), today),
     todayYMD: today,
+    planNow: planForDay(p, dayId),
   });
   const read = (slots: ReturnType<typeof daySlots>) => slots.map(s => `${s.number}${s.point ? "" : " missed"}`);
 
@@ -506,7 +516,7 @@ near(liftChange(bench.green), (87.5 / 80 - 1) * 100, "green's bench, first to la
   // cards are.
   const counted = exerciseDaySlots({
     exercise: SQUAT, points: legs.flatMap(s => (s.point ? [s.point] : [])),
-    programPoints: [], history, tracks: buildSessionTracks([], [], TODAY), todayYMD: TODAY,
+    programPoints: [], history, tracks: buildSessionTracks([], [], TODAY), todayYMD: TODAY, planNow: undefined,
   });
   eq(read(counted), ["1", "2", "3", "4"], "sessions no track holds: counted");
   const rerun: SavedProgram = { ...UL, status: "active", startDate: "05 Oct 2026", completedDate: "26 Jul 2026", currentWeek: 2 };
@@ -583,20 +593,42 @@ near(liftChange(bench.green), (87.5 / 80 - 1) * 100, "green's bench, first to la
 
 // ─── The exercise list: its little charts and its muscles (D, 2026-11-29) ───
 {
-  // A miss carries the session before it on, so the line only goes flat
-  // through it; nothing is drawn before the first session.
-  eq(carriedLine([25, null, null, 30, null]), [{ slot: 0, v: 25 }, { slot: 1, v: 25 }, { slot: 2, v: 25 }, { slot: 3, v: 30 }, { slot: 4, v: 30 }],
-    "logged twice in five: flat at 25 through the 2nd and 3rd, then 30 from the 4th out to the 5th");
-  eq(carriedLine([null, 60, 60, 65, null]).map(d => d.slot), [1, 2, 3, 4], "missed the 1st: the line starts at the 2nd, its first session");
-  eq(carriedLine([40]), [{ slot: 0, v: 40 }], "one session: one place, the chart's lone dot");
-  eq(carriedLine([null, null]), [], "nothing done: no line");
+  // Each line is its change from its first session (2026-12-03), a miss
+  // carrying the place before it on, so the line only goes flat through it.
+  eq(progressLine([25, null, null, 30, null], false), [
+    { slot: 0, pct: 0 }, { slot: 1, pct: 0 }, { slot: 2, pct: 0 }, { slot: 3, pct: 20 }, { slot: 4, pct: 20 },
+  ], "logged twice in five: level through the 2nd and 3rd, then 20% up from the 4th out to the 5th");
+  eq(progressLine([null, 60, 60, 66, null], false), [
+    { slot: 0, pct: 0 }, { slot: 1, pct: 0 }, { slot: 2, pct: 0 }, { slot: 3, pct: 10 }, { slot: 4, pct: 10 },
+  ], "missed the 1st: the line still starts at the 1st place, level up to its first session");
+  eq(progressLine([40], false), [{ slot: 0, pct: 0 }, { slot: 1, pct: 0 }], "one session: a level line out to the next place, never a dot");
+  eq(progressLine([null, null], false), [], "nothing done: no line");
+  eq(progressLine([40, 30, 20], true).map(d => d.pct), [0, 25, 50], "assisted: the help coming down climbs, as its change says");
+  eq(progressLine([0, 10], true).map(d => d.pct), [0, 0], "assisted from no help at all: nothing to take a % of, level");
+  const started = [progressLine([60, 62.5, 65], false), progressLine([100, 105], false)];
+  eq(started.map(l => l[0]), [{ slot: 0, pct: 0 }, { slot: 0, pct: 0 }], "40 kg apart at the start: both lines start at the same point");
+  {
+    const climbing = progressScale(started);
+    eq(climbing.lo, 0, "one scale, both climbing: each starts at the foot of its band");
+    near(climbing.hi, ((65 - 60) / 60) * 100, "one scale, both climbing: its top the bigger gain");
+    const dipped = progressScale([progressLine([60, 54, 66], false), progressLine([100, 105], false)]);
+    near(dipped.lo, -10, "a dip below the start: the scale takes it in, both still starting level");
+    near(dipped.hi, 10, "a dip below the start: its top the bigger gain");
+    eq(progressScale([progressLine([40], false)]), { lo: 0, hi: 1 }, "nothing but level: at the foot, where a climb starts");
+  }
 
-  // The change beside a line is what the line draws.
+  // The change beside a line is what the line draws, where it ends.
   const p = squat.green[0];
   const bw = (reps: number) => ({ ...p, topWeight: 0, topReps: reps, sets: [{ weight: 0, reps }] });
   near(lineChange([bw(8), bw(9), bw(10)], false), 25, "at bodyweight, the best set's reps: 8 to 10 is up 25%");
   eq(lineChange([bw(8)], false), null, "one session at bodyweight: no change to show");
   eq(lineChange(squat.green, true), liftChange(squat.green), "by weight, the top set's change, as before");
+  for (const [side, slots, points] of [["green", sqG, squat.green], ["blue", sqB, squat.blue]] as const) {
+    const line = progressLine(slots.map(s => (s.point ? lineValue(s.point, true) : null)), false);
+    eq(line[0], { slot: 0, pct: 0 }, `squat, ${side}: its line starts at the 1st place, at 0`);
+    near(line[line.length - 1].pct, lineChange(points, true) ?? NaN, `squat, ${side}: its line ends at the change beside it`);
+  }
+  eq(squat.green[0].topWeight !== squat.blue[0].topWeight, true, "the squat's two programs started at different weights");
 
   const lift = (name: string): CompareLift => ({ key: name, name, green: [], blue: [] });
   const groups = liftsByMuscle([lift("Barbell Back Squat"), lift("Barbell Bench Press"), lift("Mystery Move"), lift("Lat Pulldown"), lift("Romanian Deadlift")], []);
@@ -608,6 +640,165 @@ near(liftChange(bench.green), (87.5 / 80 - 1) * 100, "green's bench, first to la
   eq(wholeGroupsShown(sized(10, 3), 6), 1, "a first muscle of ten shows whole, never split");
   eq(wholeGroupsShown(sized(3, 2), 6), 2, "five in all: every muscle shows, no Show all");
   eq(wholeGroupsShown([], 6), 0, "no exercises: nothing to show");
+}
+
+// ─── A program changed a few weeks in (user report, 2026-12-03) ─────────────
+// Green: Push Pull Legs from Mon 5 Oct, today Wed 25 Nov. Before its week 4
+// (26 Oct) the builder took Bench Press out of Push for Dumbbell Bench Press,
+// Triceps Pushdown out and Lateral Raise in, and swapped Pull's Barbell Row
+// for a Seated Cable Row. Push was skipped on 12 Oct (before) and 9 Nov
+// (after), Pull on 6 Nov (after). Blue: Upper Lower, 1 Jun to 26 Jul, changed
+// before 22 Jun (Bench out for Incline Dumbbell Press, Squat for Front Squat),
+// Upper skipped 15 Jun and 6 Jul, Lower 30 Jun. A day skipped altogether
+// missed what the day had then, never what was taken out before it or put in
+// after: every skipped day was a miss of everything the day ever had.
+{
+  const NOW = "2026-11-25";
+  const plan = (...names: string[]): PlannedExercise[] => names.map((name, i) => ({ id: `p${i}`, name }));
+  const day = (id: string, ...names: string[]) => names.map((name, i) => ({ id: `${id}${i}`, name, sets: [] }));
+  const ppl: SavedProgram = {
+    ...PPL, id: "PPL2", startDate: "05 Oct 2026", totalWeeks: 10, currentWeek: 8,
+    workouts: {
+      "0:Push": day("a", "Dumbbell Bench Press", "Overhead Press", "Dumbbell Lateral Raise"),
+      "2:Legs": day("b", "Barbell Back Squat"),
+      "4:Pull": day("c", "Seated Cable Row", "Lat Pulldown"),
+    },
+  } as unknown as SavedProgram;
+  const ul: SavedProgram = {
+    ...UL, id: "UL2",
+    workouts: { "0:Upper": day("d", "Incline Dumbbell Press", "Barbell Row"), "1:Lower": day("e", "Front Squat", "Lying Leg Curl") },
+  } as unknown as SavedProgram;
+  const lifted = (names: string[], kg: number) => names.map(n => ex(n, [[kg, 8], [kg, 8]]));
+  const ran = (programId: string, dayId: string, dates: string[], change: string, before: string[], after: string[]) =>
+    dates.map((d, i) => {
+      const names = d < change ? before : after;
+      return session(programId, d, dayId, lifted(names, 40 + i * 2.5), { plan: plan(...names) });
+    });
+  const h: CompletedWorkout[] = [
+    ...ran("PPL2", "d0", ["2026-10-05", "2026-10-19", "2026-10-26", "2026-11-02", "2026-11-16", "2026-11-23"], "2026-10-26",
+      ["Barbell Bench Press", "Overhead Press", "Triceps Pushdown"], ["Dumbbell Bench Press", "Overhead Press", "Dumbbell Lateral Raise"]),
+    ...ran("PPL2", "d2", ["2026-10-07", "2026-10-14", "2026-10-21", "2026-10-28", "2026-11-04", "2026-11-11", "2026-11-18"], "2026-10-26",
+      ["Barbell Back Squat"], ["Barbell Back Squat"]),
+    ...ran("PPL2", "d4", ["2026-10-09", "2026-10-16", "2026-10-23", "2026-10-30", "2026-11-13", "2026-11-20"], "2026-10-26",
+      ["Barbell Row", "Lat Pulldown"], ["Seated Cable Row", "Lat Pulldown"]),
+    ...ran("UL2", "d0", ["2026-06-01", "2026-06-08", "2026-06-22", "2026-06-29", "2026-07-13", "2026-07-20"], "2026-06-22",
+      ["Barbell Bench Press", "Barbell Row"], ["Incline Dumbbell Press", "Barbell Row"]),
+    ...ran("UL2", "d1", ["2026-06-02", "2026-06-09", "2026-06-16", "2026-06-23", "2026-07-07", "2026-07-14", "2026-07-21"], "2026-06-22",
+      ["Barbell Back Squat", "Lying Leg Curl"], ["Front Squat", "Lying Leg Curl"]),
+  ];
+  const g = programRunViews(ppl, h).find(v => v.ref.run === "latest")!;
+  const b = programRunViews(ul, h).find(v => v.ref.run === "latest")!;
+  const cmp = compareLifts(g, b);
+  const every = [...cmp.both, ...cmp.onlyGreen, ...cmp.onlyBlue];
+
+  // Every exercise logged is there with every session, taken out or not.
+  for (const [view, side] of [[g, "green"], [b, "blue"]] as const) {
+    const logged = new Map<string, number>();
+    for (const w of view.sessions) for (const e of w.exercises) logged.set(exerciseIdentity(e), (logged.get(exerciseIdentity(e)) ?? 0) + 1);
+    const shown = new Map(every.filter(l => l[side].length).map(l => [l.key, l[side].length]));
+    eq([...shown].sort(), [...logged].sort(), `${side}: every exercise it logged, with every session, taken out since or not`);
+  }
+
+  // Each lift's row: S a session, m a miss.
+  const row = (side: "green" | "blue", name: string) => {
+    const l = every.find(x => x.key === exerciseIdentity({ name }))!;
+    const view = side === "green" ? g : b;
+    return liftSlots(l[side], missedDates(view, l, l[side], NOW)).map(s => (s.point ? `S${s.point.date.slice(5)}` : `m${s.missed!.slice(5)}`));
+  };
+  eq(row("green", "Barbell Bench Press"), ["S10-05", "m10-12", "S10-19"], "taken out: missed on the Push skipped while it was in, not the one after");
+  eq(row("green", "Triceps Pushdown"), ["S10-05", "m10-12", "S10-19"], "taken out with nothing for it: the same");
+  eq(row("green", "Overhead Press"), ["S10-05", "m10-12", "S10-19", "S10-26", "S11-02", "m11-09", "S11-16", "S11-23"],
+    "kept through the change: both skipped Pushes missed");
+  eq(row("green", "Dumbbell Bench Press"), ["S10-26", "S11-02", "m11-09", "S11-16", "S11-23"],
+    "put in: missed on the Push skipped since, not the one before it was in");
+  eq(row("green", "Dumbbell Lateral Raise"), ["S10-26", "S11-02", "m11-09", "S11-16", "S11-23"], "put in, new to the day: the same");
+  eq(row("green", "Barbell Row"), ["S10-09", "S10-16", "S10-23"], "swapped out: the Pull skipped after isn't its");
+  eq(row("green", "Seated Cable Row"), ["S10-30", "m11-06", "S11-13", "S11-20"], "swapped in: the Pull skipped after is");
+  // Blue's Upper skipped on 15 Jun sits between its last session with Bench
+  // (8 Jun) and its first without (22 Jun): where the change came can't be
+  // told, so it's no miss of either.
+  eq(row("blue", "Barbell Bench Press"), ["S06-01", "S06-08"], "blue, taken out: the Upper skipped as it changed isn't its, nor the one after");
+  eq(row("blue", "Incline Dumbbell Press"), ["S06-22", "S06-29", "m07-06", "S07-13", "S07-20"],
+    "blue, put in: only the Upper skipped since, not the one as it changed");
+  eq(row("blue", "Barbell Back Squat"), ["S06-02", "S06-09", "S06-16"], "blue, swapped out: the Lower skipped after isn't its");
+  eq(row("blue", "Front Squat"), ["S06-23", "m06-30", "S07-07", "S07-14", "S07-21"], "blue, swapped in: the Lower skipped after is");
+  eq(row("blue", "Barbell Row"), ["S06-01", "S06-08", "m06-15", "S06-22", "S06-29", "m07-06", "S07-13", "S07-20"],
+    "blue, kept: both skipped Uppers missed");
+
+  // The exercise's own chart under its program reads them the same way.
+  const tracks = buildSessionTracks(h, [ppl, ul], NOW);
+  const chart = (name: string) => exerciseDaySlots({
+    exercise: name,
+    points: collectExerciseHistory(h.filter(w => w.programId === "PPL2" && w.dayId === "d0"), name),
+    programPoints: collectExerciseHistory(h.filter(w => w.programId === "PPL2"), name),
+    history: h, tracks, todayYMD: NOW, planNow: planForDay(ppl, "d0"),
+  }).map(s => `${s.number}${s.point ? "" : " missed"}`);
+  eq(chart("Barbell Bench Press"), ["1", "2 missed", "3"], "the chart, taken out: its 6th, skipped after, isn't missed");
+  eq(chart("Dumbbell Bench Press"), ["4", "5", "6 missed", "7", "8"], "the chart, put in: its 2nd, skipped before, isn't missed");
+
+  // The rule alone: a skipped day between two trained days that had it is a
+  // miss; where the two differ, the change came between and it isn't; with
+  // none trained before, the one after says; past the last, the day now.
+  const held = (...pairs: [number, boolean][]) => new Map(pairs);
+  eq(plannedWhenSkipped(held([0, true], [2, true]), 1, false), true, "both sides had it: missed");
+  eq(plannedWhenSkipped(held([0, true], [2, false]), 1, false), false, "taken out somewhere between: not a miss");
+  eq(plannedWhenSkipped(held([0, false], [2, true]), 1, true), false, "put in somewhere between: not a miss");
+  eq(plannedWhenSkipped(held([1, true]), 0, false), true, "none trained before: the one after says");
+  eq([plannedWhenSkipped(held([0, true]), 3, true), plannedWhenSkipped(held([0, true]), 3, false)], [true, false],
+    "past the last: the day as the program has it now");
+  eq(plannedWhenSkipped(held(), 0, true), true, "never trained: the day now");
+  // A session saved before plans (0046) had what it did; one with a plan,
+  // what it planned, an exercise added in the session not among them.
+  const legacy = session("PPL2", "2026-10-05", "d0", [ex("Barbell Bench Press", [[80, 8]])]);
+  const key = exerciseIdentity({ name: "Barbell Bench Press" });
+  eq([plannedThen(legacy, key, true), plannedThen(legacy, key, false)], [true, false], "no plan: what it did");
+  eq(plannedThen({ ...legacy, plan: plan("Overhead Press") }, key, true), false, "added in the session, not planned: not the day's");
+}
+
+// ─── Its days changed a few weeks in (user request, 2026-12-03) ─────────────
+// Push Pull Legs from Mon 5 Oct; on Mon 26 Oct the builder makes Legs a rest
+// day and puts Arms on Saturday's (a new day). The cycle it left is kept for
+// the days gone by (utils/programCycles.ts): before it, the comparison read
+// Arms' exercises as missed on the three Saturdays before Arms existed, and
+// At a glance counted three workouts never planned.
+{
+  const NOW = "2026-11-25";
+  const pe = (id: string, name: string) => ({ id, name, sets: [] });
+  const before: SavedProgram = {
+    id: "C", name: "Push Pull Legs", totalWeeks: 10, currentWeek: 4, status: "active",
+    startDate: "05 Oct 2026", trainingDays: 3, cycleDays: 7,
+    cyclePattern: ["Push", "Rest", "Pull", "Rest", "Legs", "Rest", "Rest"],
+    dayIds: ["c0", "c1", "c2", "c3", "c4", "c5", "c6"],
+    workouts: { "0:Push": [pe("a", "Barbell Bench Press")], "2:Pull": [pe("b", "Lat Pulldown")], "4:Legs": [pe("c", "Barbell Back Squat")] },
+  } as unknown as SavedProgram;
+  const lift = (programId: string, d: string, dayId: string, name: string, i: number) =>
+    session(programId, d, dayId, [ex(name, [[40 + i * 2.5, 8]])]);
+  const h: CompletedWorkout[] = [
+    ...["2026-10-05", "2026-10-12", "2026-10-19", "2026-10-26", "2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23"]
+      .map((d, i) => lift("C", d, "c0", "Barbell Bench Press", i)),
+    ...["2026-10-07", "2026-10-14", "2026-10-21", "2026-10-28", "2026-11-04", "2026-11-11", "2026-11-18"]
+      .map((d, i) => lift("C", d, "c2", "Lat Pulldown", i)),
+    ...["2026-10-09", "2026-10-16", "2026-10-23"].map((d, i) => lift("C", d, "c4", "Barbell Back Squat", i)),
+    ...["2026-10-31", "2026-11-07", "2026-11-14", "2026-11-21"].map((d, i) => lift("C", d, "c7", "Hammer Curl", i)),
+  ];
+  const edited = marksAfterEdit(before, {
+    ...before,
+    cyclePattern: ["Push", "Rest", "Pull", "Rest", "Rest", "Arms", "Rest"],
+    dayIds: ["c0", "c1", "c2", "c3", "c4", "c7", "c6"],
+    workouts: { "0:Push": [pe("a", "Barbell Bench Press")], "2:Pull": [pe("b", "Lat Pulldown")], "5:Arms": [pe("d", "Hammer Curl")] },
+  } as unknown as SavedProgram, "2026-10-26");
+  const g = programRunViews(edited, h).find(v => v.ref.run === "latest")!;
+  const b = programRunViews(UL, history).find(v => v.ref.run === "latest")!;
+  const lifts = compareLifts(g, b);
+  const all = [...lifts.both, ...lifts.onlyGreen];
+  const missedOf = (name: string) => {
+    const l = all.find(x => x.key === exerciseIdentity({ name }))!;
+    return missedDates(g, l, l.green, NOW);
+  };
+  eq(missedOf("Hammer Curl"), [], "Arms' exercise: no misses on the Saturdays before Arms was there");
+  eq(missedOf("Barbell Back Squat"), [], "Legs' exercise: none after Legs was taken out");
+  const glance = glanceStats(g, spanDays(g, b, "whole", NOW).green, h, NOW);
+  eq([glance.workoutsDone, glance.workoutsPlanned], [22, 22], "At a glance: every workout planned was done, none counted before Arms was there");
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

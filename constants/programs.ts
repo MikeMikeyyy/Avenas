@@ -421,6 +421,8 @@ export type ProgramHold = {
 export type ProgramRun = {
   /** As the run left them. */
   startDate: string;
+  /** The cycles it ran with before its last one (ProgramCycle). */
+  cycles?: ProgramCycle[];
   cycleOffset?: number;
   holds?: ProgramHold[];
   skippedDates?: string[];
@@ -437,6 +439,31 @@ export type ProgramRun = {
   /** "YYYY-MM-DD" its last day: the day it was finished, or for a shelved run
    *  the day before the program was started again. */
   endDate: string;
+};
+
+/**
+ * A cycle a run of a program ran with before its days were changed (user
+ * request, 2026-12-03). The cycle maths has one cycle for every date, so a
+ * change of days (one added, one made a rest day, two swapped, the cycle made
+ * longer) re-labelled every day gone by: a day added in week 4 read as missed
+ * in weeks 1 to 3, a day taken out renumbered its sessions. Each date up to
+ * `until` reads its day through the cycle kept here instead
+ * (utils/programHolds.ts programAsOf). Kept by the change itself
+ * (utils/programCycles.ts withCycleKept, from utils/skippedDates.ts
+ * marksAfterEdit, which every change of a program's days goes through).
+ */
+export type ProgramCycle = {
+  /** "YYYY-MM-DD", the last day it was in use: the day before the change
+   *  (today always reads the cycle the program has). */
+  until: string;
+  cycleDays: number;
+  cyclePattern: string[];
+  dayIds?: string[];
+  /** cycleOffset as it was, and how many of the run's holds there were then:
+   *  a hold resumed since (or a Set Workout Date, also a hold) moved the offset
+   *  on for the cycle after it, never this one. */
+  cycleOffset?: number;
+  holdsThen: number;
 };
 
 export type SavedProgram = {
@@ -502,6 +529,15 @@ export type SavedProgram = {
    * without, and so does a duplicate. Synced (migration 0047).
    */
   runs?: ProgramRun[];
+  /**
+   * The cycles this run ran with before its current one, oldest first, each
+   * read for the dates up to its `until` (ProgramCycle). A new run starts
+   * without (its run keeps them, ProgramRun.cycles), and like runs they're the
+   * user's own history: never sent on, a copy accepted or a duplicate starts
+   * without. Synced (migration 0077), with the program's days (utils/
+   * syncMerge.ts PROGRAM_PARTS "plan").
+   */
+  cycles?: ProgramCycle[];
   trainingDays: number;
   cycleDays: number;
   cyclePattern: string[];

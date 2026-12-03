@@ -34,10 +34,16 @@ import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../constants/theme";
 import { PILL_SHADOW } from "../../constants/buttons";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useAccountType } from "../../contexts/AccountTypeContext";
+import { useAuth } from "../../contexts/AuthContext";
+import { useReadMarks } from "../../hooks/useReadMarks";
+import { groupMark, lastInAt, personMark, unreadNow } from "../../utils/readMarks";
 import { loadChatContacts, loadAllThreads, broadcastMessage, loadReads, countUnreadInThread, previewText } from "../../utils/chatStore";
 import { loadGroupRows, type GroupChatRow } from "../../utils/groupStore";
 import { makeInitials } from "../../utils/trainerStore";
 import { getMyConnections } from "../../lib/connections";
+import { isCloudContactId } from "../../lib/chat";
+import type { RecordedVoice } from "../../lib/voiceAudio";
+import { sendVoiceToMany } from "../../utils/voiceSend";
 import UnreadBadge from "../../components/UnreadBadge";
 import { loadBlockedIds, syncHiddenMessages } from "../../utils/moderation";
 import { groupIdFromKey, toGroupKey } from "../../constants/groups";
@@ -63,7 +69,9 @@ type Row = ChatContact & {
   lastText: string;
   lastAtISO: string;
   unreadCount: number;
-  unread: boolean;
+  /** When its newest message from someone else came, so its count clears the
+   *  moment the chat is read, before the list reloads (utils/readMarks.ts). */
+  lastInAtISO: string;
   sortKey: number;
   kind: "person" | "group";
 };
@@ -74,6 +82,9 @@ export default function MessagesScreen() {
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
   const { accountType } = useAccountType();
+  const { userId } = useAuth();
+  // A chat read clears its row's count at once, before the list reloads.
+  const marks = useReadMarks(userId ?? "");
 
   const [contacts, setContacts] = useState<ChatContact[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
@@ -90,13 +101,12 @@ export default function MessagesScreen() {
     const personRows: Row[] = people.map(c => {
       const msgs = (threads[c.id] ?? []).filter(m => !hidden.has(m.id)); // drop reported messages
       const last = msgs[msgs.length - 1];
-      const unreadCount = countUnreadInThread(msgs, reads[c.id]);
       return {
         ...c,
         lastText: previewText(last),
         lastAtISO: last?.sentAtISO ?? "",
-        unreadCount,
-        unread: unreadCount > 0,
+        unreadCount: countUnreadInThread(msgs, reads[c.id]),
+        lastInAtISO: lastInAt(msgs),
         sortKey: last ? new Date(last.sentAtISO).getTime() : 0,
         kind: "person" as const,
       };
@@ -112,7 +122,7 @@ export default function MessagesScreen() {
       lastText: g.lastText,
       lastAtISO: g.lastAtISO,
       unreadCount: g.unreadCount,
-      unread: g.unreadCount > 0,
+      lastInAtISO: g.lastInAtISO ?? "",
       sortKey: g.lastAtISO ? new Date(g.lastAtISO).getTime() : 0,
       kind: "group" as const,
     }));
@@ -199,6 +209,33 @@ export default function MessagesScreen() {
     }
   };
 
+  /** New message's voice message (0076): one to each person picked, in their
+   *  own chat. Only to people connected in the app: a contact kept on this
+   *  phone alone has nowhere to keep one. */
+  const handleSendVoice = async (ids: string[], voice: RecordedVoice) => {
+    const real = ids.filter(isCloudContactId);
+    if (real.length === 0) {
+      Alert.alert("Voice message not sent", "Voice messages go to people you're connected with in the app.");
+      return;
+    }
+    setComposeOpen(false);
+    const { sent, failed } = await sendVoiceToMany(real, voice);
+    await load();
+    if (failed.length > 0) {
+      Alert.alert(
+        sent.length === 0 ? "Voice message not sent" : "Voice message not sent to everyone",
+        sent.length === 0
+          ? "Check your connection and try again."
+          : `It didn't reach ${failed.length} of ${real.length}. Check your connection and try again.`,
+      );
+      return;
+    }
+    if (sent.length === 1) {
+      const c = contacts.find(x => x.id === sent[0]);
+      if (c) router.navigate({ pathname: "/trainer/chat/[id]", params: { id: c.id, name: c.name, initials: c.initials, photo: c.photoUri ?? "" } });
+    }
+  };
+
   const q = search.trim().toLowerCase();
   const visibleRows = q ? rows.filter(r => r.name.toLowerCase().includes(q)) : rows;
 
@@ -279,37 +316,45 @@ export default function MessagesScreen() {
         ) : visibleRows.length === 0 ? (
           <Text style={[styles.noMatch, { color: t.ts }]}>No people match “{search.trim()}”.</Text>
         ) : (
-          visibleRows.map(r => (
-            <BounceButton key={r.id} style={{ marginBottom: 10 }} onPress={() => openThread(r)} accessibilityLabel={r.kind === "group" ? `Open group ${r.name}` : `Open chat with ${r.name}`}>
-              <NeuCard dark={isDark} radius={16}>
-                <View style={styles.row}>
-                  {r.kind === "group" ? (
-                    <GroupAvatar uri={r.photoUri} size={48} isDark={isDark} colorKey={groupIdFromKey(r.id)} />
-                  ) : (
-                    <Avatar
-                      uri={r.photoUri}
-                      initials={r.initials}
-                      size={48}
-                      colorKey={r.id}
-                      textStyle={styles.avatarText}
-                    />
-                  )}
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.rowTop}>
-                      <Text style={[styles.name, { color: t.tp }]} numberOfLines={1}>{r.name}</Text>
-                      {r.lastAtISO ? <Text style={[styles.time, { color: t.ts }]}>{fmtAgo(r.lastAtISO)}</Text> : null}
-                    </View>
-                    <View style={styles.rowBottom}>
-                      <Text style={[styles.preview, { color: r.unread ? t.tp : t.ts, fontFamily: r.unread ? FontFamily.semibold : FontFamily.regular }]} numberOfLines={1}>
-                        {r.lastText}
-                      </Text>
-                      <UnreadBadge count={r.unreadCount} />
+          visibleRows.map(r => {
+            const unreadCount = unreadNow(
+              r.unreadCount,
+              r.lastInAtISO,
+              marks[r.kind === "group" ? groupMark(groupIdFromKey(r.id)) : personMark(r.id)],
+            );
+            const unread = unreadCount > 0;
+            return (
+              <BounceButton key={r.id} style={{ marginBottom: 10 }} onPress={() => openThread(r)} accessibilityLabel={r.kind === "group" ? `Open group ${r.name}` : `Open chat with ${r.name}`}>
+                <NeuCard dark={isDark} radius={16}>
+                  <View style={styles.row}>
+                    {r.kind === "group" ? (
+                      <GroupAvatar uri={r.photoUri} size={48} isDark={isDark} colorKey={groupIdFromKey(r.id)} />
+                    ) : (
+                      <Avatar
+                        uri={r.photoUri}
+                        initials={r.initials}
+                        size={48}
+                        colorKey={r.id}
+                        textStyle={styles.avatarText}
+                      />
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.rowTop}>
+                        <Text style={[styles.name, { color: t.tp }]} numberOfLines={1}>{r.name}</Text>
+                        {r.lastAtISO ? <Text style={[styles.time, { color: t.ts }]}>{fmtAgo(r.lastAtISO)}</Text> : null}
+                      </View>
+                      <View style={styles.rowBottom}>
+                        <Text style={[styles.preview, { color: unread ? t.tp : t.ts, fontFamily: unread ? FontFamily.semibold : FontFamily.regular }]} numberOfLines={1}>
+                          {r.lastText}
+                        </Text>
+                        <UnreadBadge count={unreadCount} />
+                      </View>
                     </View>
                   </View>
-                </View>
-              </NeuCard>
-            </BounceButton>
-          ))
+                </NeuCard>
+              </BounceButton>
+            );
+          })
         )}
       </KeyboardAwareScrollView>
 
@@ -321,6 +366,7 @@ export default function MessagesScreen() {
         visible={composeOpen}
         contacts={contacts}
         onSend={handleSend}
+        onSendVoice={(ids, voice) => { void handleSendVoice(ids, voice); }}
         onClose={() => setComposeOpen(false)}
       />
     </FadeScreen>

@@ -50,6 +50,8 @@ export async function uploadChatFile(path: string, localUri: string, contentType
   if (!session) throw new Error("Sign in to send photos and videos.");
   const res = await FileSystem.uploadAsync(`${SUPABASE_URL}/storage/v1/object/${BUCKET}/${path}`, localUri, {
     httpMethod: "POST",
+    // Never the default background session: see lib/exerciseMedia.ts uploadFile.
+    sessionType: FileSystem.FileSystemSessionType.FOREGROUND,
     uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
     headers: {
       Authorization: `Bearer ${session.access_token}`,

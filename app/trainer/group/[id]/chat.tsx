@@ -53,7 +53,6 @@ import {
   fetchGroup,
   fetchGroupMembers,
   fetchGroupThread,
-  markGroupRead,
   reactToGroupMessage,
   sendGroupMessage,
   subscribeToGroup,
@@ -69,6 +68,9 @@ import { removeChatFiles, type ReadyMedia } from "../../../../lib/chatMedia";
 import { MediaSendStep } from "../../../../components/trainer/MediaSendStep";
 import { reportTextOf } from "../../../../utils/chatMedia";
 import { useChatPrograms } from "../../../../hooks/useChatPrograms";
+import { markGroupThreadRead } from "../../../../utils/groupStore";
+import { sendingVoiceMessage, sendVoiceToGroup } from "../../../../utils/voiceSend";
+import type { RecordedVoice } from "../../../../lib/voiceAudio";
 import { getJSON } from "../../../../utils/storage";
 import { alertMessage } from "../../../../utils/errors";
 import { PROGRAMS_KEY, type SavedProgram } from "../../../../constants/programs";
@@ -162,7 +164,9 @@ export default function GroupThreadScreen() {
     setMessages(prev => keepSending(prev, fresh));
     // Read up to the newest message loaded, in server time (see markGroupRead):
     // the unfiltered thread, so a hidden message can't hold the stamp back.
-    markGroupRead(uid, groupId, thread[thread.length - 1]?.sentAtISO).catch(err => {
+    // This phone's mark first, so every badge kept from before clears at once
+    // (utils/readMarks.ts).
+    markGroupThreadRead(uid, groupId, thread[thread.length - 1]?.sentAtISO).catch(err => {
       if (__DEV__) console.warn("[avenas] mark group read", groupId, err);
     });
   }, [groupId, router]);
@@ -208,6 +212,27 @@ export default function GroupThreadScreen() {
     const msg = await sendGroupMessage(uid, groupId, text, members, replyTo ?? undefined);
     setMessages(prev => (prev.some(m => m.id === msg.id) ? prev : [msg, ...prev]));
   }, [groupId, members]);
+
+  /** A voice message (0076): shown at once, played from this phone while it
+   *  uploads, then the message as sent; gone again if it didn't go, and the
+   *  thread hands the recording back to send again. */
+  const sendVoice = useCallback(async (voice: RecordedVoice, replyTo: QuotedMessage | null) => {
+    if (!groupId || !myUid) throw new Error("not signed in");
+    const pending: GroupMessage = {
+      ...sendingVoiceMessage(voice, replyTo),
+      senderId: myUid,
+      senderName: me?.name ?? "",
+      senderPhotoUri: me?.photoUri,
+    };
+    setMessages(prev => [pending, ...prev]);
+    try {
+      const msg = await sendVoiceToGroup(groupId, members, voice, replyTo);
+      setMessages(prev => withSent(prev, pending.id, msg));
+    } catch (e) {
+      setMessages(prev => prev.filter(m => m.id !== pending.id));
+      throw e;
+    }
+  }, [groupId, myUid, me, members]);
 
   const closeSheet = useCallback(() => setSheet(null), []);
 
@@ -558,11 +583,15 @@ export default function GroupThreadScreen() {
           onReport: msg => setSheet({ step: "reasons", target: { kind: "message", msg } }),
         }}
         attach={attach}
+        onSendVoice={sendVoice}
       />
 
       <SimpleSheet
         visible={sheet !== null}
         onClose={closeSheet}
+        // Back to the programs from the one picked: the glass chevron, top
+        // left, never a pill under Send (user request, 2026-12-03).
+        onStepBack={sheet?.step === "sendProgram" ? () => setSheet({ step: "programs" }) : undefined}
         footer={sheet?.step === "sendProgram" ? (
           <View style={styles.footer}>
             <SheetPill
@@ -572,7 +601,6 @@ export default function GroupThreadScreen() {
               onPress={() => { void sendProgram(); }}
               needsConnection
             />
-            <SheetPill label="Back" variant="cancel" onPress={() => setSheet({ step: "programs" })} />
           </View>
         ) : sheet?.step === "sendMedia" ? (
           <View style={styles.footer}>
@@ -611,7 +639,6 @@ export default function GroupThreadScreen() {
             title="Send a Program"
             to={`To everyone in ${displayName}`}
             program={sheet.program}
-            tone="orchid"
             note={programNote}
             onNoteChange={setProgramNote}
           />

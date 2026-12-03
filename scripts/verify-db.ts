@@ -160,9 +160,17 @@ const fullProgram: Required<SavedProgram> = {
     cycleDays: 4,
     cyclePattern: ["Push", "Pull", "Legs", "Rest"],
     dayIds: ["d0", "d1", "d2", "d3"],
+    // Its own cycles from before its days were changed (0077) go with it.
+    cycles: [{ until: "2026-06-15", cycleDays: 3, cyclePattern: ["Push", "Pull", "Rest"], dayIds: ["d0", "d1", "d3"], holdsThen: 0 }],
     currentWeek: 8,
     status: "completed",
     endDate: "2026-07-29",
+  }],
+  // The cycle it ran with before its days were changed (0077), with every
+  // field it keeps: without it a restore re-labels the days gone by.
+  cycles: [{
+    until: "2026-09-08", cycleDays: 3, cyclePattern: ["Push", "Pull", "Rest"], dayIds: ["d0", "d1", "d3"],
+    cycleOffset: 1, holdsThen: 1,
   }],
   trainingDays: 3,
   cycleDays: 4,
@@ -531,6 +539,21 @@ async function main() {
     const legacy = await pull(GYM_USER);
     eq(legacy.custom.map(c => [c.name, c.id ?? null, c.deletedAt ?? null]), [[recreated.name, null, null]],
       "backup from an older app: a custom exercise reads back live, known by its name");
+    await backup(GYM_USER, [], [], [], []);
+  }
+
+  // A backup from an app before 0077 sends no cycles: each program's stay as
+  // stored, so a second phone not yet updated doesn't wipe them. One from 0077
+  // on always sends the key, null for none.
+  {
+    await backup(GYM_USER, [fullProgram], [], [], []);
+    const old = toReplaceUserDataPayload([fullProgram], [], [], [], GYM_USER);
+    const without = old.p_programs.map(({ cycles: _cycles, ...rest }) => rest);
+    await db.query(`select public.replace_user_data($1::jsonb, $2::jsonb, $3::jsonb, $4::jsonb)`,
+      [JSON.stringify(without), "[]", "[]", "[]"]);
+    eq((await pull(GYM_USER)).programs[0]?.cycles, fullProgram.cycles, "backup from an app before 0077: the cycles stored stay");
+    await backup(GYM_USER, [{ ...fullProgram, cycles: undefined }], [], [], []);
+    eq((await pull(GYM_USER)).programs[0]?.cycles, undefined, "a backup sending none: none");
     await backup(GYM_USER, [], [], [], []);
   }
 
@@ -1874,8 +1897,10 @@ async function main() {
  */
 async function chatMedia(db: PGlite, as: (uid: string | null) => Promise<unknown>) {
   // The section before runs 0073 again, putting back its attachment checks;
-  // 0074's take photos and videos too, and are the ones a database has.
+  // 0074's take photos and videos too, and 0076's voice messages, the ones a
+  // database has.
   await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0074"))!));
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0076"))!));
   const id = (n: number) => `d9d9d9d9-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const A = id(1);         // gym user
   const B = id(2);         // trainer, connected to A; owns the group
@@ -1914,8 +1939,8 @@ async function chatMedia(db: PGlite, as: (uid: string | null) => Promise<unknown
   const refused = (e: string | null) => /row-level security/.test(e ?? "");
 
   eq((await db.query(`select public, file_size_limit, allowed_mime_types from storage.buckets where id = 'chat-media'`)).rows[0],
-    { public: false, file_size_limit: 52428800, allowed_mime_types: ["image/jpeg", "video/mp4", "video/quicktime"] },
-    "chat media: a private bucket (never a public link) for photos and clips, capped at 50 MB");
+    { public: false, file_size_limit: 52428800, allowed_mime_types: ["image/jpeg", "video/mp4", "video/quicktime", "audio/mp4", "audio/x-m4a"] },
+    "chat media: a private bucket (never a public link) for photos, clips and voice messages (0076), capped at 50 MB");
 
   // Writing.
   const mine = `dm/${pair}/${A}/one.jpg`;
@@ -1958,6 +1983,16 @@ async function chatMedia(db: PGlite, as: (uid: string | null) => Promise<unknown
     "chat media: a member sends the group a video");
   eq(/not a file sent in this group/.test((await groupWith(A, media(`dm/${pair}/${A}/nine.jpg`))).error ?? ""), true,
     "chat media: never a file of another conversation, in a group");
+  // A voice message (0076): its recording from the sender's own folder, as a photo.
+  const voice = (path: string) => JSON.stringify({ kind: "voice", path, durationMs: 12000 });
+  eq((await dmWith(A, B, voice(`dm/${pair}/${A}/note.m4a`))).error, null, "voice: I send a voice message from my folder of our conversation");
+  eq(/not a file sent in this conversation/.test((await dmWith(A, B, voice(`dm/${pair}/${B}/note.m4a`))).error ?? ""), true,
+    "voice: never one from the other person's folder");
+  eq((await groupWith(A, voice(`group/${G}/${A}/note.m4a`))).error, null, "voice: a member sends the group one");
+  eq(/not a file sent in this group/.test((await groupWith(A, voice(`dm/${pair}/${A}/note.m4a`))).error ?? ""), true,
+    "voice: never a recording of another conversation, in a group");
+  eq(/not one this app sends/.test((await dmWith(A, B, JSON.stringify({ kind: "audio", path: `dm/${pair}/${A}/x.m4a` }))).error ?? ""), true,
+    "voice: and no kind the app doesn't send");
 
   // Mine, for deleting my account.
   await put(A, `group/${G}/${A}/eleven.jpg`);
@@ -1974,6 +2009,12 @@ async function chatMedia(db: PGlite, as: (uid: string | null) => Promise<unknown
     eq((await db.query<{ anon: boolean; authed: boolean }>(
       `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
     { anon: false, authed: true }, `chat media: given Supabase's grant to anon, the migration (run again) takes ${fn} back`);
+  }
+  // Back to the newest checks (0076's), as a database has them.
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0076"))!));
+  for (const fn of ["public.check_message_attachment()", "public.check_group_message_attachment()"]) {
+    eq((await db.query<{ authed: boolean }>(`select has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+      { authed: false }, `voice: 0076 leaves ${fn} the trigger's alone`);
   }
   await as(null);
 }

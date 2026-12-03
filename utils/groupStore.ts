@@ -9,10 +9,12 @@
 // it, so signed out / offline simply yields an empty list rather than falling
 // back to a local blob the way chatStore does for the mock roster.
 
-import { fetchAllGroupMessages, fetchGroupMessagesSince, fetchGroupReads, fetchMyGroups } from "../lib/groups";
+import { fetchAllGroupMessages, fetchGroupMessagesSince, fetchGroupReads, fetchMyGroups, markGroupRead } from "../lib/groups";
 import { getMyUid } from "../lib/chat";
 import { countUnreadInThread, previewText } from "./chatStore";
 import { loadBlockedIds, loadHiddenMessageIds } from "./moderation";
+import { groupMark, lastInAt, laterStamp } from "./readMarks";
+import { loadReadMarks, noteSeen, peekReadMarks } from "./readMarkStore";
 import { getJSON, setJSON } from "./storage";
 import { GROUP_FAVOURITES_KEY, MEMBER_FAVOURITES_KEY, type Group, type GroupMessage } from "../constants/groups";
 import { groupMemberOrder, sortByFavourite } from "./trainerLists";
@@ -25,6 +27,10 @@ export type GroupChatRow = {
   /** ISO time of the last message, or "" when the thread is empty. */
   lastAtISO: string;
   unreadCount: number;
+  /** When its newest message from someone else came (utils/readMarks.ts
+   *  lastInAt), so a count kept from before clears the moment the chat is read
+   *  (unreadNow). Absent on a copy saved before it was kept. */
+  lastInAtISO?: string;
 };
 
 /**
@@ -42,7 +48,11 @@ export async function loadGroupRows(): Promise<GroupChatRow[]> {
       fetchGroupReads(uid),
       loadHiddenMessageIds(),
       loadBlockedIds(),
+      loadReadMarks(uid),
     ]);
+    // This phone's marks as they stand NOW, after the reads came back: a chat
+    // read while they were on their way still counts (utils/readMarks.ts).
+    const marks = peekReadMarks(uid);
     return groups.map(group => {
       // Blocking severs a CONNECTION; group membership is independent of that,
       // so the server still delivers a blocked member's rows. Filter here so a
@@ -55,7 +65,8 @@ export async function loadGroupRows(): Promise<GroupChatRow[]> {
         group,
         lastText: previewText(last),
         lastAtISO: last?.sentAtISO ?? "",
-        unreadCount: countUnreadInThread(msgs, reads[group.id]),
+        unreadCount: countUnreadInThread(msgs, laterStamp(reads[group.id], marks[groupMark(group.id)])),
+        lastInAtISO: lastInAt(msgs),
       };
     });
   } catch (err) {
@@ -64,6 +75,10 @@ export async function loadGroupRows(): Promise<GroupChatRow[]> {
   }
 }
 
+/** One group's unread messages, and when the newest of them that could count
+ *  came (for `unreadNow`). */
+export type GroupUnread = { count: number; lastInAtISO: string };
+
 /**
  * Unread messages in ONE group — the group page's Group Chat badge.
  *
@@ -71,30 +86,45 @@ export async function loadGroupRows(): Promise<GroupChatRow[]> {
  * message in every group (loadGroupRows), which is both lighter and immune to
  * the API's row cap. Same rules as every other unread count: other people's
  * messages only, never a deleted one, never a hidden (reported) one or one
- * from someone I've blocked. 0 when signed out or on any failure — a badge
- * isn't worth an error.
+ * from someone I've blocked, and the later of the server's read and this
+ * phone's mark. None when signed out or on any failure — a badge isn't worth
+ * an error.
  */
-export async function loadGroupUnread(groupId: string): Promise<number> {
+export async function loadGroupUnread(groupId: string): Promise<GroupUnread> {
+  const none = { count: 0, lastInAtISO: "" };
   const uid = await getMyUid();
-  if (!uid) return 0;
+  if (!uid) return none;
   try {
     const [reads, hidden, blocked] = await Promise.all([
       fetchGroupReads(uid),
       loadHiddenMessageIds(),
       loadBlockedIds(),
+      loadReadMarks(uid),
     ]);
-    const since = reads[groupId];
-    const msgs = await fetchGroupMessagesSince(uid, groupId, since);
-    return countUnreadInThread(msgs.filter(m => !hidden.has(m.id) && !blocked.has(m.senderId)), since);
+    const since = laterStamp(reads[groupId], peekReadMarks(uid)[groupMark(groupId)]);
+    const msgs = (await fetchGroupMessagesSince(uid, groupId, since))
+      .filter(m => !hidden.has(m.id) && !blocked.has(m.senderId));
+    return {
+      count: countUnreadInThread(msgs, laterStamp(since, peekReadMarks(uid)[groupMark(groupId)])),
+      lastInAtISO: lastInAt(msgs),
+    };
   } catch (err) {
     if (__DEV__) console.warn("[avenas] load group unread", groupId, err);
-    return 0;
+    return none;
   }
 }
 
-/** Total unread across every group — the group half of the Messages badge. */
-export function sumGroupUnread(rows: GroupChatRow[]): number {
-  return rows.reduce((n, r) => n + r.unreadCount, 0);
+/**
+ * Mark a group's chat read up to `upToISO`, the newest message on screen (a
+ * server time: see lib/groups.ts markGroupRead). This phone's mark first
+ * (utils/readMarks.ts), which clears every badge kept from before at once, the
+ * Trainer tab's, the Messages button's and list's, the group page's; then the
+ * server's, which throws when it didn't go (the mark still stands in for it
+ * on this phone).
+ */
+export async function markGroupThreadRead(uid: string, groupId: string, upToISO: string | undefined): Promise<void> {
+  await noteSeen(uid, groupMark(groupId), upToISO);
+  await markGroupRead(uid, groupId, upToISO);
 }
 
 // ─── favourites ──────────────────────────────────────────────────────────────

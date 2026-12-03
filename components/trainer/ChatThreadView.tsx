@@ -23,6 +23,12 @@
 // 2026-12-02, Instagram's way): the mic and a + while it's empty, send alone
 // once something's typed, each folding away and back (FoldAway).
 //
+// The mic records a VOICE MESSAGE (user request and picks, 2026-12-03; 0076):
+// tapped, the composer becomes the recording bar (VoiceRecorderBar): stop,
+// listen back, then Send or Delete; a minute at most. It used to type what
+// was said (voice typing stays the AI chat's alone). Sending it is the
+// screen's (`onSendVoice`), as a photo's is.
+//
 // HOLDING a message (user request, 2026-12-02, after Instagram's; 0072) is
 // this view's too, so both chats offer the same: MessageHoldMenu over the
 // thread with the message lifted out, its reactions and its rows. Reply and
@@ -45,6 +51,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import * as Clipboard from "expo-clipboard";
+import { useFocusEffect } from "expo-router";
 
 import { APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../../constants/theme";
 import { pillGlow, PILL_RADIUS } from "../../constants/buttons";
@@ -57,8 +64,12 @@ import BounceButton from "../BounceButton";
 import FoldAway from "../FoldAway";
 import SendIcon from "../icons/SendIcon";
 import FlagIcon from "../icons/FlagIcon";
-import MicButton from "../MicButton";
-import { useDictation } from "../../hooks/useDictation";
+import MicIcon from "../icons/MicIcon";
+import VoiceRecorderBar from "./VoiceRecorderBar";
+import { useVoiceRecorder } from "../../hooks/useVoiceRecorder";
+import { stopVoice } from "../../lib/voicePlayback";
+import type { RecordedVoice } from "../../lib/voiceAudio";
+import { isPictureAttachment } from "../../utils/chatMedia";
 import { toYMD, relativeDayLabel } from "../../utils/dates";
 import { quoteOf, quoteText, replyLabel, sentLabel } from "../../utils/chatMessages";
 import MessageHoldMenu, { type HoldMenuItem } from "./MessageHoldMenu";
@@ -183,6 +194,13 @@ interface Props<T extends ThreadMessage> {
   /** What the + beside the box offers (AttachMenu): what this chat may send.
    *  None, and there's no +. */
   attach?: AttachOption[];
+  /** The message "Seen" goes under (utils/chatMessages.ts seenMessageId): a
+   *  chat with one person's, never a group's. */
+  seenId?: string | null;
+  /** Send a voice message made with the mic, answering `replyTo` if there is
+   *  one. Throws when it didn't go: the recording comes back to look over and
+   *  send again, and the standard "not sent" alert shows. None, and no mic. */
+  onSendVoice?: (voice: RecordedVoice, replyTo: QuotedMessage | null) => Promise<void>;
 }
 
 export default function ChatThreadView<T extends ThreadMessage>({
@@ -197,14 +215,17 @@ export default function ChatThreadView<T extends ThreadMessage>({
   nameOf,
   actions,
   attach = [],
+  seenId = null,
+  onSendVoice,
 }: Props<T>) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
 
   const [input, setInput] = useState("");
-  // Voice typing into the box (components/MicButton.tsx).
-  const dictation = useDictation(input, setInput);
+  // A voice message being made with the mic (VoiceRecorderBar).
+  const recorder = useVoiceRecorder();
+  const voiceOn = !!onSendVoice && recorder.available;
   // Jump-to-latest: on the INVERTED list, offset 0 is the newest message, so
   // "scrolled up into history" is simply a large contentOffset.y. The ref
   // mirrors the state so the scroll handler only re-renders on show/hide flips.
@@ -236,7 +257,7 @@ export default function ChatThreadView<T extends ThreadMessage>({
    *  phone while it sends, then through its link. */
   const mediaUriOf = (m: T): string | undefined => {
     const a = m.attachment;
-    if (!a || a.kind === "program") return undefined;
+    if (!isPictureAttachment(a)) return undefined;
     if (a.local) return a.kind === "video" ? a.local.thumb : a.local.uri;
     return mediaLinks.get(a.kind === "video" ? a.thumb ?? "" : a.path);
   };
@@ -262,8 +283,6 @@ export default function ChatThreadView<T extends ThreadMessage>({
     const text = input.trim();
     if (!text) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    // Nothing still being heard is typed into the cleared box.
-    dictation.cancel();
     const answering = replyTo;
     setInput("");
     setReplyTo(null);
@@ -279,7 +298,35 @@ export default function ChatThreadView<T extends ThreadMessage>({
       setReplyTo(answering);
       Alert.alert("Message not sent", "Check your connection and try again.");
     }
-  }, [dictation, input, onSend, replyTo]);
+  }, [input, onSend, replyTo]);
+
+  /** Start a voice message: the keyboard goes, the composer becomes the
+   *  recording bar. */
+  const recordVoice = useCallback(() => {
+    Keyboard.dismiss();
+    void recorder.start();
+  }, [recorder]);
+
+  /** Send the voice message looked over. It shows at once (the screen's), and
+   *  if it doesn't go the recording comes back to send again. */
+  const sendVoice = useCallback(async () => {
+    const voice = recorder.take();
+    if (!voice || !onSendVoice) return;
+    const answering = replyTo;
+    setReplyTo(null);
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    try {
+      await onSendVoice(voice, answering ? quoteOf(answering) : null);
+    } catch (err) {
+      if (__DEV__) console.warn("[avenas] send voice message", err);
+      recorder.restore(voice);
+      setReplyTo(answering);
+      Alert.alert("Voice message not sent", "Check your connection and try again.");
+    }
+  }, [recorder, onSendVoice, replyTo]);
+
+  // Leaving the chat stops a voice message playing.
+  useFocusEffect(useCallback(() => () => stopVoice(), []));
 
   const canSend = input.trim().length > 0;
   const grad = sentGradient(tone);
@@ -419,7 +466,7 @@ export default function ChatThreadView<T extends ThreadMessage>({
           <FlatList
             ref={listRef}
             data={items}
-            extraData={`${held?.id ?? ""}|${flashId ?? ""}`}
+            extraData={`${held?.id ?? ""}|${flashId ?? ""}|${seenId ?? ""}`}
             inverted
             onScroll={onListScroll}
             scrollEventThrottle={32}
@@ -459,10 +506,15 @@ export default function ChatThreadView<T extends ThreadMessage>({
                       : undefined,
                     onReactionsPress: () => actions.onReactionsPress(item.msg),
                     mediaUri: mediaUriOf(item.msg),
-                    onOpenMedia: item.msg.attachment && item.msg.attachment.kind !== "program"
+                    onOpenMedia: isPictureAttachment(item.msg.attachment)
                       ? () => { void openMedia(item.msg.attachment as MediaAttachment); }
                       : undefined,
                   })}
+                  {/* They've read up to my last message (a chat with one
+                      person): under it, on my side, under its time. */}
+                  {seenId === item.msg.id ? (
+                    <Animated.Text entering={FadeIn.duration(200)} style={[styles.seen, { color: t.ts }]}>Seen</Animated.Text>
+                  ) : null}
                 </View>
               )
             }
@@ -521,6 +573,10 @@ export default function ChatThreadView<T extends ThreadMessage>({
                 </TouchableOpacity>
               </View>
             ) : null}
+            {recorder.phase !== "idle" ? (
+              // A voice message being recorded or looked over, in the box's place.
+              <VoiceRecorderBar recorder={recorder} size={FIELD_H} tone={tone} onSend={() => { void sendVoice(); }} />
+            ) : (
             <View style={styles.inputBar}>
               <View style={[styles.inputBox, { backgroundColor: t.field, borderColor: t.div }]}>
                 <TextInput
@@ -528,7 +584,7 @@ export default function ChatThreadView<T extends ThreadMessage>({
                   style={[styles.input, { color: t.tp }]}
                   value={input}
                   onChangeText={setInput}
-                  placeholder={dictation.listening ? "Listening…" : placeholder}
+                  placeholder={placeholder}
                   placeholderTextColor={t.ts}
                   multiline
                 />
@@ -536,8 +592,14 @@ export default function ChatThreadView<T extends ThreadMessage>({
               {/* The mic, the + and send take turns (user ask, 2026-12-02,
                   Instagram's way): the mic and the + while the box is empty,
                   send alone once something's typed, each folding away and back
-                  (FoldAway, the mic's own fold). */}
-              <MicButton dictation={dictation} size={FIELD_H} gap={styles.inputBar.gap} />
+                  (FoldAway). The mic records a voice message. */}
+              <FoldAway shown={!canSend && voiceOn} size={FIELD_H} gap={styles.inputBar.gap}>
+                <BounceButton onPress={recordVoice} accessibilityRole="button" accessibilityLabel="Record a voice message">
+                  <View style={[styles.roundBtn, { backgroundColor: t.ctrl, borderColor: t.div }]}>
+                    <MicIcon size={20} color={t.ts} />
+                  </View>
+                </BounceButton>
+              </FoldAway>
               <FoldAway shown={!canSend && attach.length > 0} size={FIELD_H} gap={styles.inputBar.gap}>
                 {/* What this chat may send (AttachMenu), the keyboard put away
                     first. Drawn as the idle mic. */}
@@ -561,6 +623,7 @@ export default function ChatThreadView<T extends ThreadMessage>({
                 </TouchableOpacity>
               </FoldAway>
             </View>
+            )}
           </View>
         </Animated.View>
       </Animated.View>
@@ -615,6 +678,10 @@ const styles = StyleSheet.create({
   jumpLift:        { shadowColor: "#000", shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.15, shadowRadius: 6, elevation: 4 },
 
   // No line above it: the field itself says where typing goes.
+  // "Seen" under my last message: the bubble's time's size and inset, on my
+  // side, pulled up into the row's bottom gap so it reads as the time's line.
+  seen:       { alignSelf: "flex-end", fontFamily: FontFamily.semibold, fontSize: 11, marginTop: -4, marginRight: 4, marginBottom: 4 },
+
   composer:   { paddingHorizontal: 16, paddingTop: COMPOSER_TOP },
   composerInner: { gap: 8 },
   inputBar:   { flexDirection: "row", alignItems: "flex-end", gap: 10 },

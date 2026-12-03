@@ -30,7 +30,8 @@ import { loadSavedWorkouts, updateSavedWorkout } from "../../../utils/savedWorko
 import { SYNC_DELETED_KEY, readAutoPause } from "../../../utils/syncLocal";
 import type { AutoHold } from "../../../utils/programFinish";
 import type { Tombstone } from "../../../utils/syncMerge";
-import { addDaysYMD, formatStoredDate, parseStoredDate, toYMD } from "../../../utils/dates";
+import { addDaysYMD, daysBetweenYMD, formatStoredDate, parseStoredDate, toYMD } from "../../../utils/dates";
+import { cycleKeptThrough } from "../../../utils/programCycles";
 import { buildPrevSetsLookup, getEffectiveToday, getWorkoutForDate, normalizeDriftDates, resolveWorkoutForDate, type DayOverride } from "../../../utils/workout";
 import { applyRestDay, clearRestDay, type RestDayOutcome } from "../../../utils/restDay";
 import { AUTO_PAUSE_AFTER_DAYS, idleDays, pauseProgram, resumeWithPrompt, settleActiveProgram } from "../../../utils/programPause";
@@ -46,10 +47,10 @@ import { buildProgramHistory } from "../../../utils/programHistory";
 import { archiveProgram, restoreProgram } from "../../../utils/programArchive";
 import { buildWeekSchedule, weekStartFor } from "../../../utils/weekSchedule";
 import { buildSessionTracks, occurrencesOfDay } from "../../../utils/sessionTrack";
-import { isDateSkipped, marksAfterEdit } from "../../../utils/skippedDates";
-import { canonicalizeWorkouts, customDayKeyer, dayExercises, dayIdAt, displayWorkoutName, normalizeDayIds, programDays } from "../../../utils/programDays";
+import { isDateSkipped, marksAfterEdit, repairMovesFrom } from "../../../utils/skippedDates";
+import { canonicalizeWorkouts, customDayKeyer, dayExercises, dayIdAt, displayWorkoutName, normalizeDayIds, programDays, reorderCycleSlots } from "../../../utils/programDays";
 import { customWorkoutDays, isCustomSession } from "../../../utils/progressStats";
-import { clashingDays, planImport, programOffers, readWorkoutCsv, type DayChoice, type ExerciseChoice, type ImportPlan } from "../../../utils/workoutImport";
+import { clashingDays, planImport, programDayNameOn, programOffers, readWorkoutCsv, type DayChoice, type ExerciseChoice, type ImportPlan } from "../../../utils/workoutImport";
 import { planForDay } from "../../../utils/exerciseChanges";
 import { matchExerciseName } from "../../../utils/exerciseMatch";
 import { broughtBack, loadImports, saveImport, undoImport, type ImportRecord } from "../../../utils/importStore";
@@ -316,6 +317,41 @@ function planWindow(p: SavedProgram, from: string, days: number): string[] {
 function firstDifference(a: string[], b: string[]): string | null {
   const i = a.findIndex((x, k) => x !== b[k]);
   return i < 0 ? null : `was ${a[i]}, now ${b[i]}`;
+}
+
+/** The builder's Update of the program being run (new-program.tsx doUpdate):
+ *  saved through marksAfterEdit, a change of its days keeping the cycle it
+ *  leaves for the days gone by (utils/programCycles.ts). */
+async function saveDayEdit(s: Snap, active: SavedProgram, edited: SavedProgram): Promise<void> {
+  const today = getEffectiveToday(active, s.history);
+  await writePrograms((await readPrograms()).map(p => (p.id === active.id ? marksAfterEdit(p, edited, today) : p)));
+}
+
+/**
+ * A change of a program's days rewrites none of the days gone by (user
+ * request, 2026-12-03): every day of its run up to the change reads the day it
+ * had (Home, the Journal, its page), and every session logged keeps its
+ * number. Before the cycle it left was kept, a day added read as missed in
+ * every week before it, and a day taken out renumbered its sessions.
+ */
+function daysGoneByKept(before: Snap, after: Snap, programId: string): string[] {
+  const was = before.programs.find(p => p.id === programId);
+  const now = after.programs.find(p => p.id === programId);
+  if (!was || !now) return [];
+  const issues: string[] = [];
+  const through = cycleKeptThrough(before.today);
+  const began = runStartYMD(was);
+  if (began && began <= through) {
+    const days = (daysBetweenYMD(began, through) ?? 0) + 1;
+    const diff = firstDifference(planWindow(was, began, days), planWindow(now, began, days));
+    if (diff) issues.push(`changing the days re-labelled a day gone by: ${diff}`);
+  }
+  const numbered = (s: Snap) => buildSessionTracks(s.history, s.programs, s.today).numberById;
+  const wasNumbers = numbered(before);
+  const nowNumbers = numbered(after);
+  const moved = before.history.find(w => w.date <= through && wasNumbers[w.id] !== nowNumbers[w.id]);
+  if (moved) issues.push(`changing the days renumbered the session of ${moved.date}: ${wasNumbers[moved.id]}, now ${nowNumbers[moved.id]}`);
+  return issues;
 }
 
 // ─── The screens' own writes ─────────────────────────────────────────────────
@@ -1622,9 +1658,62 @@ const programSteps: Step[] = [
       const cyclePattern = active.cyclePattern.map((n, i) => (i === last ? (toRest ? "Rest" : "Arms") : n));
       const workouts = Object.fromEntries(Object.entries(active.workouts).filter(([key]) => !key.startsWith(`${last}:`)));
       if (!toRest) workouts[`${last}:Arms`] = [exercise("x_curl", "Curl")];
-      const edited: SavedProgram = { ...active, cyclePattern, workouts, trainingDays: cyclePattern.filter(n => n !== "Rest").length };
-      await writePrograms((await readPrograms()).map(p => (p.id === active.id ? marksAfterEdit(p, edited) : p)));
+      await saveDayEdit(s, active, { ...active, cyclePattern, workouts, trainingDays: cyclePattern.filter(n => n !== "Rest").length });
+      return active.id;
     },
+    check: (before, after, id) => daysGoneByKept(before, after, id as string),
+  },
+  // More changes of the days of the program being run (user request,
+  // 2026-12-03): none of them rewrites a day gone by (daysGoneByKept).
+  {
+    label: "Program builder: the active program's first training day made a rest day",
+    enabled: s => {
+      const active = offered(s);
+      return !!active && active.cyclePattern.filter(n => n !== "Rest").length >= 2;
+    },
+    run: async s => {
+      const active = activeOf(s)!;
+      const at = active.cyclePattern.findIndex(n => n !== "Rest");
+      const cyclePattern = active.cyclePattern.map((n, i) => (i === at ? "Rest" : n));
+      const workouts = Object.fromEntries(Object.entries(active.workouts).filter(([key]) => !key.startsWith(`${at}:`)));
+      await saveDayEdit(s, active, { ...active, cyclePattern, workouts, trainingDays: cyclePattern.filter(n => n !== "Rest").length });
+      return active.id;
+    },
+    check: (before, after, id) => daysGoneByKept(before, after, id as string),
+  },
+  {
+    label: "Program builder: the active program's first two days swapped",
+    enabled: s => {
+      const active = offered(s);
+      return !!active && active.cyclePattern.length >= 2 && active.cyclePattern[0] !== active.cyclePattern[1];
+    },
+    run: async s => {
+      const active = activeOf(s)!;
+      // The builder's drag of a day (reorderCycleSlots).
+      const moved = reorderCycleSlots(0, 1, {
+        cyclePattern: active.cyclePattern,
+        isTrainingDay: active.cyclePattern.map(n => n !== "Rest"),
+        dayIds: normalizeDayIds(active.dayIds, active.cyclePattern.length),
+        workouts: active.workouts,
+      });
+      await saveDayEdit(s, active, { ...active, cyclePattern: moved.cyclePattern, dayIds: moved.dayIds, workouts: moved.workouts });
+      return active.id;
+    },
+    check: (before, after, id) => daysGoneByKept(before, after, id as string),
+  },
+  {
+    label: "Program builder: the active program's cycle a day longer",
+    enabled: s => !!offered(s),
+    run: async s => {
+      const active = activeOf(s)!;
+      const dayIds = normalizeDayIds(active.dayIds, active.cyclePattern.length);
+      await saveDayEdit(s, active, {
+        ...active, cycleDays: active.cycleDays + 1, cyclePattern: [...active.cyclePattern, "Rest"],
+        dayIds: [...dayIds, `day_${Date.now()}_${nextId++}`],
+      });
+      return active.id;
+    },
+    check: (before, after, id) => daysGoneByKept(before, after, id as string),
   },
   {
     // Target Effort and Add Drop Set in an exercise's ··· sheet
@@ -1644,7 +1733,8 @@ const programSteps: Step[] = [
       // Two taps on an exercise with none, however many a run before left.
       const sets = withDropSetAdded(withDropSetAdded(withEffortTarget(withoutDropSets(normaliseSets(target)), 8)));
       const edited: SavedProgram = { ...active, workouts: { ...active.workouts, [key]: list.map((e, i) => (i === at ? { ...e, sets } : e)) } };
-      await writePrograms((await readPrograms()).map(x => (x.id === active.id ? marksAfterEdit(x, edited) : x)));
+      const today = getEffectiveToday(active, s.history);
+      await writePrograms((await readPrograms()).map(x => (x.id === active.id ? marksAfterEdit(x, edited, today) : x)));
       return { programId: active.id, key, exerciseId: target.id };
     },
     check: (before, after, result) => {
@@ -1673,8 +1763,9 @@ const programSteps: Step[] = [
     enabled: s => !!offered(s),
     run: async s => {
       const active = activeOf(s)!;
+      const today = getEffectiveToday(active, s.history);
       await writePrograms((await readPrograms()).map(p => (p.id === active.id
-        ? marksAfterEdit(p, withTotalWeeks(p, p.totalWeeks + delta))
+        ? marksAfterEdit(p, withTotalWeeks(p, p.totalWeeks + delta), today)
         : p)));
     },
     check: lengthChanged,
@@ -1688,7 +1779,7 @@ const programSteps: Step[] = [
     run: async s => {
       const target = s.programs.find(p => p.status === "completed" && !p.archivedAt)!;
       const { programs: carried } = carryOnProgram(
-        await readPrograms(), target.id, p => marksAfterEdit(p, { ...p, totalWeeks: p.totalWeeks + 2 }),
+        await readPrograms(), target.id, p => marksAfterEdit(p, { ...p, totalWeeks: p.totalWeeks + 2 }, toYMD(new Date())),
         await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []), toYMD(new Date()),
       );
       await writePrograms(carried);
@@ -2035,8 +2126,9 @@ function afterImportingIntoProgram(before: Snap, after: Snap, plan: ImportPlan):
   const added = after.history.filter(w => !before.history.some(b => b.id === w.id));
   for (const p of picks) {
     const w = added.find(x => x.date === p.date);
-    const slot = active.dayIds?.indexOf(p.dayId) ?? -1;
-    const label = slot >= 0 ? active.cyclePattern[slot] : null;
+    // The day's name as the program had it on the date (a change of its days
+    // since keeps the cycle before), else as it is now.
+    const label = programDayNameOn(active, p.dayId, p.date) ?? null;
     if (!w) { issues.push(`nothing came in on ${p.date}, which Add All put in ${active.name}`); continue; }
     if (w.programId !== active.id || w.dayId !== p.dayId) issues.push(`the workout on ${p.date} went in ${w.programId || "no program"} (${w.dayId ?? "no day"}), not ${active.id} (${p.dayId})`);
     if (label && w.workoutName !== label) issues.push(`the workout on ${p.date} is called ${w.workoutName}, not its day's ${label}`);
@@ -2112,7 +2204,11 @@ function afterImporting(before: Snap, after: Snap, added: CompletedWorkout[], ho
   if (after.history.length !== before.history.length + added.length) issues.push(`the history went from ${before.history.length} to ${after.history.length} sessions importing ${added.length}`);
   const held = before.programs.find(p => p.id === hold?.programId);
   const lifts = !!held && added.length > 0 && autoPauseWasStale(held, hold, after.dates);
-  const expected = lifts ? before.programs.map(p => (p.id === held!.id ? { ...p, pausedAt: undefined } : p)) : before.programs;
+  // Taken off as if never put on: the moves still owed a rest day, which the
+  // search for one couldn't find in the hold, paired from the day it began
+  // (utils/programFinish.ts withoutHold).
+  const lifted = (p: SavedProgram) => repairMovesFrom({ ...p, pausedAt: undefined }, p.pausedAt!);
+  const expected = lifts ? before.programs.map(p => (p.id === held!.id ? lifted(p) : p)) : before.programs;
   if (JSON.stringify(expected) !== JSON.stringify(after.programs)) {
     issues.push(lifts ? `the import left ${held!.name} on the hold it put itself on, which the import showed was a mistake` : "an import changed a program");
   }

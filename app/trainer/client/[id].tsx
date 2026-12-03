@@ -26,6 +26,8 @@ import FavouriteStar, { useFavouriteGold } from "../../../components/FavouriteSt
 import MutedBell from "../../../components/MutedBell";
 import { loadFavouriteMemberIds, toggleFavouriteMember } from "../../../utils/groupStore";
 import { useAuth } from "../../../contexts/AuthContext";
+import { useReadMarks } from "../../../hooks/useReadMarks";
+import { lastInAt, personMark, unreadNow } from "../../../utils/readMarks";
 import { useNotificationMutes } from "../../../hooks/useNotificationMutes";
 import { setMuted } from "../../../utils/notificationMutes";
 import { isCloudContactId } from "../../../lib/chat";
@@ -131,7 +133,11 @@ export default function ClientDetailScreen() {
 
   const [client, setClient] = useState<Client | null>(null);
   const [data, setData] = useState<ClientData>({ workoutHistory: [], programs: [], journal: [] });
-  const [unreadFromClient, setUnreadFromClient] = useState(0);
+  /** Unread messages from this person, and when the newest that could count
+   *  came: back from the chat, it clears at once (utils/readMarks.ts). */
+  const [keptUnread, setKeptUnread] = useState({ count: 0, lastInAtISO: "" });
+  const marks = useReadMarks(owner);
+  const unreadFromClient = id ? unreadNow(keptUnread.count, keptUnread.lastInAtISO, marks[personMark(id)]) : 0;
   const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState<Tab>("progress");
   // "See All Progress" on this client's Exercise History: their Progress tab,
@@ -232,7 +238,10 @@ export default function ClientDetailScreen() {
     setShared(sharedAll);
     // Unread count from this person for the chat button badge. Re-runs on
     // focus, so opening the chat (which marks the thread read) clears it.
-    setUnreadFromClient(id ? countUnreadInThread(thread.filter(m => !hidden.has(m.id)), reads[id]) : 0);
+    const fromThem = thread.filter(m => !hidden.has(m.id));
+    setKeptUnread(id
+      ? { count: countUnreadInThread(fromThem, reads[id]), lastInAtISO: lastInAt(fromThem) }
+      : { count: 0, lastInAtISO: "" });
     setLoaded(true);
   }, [id]);
 

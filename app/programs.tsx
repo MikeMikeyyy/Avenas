@@ -990,6 +990,7 @@ export default function ProgramsScreen() {
       shareOrigin: undefined,
       // The original's earlier runs are its own history, not the copy's.
       runs: undefined,
+      cycles: undefined,
     };
     const updated = [...programs, copy];
     setPrograms(updated);
