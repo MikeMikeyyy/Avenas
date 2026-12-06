@@ -4,13 +4,17 @@
 // same in a chat with one person and a group's: one reaction each, the pill's
 // emoji and count, a blocked person's reactions gone, a reply's line and
 // quote (a message deleted, or hidden from me, never quoted in its words),
-// and when a message was sent as the menu says it.
+// and when a message was sent as the menu says it. Delete for you (0078):
+// what can be ticked, its question and banner, its Undo, and how this phone's
+// lists and the server's come together (utils/messageHides.ts).
 //
 // Run: npx tsx scripts/verify-chat-messages.ts
 
 import {
-  clockTime, quoteOf, quoteText, reactionSummary, reactionsWithout, replyLabel, seenMessageId, sentLabel, withHiddenQuotes, withReaction,
+  canDeleteForMe, clockTime, deleteForMeQuestion, deletedForMeLine, markDeletedForMe, quoteOf, quoteText, reactionSummary,
+  reactionsWithout, replyLabel, seenMessageId, sentLabel, unmarkDeletedForMe, withHiddenQuotes, withQuotesShown, withReaction,
 } from "../utils/chatMessages";
+import { hidesToSend, listChanged, mergeHides, type ServerHide } from "../utils/messageHides";
 import {
   attachmentOf, chatProgramKey, declineWords, programAttachment, programMessageBody, programOptionsWith,
 } from "../utils/chatPrograms";
@@ -185,10 +189,87 @@ eq(reportTextOf({ text: "hi" }), "hi", "...and a message's words alone when that
   eq(seenMessageId([{ id: "m4", mine: false, sentAtISO: at(40) }, ...mineLast], at(50)), null,
     "...never when the last message is theirs: their reply says they saw it");
   eq(seenMessageId([{ ...mineLast[0], deleted: true }, mineLast[1]], at(50)), null, "...nor under a message I deleted");
+  eq(seenMessageId([{ ...mineLast[0], deletedForMe: true }, mineLast[1]], at(50)), null, "...nor one I deleted for me");
   eq(seenMessageId([{ ...mineLast[0], sending: true }, mineLast[1]], at(50)), null, "...nor one still on its way");
   eq(seenMessageId([], at(50)), null, "...nor in an empty thread");
   eq(seenMessageId([{ id: "m5", mine: true, sentAtISO: "2026-12-03T10:03:21.123456+00:00" }], "2026-12-03T10:03:21.123456+00:00"), "m5",
     "...a read stamped with the message's own server time (microseconds) reaches it");
+}
+
+// ── Delete for you, ticked and undone (0078; user request, 2026-12-06) ──
+{
+  eq([
+    canDeleteForMe({ mine: false }),
+    canDeleteForMe({ mine: false, deleted: true }),
+    canDeleteForMe({ mine: false, deletedForMe: true }),
+    canDeleteForMe({ mine: false, sending: true }),
+  ], [true, false, false, false],
+  "delete for you: someone else's message can be ticked, but not one deleted for everyone, already deleted for me, or still sending");
+  eq(canDeleteForMe({ mine: true }), false,
+    "delete for you: never my own message (it would still be there for everyone else; mine have Delete for everyone)");
+
+  type M = { id: string; mine: boolean; text: string; senderId?: string; deletedForMe?: boolean; replyTo?: QuotedMessage | null };
+  const a: M = { id: "a", mine: false, text: "Squat at 6?", senderId: "sam" };
+  const b: M = { id: "b", mine: true, text: "Yes", replyTo: { ...quoteOf(a) } };
+  const c: M = { id: "c", mine: false, text: "Great", senderId: "sam" };
+  const thread: M[] = [c, b, a];
+  const gone = new Set(["a"]);
+  const deleted = withHiddenQuotes(markDeletedForMe(thread, gone), q => gone.has(q.id));
+  eq(deleted.map(m => !!m.deletedForMe), [false, false, true], "delete for you: the one deleted is marked, kept in its place");
+  eq(deleted[2].text, "Squat at 6?", "...its words kept with it, for Undo to show at once (never drawn)");
+  eq(quoteText(deleted[1].replyTo!), "Message unavailable", "...and a reply to it says it's unavailable, never its words");
+  eq(deleted[0], c, "...every other message the same one, untouched");
+  eq(thread[2].deletedForMe, undefined, "...and the thread it was given is left as it was");
+
+  const back = withQuotesShown(unmarkDeletedForMe(deleted, gone), gone);
+  eq(back.map(m => !!m.deletedForMe), [false, false, false], "undo: it's back as sent");
+  eq(quoteText(back[1].replyTo!), "Squat at 6?", "undo: ...and a reply's quote has its words again");
+  const blockedQuote: M[] = [{ id: "d", mine: true, text: "Hm", replyTo: { id: "x", mine: false, text: "Rude", hidden: true } }];
+  eq(withQuotesShown(blockedQuote, gone), blockedQuote, "undo: a quote hidden for anything else (a report, a block) stays hidden");
+
+  eq(deleteForMeQuestion(1, "Sam"), {
+    title: "Delete message?",
+    body: "This message will be deleted from all of your devices, but Sam can still see it.",
+    confirm: "Delete for you (1)",
+  }, "delete for you: the question for one message (Instagram's words), naming who still sees it");
+  eq(deleteForMeQuestion(3, "everyone else in the group"), {
+    title: "Delete messages?",
+    body: "Messages will be deleted from all of your devices, but everyone else in the group can still see them.",
+    confirm: "Delete for you (3)",
+  }, "delete for you: ...for several, in a group, the count on its button");
+  eq([deletedForMeLine(1), deletedForMeLine(4)], ["1 message deleted for you.", "4 messages deleted for you."],
+    "delete for you: the banner says how many");
+  for (const s of [deleteForMeQuestion(2, "Sam").body, deletedForMeLine(2)]) {
+    eq(s.includes("—"), false, `delete for you: no em dash in "${s}"`);
+  }
+
+  // How this phone's lists and the server's come together.
+  const isCloud = (id: string) => id.startsWith("u-");
+  const server: ServerHide[] = [
+    { id: "u-reported", kind: "hidden" },
+    { id: "u-deleted-elsewhere", kind: "deleted" },
+    { id: "u-undone-elsewhere", kind: "undone" },
+    { id: "u-mine", kind: "deleted" },
+  ];
+  const local = {
+    hidden: ["u-reported", "u-reported-offline", "mock-reported"],
+    deletedForMe: ["u-mine", "u-undone-elsewhere", "u-gone", "mock-deleted"],
+  };
+  eq(hidesToSend(local.hidden, server, isCloud), ["u-reported-offline"],
+    "sync: a report hidden here while offline goes up; nothing the server has hidden, nor a mock contact's");
+  eq(hidesToSend(["u-deleted-elsewhere"], server, isCloud), ["u-deleted-elsewhere"],
+    "sync: ...and one reported here that the server has only as deleted (a report always hides)");
+  const merged = mergeHides(local, server, new Set(["u-reported-offline"]), isCloud);
+  eq(merged.hidden, ["u-reported", "u-reported-offline", "mock-reported"], "sync: hidden: the server's, the report it just took, a mock contact's");
+  eq(merged.deletedForMe, ["mock-deleted", "u-deleted-elsewhere", "u-mine"],
+    "sync: deleted for me: as the server has them (deleted on another phone comes here; undone there, or gone, goes), a mock contact's kept");
+  eq(mergeHides(local, server, new Set(), isCloud).hidden, ["u-reported", "mock-reported"],
+    "sync: a report the server wouldn't take (a message since removed) is let go");
+  eq(mergeHides({ hidden: ["u-x"], deletedForMe: [] }, [{ id: "u-x", kind: "deleted" }], new Set(["u-x"]), isCloud),
+    { hidden: ["u-x"], deletedForMe: [] }, "sync: one hidden is never also deleted for me (no Undo on a report)");
+  eq(mergeHides({ hidden: [], deletedForMe: [] }, [], new Set(), isCloud), { hidden: [], deletedForMe: [] }, "sync: nothing anywhere: nothing");
+  eq([listChanged(["a", "b"], ["a", "b"]), listChanged(["a", "b"], ["b", "a"]), listChanged(["a"], ["a", "b"])], [false, true, true],
+    "sync: a list is written back only when it changed");
 }
 
 // ── Uploads never open expo-file-system's background session ──

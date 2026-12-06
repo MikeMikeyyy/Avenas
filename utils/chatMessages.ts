@@ -2,8 +2,9 @@
 //
 // What holding a chat message works with (0072), worked out one way for a
 // chat with one person and a group's: the reactions on it, a reply's quote
-// and the words over it, and when it was sent; and, in a chat with one
-// person, which message "Seen" goes under. Pure, no React.
+// and the words over it, and when it was sent; Delete for you's ticking, its
+// words and its Undo (0078); and, in a chat with one person, which message
+// "Seen" goes under. Pure, no React.
 
 import { relativeDayLabel } from "./dates";
 import type { QuotedMessage } from "../constants/chat";
@@ -14,6 +15,7 @@ type MessageLike = {
   mine: boolean;
   text: string;
   deleted?: boolean;
+  deletedForMe?: boolean;
   senderId?: string;
   reactions?: Record<string, string>;
   replyTo?: QuotedMessage | null;
@@ -66,6 +68,55 @@ export function withHiddenQuotes<T extends MessageLike>(messages: T[], isHidden:
     : m));
 }
 
+// ── Delete for you (0078; user request, 2026-12-06, after Instagram's) ──
+
+/** Whether a message can be deleted for me (held, or ticked): someone else's,
+ *  still there to see. Never my own (user decision, 2026-12-06: deleted for
+ *  me, it would still be there for everyone else; mine have Delete for
+ *  everyone), nor one deleted for everyone, already deleted for me, or still
+ *  sending. */
+export function canDeleteForMe(m: { mine: boolean; deleted?: boolean; deletedForMe?: boolean; sending?: boolean }): boolean {
+  return !m.mine && !m.deleted && !m.deletedForMe && !m.sending;
+}
+
+/** These messages marked deleted for me, each kept in its place (with its
+ *  words, for Undo), and every other the same one. */
+export function markDeletedForMe<T extends MessageLike>(messages: T[], ids: ReadonlySet<string>): T[] {
+  return messages.map(m => (ids.has(m.id) && !m.deletedForMe ? { ...m, deletedForMe: true } : m));
+}
+
+/** ...and back, after Undo. */
+export function unmarkDeletedForMe<T extends MessageLike>(messages: T[], ids: ReadonlySet<string>): T[] {
+  return messages.map(m => (ids.has(m.id) && m.deletedForMe ? { ...m, deletedForMe: false } : m));
+}
+
+/** Each reply's quote of one of these shown again, its words back, after
+ *  Undo (a message deleted for me is quoted as unavailable: withHiddenQuotes). */
+export function withQuotesShown<T extends MessageLike>(messages: T[], ids: ReadonlySet<string>): T[] {
+  return messages.map(m => (m.replyTo?.hidden && ids.has(m.replyTo.id)
+    ? { ...m, replyTo: { ...m.replyTo, hidden: false } }
+    : m));
+}
+
+/** What Delete for you asks before it deletes `count` messages (Instagram's
+ *  words, user request, 2026-12-06), `others` being who still sees them: the
+ *  person, or everyone else in a group. */
+export function deleteForMeQuestion(count: number, others: string): { title: string; body: string; confirm: string } {
+  const one = count === 1;
+  return {
+    title: one ? "Delete message?" : "Delete messages?",
+    body: one
+      ? `This message will be deleted from all of your devices, but ${others} can still see it.`
+      : `Messages will be deleted from all of your devices, but ${others} can still see them.`,
+    confirm: `Delete for you (${count})`,
+  };
+}
+
+/** The banner once they're deleted: "1 message deleted for you." */
+export function deletedForMeLine(count: number): string {
+  return `${count} ${count === 1 ? "message" : "messages"} deleted for you.`;
+}
+
 /** The line over a reply: who answered whom. `replierName` is whoever sent the
  *  reply, `quotedName` whoever wrote what it answers (both only read when
  *  they aren't me). */
@@ -114,15 +165,15 @@ export function sentLabel(iso: string): string {
  * 2026-12-03, never a group's chat): the thread's newest message, when it's
  * mine and they've read up to it (`peerReadISO`, their read stamp of our
  * thread). Nothing when the newest is theirs (their reply says they saw it),
- * deleted, still on its way, or not read yet. Newest first, as the thread
- * holds them.
+ * deleted (for everyone, or for me), still on its way, or not read yet.
+ * Newest first, as the thread holds them.
  */
 export function seenMessageId(
-  messages: readonly { id: string; mine: boolean; sentAtISO: string; deleted?: boolean; sending?: boolean }[],
+  messages: readonly { id: string; mine: boolean; sentAtISO: string; deleted?: boolean; deletedForMe?: boolean; sending?: boolean }[],
   peerReadISO: string | null | undefined,
 ): string | null {
   const last = messages[0];
-  if (!last || !last.mine || last.deleted || last.sending || !peerReadISO) return null;
+  if (!last || !last.mine || last.deleted || last.deletedForMe || last.sending || !peerReadISO) return null;
   const read = new Date(peerReadISO).getTime();
   const sent = new Date(last.sentAtISO).getTime();
   if (!Number.isFinite(read) || !Number.isFinite(sent)) return null;

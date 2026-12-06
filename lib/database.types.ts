@@ -77,11 +77,14 @@ export type MessageRow = {
   attachment?: unknown;
 };
 
-/** One of an account's hidden messages (0072): deleted for them, or reported. */
+/** One of an account's hidden messages (0072): reported or hidden for good
+ *  ("hidden"), deleted for them with Undo ("deleted"), or deleted and then
+ *  undone, shown again ("undone"; 0078). */
 export type HiddenMessageRow = {
   user_id: string;
   message_id: string;
   hidden_at: string;
+  kind: "hidden" | "deleted" | "undone";
 };
 
 /** Per-peer "last read" stamp for the caller — drives the unread badges. */

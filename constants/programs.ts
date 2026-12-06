@@ -17,6 +17,10 @@ export const WORKOUT_TIMER_PAUSED_KEY = "@avenas/workout_timer_paused_ms";
 // A workout filed unfinished because its day was over, waiting to be
 // announced once (utils/unfinishedSession.ts UnfinishedNotice).
 export const UNFINISHED_NOTICE_KEY = "@avenas/unfinished_notice";
+// The workouts missed whose card on the Workout tab was closed, kept as
+// missed (utils/missedWorkouts.ts MissedDismissal): the active program's id
+// and the first day missed. Local-only, never synced.
+export const MISSED_DISMISSED_KEY = "@avenas/missed_dismissed";
 export const WORKOUT_VIEW_MODE_KEY = "@avenas/workout_view_mode"; // "focus" | "list"
 export const LOG_DRAFT_KEY_PREFIX = "@avenas/log_draft:";
 // What each import from another app added, newest first, so it can be undone

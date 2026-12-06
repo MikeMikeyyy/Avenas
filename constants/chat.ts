@@ -23,10 +23,15 @@ export const CHAT_SEEN_KEY = "@avenas/chat_seen";
 export const BLOCKED_USERS_KEY = "@avenas/blocked_users";
 /** On-device log of content/user reports (no backend yet; routed to Support). */
 export const REPORTS_KEY = "@avenas/reports";
-/** Message ids the user reported or deleted for themselves, filtered out of
- *  every thread on load. This phone's copy of the account's list on the
- *  server (hidden_messages, 0072), merged both ways as threads load. */
+/** Message ids hidden for good: reported, or hidden before 0078 (an older
+ *  Delete for you included), filtered out of every thread and preview. This
+ *  phone's copy of the account's list on the server (hidden_messages, 0072),
+ *  merged both ways as threads load (utils/messageHides.ts). */
 export const HIDDEN_MESSAGES_KEY = "@avenas/hidden_messages";
+/** Message ids deleted for this account (0078): each stays in its thread as
+ *  "Message deleted for you", with Undo, and out of every preview. This
+ *  phone's copy of the server's, which is the word for them. */
+export const DELETED_FOR_ME_KEY = "@avenas/deleted_for_me";
 
 export type ChatMessage = {
   id: string;
@@ -38,6 +43,10 @@ export type ChatMessage = {
   /** Its sender deleted it (migration 0031). The thread keeps it in place as
    *  "Message deleted"; previews say so and it never counts as unread. */
   deleted?: boolean;
+  /** Deleted for me (0078): the thread keeps it in place as "Message deleted
+   *  for you", with Undo. Its words stay with it here, for Undo to show at
+   *  once, and are never drawn. */
+  deletedForMe?: boolean;
   /** The message this one answers (0072), as it stands: shown over it. */
   replyTo?: QuotedMessage | null;
   /** Who reacted with what (0072): user id → emoji, one each. */

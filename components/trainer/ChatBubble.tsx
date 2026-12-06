@@ -20,7 +20,13 @@
 // A DELETED message (migration 0031) keeps its place and its side, but drops
 // its fill: a quiet outlined bubble that says who deleted it, so it can't be
 // mistaken for something that was said. It takes no hold: there's nothing
-// left in it to react to, answer, copy or report.
+// left in it to react to, answer, copy or report. One DELETED FOR ME (0078;
+// user request, 2026-12-06, after Instagram's) is drawn the same way, saying
+// so, with Undo in it: a tap brings it back, whenever.
+//
+// While the thread is ticking messages to delete for me
+// (components/trainer/SelectableMessageRow.tsx), the bubble says where its
+// middle is in its row (`onBubbleCenter`), so the tick beside it lines up.
 //
 // HOLDING a message (user request, 2026-12-02, after Instagram's) opens what
 // can be done with it over the page (components/trainer/MessageHoldMenu.tsx):
@@ -104,11 +110,19 @@ interface Props {
   mediaUri?: string;
   /** A tap on a photo or video: it opens full screen (the thread's). */
   onOpenMedia?: () => void;
+  /** Where the bubble's middle is, down from the top of its row (its margin
+   *  included), as it's laid out: for the tick beside it while ticking. */
+  onBubbleCenter?: (y: number) => void;
+  /** Deleted for me: Undo, a tap on it. */
+  onUndoDelete?: () => void;
+  /** Undo needs the server, which isn't there: it fades. */
+  undoOffline?: boolean;
 }
 
 export default function ChatBubble({
   msg, senderName, senderId, senderPhotoUri, senderInitials, authorName, tone = "green", run,
   onHold, held, lifted, quote, onQuotePress, onReactionsPress, program, onOpen, mediaUri, onOpenMedia,
+  onBubbleCenter, onUndoDelete, undoOffline,
 }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -151,6 +165,36 @@ export default function ChatBubble({
             <Ionicons name="ban-outline" size={14} color={t.ts} />
             <Text style={[styles.deletedText, { color: t.ts }]}>{label}</Text>
           </View>
+          {last ? (
+            <Text style={[styles.time, { color: t.ts, textAlign: msg.mine ? "right" : "left" }]}>{clockTime(msg.sentAtISO)}</Text>
+          ) : null}
+        </View>
+      </View>
+    );
+  }
+
+  if (msg.deletedForMe) {
+    // Deleted for me: in its place on its sender's side, as quiet as a
+    // deleted message, and Undo in it, there whenever it's wanted back.
+    return (
+      <View style={[styles.row, rowGap, { justifyContent: msg.mine ? "flex-end" : "flex-start" }]}>
+        {!msg.mine ? face : null}
+        <View style={[styles.wrap, !msg.mine && senderName ? styles.wrapWithAvatar : null]}>
+          {!msg.mine && senderName && first ? (
+            <Text style={[styles.senderName, { color: t.ts }]} numberOfLines={1}>{senderName}</Text>
+          ) : null}
+          <Pressable
+            onPress={onUndoDelete}
+            disabled={!onUndoDelete}
+            style={({ pressed }) => [styles.bubble, corners, styles.deleted, { borderColor: t.div }, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Message deleted for you. Undo"
+            accessibilityHint="Brings the message back"
+          >
+            <Ionicons name="trash-outline" size={14} color={t.ts} />
+            <Text style={[styles.deletedText, styles.deletedForMeText, { color: t.ts }]}>Message deleted for you</Text>
+            <Text style={[styles.undo, { color: t.tp }, undoOffline && styles.undoOffline]}>Undo</Text>
+          </Pressable>
           {last ? (
             <Text style={[styles.time, { color: t.ts, textAlign: msg.mine ? "right" : "left" }]}>{clockTime(msg.sentAtISO)}</Text>
           ) : null}
@@ -272,6 +316,11 @@ export default function ChatBubble({
           // A program's or a photo's activate opens it; any other, the
           // message's menu.
           onAccessibilityAction={e => (e.nativeEvent.actionName === "activate" && tap ? tap() : hold())}
+          // Its middle, in its row: the wrap is the row's tallest child, so
+          // it starts at the row's top, under the row's own margin.
+          onLayout={onBubbleCenter
+            ? e => onBubbleCenter(rowGap.marginTop + e.nativeEvent.layout.y + e.nativeEvent.layout.height / 2)
+            : undefined}
         >
           <View ref={bubbleRef} collapsable={false}>{bubble}</View>
         </Pressable>
@@ -350,4 +399,9 @@ const styles = StyleSheet.create({
   // but plainly not a message any more.
   deleted:     { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, backgroundColor: "transparent" },
   deletedText: { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 19 },
+  // Deleted for me: its words give way (a group's narrower bubble) before Undo does.
+  deletedForMeText: { flexShrink: 1 },
+  undo:        { fontFamily: FontFamily.bold, fontSize: 14, lineHeight: 19, marginLeft: 4 },
+  // Undo needs the server, which isn't there.
+  undoOffline: { opacity: 0.4 },
 });

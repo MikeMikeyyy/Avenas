@@ -54,7 +54,7 @@ function warn(op: string, err: unknown) {
  * crossed out. Only an override for this exact date is touched — one for
  * another day is none of this call's business.
  */
-async function clearOverrideFor(ymd: string): Promise<void> {
+export async function clearOverrideFor(ymd: string): Promise<void> {
   try {
     const raw = await AsyncStorage.getItem(WORKOUT_DAY_OVERRIDE_KEY);
     if (!raw) return;
@@ -88,7 +88,12 @@ async function writeOverride(override: DayOverride): Promise<void> {
   }
 }
 
-async function commit(programId: string, apply: (p: SavedProgram) => SavedProgram): Promise<void> {
+/**
+ * Write `programId`'s days marked off and moved, re-read as it's written: the
+ * Workout tab and Home both write the programs. Returns the list written, or
+ * null when it couldn't be. Shared with utils/missedWorkoutsStore.ts.
+ */
+export async function commitProgram(programId: string, apply: (p: SavedProgram) => SavedProgram): Promise<SavedProgram[] | null> {
   try {
     const raw = await AsyncStorage.getItem(PROGRAMS_KEY);
     const programs: SavedProgram[] = raw ? JSON.parse(raw) : [];
@@ -102,9 +107,15 @@ async function commit(programId: string, apply: (p: SavedProgram) => SavedProgra
     // you get a reminder for a workout you just moved, and none on the day it
     // moved to.
     resyncScheduledNotifications();
+    return updated;
   } catch (e) {
     warn("applyRestDay", e);
+    return null;
   }
+}
+
+async function commit(programId: string, apply: (p: SavedProgram) => SavedProgram): Promise<void> {
+  await commitProgram(programId, apply);
 }
 
 /**

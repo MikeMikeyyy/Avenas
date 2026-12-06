@@ -44,9 +44,11 @@ import { fetchPeerRead, getMyUid, isCloudContactId, subscribeToInbound, subscrib
 import { getMyConnections } from "../../../lib/connections";
 import { makeInitials } from "../../../utils/trainerStore";
 import {
-  loadHiddenMessageIds, syncHiddenMessages, deleteForMe, loadBlockedIds, blockContact, unaddContact, reportPerson, reportMessage,
+  loadMessageHides, syncHiddenMessages, deleteForMe, undoDeleteForMe, loadBlockedIds, blockContact, unaddContact, reportPerson, reportMessage,
 } from "../../../utils/moderation";
-import { seenMessageId, withHiddenQuotes, withReaction } from "../../../utils/chatMessages";
+import {
+  markDeletedForMe, seenMessageId, unmarkDeletedForMe, withHiddenQuotes, withQuotesShown, withReaction,
+} from "../../../utils/chatMessages";
 import { programOptionsWith } from "../../../utils/chatPrograms";
 import { sendProgramToPerson } from "../../../utils/chatProgramSend";
 import { filesOf, keepSending, pickChatMedia, sendMediaToPerson, sendingMessage, withSent } from "../../../utils/chatMediaSend";
@@ -229,10 +231,14 @@ export default function ChatThreadScreen() {
   // focus effect and by the realtime subscription when a message arrives live.
   const refresh = useCallback(async () => {
     const thread = contactId ? await loadThread(contactId) : [];
-    const hidden = await loadHiddenMessageIds();
-    // newest-first for the inverted list; messages deleted for me or reported
-    // filtered out, and a reply to one says it's unavailable
-    setMessages(prev => keepSending(prev, withHiddenQuotes([...thread].reverse().filter(m => !hidden.has(m.id)), q => hidden.has(q.id))));
+    const { hidden, deletedForMe } = await loadMessageHides();
+    // newest-first for the inverted list; a reported message filtered out,
+    // one deleted for me kept in its place as such (0078), and a reply to
+    // either says it's unavailable
+    setMessages(prev => keepSending(prev, withHiddenQuotes(
+      markDeletedForMe([...thread].reverse().filter(m => !hidden.has(m.id)), deletedForMe),
+      q => hidden.has(q.id) || deletedForMe.has(q.id),
+    )));
     // Viewing clears the unread badge: seen up to the newest message loaded,
     // which every badge kept from before hears at once (utils/readMarks.ts).
     if (contactId) void markThreadRead(contactId, thread[thread.length - 1]?.sentAtISO);
@@ -352,34 +358,42 @@ export default function ChatThreadScreen() {
   }, [contactId, owner]);
 
   /**
-   * Delete for you (0072): the message goes from this chat on this account's
-   * phones, and stays for them. Gone at once, and back if the server refuses.
+   * Delete for you (0072; ticked, and undoable, since 0078): the messages stay
+   * in this chat as "Message deleted for you" on this account's phones, and
+   * as they were for them. Shown at once, and put back if the server refuses
+   * (ChatThreadView asked first, and takes its banner's Undo away).
    */
-  const onDeleteForMe = useCallback((msg: ChatMessage) => {
-    Alert.alert(
-      "Delete for you?",
-      `It goes from this chat on your phones. ${displayName} still sees it.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: async () => {
-            setMessages(prev => prev.filter(m => m.id !== msg.id));
-            try {
-              await deleteForMe(msg.id);
-              // A reply to it now says it's unavailable.
-              setMessages(prev => withHiddenQuotes(prev, q => q.id === msg.id));
-            } catch (err) {
-              if (__DEV__) console.warn("[avenas] delete for me", err);
-              void refresh();
-              Alert.alert("Couldn't delete message", "Check your connection and try again.");
-            }
-          },
-        },
-      ],
-    );
-  }, [displayName, refresh]);
+  const onDeleteForMe = useCallback(async (ids: string[]) => {
+    const gone = new Set(ids);
+    // A reply to one now says it's unavailable.
+    setMessages(prev => withHiddenQuotes(markDeletedForMe(prev, gone), q => gone.has(q.id)));
+    try {
+      const done = await deleteForMe(ids);
+      // One the server wouldn't take (removed meanwhile): the thread as it is.
+      if (done.length < gone.size) void refresh();
+    } catch (err) {
+      if (__DEV__) console.warn("[avenas] delete for me", err);
+      void refresh();
+      Alert.alert(ids.length === 1 ? "Couldn't delete message" : "Couldn't delete messages", "Check your connection and try again.");
+      throw err;
+    }
+  }, [refresh]);
+
+  /** Undo it (0078): back at once as sent, a reply's quote of one with its
+   *  words again, and deleted again if the server refuses. */
+  const onUndoDeleteForMe = useCallback(async (ids: string[]) => {
+    const back = new Set(ids);
+    setMessages(prev => withQuotesShown(unmarkDeletedForMe(prev, back), back));
+    try {
+      const shown = await undoDeleteForMe(ids);
+      if (shown.length < back.size) void refresh();
+    } catch (err) {
+      if (__DEV__) console.warn("[avenas] undo delete for me", err);
+      void refresh();
+      Alert.alert("Couldn't undo", "Check your connection and try again.");
+      throw err;
+    }
+  }, [refresh]);
 
   /**
    * Delete a message I sent, for everyone. It stays in the thread as "You
@@ -542,6 +556,7 @@ export default function ChatThreadScreen() {
           onReact,
           onReactionsPress: msg => setSheet({ step: "reactions", id: msg.id }),
           onDeleteForMe,
+          onUndoDeleteForMe,
           onDeleteForEveryone: onDeleteMessage,
           onReport: msg => setSheet({ step: "reasons", target: { kind: "message", msg } }),
         }}
@@ -549,6 +564,7 @@ export default function ChatThreadScreen() {
         seenId={seenId}
         // A real connection's chat: a mock contact's has nowhere to keep one.
         onSendVoice={isCloudContactId(contactId) ? sendVoice : undefined}
+        othersLabel={displayName}
       />
 
       <SimpleSheet

@@ -59,9 +59,11 @@ import {
 } from "../../../../lib/groups";
 import { getMyUid } from "../../../../lib/chat";
 import {
-  loadHiddenMessageIds, syncHiddenMessages, deleteForMe, loadBlockedIds, blockContact, reportPerson, reportMessage,
+  loadMessageHides, syncHiddenMessages, deleteForMe, undoDeleteForMe, loadBlockedIds, blockContact, reportPerson, reportMessage,
 } from "../../../../utils/moderation";
-import { reactionsWithout, withHiddenQuotes, withReaction } from "../../../../utils/chatMessages";
+import {
+  markDeletedForMe, reactionsWithout, unmarkDeletedForMe, withHiddenQuotes, withQuotesShown, withReaction,
+} from "../../../../utils/chatMessages";
 import { sendProgramToGroup } from "../../../../utils/chatProgramSend";
 import { filesOf, keepSending, pickChatMedia, sendMediaToGroup, sendingMessage, withSent } from "../../../../utils/chatMediaSend";
 import { removeChatFiles, type ReadyMedia } from "../../../../lib/chatMedia";
@@ -146,19 +148,24 @@ export default function GroupThreadScreen() {
       router.back();
       return;
     }
-    const [thread, hidden, blocked] = await Promise.all([
+    const [thread, { hidden, deletedForMe }, blocked] = await Promise.all([
       fetchGroupThread(uid, groupId, roster),
-      loadHiddenMessageIds(),
+      loadMessageHides(),
       loadBlockedIds(),
     ]);
     setGroup(g);
     setMembers(roster);
+    // A reported message filtered out, one deleted for me kept in its place as
+    // such (0078), and a reply to either says it's unavailable.
     const fresh = withHiddenQuotes(
-      [...thread]
-        .reverse() // newest-first for the inverted list
-        .filter(m => !hidden.has(m.id) && !blocked.has(m.senderId))
-        .map(m => ({ ...m, reactions: reactionsWithout(m.reactions, blocked) })),
-      q => hidden.has(q.id) || (!!q.senderId && blocked.has(q.senderId)),
+      markDeletedForMe(
+        [...thread]
+          .reverse() // newest-first for the inverted list
+          .filter(m => !hidden.has(m.id) && !blocked.has(m.senderId))
+          .map(m => ({ ...m, reactions: reactionsWithout(m.reactions, blocked) })),
+        deletedForMe,
+      ),
+      q => hidden.has(q.id) || deletedForMe.has(q.id) || (!!q.senderId && blocked.has(q.senderId)),
     );
     // A photo or video still uploading stays on top (it isn't on the server yet).
     setMessages(prev => keepSending(prev, fresh));
@@ -330,34 +337,42 @@ export default function GroupThreadScreen() {
   }, [myUid]);
 
   /**
-   * Delete for you (0072): the message goes from this group's chat on this
-   * account's phones, and stays for everyone else. Gone at once, and back if
-   * the server refuses.
+   * Delete for you (0072; ticked, and undoable, since 0078): the messages stay
+   * in this group's chat as "Message deleted for you" on this account's
+   * phones, and as they were for everyone else. Shown at once, and put back
+   * if the server refuses (ChatThreadView asked first, and takes its banner's
+   * Undo away).
    */
-  const onDeleteForMe = useCallback((msg: GroupMessage) => {
-    Alert.alert(
-      "Delete for you?",
-      "It goes from this chat on your phones. Everyone else in the group still sees it.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: async () => {
-            setMessages(prev => prev.filter(m => m.id !== msg.id));
-            try {
-              await deleteForMe(msg.id);
-              // A reply to it now says it's unavailable.
-              setMessages(prev => withHiddenQuotes(prev, q => q.id === msg.id));
-            } catch (err) {
-              if (__DEV__) console.warn("[avenas] delete group message for me", err);
-              void refresh();
-              Alert.alert("Couldn't delete message", "Check your connection and try again.");
-            }
-          },
-        },
-      ],
-    );
+  const onDeleteForMe = useCallback(async (ids: string[]) => {
+    const gone = new Set(ids);
+    // A reply to one now says it's unavailable.
+    setMessages(prev => withHiddenQuotes(markDeletedForMe(prev, gone), q => gone.has(q.id)));
+    try {
+      const done = await deleteForMe(ids);
+      // One the server wouldn't take (removed meanwhile): the thread as it is.
+      if (done.length < gone.size) void refresh();
+    } catch (err) {
+      if (__DEV__) console.warn("[avenas] delete group messages for me", err);
+      void refresh();
+      Alert.alert(ids.length === 1 ? "Couldn't delete message" : "Couldn't delete messages", "Check your connection and try again.");
+      throw err;
+    }
+  }, [refresh]);
+
+  /** Undo it (0078): back at once as sent, a reply's quote of one with its
+   *  words again, and deleted again if the server refuses. */
+  const onUndoDeleteForMe = useCallback(async (ids: string[]) => {
+    const back = new Set(ids);
+    setMessages(prev => withQuotesShown(unmarkDeletedForMe(prev, back), back));
+    try {
+      const shown = await undoDeleteForMe(ids);
+      if (shown.length < back.size) void refresh();
+    } catch (err) {
+      if (__DEV__) console.warn("[avenas] undo delete group messages for me", err);
+      void refresh();
+      Alert.alert("Couldn't undo", "Check your connection and try again.");
+      throw err;
+    }
   }, [refresh]);
 
   /**
@@ -579,11 +594,13 @@ export default function GroupThreadScreen() {
           onReact,
           onReactionsPress: msg => setSheet({ step: "reactions", id: msg.id }),
           onDeleteForMe,
+          onUndoDeleteForMe,
           onDeleteForEveryone: onDeleteMessage,
           onReport: msg => setSheet({ step: "reasons", target: { kind: "message", msg } }),
         }}
         attach={attach}
         onSendVoice={sendVoice}
+        othersLabel="everyone else in the group"
       />
 
       <SimpleSheet

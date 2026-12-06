@@ -36,6 +36,17 @@
 // sent or dropped); reacting, Delete for you, Delete for everyone and Report
 // are the screen's (`actions`), which own the messages and the server. A
 // reply shows the message it answers over it, a tap away from scrolling to it.
+//
+// DELETE FOR YOU ticks messages first (user request, 2026-12-06, after
+// Instagram's; 0078): from a held message it starts the ticking, a red circle
+// at the left of every message of theirs that can go (SelectableMessageRow;
+// never mine, which have Delete for everyone alone: user decision, deleted
+// for me they'd still be there for everyone else), that one ticked, and the
+// composer's place taken by Cancel and Delete for you (N). Its
+// question is the phone's own alert, then the messages stay where they were as
+// "Message deleted for you" (ChatBubble), each with Undo, and a banner at the
+// top says how many went, Undo at its right (UndoToast). Ticking, the question
+// and the banner are this view's; the deleting and undoing are the screen's.
 
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import {
@@ -43,7 +54,8 @@ import {
   type NativeSyntheticEvent, type NativeScrollEvent, type TextInputInstance, type ViewInstance,
 } from "react-native";
 import Animated, {
-  useAnimatedStyle, interpolate, Extrapolation, ZoomIn, ZoomOut, FadeIn, FadeOut,
+  useAnimatedStyle, useSharedValue, withTiming, interpolate, Extrapolation, Easing, Keyframe,
+  ZoomIn, ZoomOut, FadeIn, FadeOut,
 } from "react-native-reanimated";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -53,15 +65,18 @@ import * as Haptics from "expo-haptics";
 import * as Clipboard from "expo-clipboard";
 import { useFocusEffect } from "expo-router";
 
-import { APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../../constants/theme";
+import { APP_DARK, APP_LIGHT, DANGER_BRIGHT, FontFamily, ON_FILL } from "../../constants/theme";
 import { pillGlow, PILL_RADIUS } from "../../constants/buttons";
 import {
   sentGradient, type ChatTone, type MediaAttachment, type MessageAttachment, type QuotedMessage,
 } from "../../constants/chat";
 import { useTheme } from "../../contexts/ThemeContext";
+import { alertOffline, useOffline } from "../../contexts/ConnectivityContext";
 import GlassButton from "../GlassButton";
 import BounceButton from "../BounceButton";
 import FoldAway from "../FoldAway";
+import UndoToast from "../UndoToast";
+import SelectableMessageRow from "./SelectableMessageRow";
 import SendIcon from "../icons/SendIcon";
 import FlagIcon from "../icons/FlagIcon";
 import MicIcon from "../icons/MicIcon";
@@ -71,7 +86,9 @@ import { stopVoice } from "../../lib/voicePlayback";
 import type { RecordedVoice } from "../../lib/voiceAudio";
 import { isPictureAttachment } from "../../utils/chatMedia";
 import { toYMD, relativeDayLabel } from "../../utils/dates";
-import { quoteOf, quoteText, replyLabel, sentLabel } from "../../utils/chatMessages";
+import {
+  canDeleteForMe, deleteForMeQuestion, deletedForMeLine, quoteOf, quoteText, replyLabel, sentLabel,
+} from "../../utils/chatMessages";
 import MessageHoldMenu, { type HoldMenuItem } from "./MessageHoldMenu";
 import AttachMenu, { type AttachOption } from "./AttachMenu";
 import MediaViewer from "./MediaViewer";
@@ -100,6 +117,16 @@ const FLASH_MS = 1400;
 /** The composer's room above what it holds. */
 const COMPOSER_TOP = 10;
 
+/** How long the ticks take to come in and go. */
+const PICK_MS = 240;
+
+/** Cancel and Delete for you rising into the composer's place: a move alone,
+ *  never a fade (they're glass). */
+const RISE = new Keyframe({
+  0: { transform: [{ translateY: 24 }] },
+  100: { transform: [{ translateY: 0 }], easing: Easing.out(Easing.cubic) },
+}).duration(PICK_MS);
+
 /** The minimum a message needs to render in the thread. Both ChatMessage and
  *  GroupMessage satisfy it; the screen's renderBubble sees the full type. */
 export type ThreadMessage = {
@@ -112,6 +139,8 @@ export type ThreadMessage = {
    *  draw their sender's face beside them (ChatBubble). */
   senderId?: string;
   deleted?: boolean;
+  /** Deleted for me (0078): kept in its place as such, with Undo. */
+  deletedForMe?: boolean;
   /** The message it answers (0072). */
   replyTo?: QuotedMessage | null;
   /** Who reacted with what (0072): user id → emoji. */
@@ -135,18 +164,30 @@ export type BubbleExtras = {
   /** A photo's or video's picture, and a tap opening it full screen. */
   mediaUri?: string;
   onOpenMedia?: () => void;
+  /** Where the bubble's middle is in its row, for the tick beside it. */
+  onBubbleCenter?: (y: number) => void;
+  /** Deleted for me: its Undo, and whether that's faded (offline). */
+  onUndoDelete?: () => void;
+  undoOffline?: boolean;
 };
 
 /** What holding a message does that's the screen's to do. */
 export type MessageActions<T> = {
   /** Reactions are offered (a real conversation's: a mock contact's local
-   *  thread has nowhere to keep them). */
+   *  thread has nowhere to keep them). Also whether deleting for me and its
+   *  Undo need the server. */
   canReact: boolean;
   /** Mine put on (an emoji) or taken off (null). */
   onReact: (msg: T, emoji: string | null) => void;
   /** A tap on a bubble's reactions: who reacted with what. */
   onReactionsPress: (msg: T) => void;
-  onDeleteForMe: (msg: T) => void;
+  /** Delete these for me, the question answered: each shown at once as
+   *  deleted for me. Throws when it didn't happen, having put them back and
+   *  said so (the banner then goes, with nothing to undo). */
+  onDeleteForMe: (ids: string[]) => Promise<void>;
+  /** Undo it on these: each back at once as sent. Throws when it didn't
+   *  happen, having put "Message deleted for you" back and said so. */
+  onUndoDeleteForMe: (ids: string[]) => Promise<void>;
   /** Mine only. */
   onDeleteForEveryone: (msg: T) => void;
   /** Someone else's only. */
@@ -201,6 +242,9 @@ interface Props<T extends ThreadMessage> {
    *  one. Throws when it didn't go: the recording comes back to look over and
    *  send again, and the standard "not sent" alert shows. None, and no mic. */
   onSendVoice?: (voice: RecordedVoice, replyTo: QuotedMessage | null) => Promise<void>;
+  /** Who still sees a message deleted for me, for Delete for you's question:
+   *  the person ("Sam"), or "everyone else in the group". */
+  othersLabel: string;
 }
 
 export default function ChatThreadView<T extends ThreadMessage>({
@@ -217,10 +261,12 @@ export default function ChatThreadView<T extends ThreadMessage>({
   attach = [],
   seenId = null,
   onSendVoice,
+  othersLabel,
 }: Props<T>) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
+  const offline = useOffline();
 
   const [input, setInput] = useState("");
   // A voice message being made with the mic (VoiceRecorderBar).
@@ -250,6 +296,15 @@ export default function ChatThreadView<T extends ThreadMessage>({
   /** A photo or video opened full screen, by its link (or its file while
    *  it's still sending). */
   const [viewing, setViewing] = useState<{ media: MediaAttachment; uri: string } | null>(null);
+  /** Ticking messages to delete for me: the ids ticked, in the order ticked;
+   *  null while not ticking. */
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const selecting = picked !== null;
+  /** The ticks coming in (1) and going (0), every row on it at once. */
+  const pickProgress = useSharedValue(0);
+  /** The banner after a delete: the ones it'd bring back, and a key, so the
+   *  next delete's is a new banner. */
+  const [toast, setToast] = useState<{ key: number; ids: string[]; text: string } | null>(null);
   // The links the thread's photos and videos are drawn through (0074).
   const mediaLinks = useChatMediaLinks(messages);
 
@@ -387,8 +442,72 @@ export default function ChatThreadView<T extends ThreadMessage>({
 
   // The message held as it now stands (a reaction can arrive while it's
   // open). Deleted or gone from the thread meanwhile, the menu goes with it.
-  const heldMsg = held ? messages.find(m => m.id === held.id && !m.deleted) : undefined;
+  const heldMsg = held ? messages.find(m => m.id === held.id && !m.deleted && !m.deletedForMe) : undefined;
   if (held && !heldMsg) setHeld(null);
+
+  // ── Delete for you: ticking, the question, the banner and Undo ───────────
+
+  /** Start ticking from the message Delete for you was picked on, it ticked. */
+  const startPicking = useCallback((msg: T) => {
+    Keyboard.dismiss();
+    setAttachOpen(false);
+    // A voice message being recorded stops, to listen back to after: the mic
+    // isn't left on under Cancel and Delete for you, nothing saying so.
+    if (recorder.phase === "recording") void recorder.stop();
+    setPicked([msg.id]);
+    pickProgress.set(withTiming(1, { duration: PICK_MS }));
+  }, [pickProgress, recorder]);
+
+  const stopPicking = useCallback(() => {
+    setPicked(null);
+    pickProgress.set(withTiming(0, { duration: PICK_MS }));
+  }, [pickProgress]);
+
+  const togglePick = useCallback((id: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setPicked(p => (p ? (p.includes(id) ? p.filter(x => x !== id) : [...p, id]) : p));
+  }, []);
+
+  // What's ticked as the thread now stands: one deleted for everyone
+  // meanwhile, or gone, drops out.
+  const pickedIds = new Set(picked ?? []);
+  const pickedNow = picked ? messages.filter(m => pickedIds.has(m.id) && canDeleteForMe(m)).map(m => m.id) : [];
+
+  /** Deleted, the question answered: each at once in its place as deleted
+   *  for me, and the banner with its Undo. */
+  const deletePicked = (ids: string[]) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    stopPicking();
+    if (replyTo && ids.includes(replyTo.id)) setReplyTo(null);
+    const key = Date.now();
+    setToast({ key, ids, text: deletedForMeLine(ids.length) });
+    actions.onDeleteForMe(ids).catch(() => {
+      // It didn't happen (the screen put them back and said so): nothing to undo.
+      setToast(cur => (cur?.key === key ? null : cur));
+    });
+  };
+
+  /** Delete for you (N): the phone's own question first (user request: the
+   *  glass card Instagram asks with). */
+  const askDelete = () => {
+    const ids = pickedNow;
+    if (ids.length === 0) return;
+    const words = deleteForMeQuestion(ids.length, othersLabel);
+    Alert.alert(words.title, words.body, [
+      { text: words.confirm, style: "destructive", onPress: () => deletePicked(ids) },
+      { text: "Cancel", style: "cancel" },
+    ]);
+  };
+
+  /** Undo on a message deleted for me, whenever. */
+  const undoOne = (msg: T) => {
+    if (actions.canReact && offline) {
+      alertOffline();
+      return;
+    }
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    actions.onUndoDeleteForMe([msg.id]).catch(() => {});
+  };
 
   /** Scroll to a message a reply answers, and light it a moment. */
   const jumpTo = useCallback((id: string) => {
@@ -415,17 +534,21 @@ export default function ChatThreadView<T extends ThreadMessage>({
     });
   }, []);
 
-  /** Its menu's rows: Reply, Copy (when there's anything to copy), Delete for
-   *  you, then Delete for everyone (mine) or Report (theirs). */
+  /** Its menu's rows: Reply, Copy (when there's anything to copy), then on
+   *  mine Delete for everyone, and on theirs Delete for you (which starts the
+   *  ticking, this one ticked) and Report. Never Delete for you on mine (user
+   *  decision, 2026-12-06): it would still be there for everyone else. */
   const holdItems = (msg: T): HoldMenuItem[] => [
     { key: "reply", label: "Reply", icon: c => <Ionicons name="arrow-undo-outline" size={21} color={c} />, onPress: () => startReply(msg) },
     ...(copyText(msg)
       ? [{ key: "copy", label: "Copy", icon: (c: string) => <Ionicons name="copy-outline" size={20} color={c} />, onPress: () => copy(copyText(msg)) }]
       : []),
-    {
-      key: "forMe", label: "Delete for you", icon: c => <Ionicons name="trash-outline" size={20} color={c} />,
-      needsConnection: actions.canReact, onPress: () => actions.onDeleteForMe(msg),
-    },
+    ...(canDeleteForMe(msg)
+      ? [{
+        key: "forMe", label: "Delete for you", icon: (c: string) => <Ionicons name="trash-outline" size={20} color={c} />,
+        needsConnection: actions.canReact, onPress: () => startPicking(msg),
+      }]
+      : []),
     msg.mine
       ? {
         key: "forAll", label: "Delete for everyone", tone: "delete", icon: c => <Ionicons name="trash" size={20} color={c} />,
@@ -466,7 +589,7 @@ export default function ChatThreadView<T extends ThreadMessage>({
           <FlatList
             ref={listRef}
             data={items}
-            extraData={`${held?.id ?? ""}|${flashId ?? ""}|${seenId ?? ""}`}
+            extraData={`${held?.id ?? ""}|${flashId ?? ""}|${seenId ?? ""}|${picked ? picked.join(",") : "-"}|${offline}`}
             inverted
             onScroll={onListScroll}
             scrollEventThrottle={32}
@@ -486,36 +609,54 @@ export default function ChatThreadView<T extends ThreadMessage>({
               ) : (
                 // Holds belong to the bubble (ChatBubble's onHold), not the row:
                 // the row spans the thread, so a row-wide target opened a
-                // message from a hold on the empty space beside it.
-                <View>
-                  {flashId === item.msg.id ? (
-                    <Animated.View
-                      entering={FadeIn.duration(150)}
-                      exiting={FadeOut.duration(450)}
-                      pointerEvents="none"
-                      style={[styles.flash, { backgroundColor: t.div }]}
-                    />
-                  ) : null}
-                  {renderBubble(item.msg, item.run, {
-                    // Nothing to hold yet on one still sending.
-                    onHold: item.msg.deleted || item.msg.sending ? undefined : frame => hold(item.msg, item.run, frame),
-                    held: held?.id === item.msg.id,
-                    quote: quoteFor(item.msg),
-                    onQuotePress: item.msg.replyTo && !item.msg.replyTo.hidden
-                      ? () => jumpTo(item.msg.replyTo!.id)
-                      : undefined,
-                    onReactionsPress: () => actions.onReactionsPress(item.msg),
-                    mediaUri: mediaUriOf(item.msg),
-                    onOpenMedia: isPictureAttachment(item.msg.attachment)
-                      ? () => { void openMedia(item.msg.attachment as MediaAttachment); }
-                      : undefined,
-                  })}
-                  {/* They've read up to my last message (a chat with one
-                      person): under it, on my side, under its time. */}
-                  {seenId === item.msg.id ? (
-                    <Animated.Text entering={FadeIn.duration(200)} style={[styles.seen, { color: t.ts }]}>Seen</Animated.Text>
-                  ) : null}
-                </View>
+                // message from a hold on the empty space beside it. The row
+                // itself is a target only while ticking (SelectableMessageRow).
+                <SelectableMessageRow
+                  progress={pickProgress}
+                  selecting={selecting}
+                  selectable={canDeleteForMe(item.msg)}
+                  selected={pickedIds.has(item.msg.id)}
+                  mine={item.msg.mine}
+                  onToggle={() => togglePick(item.msg.id)}
+                  accessibilityLabel={item.msg.mine ? `You: ${item.msg.text}` : `${nameOf(item.msg)}: ${item.msg.text}`}
+                >
+                  {onBubbleCenter => (
+                    <>
+                      {flashId === item.msg.id ? (
+                        <Animated.View
+                          entering={FadeIn.duration(150)}
+                          exiting={FadeOut.duration(450)}
+                          pointerEvents="none"
+                          style={[styles.flash, { backgroundColor: t.div }]}
+                        />
+                      ) : null}
+                      {renderBubble(item.msg, item.run, {
+                        // Nothing to hold yet on one still sending, nor while ticking.
+                        onHold: selecting || item.msg.deleted || item.msg.deletedForMe || item.msg.sending
+                          ? undefined
+                          : frame => hold(item.msg, item.run, frame),
+                        held: held?.id === item.msg.id,
+                        quote: quoteFor(item.msg),
+                        onQuotePress: item.msg.replyTo && !item.msg.replyTo.hidden
+                          ? () => jumpTo(item.msg.replyTo!.id)
+                          : undefined,
+                        onReactionsPress: () => actions.onReactionsPress(item.msg),
+                        mediaUri: mediaUriOf(item.msg),
+                        onOpenMedia: isPictureAttachment(item.msg.attachment)
+                          ? () => { void openMedia(item.msg.attachment as MediaAttachment); }
+                          : undefined,
+                        onBubbleCenter,
+                        onUndoDelete: item.msg.deletedForMe ? () => undoOne(item.msg) : undefined,
+                        undoOffline: actions.canReact && offline,
+                      })}
+                      {/* They've read up to my last message (a chat with one
+                          person): under it, on my side, under its time. */}
+                      {seenId === item.msg.id ? (
+                        <Animated.Text entering={FadeIn.duration(200)} style={[styles.seen, { color: t.ts }]}>Seen</Animated.Text>
+                      ) : null}
+                    </>
+                  )}
+                </SelectableMessageRow>
               )
             }
             onScrollToIndexFailed={info => {
@@ -552,6 +693,32 @@ export default function ChatThreadView<T extends ThreadMessage>({
 
         {/* Composer — barStyle collapses the bottom inset as the keyboard rises */}
         <Animated.View style={[styles.composer, barStyle]}>
+          {selecting ? (
+            // Ticking: Cancel, and Delete for you with how many are ticked
+            // (faded at none), in the composer's place and at its height. The
+            // box comes back as it was after (the draft, its reply and a voice
+            // message are this view's state).
+            <Animated.View entering={RISE} style={styles.pickBar}>
+              <GlassButton pill size={FIELD_H} onPress={stopPicking} accessibilityLabel="Cancel">
+                <Text style={[styles.pickText, { color: t.tp }]}>Cancel</Text>
+              </GlassButton>
+              <GlassButton
+                pill
+                size={FIELD_H}
+                style={styles.pickDelete}
+                contentStyle={styles.pickDeleteContent}
+                onPress={askDelete}
+                disabled={pickedNow.length === 0}
+                needsConnection={actions.canReact}
+                accessibilityLabel={`Delete for you, ${pickedNow.length} ${pickedNow.length === 1 ? "message" : "messages"}`}
+              >
+                <Ionicons name="trash-outline" size={18} color={DANGER_BRIGHT} />
+                <Text style={[styles.pickText, { color: DANGER_BRIGHT }]} numberOfLines={1}>
+                  {`Delete for you (${pickedNow.length})`}
+                </Text>
+              </GlassButton>
+            </Animated.View>
+          ) : (
           <View style={styles.composerInner} onLayout={e => setComposerH(e.nativeEvent.layout.height)}>
             {replyTo ? (
               // What the draft answers, until it's sent or dropped.
@@ -625,6 +792,7 @@ export default function ChatThreadView<T extends ThreadMessage>({
             </View>
             )}
           </View>
+          )}
         </Animated.View>
       </Animated.View>
 
@@ -637,6 +805,18 @@ export default function ChatThreadView<T extends ThreadMessage>({
           bottom={composerH + COMPOSER_TOP + insets.bottom + 8 + 8}
           right={16}
           onClose={() => setAttachOpen(false)}
+        />
+      ) : null}
+
+      {/* Over the header: how many were just deleted for me, Undo at its
+          right, for a few seconds (each one's own Undo stays in the thread). */}
+      {toast ? (
+        <UndoToast
+          key={toast.key}
+          message={toast.text}
+          needsConnection={actions.canReact}
+          onUndo={() => { actions.onUndoDeleteForMe(toast.ids).catch(() => {}); }}
+          onHidden={() => setToast(cur => (cur?.key === toast.key ? null : cur))}
         />
       ) : null}
 
@@ -684,6 +864,11 @@ const styles = StyleSheet.create({
 
   composer:   { paddingHorizontal: 16, paddingTop: COMPOSER_TOP },
   composerInner: { gap: 8 },
+  // Ticking: Cancel at the left, Delete for you taking the rest.
+  pickBar:    { flexDirection: "row", alignItems: "center", gap: 10 },
+  pickDelete: { flex: 1 },
+  pickDeleteContent: { gap: 8 },
+  pickText:   { fontFamily: FontFamily.semibold, fontSize: 15 },
   inputBar:   { flexDirection: "row", alignItems: "flex-end", gap: 10 },
   // What a reply answers, over the field in the field's own faded look; its
   // mark in the thread's tone.

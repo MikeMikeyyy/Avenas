@@ -35,6 +35,8 @@ import { cycleKeptThrough } from "../../../utils/programCycles";
 import { buildPrevSetsLookup, getEffectiveToday, getWorkoutForDate, normalizeDriftDates, resolveWorkoutForDate, type DayOverride } from "../../../utils/workout";
 import { applyRestDay, clearRestDay, type RestDayOutcome } from "../../../utils/restDay";
 import { AUTO_PAUSE_AFTER_DAYS, idleDays, pauseProgram, resumeWithPrompt, settleActiveProgram } from "../../../utils/programPause";
+import { missedCard, missedPickQuestion, planCatchUp, type CatchUpPlan, type MissedDismissal, type MissedPickQuestion, type MissedRun } from "../../../utils/missedWorkouts";
+import { askMissedPick, catchUpMissed, dismissMissed, loadMissedDismissal, makeMissedRestDays } from "../../../utils/missedWorkoutsStore";
 import {
   activateProgram, carryOnProgram, completeProgram, deactivateProgram, minTotalWeeks, programsAfterDeletedSession,
   programsAfterPastLog, runFinishedOn, setWorkoutDay, withTotalWeeks,
@@ -151,6 +153,8 @@ export type Snap = {
    *  deleted, by their tombstones (utils/syncLocal.ts noteDeleted). */
   saved: SavedWorkout[];
   savedDeleted: string[];
+  /** The workouts missed whose card was closed (utils/missedWorkouts.ts). */
+  missedDismissal: MissedDismissal | null;
 };
 
 export async function snap(): Promise<Snap> {
@@ -170,6 +174,7 @@ export async function snap(): Promise<Snap> {
       draft: await getJSON<WorkoutDraft | null>(WORKOUT_DRAFT_KEY, null),
       saved: await getJSON<SavedWorkout[]>(SAVED_WORKOUTS_KEY, []),
       savedDeleted: (await getJSON<Tombstone[]>(SYNC_DELETED_KEY, [])).filter(t => t.k === "saved").map(t => t.id),
+      missedDismissal: await loadMissedDismissal(),
     };
   });
 }
@@ -1235,13 +1240,20 @@ const workoutSteps: Step[] = [
       const p = programOf(s, pid)!;
       const active = activeOf(s)!;
       const day = programDays(p).find(d => d.index === index)!;
-      // handleSelectDay: the pick for today, by slot; and a day marked off is
-      // put back (the move a pick replaces stands).
-      await setJSON(WORKOUT_DAY_OVERRIDE_KEY, { date: s.today, workoutName: day.label, programId: p.id, dayId: day.dayId });
-      if (isDateSkipped(active, s.today)) await clearRestDay(active.id, s.today, false);
+      // With workouts missed, handleSelectDay asks first (missedPickQuestion):
+      // here kept missed, Just Today or Keep It Missed, closing the card on
+      // them. The other answers are steps of their own (missedSteps).
+      const question = missedPickQuestion(active, s.history, s.today, { programId: p.id, dayId: day.dayId }, s.missedDismissal);
+      if (question) {
+        const answer = await answering(pressStartingWith(question.buttons[1].label), () => askMissedPick(question));
+        if (answer !== "justToday" && answer !== "keepMissed") return null;
+        await dismissMissed({ programId: active.id, from: question.run.from });
+      }
+      await putPick(s, active, p, day);
       return { name: day.label, dayId: day.dayId, programId: p.id };
     },
     check: (_b, after, picked) => {
+      if (!picked) return [];
       const shown = workoutTab(after).shows;
       return sameDay(shown, picked as Day) ? [] : [`picked ${say(picked as Day)} for today; the Workout tab shows ${say(shown)}`];
     },
@@ -1258,7 +1270,213 @@ const workoutSteps: Step[] = [
     run: s => markOff(s, s.today, "Move to", true),
     check: (b, a, r) => afterMarkingOff(b, a, r as MarkOff),
   },
+  ...missedSteps(),
 ];
+
+/** handleSelectDay (applyPick): `day` of `p` picked for today, by slot; and a
+ *  day marked off put back (the move a pick replaces stands). */
+async function putPick(s: Snap, active: SavedProgram, p: SavedProgram, day: { label: string; dayId: string }): Promise<void> {
+  await setJSON(WORKOUT_DAY_OVERRIDE_KEY, { date: s.today, workoutName: day.label, programId: p.id, dayId: day.dayId });
+  if (isDateSkipped(active, s.today)) await clearRestDay(active.id, s.today, false);
+}
+
+// Workouts missed since the last session (utils/missedWorkouts.ts; user
+// request, 2026-12-05): the Workout tab's card, and Change Workout Day's
+// question as a day is picked.
+
+/** The card as the Workout tab draws it: on its rest day or its workout not
+ *  yet started, never over a custom workout, and gone once today's logged. */
+function missedCardOf(s: Snap): { run: MissedRun; plan: CatchUpPlan } | null {
+  if (workoutTab(s).completed || heldCustom(s) || onCustom(s)) return null;
+  return missedCard(activeOf(s), s.history, s.today, s.missedDismissal);
+}
+
+/** What picking the first workout missed asks, or another workout of the
+ *  active program (the first that's neither today's own nor the one missed),
+ *  with the day picked. Change Workout Day is on the Workout tab's rest day
+ *  and workout screens, not the paused one. */
+function missedPick(s: Snap, first: boolean): { question: MissedPickQuestion; day: { label: string; dayId: string } } | null {
+  const active = activeOf(s);
+  if (!active || workoutTab(s).completed || pausedScreen(s)) return null;
+  const card = missedCard(active, s.history, s.today, null);
+  if (!card) return null;
+  const own = getWorkoutForDate(active, s.today)?.dayId;
+  const day = programDays(active).find(d => (first ? d.dayId === card.run.days[0].dayId : d.dayId !== card.run.days[0].dayId && d.dayId !== own));
+  if (!day) return null;
+  const question = missedPickQuestion(active, s.history, s.today, { programId: active.id, dayId: day.dayId }, s.missedDismissal);
+  return question ? { question, day: { label: day.label, dayId: day.dayId } } : null;
+}
+
+type MissedAnswered = { run: MissedRun; plan: CatchUpPlan; picked?: { label: string; dayId: string } } | null;
+
+/** Missed days that no longer read as missed: the Journal's and Home's
+ *  calendars, and the program's page. */
+function noLongerMissed(after: Snap, run: MissedRun, what: string): string[] {
+  const issues: string[] = [];
+  const now = activeOf(after);
+  const cal = calendars(after);
+  const page = now ? buildProgramHistory(now, after.history, after.today).weeks.flatMap(w => w.days) : [];
+  for (const d of run.days) {
+    const { home, journal } = cal(d.date);
+    if (home === "missed" || journal === "missed") issues.push(`after ${what}, ${d.date}'s ${d.name} still reads missed (Home ${home}, the Journal ${journal})`);
+    if (page.find(x => x.ymd === d.date)?.state === "missed") issues.push(`after ${what}, ${d.date}'s ${d.name} still reads missed on the program's page`);
+  }
+  return issues;
+}
+
+/** Every session keeps the place its card's dots gave it. */
+function dotsKept(before: Snap, after: Snap, what: string): string[] {
+  const was = cards(before);
+  const now = cards(after);
+  return after.history.flatMap(w => (was.missedById[w.id] !== undefined && now.numberById[w.id] !== was.numberById[w.id]
+    ? [`${what} moved ${w.workoutName} on ${w.date} from dot ${was.numberById[w.id]} to ${now.numberById[w.id]}`] : []));
+}
+
+/** Catch Up: today is the first workout missed, the days missed read as moved
+ *  or held, never missed, nothing before them changes, and the program ends on
+ *  time (one moved, a rest day taking it) or as many days later as it said. */
+function afterCatchUp(before: Snap, after: Snap, answered: MissedAnswered): string[] {
+  if (!answered) return [];
+  const { run, plan } = answered;
+  const issues: string[] = [];
+  const was = activeOf(before)!;
+  const now = activeOf(after);
+  if (!now) return ["Catch Up left no active program"];
+  const shown = workoutTab(after).shows;
+  if (!sameDay(shown, { name: run.days[0].name, dayId: run.days[0].dayId, programId: now.id })) {
+    issues.push(`after Catch Up, today shows ${say(shown)}; the first workout missed was ${run.days[0].name} (${run.days[0].dayId}) on ${run.from}`);
+  }
+  if (after.override?.date === after.today) issues.push(`Catch Up left today's pick (${after.override.workoutName}) in place`);
+  issues.push(...noLongerMissed(after, run, "Catch Up"));
+  const expected = plan.kind === "moved" ? finishOf(was) : addDaysYMD(finishOf(was)!, plan.days);
+  if (finishOf(now) !== expected) issues.push(`Catch Up said the program ends ${plan.kind === "moved" ? "on time" : `${plan.days} days later`} (${expected}); it ends ${finishOf(now)}`);
+  const diff = firstDifference(planWindow(was, addDaysYMD(run.from, -14), 14), planWindow(now, addDaysYMD(run.from, -14), 14));
+  if (diff) issues.push(`Catch Up changed a day before the first one missed: ${diff}`);
+  issues.push(...dotsKept(before, after, "Catch Up"));
+  if (missedCardOf(after)) issues.push("after Catch Up, the card for workouts missed is still there");
+  return issues;
+}
+
+/** Make Rest Days: each day missed is a rest day, today and the rest as they
+ *  were, and the program ends on time. */
+function afterMissedRestDays(before: Snap, after: Snap, answered: MissedAnswered, today: Day): string[] {
+  if (!answered) return [];
+  const issues: string[] = [];
+  const was = activeOf(before)!;
+  const now = activeOf(after)!;
+  issues.push(...noLongerMissed(after, answered.run, "Make Rest Days"));
+  if (finishOf(now) !== finishOf(was)) issues.push(`Make Rest Days moved the finish from ${finishOf(was)} to ${finishOf(now)}`);
+  const from = addDaysYMD(after.today, 1);
+  const diff = firstDifference(planWindow(was, from, 14), planWindow(now, from, 14));
+  if (diff) issues.push(`Make Rest Days changed a day to come: ${diff}`);
+  if (!sameDay(workoutTab(after).shows, today)) issues.push(`after Make Rest Days, today shows ${say(workoutTab(after).shows)}, not ${say(today)}`);
+  issues.push(...dotsKept(before, after, "Make Rest Days"));
+  if (missedCardOf(after)) issues.push("after Make Rest Days, the card for workouts missed is still there");
+  return issues;
+}
+
+function missedSteps(): Step[] {
+  return [
+    {
+      label: "Workout tab: workouts missed, Catch Up",
+      enabled: s => !!missedCardOf(s),
+      run: async s => {
+        const card = missedCardOf(s)!;
+        await catchUpMissed(activeOf(s)!.id);
+        return card;
+      },
+      check: (b, a, r) => afterCatchUp(b, a, r as MissedAnswered),
+    },
+    {
+      label: "Workout tab: workouts missed, Make Rest Days",
+      enabled: s => !!missedCardOf(s),
+      run: async s => {
+        const card = missedCardOf(s)!;
+        await makeMissedRestDays(activeOf(s)!.id);
+        return card;
+      },
+      check: (b, a, r) => afterMissedRestDays(b, a, r as MissedAnswered, workoutTab(b).shows),
+    },
+    {
+      label: "Workout tab: workouts missed, close the card",
+      enabled: s => !!missedCardOf(s),
+      run: async s => {
+        const card = missedCardOf(s)!;
+        await dismissMissed({ programId: activeOf(s)!.id, from: card.run.from });
+        return card;
+      },
+      check: (before, after) => {
+        const issues: string[] = [];
+        if (missedCardOf(after)) issues.push("closed, the card for workouts missed is still there");
+        if (JSON.stringify(before.programs) !== JSON.stringify(after.programs)) issues.push("closing the card for workouts missed changed a program");
+        return issues;
+      },
+    },
+    {
+      // Asked even once the card was closed: doing it now is news.
+      label: "Workout tab: change today to the workout missed, Catch Up",
+      enabled: s => missedPick(s, true)?.question.buttons[0].answer === "catchUp",
+      run: async s => {
+        const { question } = missedPick(s, true)!;
+        const active = activeOf(s)!;
+        const answer = await answering(pressStartingWith("Catch Up"), () => askMissedPick(question));
+        if (answer !== "catchUp") return null;
+        await catchUpMissed(active.id);
+        return { run: question.run, plan: planCatchUp(active, question.run, s.today) };
+      },
+      check: (b, a, r) => afterCatchUp(b, a, r as MissedAnswered),
+    },
+    {
+      label: "Workout tab: change today to the workout missed, Just Today",
+      enabled: s => missedPick(s, true)?.question.buttons[1].answer === "justToday",
+      run: async s => {
+        const { question, day } = missedPick(s, true)!;
+        const active = activeOf(s)!;
+        const answer = await answering(pressStartingWith("Just Today"), () => askMissedPick(question));
+        if (answer !== "justToday") return null;
+        await dismissMissed({ programId: active.id, from: question.run.from });
+        await putPick(s, active, active, day);
+        return { run: question.run, plan: planCatchUp(active, question.run, s.today), picked: day };
+      },
+      check: (before, after, r) => {
+        const answered = r as MissedAnswered;
+        if (!answered?.picked) return [];
+        const issues: string[] = [];
+        const shown = workoutTab(after).shows;
+        if (!sameDay(shown, { name: answered.picked.label, dayId: answered.picked.dayId, programId: activeOf(after)!.id })) issues.push(`Just Today: today shows ${say(shown)}, not ${answered.picked.label}`);
+        if (JSON.stringify(before.programs) !== JSON.stringify(after.programs)) issues.push("Just Today changed a program");
+        if (missedCardOf(after)) issues.push("after Just Today, the card for workouts missed is still there");
+        return issues;
+      },
+    },
+    ...[0, 1].map((button): Step => ({
+      label: `Workout tab: change today to another workout, ${button === 0 ? "making the ones missed rest days" : "keeping the ones missed"}`,
+      enabled: s => !!missedPick(s, false),
+      run: async s => {
+        const { question, day } = missedPick(s, false)!;
+        const active = activeOf(s)!;
+        const answer = await answering(pressStartingWith(question.buttons[button].label), () => askMissedPick(question));
+        if (answer !== question.buttons[button].answer) return null;
+        if (answer === "restDays") await makeMissedRestDays(active.id);
+        else await dismissMissed({ programId: active.id, from: question.run.from });
+        await putPick(s, active, active, day);
+        return { run: question.run, plan: planCatchUp(active, question.run, s.today), picked: day };
+      },
+      check: (before, after, r) => {
+        const answered = r as MissedAnswered;
+        if (!answered?.picked) return [];
+        const picked = { name: answered.picked.label, dayId: answered.picked.dayId, programId: activeOf(after)!.id };
+        const issues = button === 0 ? afterMissedRestDays(before, after, answered, picked) : [];
+        if (button === 1) {
+          if (!sameDay(workoutTab(after).shows, picked)) issues.push(`Keep Them Missed: today shows ${say(workoutTab(after).shows)}, not ${picked.name}`);
+          if (JSON.stringify(before.programs) !== JSON.stringify(after.programs)) issues.push("Keep Them Missed changed a program");
+          if (missedCardOf(after)) issues.push("after Keep Them Missed, the card for workouts missed is still there");
+        }
+        return issues;
+      },
+    })),
+  ];
+}
 
 type MarkOff = { date: string; outcome: RestDayOutcome | "rest pick" };
 
@@ -2514,6 +2732,41 @@ export const STORIES: string[][] = [
   ["My Programs: mark the active program complete", "a week goes by without opening the app", "My Programs: make Push Pull active",
     "the next day comes (app opened at 10am)", "the next day comes (app opened at 10am)", "Workout tab: change today to Strength's day 1",
     "Workout tab: log today's workout", "Program builder: a finished program two weeks longer, carried on"],
+
+  // Workouts missed (utils/missedWorkouts.ts; user request, 2026-12-05). From
+  // the start, Wednesday's Upper is missed (Monday's Lower the last session).
+  // Caught up from the card: Upper today, tomorrow's rest Lower, on time.
+  ["Workout tab: workouts missed, Catch Up", "Workout tab: log today's workout"],
+  // Thursday's Lower missed too: held from Wednesday, Upper on Friday, two
+  // days later at the end.
+  ["the next day comes (app opened at 10am)", "Workout tab: workouts missed, Catch Up", "Workout tab: log today's workout"],
+  // Made a rest day: today's Lower as planned.
+  ["Workout tab: workouts missed, Make Rest Days", "Workout tab: log today's workout"],
+  // The card closed, then the workout missed picked after all: asked again.
+  ["Workout tab: workouts missed, close the card", "Workout tab: change today to the workout missed, Catch Up",
+    "Workout tab: log today's workout"],
+  // Picked on Change Workout Day: caught up, or just today.
+  ["Workout tab: change today to the workout missed, Catch Up", "Workout tab: log today's workout"],
+  ["Workout tab: change today to the workout missed, Just Today", "Workout tab: log today's workout"],
+  // On Friday's rest day, Lower picked instead of the two missed: made rest
+  // days, or kept missed.
+  ["the next day comes (app opened at 10am)", "Workout tab: change today to another workout, making the ones missed rest days",
+    "Workout tab: log today's workout"],
+  ["the next day comes (app opened at 10am)", "Workout tab: change today to another workout, keeping the ones missed",
+    "Workout tab: log today's workout"],
+  // Across the end of a week: Sunday's Lower missed, caught up on Monday's
+  // rest day with Home's week begun again.
+  ["Workout tab: log today's workout", "the next day comes (app opened at 10am)", "the next day comes (app opened at 10am)",
+    "Workout tab: log today's workout", "the next day comes (app opened at 10am)", "the next day comes (app opened at 10am)",
+    "Workout tab: workouts missed, Catch Up", "Workout tab: log today's workout"],
+  // A week away, the app holding it as it opens. Resumed that day (a hold of
+  // no days, nothing asked), the card asks about the week before it: caught
+  // up from Wednesday's Upper, or made rest days (today's rest, so the next
+  // day's workout logged).
+  ["a week goes by without opening the app", "My Programs: resume, carrying on where I left off",
+    "Workout tab: workouts missed, Catch Up", "Workout tab: log today's workout"],
+  ["a week goes by without opening the app", "My Programs: resume, picking up today",
+    "Workout tab: workouts missed, Make Rest Days", "the next day comes (app opened at 10am)", "Workout tab: log today's workout"],
 ];
 
 // ─── Always true ─────────────────────────────────────────────────────────────

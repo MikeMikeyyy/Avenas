@@ -73,6 +73,9 @@ import { completeIfFinished, reopenIfUnfinished } from "../../utils/programFinis
 import { resumeWithPrompt } from "../../utils/programPause";
 import { customIdentity, exercisePageParams, exerciseSummaryParams } from "../../utils/customExerciseDetails";
 import { applyRestDay, clearRestDay, isDateSkipped } from "../../utils/restDay";
+import { missedCard, missedPickQuestion, type MissedDismissal } from "../../utils/missedWorkouts";
+import { askMissedPick, catchUpMissed, dismissMissed, loadMissedDismissal, makeMissedRestDays } from "../../utils/missedWorkoutsStore";
+import MissedWorkoutsCard from "../../components/MissedWorkoutsCard";
 import { startDay, startsLabel, startsLater } from "../../utils/programStart";
 import { takesSessionOn } from "../../utils/programRuns";
 import { formatWeightForDisplay, formatPrevHint, loggedKg, reinterpretWeightUnit, prescribedPlaceholder, prescribedWeight, parseWeightToKg, typedNumber } from "../../utils/units";
@@ -1343,6 +1346,11 @@ function WorkoutScreen() {
   // rolls over consistently with Home and late sessions attribute correctly.
   const [effectiveToday, setEffectiveToday] = useState<string>(() => todayYMD());
   const effectiveTodayRef = useRef(effectiveToday);
+  // Workouts missed since the last session (utils/missedWorkouts.ts): the run
+  // whose card was closed, read with the rest in loadData, and an answer
+  // being written, which the card's buttons wait for.
+  const [missedDismissal, setMissedDismissal] = useState<MissedDismissal | null>(null);
+  const [missedBusy, setMissedBusy] = useState(false);
   // `programId` rides along on workoutInfo so it survives the exercise-mutation
   // setters (all spread prev) and is persisted/restored with the draft. It's the
   // program whose day this session is; undefined for a free workout not added to
@@ -1680,7 +1688,8 @@ function WorkoutScreen() {
       AsyncStorage.getItem(PROGRAMS_KEY),
       AsyncStorage.getItem(WORKOUT_HISTORY_KEY),
       AsyncStorage.getItem(WORKOUT_DAY_OVERRIDE_KEY),
-    ]).then(([progRaw, histRaw, overrideRaw]) => {
+      loadMissedDismissal(),
+    ]).then(([progRaw, histRaw, overrideRaw, dismissal]) => {
       const programs: SavedProgram[] = progRaw ? JSON.parse(progRaw) : [];
       const found = programs.find(p => p.status === "active") ?? null;
       const history: CompletedWorkout[] = histRaw ? JSON.parse(histRaw) : [];
@@ -1691,6 +1700,7 @@ function WorkoutScreen() {
       setEffectiveToday(effective);
       setActiveProgram(found);
       setAllPrograms(programs);
+      setMissedDismissal(dismissal);
 
       // Completed-workout lookup always refreshes (this is what was going stale
       // across midnight): a session counts as "today's" only if it's dated the
@@ -2478,6 +2488,46 @@ function WorkoutScreen() {
       }
     : null;
 
+  // A day picked on Change Workout Day, put on today (handleSelectDay).
+  const applyPick = useCallback((day: ProgramDayRef, fromProgram?: SavedProgram) => {
+    // A custom workout goes with the day it's on once another is set.
+    setIsFreeWorkout(false);
+    setFreeWorkoutAddToProgram(false);
+    const src = fromProgram ?? activeProgram;
+    // The ref already carries the exact slot — no `indexOf(name)`, which always
+    // returned the first day of that name and so loaded the wrong exercises for
+    // the second one.
+    const exercises = withProgramIds(src?.workouts[workoutKey(day.index, day.label)] ?? []);
+    // Edits made to the day being left, before it started, were for that day:
+    // the one picked starts in its program's order, unshaped
+    // (utils/heldSession.ts).
+    if (!startedRef.current) clearDraft();
+    setWorkoutInfo({ name: day.label, exercises, programId: src?.id, dayId: day.dayId, ...(day.dayId ? { plan: planOf(exercises) } : {}) });
+    setLog(initLog(exercises));
+    // Its holds marked as the program marks them, as a day built on load is.
+    setIsometricExIds(new Set(exercises.filter(e => e.isIsometric).map(e => e.id)));
+    sessionDayRef.current = effectiveTodayRef.current;
+    // Record the source program AND slot so re-resolution (tab refocus /
+    // relaunch) restores THIS day of THIS program.
+    const override: DayOverride = {
+      date: effectiveTodayRef.current,
+      workoutName: day.label,
+      programId: src?.id,
+      dayId: day.dayId,
+    };
+    AsyncStorage.setItem(WORKOUT_DAY_OVERRIDE_KEY, JSON.stringify(override))
+      .catch((e) => warnStorage("setItem", WORKOUT_DAY_OVERRIDE_KEY, e));
+    setChangeDayOpen(false);
+    // Changing your mind after marking today off has to undo the rest day too,
+    // or the week strip and the reminders keep saying rest while this screen
+    // shows a workout. A push, if one happened, deliberately stands: the cycle
+    // moved, and that isn't what picking a day today is asking to reverse.
+    if (activeProgram && isDateSkipped(activeProgram, effectiveTodayRef.current)) {
+      // The pick just written replaces any a move carried to tomorrow.
+      void clearRestDay(activeProgram.id, effectiveTodayRef.current, false);
+    }
+  }, [activeProgram, clearDraft]);
+
   // Change-day picker selection (shared by the rest-day and active-workout
   // renders). A "Rest" selection clears the workout so the rest screen shows;
   // resolveWorkoutForDate maps the stored "Rest" override back to null on reload.
@@ -2527,41 +2577,82 @@ function WorkoutScreen() {
       });
       return;
     }
-    leaveCustom();
-    const src = fromProgram ?? activeProgram;
-    // The ref already carries the exact slot — no `indexOf(name)`, which always
-    // returned the first day of that name and so loaded the wrong exercises for
-    // the second one.
-    const exercises = withProgramIds(src?.workouts[workoutKey(day.index, day.label)] ?? []);
-    // Edits made to the day being left, before it started, were for that day:
-    // the one picked starts in its program's order, unshaped
-    // (utils/heldSession.ts).
-    if (!startedRef.current) clearDraft();
-    setWorkoutInfo({ name: day.label, exercises, programId: src?.id, dayId: day.dayId, ...(day.dayId ? { plan: planOf(exercises) } : {}) });
-    setLog(initLog(exercises));
-    // Its holds marked as the program marks them, as a day built on load is.
-    setIsometricExIds(new Set(exercises.filter(e => e.isIsometric).map(e => e.id)));
-    sessionDayRef.current = effectiveTodayRef.current;
-    // Record the source program AND slot so re-resolution (tab refocus /
-    // relaunch) restores THIS day of THIS program.
-    const override: DayOverride = {
-      date: effectiveTodayRef.current,
-      workoutName: day.label,
-      programId: src?.id,
-      dayId: day.dayId,
-    };
-    AsyncStorage.setItem(WORKOUT_DAY_OVERRIDE_KEY, JSON.stringify(override))
-      .catch((e) => warnStorage("setItem", WORKOUT_DAY_OVERRIDE_KEY, e));
-    setChangeDayOpen(false);
-    // Changing your mind after marking today off has to undo the rest day too,
-    // or the week strip and the reminders keep saying rest while this screen
-    // shows a workout. A push, if one happened, deliberately stands: the cycle
-    // moved, and that isn't what picking a day today is asking to reverse.
-    if (activeProgram && isDateSkipped(activeProgram, effectiveTodayRef.current)) {
-      // The pick just written replaces any a move carried to tomorrow.
-      void clearRestDay(activeProgram.id, effectiveTodayRef.current, false);
+    // Workouts missed since the last session (utils/missedWorkouts.ts; user
+    // request, 2026-12-05): picking the first one asks whether it's being
+    // caught up on, picking another whether the ones missed were rest days.
+    // Asked first, and nothing written till it's answered (Cancel: nothing).
+    const question = activeProgram && day.dayId
+      ? missedPickQuestion(activeProgram, prevHistory, effectiveTodayRef.current, { programId: (fromProgram ?? activeProgram).id, dayId: day.dayId }, missedDismissal)
+      : null;
+    if (!question || !activeProgram) {
+      applyPick(day, fromProgram);
+      return;
     }
-  }, [activeProgram, loadData, clearDraft]);
+    setChangeDayOpen(false);
+    const programId = activeProgram.id;
+    void askMissedPick(question).then(async answer => {
+      if (!answer) return;
+      if (answer === "catchUp") {
+        // Catch Up puts the day picked on today in the program's own days, so
+        // no pick is written: the day is built again from them.
+        setMissedBusy(true);
+        await catchUpMissed(programId);
+        setMissedBusy(false);
+        leaveCustom();
+        if (!startedRef.current) clearDraft();
+        loadData(true);
+        return;
+      }
+      if (answer === "restDays") {
+        setMissedBusy(true);
+        const written = await makeMissedRestDays(programId);
+        setMissedBusy(false);
+        if (written) {
+          setAllPrograms(written);
+          setActiveProgram(written.find(p => p.status === "active") ?? null);
+        }
+      } else {
+        // Just Today, Keep Them Missed: they stay missed, the card closed on them.
+        const dismissal = { programId, from: question.run.from };
+        setMissedDismissal(dismissal);
+        void dismissMissed(dismissal);
+      }
+      applyPick(day, fromProgram);
+    });
+  }, [activeProgram, loadData, clearDraft, applyPick, prevHistory, missedDismissal]);
+
+  // The card for workouts missed since the last session (utils/missedWorkouts.ts
+  // missedCard), drawn on a rest day and on a workout not yet started.
+  const missed = useMemo(
+    () => missedCard(activeProgram, prevHistory, effectiveToday, missedDismissal),
+    [activeProgram, prevHistory, effectiveToday, missedDismissal],
+  );
+  // Catch Up: today is the first one missed, so the day is built again from
+  // the program (an edit made before starting was for the workout it replaces).
+  const missedCatchUp = useCallback(() => {
+    if (!activeProgram) return;
+    setMissedBusy(true);
+    void catchUpMissed(activeProgram.id).then(() => {
+      setMissedBusy(false);
+      if (!startedRef.current) clearDraft();
+      loadData(true);
+    });
+  }, [activeProgram, clearDraft, loadData]);
+  // Make Rest Days: today stays as it is, so the session here stays too.
+  const missedRestDays = useCallback(() => {
+    if (!activeProgram) return;
+    setMissedBusy(true);
+    void makeMissedRestDays(activeProgram.id).then(() => {
+      setMissedBusy(false);
+      loadData();
+    });
+  }, [activeProgram, loadData]);
+  const missedClose = useCallback(() => {
+    if (!activeProgram || !missed) return;
+    const dismissal = { programId: activeProgram.id, from: missed.run.from };
+    setMissedDismissal(dismissal);
+    void dismissMissed(dismissal);
+  }, [activeProgram, missed]);
 
   const addExercise = (name: string, idOffset = 0, customId?: string) => {
     markShaped();
@@ -3740,6 +3831,17 @@ function WorkoutScreen() {
               ? `"${activeProgram.name}" starts ${startDay(startsLater(activeProgram)!)}. Until then, your days are rest days.`
               : "Recovery is where the gains are made. Enjoy the rest."}
           </Text>
+          {/* A workout missed can be done today instead (utils/missedWorkouts.ts). */}
+          {missed && !isFreeWorkout && (
+            <MissedWorkoutsCard
+              copy={missed.copy}
+              busy={missedBusy}
+              onCatchUp={missedCatchUp}
+              onRestDays={missedRestDays}
+              onClose={missedClose}
+              style={styles.missedOnRest}
+            />
+          )}
         </View>
 
         {activeProgram && (
@@ -3898,6 +4000,19 @@ function WorkoutScreen() {
             (app/_layout.tsx). Only while there's a session to log. */}
         {!todaysCompletedWorkout && workoutInfo && (
           <OfflineBanner message="You're offline. Your workout saves on this phone and backs up when you're back online." />
+        )}
+
+        {/* Workouts missed since the last session (utils/missedWorkouts.ts):
+            asked about before today's is started, never over a custom one. */}
+        {missed && workoutInfo && !todaysCompletedWorkout && !sessionStarted && !isFreeWorkout && (
+          <MissedWorkoutsCard
+            copy={missed.copy}
+            busy={missedBusy}
+            onCatchUp={missedCatchUp}
+            onRestDays={missedRestDays}
+            onClose={missedClose}
+            style={styles.missedOnWorkout}
+          />
         )}
 
         {/* Focus mode: inline progress under header */}
@@ -4713,6 +4828,10 @@ const styles = StyleSheet.create({
   // Empty states
   emptyWrap:      { flex: 1, alignItems: "center", paddingHorizontal: 40, gap: 14 },
   emptyIconCard:  { marginBottom: 6 },
+  // The card for workouts missed: on the rest-day screen as wide as the
+  // workout screen's cards (its 20pt sides), under the words.
+  missedOnRest:   { alignSelf: "stretch", marginHorizontal: -20, marginTop: 10 },
+  missedOnWorkout: { marginBottom: 16 },
   emptyIconInner: { width: 80, height: 80, alignItems: "center", justifyContent: "center" },
   emptyTitle:     { fontFamily: FontFamily.bold, fontSize: 22, textAlign: "center" },
   emptySub:       { fontFamily: FontFamily.regular, fontSize: 15, textAlign: "center", lineHeight: 22 },

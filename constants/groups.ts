@@ -167,6 +167,8 @@ export type GroupMessage = {
   sentAtISO: string;
   /** Its sender deleted it (migration 0031). See ChatMessage.deleted. */
   deleted?: boolean;
+  /** Deleted for me (0078). See ChatMessage.deletedForMe. */
+  deletedForMe?: boolean;
   senderId: string;
   /** Resolved from the group roster; falls back to "Someone" if a member left. */
   senderName: string;

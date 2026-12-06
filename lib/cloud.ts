@@ -10,7 +10,7 @@ import { getJSON, removeKey, setJSON } from "../utils/storage";
 import { ACHIEVEMENTS_KEY } from "../constants/achievements";
 import {
   PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, WORKOUT_DRAFT_KEY, WORKOUT_DAY_OVERRIDE_KEY,
-  UNFINISHED_NOTICE_KEY, IMPORT_LOG_KEY, SAVED_WORKOUTS_KEY,
+  UNFINISHED_NOTICE_KEY, IMPORT_LOG_KEY, SAVED_WORKOUTS_KEY, MISSED_DISMISSED_KEY,
   type CompletedWorkout, type SavedProgram, type SavedWorkout,
 } from "../constants/programs";
 import { JOURNAL_KEY, type JournalEntry } from "../constants/journal";
@@ -575,6 +575,8 @@ export async function clearLocalUserData(): Promise<void> {
     removeKey(WORKOUT_DAY_OVERRIDE_KEY),
     // It names this account's workout, which the next account doesn't have.
     removeKey(UNFINISHED_NOTICE_KEY),
+    // The missed workouts whose card was closed are this account's program's.
+    removeKey(MISSED_DISMISSED_KEY),
     // What was owed was this account's; the next account's data comes from
     // its own backup.
     removeKey(BACKUP_OWED_KEY),

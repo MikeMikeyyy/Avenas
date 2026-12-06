@@ -64,6 +64,12 @@
 //      bucket, one folder per conversation and sender, written by the sender
 //      while still in it, read by its people alone, removed by the sender or
 //      a group's owner; a message's file lies in its own conversation's folder.
+//  21. DELETE FOR YOU AND UNDO (0078, deleteForYouUndo below): each row a
+//      kind (hidden, deleted, undone), written only through hide_messages,
+//      delete_messages_for_me and undo_delete_for_me, on messages the caller
+//      can see; a report hides over a delete or an undo and nothing takes it
+//      back; an undo keeps its row (an older build's sync can't hide it
+//      again); rows from before 0078 stay hidden for good.
 //  16. SAVED WORKOUTS (0066, in twoPhones below): every field comes back from a
 //      backup, a backup that sends none of them (an app from before them)
 //      leaves them be, an empty list empties them, only the owner reads them
@@ -1881,8 +1887,136 @@ async function main() {
   await messageReactions(db, as);
   await programMessages(db, as);
   await chatMedia(db, as);
+  await deleteForYouUndo(db, as);
 
   return finish(db);
+}
+
+/**
+ * Delete for you, with Undo (0078): each account's hidden messages say what
+ * each is. Delete for you takes only messages the caller can see, as hiding
+ * does, and never makes a reported one undoable; Undo turns the caller's own
+ * deleted ones back (kept as undone, so an older build that reads every row as
+ * hidden doesn't hide them again), never a reported one, never anyone else's;
+ * a report hides over a delete or an undo. Rows from before 0078 stay hidden
+ * for good. Nobody writes the list past the functions. The migration runs
+ * again cleanly, kinds kept, and takes back Supabase's grant to anon.
+ */
+async function deleteForYouUndo(db: PGlite, as: (uid: string | null) => Promise<unknown>) {
+  // The reactions section runs 0072 again, putting back its hide_messages.
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0078"))!));
+  const id = (n: number) => `b8b8b8b8-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const ME = id(1);        // gym user
+  const PAL = id(2);       // trainer, connected to me; owns the group
+  const PEER = id(3);      // in the group with me
+  const STRANGER = id(4);  // nobody to any of us
+  const NOWHERE = id(99);  // no such message
+  for (const [uid, type] of [[ME, "user"], [PAL, "pt"], [PEER, "user"], [STRANGER, "pt"]] as const) {
+    await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [uid, `${uid}@example.com`]);
+    await db.query(`update public.profiles set account_type = $2 where id = $1`, [uid, type]);
+  }
+  await db.query(`insert into public.connections (requester_id, addressee_id, status) values ($1, $2, 'accepted')`, [ME, PAL]);
+  const G = (await db.query<{ id: string }>(`insert into public.groups (owner_id, name) values ($1, 'Undo') returning id`, [PAL])).rows[0].id;
+  for (const uid of [PAL, ME, PEER]) {
+    await db.query(`insert into public.group_members (group_id, user_id, accepted_at) values ($1, $2, now())`, [G, uid]);
+  }
+  const dm = async (from: string, to: string, body: string) =>
+    (await db.query<{ id: string }>(`insert into public.messages (sender_id, recipient_id, body) values ($1, $2, $3) returning id`,
+      [from, to, body])).rows[0].id;
+  const gm = async (from: string, body: string) =>
+    (await db.query<{ id: string }>(`insert into public.group_messages (group_id, sender_id, body) values ($1, $2, $3) returning id`,
+      [G, from, body])).rows[0].id;
+
+  /** As an API role: the rows, how many changed, or the error. */
+  const run = async (role: "authenticated" | "anon", uid: string | null, sql: string, params: unknown[] = []) => {
+    await as(uid);
+    await db.exec(`set role ${role}`);
+    try {
+      const r = await db.query<Record<string, unknown>>(sql, params);
+      return { rows: r.rows, changed: r.affectedRows ?? 0, error: null as string | null };
+    } catch (e) {
+      return { rows: [] as Record<string, unknown>[], changed: 0, error: (e as Error).message };
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  const call = async (fn: string, uid: string | null, ids: string[]) => {
+    const r = await run("authenticated", uid, `select public.${fn}($1::uuid[]) as r`, [ids]);
+    return { error: r.error, ids: [...((r.rows[0]?.r as string[] | undefined) ?? [])].sort() };
+  };
+  const del = (uid: string | null, ids: string[]) => call("delete_messages_for_me", uid, ids);
+  const undo = (uid: string | null, ids: string[]) => call("undo_delete_for_me", uid, ids);
+  const hide = (uid: string | null, ids: string[]) => call("hide_messages", uid, ids);
+  /** What the account reads of its own list, as the app does. */
+  const kinds = async (uid: string) => Object.fromEntries(
+    (await run("authenticated", uid, `select message_id, kind from public.hidden_messages order by message_id`)).rows
+      .map(r => [String(r.message_id), String(r.kind)]),
+  );
+
+  const m1 = await dm(PAL, ME, "Leg day tomorrow");
+  const m2 = await dm(ME, PAL, "See you there");
+  const g1 = await gm(PEER, "Who's in Saturday?");
+  const elsewhere = await dm(STRANGER, PAL, "Not yours");
+  const fresh = await dm(PAL, ME, "New plan");
+
+  // A row from before 0078 (an older Delete for you): hidden for good.
+  const old = await dm(PAL, ME, "Old one");
+  await db.query(`insert into public.hidden_messages (user_id, message_id) values ($1, $2)`, [ME, old]);
+  eq((await kinds(ME))[old], "hidden", "delete for you, undo: a row from before 0078 stays hidden for good (user decision)");
+  eq((await undo(ME, [old])).ids, [], "delete for you, undo: ...and Undo doesn't bring it back");
+
+  // Delete for you.
+  const d1 = await del(ME, [m1, m2, g1, elsewhere, NOWHERE]);
+  eq([d1.error, d1.ids], [null, [m1, m2, g1].sort()], "delete for you: I delete messages I can see, and only those, and am told which");
+  eq([(await kinds(ME))[m1], (await kinds(ME))[g1]], ["deleted", "deleted"], "delete for you: ...each kept as deleted, for its Undo");
+  eq(await kinds(PAL), {}, "delete for you: nobody else reads my list");
+  eq((await del(ME, [m1])).ids, [m1], "delete for you: deleting one again is harmless");
+
+  // Undo.
+  eq((await undo(ME, [m1, fresh])).ids, [fresh, m1].sort(), "undo: it's back, and so is one never deleted (I see both)");
+  eq((await kinds(ME))[m1], "undone", "undo: ...its row kept as undone, which an older build still reads as hidden");
+  eq((await hide(ME, [m1])).ids, [m1], "undo: a report of it later hides it again");
+  await undo(ME, [m1]);
+  eq((await kinds(ME))[m1], "hidden", "undo: ...and Undo never brings back a hidden one");
+  eq((await del(ME, [m1])).ids, [], "delete for you: nor does Delete for you make a reported one undoable");
+  eq((await kinds(ME))[m1], "hidden", "delete for you: ...it stays hidden");
+  await undo(ME, [g1]);
+  eq((await del(ME, [g1])).ids, [g1], "delete for you: one undone is deleted again");
+  eq((await kinds(ME))[g1], "deleted", "delete for you: ...as deleted");
+
+  // A report over a delete.
+  eq((await hide(ME, [m2])).ids, [m2], "a report: hides one deleted for me...");
+  eq((await kinds(ME))[m2], "hidden", "a report: ...for good, its Undo gone");
+
+  // Nobody else's.
+  const before = await kinds(ME);
+  await undo(PAL, [g1]);
+  await del(PEER, [g1]);
+  eq(await kinds(ME), before, "undo: someone else's Undo or delete never touches my list");
+  eq([(await run("authenticated", ME, `update public.hidden_messages set kind = 'undone' where message_id = $1`, [g1])).changed,
+    (await kinds(ME))[g1]], [0, "deleted"], "undo: nobody changes a row past the functions");
+  eq(/hidden_messages_kind/.test(String(await db.query(
+    `insert into public.hidden_messages (user_id, message_id, kind) values ($1, $2, 'gone')`, [ME, NOWHERE]).catch(e => (e as Error).message))),
+  true, "delete for you: a row is hidden, deleted or undone, never anything else");
+
+  // Who may call them.
+  for (const fn of ["delete_messages_for_me", "undo_delete_for_me"]) {
+    eq(/not authenticated/.test((await call(fn, null, [g1])).error ?? ""), true, `${fn}: nobody signed out`);
+    eq(/too many/.test((await call(fn, ME, Array.from({ length: 501 }, () => g1))).error ?? ""), true, `${fn}: at most 500 a call`);
+    eq(/permission denied/.test((await run("anon", null, `select public.${fn}($1::uuid[])`, [[g1]])).error ?? ""), true,
+      `${fn}: ...nor the signed-out role at all`);
+  }
+  const fns = ["public.delete_messages_for_me(uuid[])", "public.undo_delete_for_me(uuid[])", "public.hide_messages(uuid[])"];
+  for (const fn of fns) await db.exec(`grant execute on function ${fn} to anon`);
+  const kept = await kinds(ME);
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0078"))!));
+  for (const fn of fns) {
+    eq((await db.query<{ anon: boolean; authed: boolean }>(
+      `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+    { anon: false, authed: true }, `delete for you: given Supabase's grant to anon, the migration (run again) takes ${fn} back`);
+  }
+  eq(await kinds(ME), kept, "delete for you: running the migration again changes nothing already there");
+  await as(null);
 }
 
 /**

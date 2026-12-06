@@ -430,17 +430,46 @@ export type MovePlan =
  */
 export function planDoItTomorrow(program: SavedProgram, ymd: string): MovePlan {
   const moved = normalizeDriftDates(reabsorbFrom(pushDate(program, ymd), ymd));
+  return movePlanFrom(program, moved, addDays(ymd, 1));
+}
+
+/**
+ * Catch Up on the one workout missed on `fromYMD` (utils/missedWorkouts.ts;
+ * user request, 2026-12-05): today has its workout and the rest follow. Every
+ * day from it up to today moves on (a push each, the rest days between too:
+ * pushed only, a rest day's slot would land on today), then the moves are
+ * paired with rest days as moves always are (reabsorbFrom, from the day
+ * missed), never one past the program's last day. So the days moved read as
+ * moved, not missed, everywhere (a pushed date is no occurrence), and the
+ * program loses one rest day ahead: as many rest days are spent as days moved,
+ * the ones moved on first, so it's the one workout squeezed in that shows.
+ *
+ * The caller has checked that nothing is logged on any day moved (a session
+ * there would be re-labelled): utils/missedWorkouts.ts missedRun stops at one.
+ * Absorbed when the program still finishes when it did, as Move to Tomorrow
+ * decides it; described from today, the first day that changes.
+ */
+export function planCatchUpMoves(program: SavedProgram, fromYMD: string, todayYMD: string): MovePlan {
+  let pushed = program;
+  for (let d: string | null = fromYMD; d !== null && d < todayYMD; d = addDays(d, 1)) pushed = pushDate(pushed, d);
+  const moved = normalizeDriftDates(reabsorbFrom(pushed, fromYMD));
+  return movePlanFrom(program, moved, todayYMD);
+}
+
+/** `moved`, made from `program` by moves up to the day before `from`, as the
+ *  prompts describe it: from `from`, the rest day visibly lost and the first
+ *  workout back on its usual day; or extended, when it finishes later. */
+function movePlanFrom(program: SavedProgram, moved: SavedProgram, from: string | null): MovePlan {
   const finishOf = (p: SavedProgram): string | null => {
     const end = programFinishDate(p);
     return end ? toYMD(end) : null;
   };
   const finish = finishOf(program);
-  const from = addDays(ymd, 1);
   if (finishOf(moved) !== finish || !from) return { kind: "extended", program: moved };
 
   // Where the schedule as it will be meets the plan again: the day after the
   // last day the two differ (the rest day spent last), up to the last day.
-  const last = finish ?? addDays(ymd, program.cycleDays * (2 + (moved.pulledDates?.length ?? 0)));
+  const last = finish ?? addDays(from, program.cycleDays * (2 + (moved.pulledDates?.length ?? 0)) - 1);
   const dayOf = (p: SavedProgram, d: string) => getWorkoutForDate(p, d)?.dayId ?? null;
   let meets: string = from;
   for (let d: string | null = from; d !== null && last !== null && d <= last; d = addDays(d, 1)) {
