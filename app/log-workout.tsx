@@ -4,7 +4,7 @@ import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   TextInput, Modal, Animated, Easing, KeyboardAvoidingView,
-  Platform, Alert, Keyboard,
+  Platform, Alert, Keyboard, useWindowDimensions,
   type ScrollViewInstance, type TextInputInstance,
 } from "react-native";
 import { BlurView } from "expo-blur";
@@ -20,6 +20,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import NeuCard, { NEU_BG, NEU_BG_DARK } from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
 import GlassButton from "../components/GlassButton";
+import NotesSaveKey from "../components/NotesSaveKey";
 import CollapsibleCard from "../components/CollapsibleCard";
 import ExerciseNotesField, { PrevNoteTag, ReuseNoteChip, prevNotePlaceholder } from "../components/ExerciseNotesField";
 import FadeScreen from "../components/FadeScreen";
@@ -717,6 +718,7 @@ export default function LogWorkoutScreen() {
   }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { height: winH } = useWindowDimensions();
   // How far up the workout bar reaches, so the page scrolls clear of it.
   const barsReach = useFloatingBarsReach();
   // Latch the bottom inset to its stable max so pinned bottom UI (notes cluster,
@@ -786,11 +788,14 @@ export default function LogWorkoutScreen() {
    *  keyboard comes up, rather than on a clock of its own. */
   const notesFollowKb = useSharedValue(0);
   const { height: keyboardAnim, progress: keyboardProgress } = useReanimatedKeyboardAnimation();
-  // Where it rests: over its button, which stands on the workout bar while it shows.
+  // Where it rests: over its button, which stands on the workout bar while it
+  // shows. With the keyboard up it sits above the keyboard's tools, where its
+  // Save key is (user report, 2026-12-08: 12 above the keyboard, the key at
+  // the right covered the card's corner and what was typed under it).
   const notesRestBottom = safeBottom + 140 + pinnedLift;
   const notesCardStyle = useAnimatedStyle(() => {
     const v = Math.max(notesAnim.value, notesFollowKb.value * keyboardProgress.value);
-    const lift = Math.max(notesRestBottom, -keyboardAnim.value + 12) - notesRestBottom;
+    const lift = Math.max(notesRestBottom, -keyboardAnim.value + ABOVE_KEYBOARD_TOOLS) - notesRestBottom;
     return {
       opacity: Math.min(1, v * 1.6),
       transform: [
@@ -910,11 +915,21 @@ export default function LogWorkoutScreen() {
     // the card (notesCardStyle), so it should start straight away.
     setTimeout(() => sessionNotesInputRef.current?.focus(), 0);
   };
+  // Closing puts the keyboard away with it. Whatever was tapped makes the
+  // tap's haptic: the card's Save (a glass button, which makes its own), or
+  // the dimmed page around the card.
   const closeNotes = () => {
     Keyboard.dismiss();
     setShowNotes(false);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   };
+  // The note's box is capped, as the Workout tab's is: the card never grows
+  // past ~3/4 of the screen, nor, with the keyboard up, past the top safe
+  // area. Above the keyboard's tools the card has less room than it had 12
+  // above the keyboard, and an uncapped one pushes its title off the top on a
+  // long note. A capped many-line box scrolls what's over.
+  // 74 = the card's padding (16×2), its header row (32) and the gap under it (10).
+  const notesCardBottom = Math.max(notesRestBottom, kbHeight > 0 ? kbHeight + ABOVE_KEYBOARD_TOOLS : 0);
+  const notesInputMaxH = Math.max(72, Math.min(winH * 0.78, winH - notesCardBottom - insets.top - 8) - 74);
   // (get() / set() rather than .value here: the React Compiler reads a
   // `.value =` in an effect as changing something React holds.)
   useEffect(() => {
@@ -1467,8 +1482,11 @@ export default function LogWorkoutScreen() {
 
       </KeyboardAvoidingView>
 
-      {/* Bottom-left action cluster (same as the workout screen): Session Notes
-          button + round green + Add Exercise. Pinned just above the Save button. */}
+      {/* Bottom-left action cluster (the workout screen's buttons): Session Notes
+          button + round green + Add Exercise. Pinned just above the Save button.
+          The Workout tab's are at the right since 2026-12-08, the tab bar's
+          button taking its bottom left; there's no tab bar here, and these
+          weren't asked to move. */}
       <Reanimated.View style={[{ position: "absolute", left: 20, bottom: safeBottom + 80, zIndex: 6 }, pinnedStyle]}>
         <View style={s.actionCluster}>
           <GlassButton
@@ -1497,11 +1515,13 @@ export default function LogWorkoutScreen() {
 
       {/* Floating Session Notes card (same as the workout screen). Mounted only
           while open (plus a brief close-animation window) so no full-screen overlay
-          lingers in the tree. The keyboard's down key closes it, and so does a tap
-          on the dimmed page around it. There's no save button: notes are kept in
-          `notes` as they're typed and saved with the workout (user decision,
-          2026-11-21: the tick did what the down key does, and read as if the note
-          had to be confirmed). */}
+          lingers in the tree. Its Save closes it: a glass button standing on the
+          keyboard under its corner, where the keyboard's down key is for every
+          other field (components/NotesSaveKey.tsx, after the keyboard toolbar
+          below). So does a tap on the dimmed page around it. Either way the
+          note is kept: it's in `notes` as it's typed and saved with the
+          workout. The card has no button on it (user decision, 2026-11-21: its
+          tick did what the keyboard's key did). */}
       {notesMounted && (<>
       <Reanimated.View
         pointerEvents={showNotes ? "auto" : "none"}
@@ -1510,7 +1530,7 @@ export default function LogWorkoutScreen() {
         <TouchableOpacity
           style={{ flex: 1 }}
           activeOpacity={1}
-          onPress={closeNotes}
+          onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); closeNotes(); }}
           accessibilityRole="button"
           accessibilityLabel="Close session notes"
         />
@@ -1537,7 +1557,7 @@ export default function LogWorkoutScreen() {
         </View>
         <TextInput
           ref={r => { sessionNotesInputRef.current = r; }}
-          style={[s.notesInput, { color: t.tp }]}
+          style={[s.notesInput, { color: t.tp, maxHeight: notesInputMaxH }]}
           placeholder={prevNotePlaceholder(prevSessionNote, "How's the session going? Anything to note...")}
           placeholderTextColor={t.ts}
           multiline
@@ -1580,19 +1600,29 @@ export default function LogWorkoutScreen() {
               </TouchableOpacity>
             </>
           )}
-          <TouchableOpacity
-            // Typing session notes, this closes the card too (as on the Workout
-            // tab): puts the keyboard away AND closes it.
-            onPress={() => (showNotes && sessionNotesInputRef.current?.isFocused() ? closeNotes() : Keyboard.dismiss())}
-            accessibilityRole="button"
-            accessibilityLabel={showNotes ? "Close session notes" : "Hide keyboard"}
-            activeOpacity={0.75}
-            style={[s.kbFloatBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff" }]}
-          >
-            <KeyboardDismissIcon color={isDark ? "#fff" : "#333"} />
-          </TouchableOpacity>
+          {/* Not while the session notes card is there (through its close, so
+              it doesn't come back on the keyboard's way down): its Save stands
+              in this key's place, below. */}
+          {!notesMounted && (
+            <TouchableOpacity
+              onPress={() => Keyboard.dismiss()}
+              accessibilityRole="button"
+              accessibilityLabel="Hide keyboard"
+              activeOpacity={0.75}
+              style={[s.kbFloatBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff" }]}
+            >
+              <KeyboardDismissIcon color={isDark ? "#fff" : "#333"} />
+            </TouchableOpacity>
+          )}
         </Reanimated.View>
       )}
+      {/* Typing session notes, the keyboard's key is Save, as on the Workout
+          tab (user request, 2026-12-08): it puts the keyboard away AND closes
+          the card, as the down key did there. The note is kept as it's typed,
+          so nothing more is saved by it, and Save Workout is still what saves
+          the workout. A round glass button, so it's a view of its own riding
+          the keyboard: the row above fades, and glass can't. */}
+      {notesMounted && <NotesSaveKey open={showNotes} onPress={closeNotes} />}
 
       {/* Save Workout — floating above safe area */}
       <Reanimated.View style={[s.saveRow, { bottom: safeBottom + 16 }, pinnedStyle]} pointerEvents="box-none">

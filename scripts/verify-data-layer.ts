@@ -36,7 +36,7 @@ import {
   KG_PER_LB, prescribedWeight, prescribedPlaceholder, stampWeightUnits, formatPrevHint,
 } from "../utils/units";
 import { migrateHistoryWeights, migrateProgramWeights } from "../utils/weightMigration";
-import { keepsHeldSession, sameWorkout } from "../utils/heldSession";
+import { dayPickOver, keepsHeldSession, sameWorkout, workoutGoesMessage } from "../utils/heldSession";
 import { stampHolds } from "../utils/holdMigration";
 import { assignProgramDayIds, backfillHistoryDayIds, resolveHistoricDayId } from "../utils/dayIdMigration";
 import {
@@ -1464,6 +1464,23 @@ for (const bw of ["BW", "", "—"]) {
   eq(keepsHeldSession(custom({}), NEXT_MON, armsPicked), false, "held: an unstarted custom workout never outlives its day");
   eq(keepsHeldSession(custom({ day: "2026-10-04", started: true, live: true, lastActivityAt: NOW - 10 * MIN }), MON, null, NOW), true,
     "held: one still being logged past midnight carries on, as any session does");
+
+  // A day picked on Change Workout Day over a workout under way (user request,
+  // 2026-12-08: Workout Options stays on a workout that's running): another
+  // day takes its place, so it's asked about first; the day it's on already
+  // changes nothing; and with none under way the pick goes ahead as it did.
+  eq(dayPickOver(null, legs), "pick", "pick: nothing under way, the day picked goes on today");
+  eq(dayPickOver(null, null), "pick", "pick: ...and so does Rest Day (which asks its own question)");
+  eq(dayPickOver(push, legs), "ask", "pick: over a workout under way, another day asks first");
+  eq(dayPickOver(push, null), "ask", "pick: ...and Rest Day");
+  eq(dayPickOver(push, { ...push, programId: "Q" }), "ask", "pick: ...and the same day id in another program");
+  eq(dayPickOver(push, push), "same", "pick: the day under way picked again changes nothing (afresh, it would empty it)");
+  eq(dayPickOver(push, { ...push, name: "Push A" }), "same", "pick: ...by its id, whatever it's called now");
+  eq(dayPickOver({ name: "Upper", programId: "P" }, { name: " upper ", programId: "P" }), "same", "pick: ...or by name, with no id to go by");
+  eq(dayPickOver({ name: "Push", programId: "P", custom: true }, push), "ask",
+    "pick: a custom workout under way is never a program's day, even one of its name (added to that program)");
+  eq(workoutGoesMessage("Push").includes("\"Push\"") && !workoutGoesMessage("Push").includes("—"), true,
+    "pick: the question names the workout that goes, with no em dash");
 }
 
 // ── a new account's unit, from the phone's region (the profile step) ───────────

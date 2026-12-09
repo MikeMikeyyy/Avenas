@@ -24,6 +24,7 @@ import { SafeAreaInsetsContext, useSafeAreaInsets, type EdgeInsets } from "react
 
 import { AppErrorBoundary } from "./ErrorBoundary";
 import { NATIVE_TAB_BAR, reportNativeTabBar } from "../hooks/useTabBar";
+import { tabBarIsCollapsed } from "../hooks/useTabBarCollapse";
 
 /** The window's safe area, as the tabs layout reads it outside Apple's tabs. */
 export const WindowInsetsContext = createContext<EdgeInsets | null>(null);
@@ -32,6 +33,10 @@ function WindowSafeArea({ children }: { children: ReactNode }) {
   const tabInsets = useSafeAreaInsets();
   const windowInsets = useContext(WindowInsetsContext) ?? tabInsets;
   useEffect(() => {
+    // Tucked away (hooks/useTabBarCollapse.ts), the bar is out of the page's
+    // safe area, and what stands on it is still placed from where the bar is
+    // when it's there.
+    if (tabBarIsCollapsed()) return;
     reportNativeTabBar(tabInsets.bottom, windowInsets.bottom);
   }, [tabInsets.bottom, windowInsets.bottom]);
   return <SafeAreaInsetsContext.Provider value={windowInsets}>{children}</SafeAreaInsetsContext.Provider>;

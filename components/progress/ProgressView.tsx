@@ -44,6 +44,7 @@ import { DOCK_ITEM, DOCK_TOP_GAP, mergeSpan, settleTarget, type Box } from "../.
 import { useTheme } from "../../contexts/ThemeContext";
 import { useUnit } from "../../contexts/UnitContext";
 import { useFloatingBarsReach } from "../../hooks/useFloatingBars";
+import { useTabBarScroll } from "../../hooks/useTabBarCollapse";
 import { SCROLL_CLEAR_GAP, scrollEndPadding } from "../../constants/floatingBars";
 import { type CompletedWorkout, type ProgramDayRef, type SavedProgram } from "../../constants/programs";
 import { sameExercise, type ExerciseRef } from "../../utils/exerciseNames";
@@ -853,15 +854,21 @@ function ProgressBody({
     const target = span ? settleTarget(y, span.from, span.to) : null;
     if (target !== null) scrollRef.current?.scrollTo?.({ y: target, animated: true });
   }, [scrollRef]);
+  // On the Progress tab a scroll down tucks the tab bar away, and the page
+  // back at its top brings it back (hooks/useTabBarCollapse.ts); pushed over
+  // the tabs, these do nothing.
+  const tabBarScroll = useTabBarScroll();
   const onDragEnd = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    tabBarScroll.onScrollEndDrag(e);
     onScrollStop(e);
     // A fling goes on: its end decides.
     if (Math.abs(e.nativeEvent.velocity?.y ?? 0) < 0.05) settleDock(e.nativeEvent.contentOffset.y);
-  }, [onScrollStop, settleDock]);
+  }, [onScrollStop, settleDock, tabBarScroll]);
   const onFlingEnd = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    tabBarScroll.onMomentumScrollEnd(e);
     onScrollStop(e);
     settleDock(e.nativeEvent.contentOffset.y);
-  }, [onScrollStop, settleDock]);
+  }, [onScrollStop, settleDock, tabBarScroll]);
 
   /** Where the chart's section sits in the page's content, read from the
    *  layout as it stands NOW. Its last onLayout isn't enough: a section that
@@ -1061,7 +1068,9 @@ function ProgressBody({
         // Without it the keyboard takes the first tap on a search match.
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.scroll, { paddingTop: topPad, paddingBottom: botPad + searchPadding }]}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true, listener: tabBarScroll.onScroll })}
+        onScrollBeginDrag={tabBarScroll.onScrollBeginDrag}
+        onScrollToTop={tabBarScroll.onScrollToTop}
         onScrollEndDrag={onDragEnd}
         onMomentumScrollEnd={onFlingEnd}
         scrollEventThrottle={16}

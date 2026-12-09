@@ -2,7 +2,7 @@ import React, { useState, useCallback, useRef, useEffect, useMemo } from "react"
 import Reanimated, { useSharedValue, useAnimatedStyle, useAnimatedReaction, withSpring, withTiming, withRepeat, withDelay, Easing as ReEasing } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import {
-  View, Text, StyleSheet, ScrollView, TextInput,
+  View, Text, StyleSheet, ScrollView, TextInput, Pressable,
   TouchableOpacity, KeyboardAvoidingView, Platform,
   Alert, Animated, AppState, Keyboard, Modal,
   Easing, useWindowDimensions,
@@ -23,6 +23,8 @@ import FadeScreen from "../../components/FadeScreen";
 import OfflineBanner from "../../components/OfflineBanner";
 import BounceButton from "../../components/BounceButton";
 import GlassButton, { GlassSurface } from "../../components/GlassButton";
+import GlassMenu, { type MenuOption } from "../../components/GlassMenu";
+import NotesSaveKey from "../../components/NotesSaveKey";
 import SheetPill, { SheetToggle } from "../../components/SheetPill";
 import ExercisePicker from "../../components/ExercisePicker";
 import ExerciseSheet from "../../components/ExerciseSheet";
@@ -42,7 +44,7 @@ import SavedWorkoutList from "../../components/SavedWorkoutList";
 import { useSavedWorkouts } from "../../hooks/useSavedWorkouts";
 import { stampSession } from "../../components/TimeWheelPicker";
 import { APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, PAUSED_ORANGE, DANGER_BRIGHT, CARD_SHADE, CARD_SHADE_DARK, accentTextColor, dangerTextColor, dropTextColor } from "../../constants/theme";
-import { darkGlow, glowOpacity, haloGlow, pill, pillGlow, PILL_H, PILL_H_SM, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../../constants/buttons";
+import { darkGlow, glowOpacity, pill, pillGlow, PILL_H, PILL_H_SM, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../../constants/buttons";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useUnit } from "../../contexts/UnitContext";
 import { PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_DRAFT_KEY, WORKOUT_VIEW_MODE_KEY, WORKOUT_AUTOFILL_KEY, LIVE_ACTIVITY_KEY, type SavedProgram, type SavedWorkout, type Exercise, type ProgramSet, type CompletedWorkout, type ProgramDayRef, type PlannedExercise, normaliseSets, getCurrentWeek } from "../../constants/programs";
@@ -51,9 +53,13 @@ import { useWorkoutLiveActivity } from "../../hooks/useWorkoutLiveActivity";
 import { buildLiveActivityPayload, logWithLockScreenTicks } from "../../utils/liveActivity";
 import { nextSetOf } from "../../utils/nextSet";
 import { fillDownRows, firstRows, flatIndexOf, nextRows, prevFillFor, rowTypesOf, rowsChanged, setRowKey, withoutSet, type SetType } from "../../utils/setRows";
-import { ABOVE_KEYBOARD_TOOLS, ABOVE_REST_ON_KEYBOARD, BAR_STACK_GAP, KEYBOARD_TOOLS_GAP } from "../../constants/floatingBars";
+import {
+  ABOVE_KEYBOARD_TOOLS, ABOVE_REST_ON_KEYBOARD, BAR_INSET_X, BAR_STACK_GAP, COLLAPSED_ROW_END, FOCUS_NAV_BTN, KEYBOARD_TOOLS_GAP, TAB_BAR_GAP,
+  WORKOUT_PLUS_BTN, dropToCollapsedRow, restAboveCollapsedRow,
+} from "../../constants/floatingBars";
 import { useFieldAboveKeyboard } from "../../hooks/useFieldAboveKeyboard";
 import { useTabBar } from "../../hooks/useTabBar";
+import { TabBarBackOnLeave, tabBarCollapse, useTabBarScroll } from "../../hooks/useTabBarCollapse";
 import { useSheetDrag } from "../../hooks/useSheetDrag";
 import { tabScreen } from "../../components/TabScreen";
 import type { LiveActivityTickAction } from "../../modules/avenas-live-activity";
@@ -62,7 +68,8 @@ import { sessionTimeRange, todayYMD } from "../../utils/dates";
 import { getEffectiveToday, resolveWorkoutForDate, buildPrevSetsLookup, buildPrevNoteLookup, buildPrevSessionNote, finishedSessionPrev, lastSessionOfDay, prevDayScopeFor, prevFromName, prevHintsForRows, swapOrigin, type DayOverride, type PrevSource } from "../../utils/workout";
 import { lastTimeCues, planForDay, planOf, sessionChanges, type LastTimeCue, type SessionCue } from "../../utils/exerciseChanges";
 import { LastTimeCueLine, PrevFromLine, SessionCueLine, SkippedRow } from "../../components/ChangeCue";
-import { keepsHeldSession } from "../../utils/heldSession";
+import { dayPickOver, keepsHeldSession } from "../../utils/heldSession";
+import { confirmWorkoutGoes } from "../../utils/sessionPrompts";
 import { CUSTOM_WORKOUT_NAME, customPick, withSetsCleared } from "../../utils/customWorkout";
 import { SAVED_WORKOUTS_MAX, isSavedAsIs, roomNeeded, savedExercises, withFreshIds } from "../../utils/savedWorkouts";
 import { confirmDeleteSaved, saveAfterRoom, saveCustomWorkout, sayWorkoutSaved, type SaveDone, type SaveRequest } from "../../utils/savedWorkoutPrompts";
@@ -90,9 +97,10 @@ import { isAssistedIdentity } from "../../utils/assisted";
 import { confirmedKgOf, setsToCheck, weightCheckOf, type CheckedExercise } from "../../utils/weightCheck";
 import { askWeightCheck, askWeightChecks } from "../../utils/weightCheckPrompt";
 import EffortChips from "../../components/EffortChips";
+import FailureTag from "../../components/FailureTag";
 import {
-  dropSetFits, effortMark, effortPickOf, isDropSet, kindOf, marksFor, marksInWords, prescribesEffort, programSetsForRows, setLabels,
-  ratingAsked, withEffort, withoutRatingsAsked, withRatingAsked, type EffortPick, type EffortScale,
+  dropSetFits, effortMark, effortPickOf, isDropSet, isFailureSet, kindOf, marksFor, marksInWords, prescribesEffort, programSetsForRows, setLabels,
+  ratingAsked, toFailureAt, withEffort, withRatingAsked, type EffortPick, type EffortScale,
 } from "../../utils/setMarks";
 import { useSetLogging } from "../../hooks/useSetLogging";
 import PrTrophy, { type PrMark } from "../../components/PrTrophy";
@@ -137,23 +145,45 @@ function fmtTime(secs: number): string {
   return `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
 }
 
-/** How far above the tab bar's top edge list mode pins the notes and +
- *  buttons: from the bar (useTabBar) rather than the safe area, which left a
+/** How far above the tab bar's top edge list mode pins the + (and the rest
+ *  day's): from the bar (useTabBar) rather than the safe area, which left a
  *  big gap on notched phones and nearly touched the bar on others. */
 const LIST_CLUSTER_GAP = 8;
 
-/** Focus mode's round ‹ › buttons, which set the height of their row (the
- *  Complete Workout pill beside ‹ on the last exercise is shorter). */
-const FOCUS_NAV_BTN = 56;
+/** The gap between focus mode's round ‹ › buttons (FOCUS_NAV_BTN,
+ *  constants/floatingBars.ts), or ‹ and Complete Workout. */
+const FOCUS_NAV_GAP = 16;
 
-/** Focus mode's spacing under its one card: card to the notes and + buttons,
- *  and those to the ‹ › row once the page is scrolled to its end. The end used
- *  to leave 22 there, under 24 between card and buttons, so the page scrolled
- *  on well past the card. */
+/** With the tab bar tucked away on a scroll down (hooks/useTabBarCollapse.ts)
+ *  the pinned buttons come down into a row with the round button left in its
+ *  place, which has the row's left end and they its right: how far list
+ *  mode's + comes down, and focus mode's ‹ › row. A rest timer sits above the
+ *  row, so nothing stands on it there. Worked out here, not in the screen: see
+ *  useTabBar. The + is that round button's size (WORKOUT_PLUS_BTN), so the
+ *  row's two ends match. */
+const CLUSTER_DROP = dropToCollapsedRow(LIST_CLUSTER_GAP, WORKOUT_PLUS_BTN);
+const FOCUS_NAV_DROP = dropToCollapsedRow(TAB_BAR_GAP, FOCUS_NAV_BTN);
+
+/** Focus mode's spacing under its one card: card to the +, and that to the
+ *  ‹ › row once the page is scrolled to its end. The end used to leave 22
+ *  there, under 24 between card and buttons, so the page scrolled on well past
+ *  the card. */
 const FOCUS_STACK_GAP = 12;
 
+/** The gap between the + and the menu it opens, which stands on it
+ *  (components/GlassMenu.tsx). */
+const MENU_GAP = 8;
+
+/** Where that menu shrinks to as it's shut, from its bottom right corner: the
+ *  middle of the +, under it. */
+const MENU_INTO = { x: -WORKOUT_PLUS_BTN / 2, y: MENU_GAP + WORKOUT_PLUS_BTN / 2 };
+
+/** The + on its button (WORKOUT_PLUS_BTN, constants/floatingBars.ts): the 22
+ *  it had on a 40pt button, grown with it. */
+const PLUS_ICON = 26;
+
 /** The session notes card opening on its own (no keyboard rising to follow):
- *  decelerating as it grows out of its button. */
+ *  decelerating as it grows out of the +. */
 const NOTES_OPEN = { duration: 320, easing: ReEasing.out(ReEasing.cubic) };
 
 /** The space under each exercise card (styles.exCard). */
@@ -465,8 +495,9 @@ function WorkoutOptionsSheet({ visible, isDark, t, onStartCustom, onChangeDay, o
             </>
           ) : (
           <View style={[styles.woPickerContent, styles.woPickerList]}>
-            {/* Not over a custom workout under way: what's logged in it would
-                go without a word. Delete Workout first. */}
+            {/* Not on a custom workout under way: Delete Workout, below, is how
+                one is left, and asks. A program's workout under way keeps
+                this, asked about as a day is picked (handleSelectDay). */}
             {onChangeDay && !custom?.started && (
               <SheetPill
                 label="Change Workout Day"
@@ -756,6 +787,7 @@ function CheckboxCell({ done, isDark, isActive, onToggle }: { done: boolean; isD
 const EMPTY_PREV: string[] = [];
 // The same for the exercise sheet's sets while it's open on nothing.
 const NO_SETS: SetLog[] = [];
+const NO_FAILURE: readonly boolean[] = [];
 // A set row on the card never closes itself: sets go from the exercise sheet.
 const NOOP = () => {};
 
@@ -981,12 +1013,17 @@ function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpda
         {allSets.map((set, flatIdx) => {
           const setLabel = labels[flatIdx];
           const isDrop = isDropSet(set);
+          // Its program says to take it to failure (ProgramSet.failure): a red
+          // F off its number (components/FailureTag), and its tick asks for
+          // its effort whatever Log Effort says, Failure the target.
+          const toFailure = isFailureSet(set.programSet);
           // A set ticked and still to rate, rated in its own row
           // (components/EffortChips; utils/setMarks.ts ratingAsked).
-          const rating = !isLocked && effortOn && ratingAsked(set, set.type);
+          const rating = !isLocked && (effortOn || toFailure) && ratingAsked(set, set.type);
           const effort = effortMark(set, effortScale);
           // The program's target until the set is rated (utils/setMarks.ts).
-          const targetMark = effort ? null : effortMark({ rpe: set.programSet?.rpe }, effortScale);
+          // A set to failure's is its F, never an RPE beside the reps.
+          const targetMark = effort || toFailure ? null : effortMark({ rpe: set.programSet?.rpe }, effortScale);
           const rowIsActive = flatIdx === activeSetFlatIdx;
           const isNew = !!drawn.added?.has(set.rowKey) && rowHeight > 0;
           // The PR trophy or rep PR medal: the rows the screen worked out
@@ -1018,6 +1055,7 @@ function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpda
                     {setLabel}
                   </Text>
                   <PrTrophy mark={prMark} />
+                  <FailureTag show={toFailure} on="number" />
                 </View>
               </View>
 
@@ -1027,7 +1065,8 @@ function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpda
               {rating ? (
                 <EffortChips
                   scale={effortScale}
-                  target={set.programSet?.rpe}
+                  target={toFailure ? undefined : set.programSet?.rpe}
+                  targetFailure={toFailure}
                   picked={effortPickOf(set)}
                   isDark={isDark}
                   onPick={pick => onRate?.(exercise.id, set.type, set.localIdx, pick)}
@@ -1266,9 +1305,11 @@ function upToFocusIndex(target: string, exercises: Exercise[]): number {
   return Math.max(0, exercises.findIndex(ex => ex.id === target));
 }
 
-// Speech-bubble hint that floats above the round "+" add button when a workout
-// has no exercises yet. Animates up + fades in on mount, then bobs gently to draw
-// the eye. Purely decorative (pointerEvents none) — the + button stays tappable.
+// Speech-bubble hint that floats above the round "+" when a workout has no
+// exercises yet (Add Exercise is in the menu it opens). Animates up + fades in
+// on mount, then bobs gently to draw the eye. Purely decorative (pointerEvents
+// none) — the + button stays tappable. Its right edge is the button's, the
+// page's edge being right beside it, and its tail is over the button's middle.
 function AddExerciseHint() {
   const rise = useSharedValue(10);
   const op = useSharedValue(0);
@@ -1328,7 +1369,10 @@ function WorkoutScreen() {
   // no home indicator sat over the bar's top.
   const { top: tabBarTop, clearance: focusNavBottom, aboveRest } = useTabBar();
   const listClusterBottom = tabBarTop + LIST_CLUSTER_GAP;
-  const { height: winH } = useWindowDimensions();
+  // A scroll down the session tucks the tab bar away, and the page back at
+  // its top brings it back (hooks/useTabBarCollapse.ts).
+  const tabBarScroll = useTabBarScroll();
+  const { height: winH, width: winW } = useWindowDimensions();
   const router = useRouter();
   const { isDark } = useTheme();
   const { isKg } = useUnit();
@@ -1426,6 +1470,10 @@ function WorkoutScreen() {
   const [isFreeWorkout, setIsFreeWorkout] = useState(false);
   const [freeWorkoutAddToProgram, setFreeWorkoutAddToProgram] = useState(false);
   const [workoutOptionsOpen, setWorkoutOptionsOpen] = useState(false);
+  // The menu the + at the bottom right opens (renderActionCluster). Shut as
+  // the tab is left, so it isn't standing there on the way back.
+  const [menuOpen, setMenuOpen] = useState(false);
+  useFocusEffect(useCallback(() => () => setMenuOpen(false), []));
   const [changeDayOpen, setChangeDayOpen] = useState(false);
   const [customWorkoutNamingOpen, setCustomWorkoutNamingOpen] = useState(false);
   // The naming sheet renaming the custom workout here, not beginning one.
@@ -1585,9 +1633,9 @@ function WorkoutScreen() {
     then?.();
   }, []);
   // Floating Session Notes card animation (0 = hidden/in-button, 1 = shown), driven
-  // by showNotes. The card scales from its bottom-left corner (transformOrigin set in
-  // styles.notesFloatCard) while sliding down toward the Session Notes button, so it
-  // looks pulled out of / sucked back into that button. Its lift above the keyboard
+  // by showNotes. The card scales from its bottom-right corner (transformOrigin set in
+  // styles.notesFloatCard) while sliding down toward the + (Add Session Notes is in its menu), so it
+  // looks pulled out of / sucked back into it. Its lift above the keyboard
   // follows the keyboard frame by frame, and so does its opening while the
   // keyboard rises with it (notesCardStyle, below the keyboard's value).
   const notesAnim = useSharedValue(0);
@@ -1680,6 +1728,21 @@ function WorkoutScreen() {
   // from the program the moment the user left the tab (user report,
   // 2026-10-07). The autosave writes it, since every edit changes the session.
   const markShaped = useCallback(() => { draftLockedRef.current = true; }, []);
+
+  // The workout here makes way for another put on today in its place (a day
+  // picked on Change Workout Day, a custom workout begun): its saved session
+  // goes, and with one under way its clock (a rest with it, RestTimerContext)
+  // and its session note. Whoever calls it sets the new workout and its sets
+  // in the same breath, so the old one is never drawn emptied. One under way
+  // is asked about first (utils/sessionPrompts.ts; user request, 2026-12-08),
+  // and this runs as the change is made, never as it's asked: a Cancel on a
+  // later question (a rest day's, the workouts missed) leaves it as it was.
+  const leaveSession = useCallback(() => {
+    endUpTo();
+    stopTimer();
+    setNotes("");
+    clearDraft();
+  }, [endUpTo, stopTimer, clearDraft]);
 
   const loadData = useCallback((forceReload = false) => {
     // Program, history and override are read together so the effective training
@@ -2106,10 +2169,9 @@ function WorkoutScreen() {
   // open in the row of a working set as it's ticked, with Log Effort on, and
   // put away by a pick, Skip or an untick. They ride on the set itself
   // (`toRate`, utils/setMarks.ts), so a row added or removed elsewhere never
-  // moves them. With Rate Every Set on (by default; user request, 2026-11-27)
-  // that's all, every set still to rate keeping its own; off, the next tick
-  // shuts them too, rated or not.
-  const rateEvery = setLogging.every;
+  // moves them. That's all that shuts them: every set still to rate keeps its
+  // own, whatever's ticked after it (user request, 2026-11-27; a setting, Rate
+  // Every Set, till 2026-12-08, when the user took it out: always).
   // Whether an exercise logs effort: Settings' Log Effort, or its program
   // prescribes a target on it (utils/setMarks.ts; user decision, 2026-11-26:
   // a program turns them on for its own sessions, no switch).
@@ -2118,14 +2180,23 @@ function WorkoutScreen() {
     const ex = workoutInfo?.exercises.find(e => e.id === exId);
     return !!ex && prescribesEffort(normaliseSets(ex));
   }, [setLogging.effort, workoutInfo]);
+  // Whether working set `idx` asks for its effort as it's ticked: any of an
+  // exercise that logs effort, and one its program says to take to failure
+  // whatever Settings says (ProgramSet.failure; user pick, 2026-12-09, the
+  // Failure Sets canvas: the chips open with Failure ringed as its target).
+  // `working` is the exercise's working rows as they stand, which line up
+  // with the program's sets by kind (utils/setMarks.ts toFailureAt).
+  const asksEffort = useCallback((exId: string, working: readonly { drop?: boolean }[], idx: number) => {
+    if (effortOnFor(exId)) return true;
+    const ex = workoutInfo?.exercises.find(e => e.id === exId);
+    return !!ex && toFailureAt(normaliseSets(ex), working, idx);
+  }, [effortOnFor, workoutInfo]);
   const toggleDone = useCallback((exId: string, type: "warmup" | "working", idx: number) => {
     const was = logRef.current[exId]?.[type]?.[idx];
     const becomingDone = !was?.done;
     setLog(current => {
       const done = !current[exId]?.[type][idx]?.done;
-      // Rate Every Set off: a tick shuts any others, rated or not.
-      const prev = done && !rateEvery ? withoutRatingsAsked(current) : current;
-      const exLog = prev[exId];
+      const exLog = current[exId];
       if (!exLog?.[type][idx]) return current;
       const sets = [...exLog[type]];
       const now = Date.now();
@@ -2133,13 +2204,13 @@ function WorkoutScreen() {
       // untick puts them away.
       sets[idx] = withRatingAsked(
         { ...sets[idx], done, doneAt: done ? now : undefined, untickedAt: done ? undefined : now },
-        done && type === "working" && effortOnFor(exId),
+        done && type === "working" && asksEffort(exId, exLog.working, idx),
       );
-      return { ...prev, [exId]: { ...exLog, [type]: sets } };
+      return { ...current, [exId]: { ...exLog, [type]: sets } };
     });
     startTimer();
     if (becomingDone) startRestAfterSet(exId, type, idx);
-  }, [startTimer, startRestAfterSet, effortOnFor, rateEvery]);
+  }, [startTimer, startRestAfterSet, asksEffort]);
 
   // A set rated: by the chips, or its Effort in the sheet. Its RPE or failure
   // as picked (utils/setMarks.ts withEffort), and the chips close.
@@ -2319,6 +2390,14 @@ function WorkoutScreen() {
   const reorderLines = useMemo(() => supersetLines(workoutInfo?.exercises ?? [], e => e.id), [workoutInfo]);
   const sheetExercise = sheetExId ? workoutInfo?.exercises.find(e => e.id === sheetExId) : undefined;
   const sheetLog = sheetExId ? log[sheetExId] : undefined;
+  // Which of its working sets its program says to take to failure
+  // (ProgramSet.failure, by kind and number: utils/setMarks.ts
+  // programSetsForRows): the sheet's F on them, and their Rate.
+  const sheetToFailure = useMemo(() => {
+    if (!sheetExercise || !sheetLog) return NO_FAILURE;
+    return programSetsForRows(normaliseSets(sheetExercise), sheetLog.working.map(s => ({ type: "working" as const, drop: s.drop })))
+      .map(isFailureSet);
+  }, [sheetExercise, sheetLog]);
   const sheetPosition = sheetExercise && workoutInfo
     ? `EXERCISE ${workoutInfo.exercises.indexOf(sheetExercise) + 1} OF ${workoutInfo.exercises.length}`
     : undefined;
@@ -2339,7 +2418,7 @@ function WorkoutScreen() {
   // start read as a finished run of it on Compare.
   const programTakingToday = activeProgram && takesSessionOn(activeProgram, effectiveToday) ? activeProgram : null;
 
-  const startCustomWorkout = ({ name, addToProgram, saved }: CustomStart) => {
+  const beginCustomWorkout = ({ name, addToProgram, saved }: CustomStart) => {
     const adding = addToProgram && !!programTakingToday;
     setFreeWorkoutAddToProgram(adding);
     setIsFreeWorkout(true);
@@ -2353,12 +2432,11 @@ function WorkoutScreen() {
     setWorkoutInfo({ name, exercises, programId: adding ? programTakingToday.id : undefined, ...(saved ? { savedId: saved.id } : {}) });
     sessionDayRef.current = effectiveTodayRef.current;
     // Clean slate: nothing left over from a just-finished workout or a program
-    // session being switched away from (a log, holds, notes, a draft) carries
-    // into the fresh session.
+    // session being switched away from (a log, holds, notes, a draft, a clock
+    // still going) carries into the fresh session.
     setLog(initLog(exercises));
     setIsometricExIds(new Set(exercises.filter(e => e.isIsometric).map(e => e.id)));
-    setNotes("");
-    clearDraft();
+    leaveSession();
     // Begun, not started (sessionStarted): saved as shaped, kept here while
     // the day's pick is it, and gone with nothing saved if its day ends before
     // it starts (utils/customWorkout.ts).
@@ -2366,6 +2444,21 @@ function WorkoutScreen() {
     writeCustomPick(name);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setCustomWorkoutNamingOpen(false);
+  };
+  // A custom workout begun from its sheet, new or a saved one, once the sheet
+  // has slid away (components/CustomWorkoutSheet.tsx). Over a workout under
+  // way it asks first, here and not on the way to the sheet (user request,
+  // 2026-12-08; utils/sessionPrompts.ts): that workout goes with everything
+  // logged in it. Cancel leaves it as it was.
+  const startCustomWorkout = (start: CustomStart) => {
+    if (!sessionStarted || !workoutInfo) {
+      beginCustomWorkout(start);
+      return;
+    }
+    setCustomWorkoutNamingOpen(false);
+    void confirmWorkoutGoes("Start Custom Workout?", workoutInfo.name).then(go => {
+      if (go) beginCustomWorkout(start);
+    });
   };
 
   // ── A custom workout's + (user request, 2026-11-21; utils/customWorkout.ts) ──
@@ -2498,10 +2591,12 @@ function WorkoutScreen() {
     // returned the first day of that name and so loaded the wrong exercises for
     // the second one.
     const exercises = withProgramIds(src?.workouts[workoutKey(day.index, day.label)] ?? []);
-    // Edits made to the day being left, before it started, were for that day:
-    // the one picked starts in its program's order, unshaped
-    // (utils/heldSession.ts).
-    if (!startedRef.current) clearDraft();
+    // The workout being left goes whole. Edits made to it before it started
+    // were for that day: the one picked starts in its program's order,
+    // unshaped (utils/heldSession.ts). One under way, asked about first
+    // (handleSelectDay), goes with its clock, its note and what was logged:
+    // kept, they read as the day picked's own, started with nothing in it.
+    leaveSession();
     setWorkoutInfo({ name: day.label, exercises, programId: src?.id, dayId: day.dayId, ...(day.dayId ? { plan: planOf(exercises) } : {}) });
     setLog(initLog(exercises));
     // Its holds marked as the program marks them, as a day built on load is.
@@ -2526,12 +2621,13 @@ function WorkoutScreen() {
       // The pick just written replaces any a move carried to tomorrow.
       void clearRestDay(activeProgram.id, effectiveTodayRef.current, false);
     }
-  }, [activeProgram, clearDraft]);
+  }, [activeProgram, leaveSession]);
 
-  // Change-day picker selection (shared by the rest-day and active-workout
-  // renders). A "Rest" selection clears the workout so the rest screen shows;
-  // resolveWorkoutForDate maps the stored "Rest" override back to null on reload.
-  const handleSelectDay = useCallback((day: ProgramDayRef | "Rest", fromProgram?: SavedProgram) => {
+  // A day picked on Change Workout Day, put on today (handleSelectDay, below,
+  // which asks first about a workout under way). A "Rest" selection clears the
+  // workout so the rest screen shows; resolveWorkoutForDate maps the stored
+  // "Rest" override back to null on reload.
+  const putDayOnToday = useCallback((day: ProgramDayRef | "Rest", fromProgram?: SavedProgram) => {
     // A custom workout goes with the day it's on once another is set, not
     // before: Rest asks first, and a Cancel there left it as a workout of no
     // program, its own + gone.
@@ -2548,8 +2644,9 @@ function WorkoutScreen() {
       // which is what the "Rest" override is for.
       const clearScreen = () => {
         leaveCustom();
-        // Edits made before starting were for the workout being let go.
-        if (!startedRef.current) clearDraft();
+        // The workout being let go goes whole: edits made before starting
+        // were for it, and one under way takes its clock and its note too.
+        leaveSession();
         setWorkoutInfo(null);
         setLog({});
       };
@@ -2598,8 +2695,14 @@ function WorkoutScreen() {
         setMissedBusy(true);
         await catchUpMissed(programId);
         setMissedBusy(false);
+        // A workout under way goes whole, its clock and note with it, and the
+        // day is read again (dropSession); before it started, only its edits.
+        if (startedRef.current) {
+          dropSession();
+          return;
+        }
         leaveCustom();
-        if (!startedRef.current) clearDraft();
+        clearDraft();
         loadData(true);
         return;
       }
@@ -2619,7 +2722,32 @@ function WorkoutScreen() {
       }
       applyPick(day, fromProgram);
     });
-  }, [activeProgram, loadData, clearDraft, applyPick, prevHistory, missedDismissal]);
+  }, [activeProgram, loadData, clearDraft, leaveSession, dropSession, applyPick, prevHistory, missedDismissal]);
+
+  // Change Workout Day's pick (shared by the rest-day and active-workout
+  // renders), once its sheet has slid away. A workout under way goes with
+  // everything logged in it when another day is put on today, so it's asked
+  // about as the day is picked, never on the way to the sheet (user request,
+  // 2026-12-08; utils/sessionPrompts.ts), and ahead of the questions a pick
+  // can bring (a rest day's, the workouts missed). Nothing goes till the
+  // change is made: Cancel here, or on one of those, leaves it as it was.
+  const handleSelectDay = useCallback((day: ProgramDayRef | "Rest", fromProgram?: SavedProgram) => {
+    const under = startedRef.current ? workoutInfoRef.current : null;
+    const over = dayPickOver(
+      under && { name: under.name, programId: under.programId, dayId: under.dayId, custom: customRef.current },
+      day === "Rest" ? null : { name: day.label, programId: (fromProgram ?? activeProgram)?.id, dayId: day.dayId },
+    );
+    if (!under || over === "pick") {
+      putDayOnToday(day, fromProgram);
+      return;
+    }
+    setChangeDayOpen(false);
+    // The day it's on already: nothing to change, and nothing to lose.
+    if (over === "same") return;
+    void confirmWorkoutGoes("Change Workout Day?", under.name).then(go => {
+      if (go) putDayOnToday(day, fromProgram);
+    });
+  }, [activeProgram, putDayOnToday]);
 
   // The card for workouts missed since the last session (utils/missedWorkouts.ts
   // missedCard), drawn on a rest day and on a workout not yet started.
@@ -3325,19 +3453,16 @@ function WorkoutScreen() {
   const applyLockScreenTicks = useCallback((actions: LiveActivityTickAction[]) => {
     // Each tick does what the card's checkbox does, last time's numbers filling
     // an empty set (utils/liveActivity.ts).
-    // With Rate Every Set on, each working set ticked there comes back still
-    // to rate, its chips open (the lock screen has none; user request,
-    // 2026-11-27). Off, a tick there is the next tick: chips left open shut,
-    // unrated, and none open.
+    // Each working set ticked there comes back still to rate, its chips open
+    // (the lock screen has none; user request, 2026-11-27).
     setLog(prev => {
       if (actions.length === 0) return prev;
-      if (rateEvery) return logWithLockScreenTicks(prev, actions, exId => prevHintsById[exId], effortOnFor);
-      return logWithLockScreenTicks(withoutRatingsAsked(prev), actions, exId => prevHintsById[exId]);
+      return logWithLockScreenTicks(prev, actions, exId => prevHintsById[exId], asksEffort);
     });
     // In-app ticks start the workout timer; anchor to when the first
     // lock-screen tick actually happened, not to this reconciliation moment.
     if (actions.length > 0 && !isRunning && !isPaused) startTimerAt(actions[0].ts);
-  }, [isRunning, isPaused, startTimerAt, prevHintsById, rateEvery, effortOnFor]);
+  }, [isRunning, isPaused, startTimerAt, prevHintsById, asksEffort]);
 
   const applyLockScreenRest = useCallback((endMs: number) => {
     if (endMs > Date.now() + 1000) {
@@ -3399,25 +3524,27 @@ function WorkoutScreen() {
     });
   }, [timerUpNext, prevHintsById, updateSet, toggleDone, checkTick, workoutInfo, closeTimerThen, showTarget]);
 
-  // Open the floating notes card and focus the input. The note text always
+  // Open the floating notes card and focus the input, from Add Session Notes
+  // in the +'s menu (whose row makes the tap's haptic). The note text always
   // persists in `notes` state (it saves on Finish), so opening/closing never
   // discards anything — closing just dismisses the card.
   const openNotes = () => {
     setShowNotes(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     // Focused as soon as the box is there: the keyboard rising is what opens
     // the card (notesCardStyle), so it should start straight away.
     setTimeout(() => sessionNotesInputRef.current?.focus(), 0);
   };
+  // Closing puts the keyboard away with it. Whatever was tapped makes the
+  // tap's haptic: the card's Save (a glass button, which makes its own), or
+  // the dimmed page around the card.
   const closeNotes = () => {
     Keyboard.dismiss();
     setShowNotes(false);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   };
   // The rest timer pops up straight above the tab bar here
   // (constants/floatingBars.ts), right where this page pins its own buttons:
-  // focus mode's ‹ › (Complete Workout on the last exercise), list mode's
-  // notes and +. Under it they couldn't be pressed until the rest was over.
+  // focus mode's ‹ › (Complete Workout on the last exercise), list mode's +.
+  // Under it they couldn't be pressed until the rest was over.
   // While a rest runs they stand on it instead, rising and settling with it,
   // and the list's end gets the same room so it still scrolls clear of them.
   const focusNavLift = Math.max(0, aboveRest - focusNavBottom);
@@ -3433,30 +3560,43 @@ function WorkoutScreen() {
   // bar, or riding the keyboard's tools with the keyboard up, where they follow
   // the keyboard frame by frame as the rest timer does. With no rest they keep
   // their place, which the keyboard covers.
+  //
+  // With the tab bar tucked away (`away`, 0 to 1, hooks/useTabBarCollapse.ts)
+  // they come down into the row with the round button left in its place, the
+  // rest timer above the row, so there's nothing to stand on. The bar comes
+  // back as the keyboard rises, so what's above the keyboard is as it was.
   const { height: keyboardAnim, progress: keyboardProgress } = useReanimatedKeyboardAnimation();
   const focusNavStyle = useAnimatedStyle(() => {
+    const away = tabBarCollapse.value;
     const onRest = Math.max(aboveRest, -keyboardAnim.value + ABOVE_REST_ON_KEYBOARD);
-    return { transform: [{ translateY: -Math.max(0, onRest - focusNavBottom) * restShown.value }] };
+    const lift = Math.max(0, onRest - focusNavBottom) * restShown.value;
+    return { transform: [{ translateY: FOCUS_NAV_DROP * away - lift * (1 - away) }] };
   });
   // The notes card's place, worked out every frame from the keyboard as it
   // moves (user report, 2026-11-21: the card came up in two stages). It rests
-  // over its button (list mode's stands on the rest timer while one runs), and
-  // with the keyboard up sits just above it, or above the rest timer riding the
-  // keyboard's tools. It was lifted by a timed slide begun once the keyboard
-  // had said how tall it would be, a beat after it started to rise, so the card
-  // grew out of its button and then jumped up after the keyboard.
+  // over the + (list mode's stands on the rest timer while one runs), and
+  // with the keyboard up sits above the keyboard's tools, where its Save key
+  // is (user report, 2026-12-08: 12 above the keyboard, the key at the right
+  // covered the card's corner and what was typed under it), or above the rest
+  // timer riding those tools. It was lifted by a timed slide begun once the
+  // keyboard had said how tall it would be, a beat after it started to rise,
+  // so the card grew out of the + and then jumped up after the keyboard.
   const notesRestBottom = safeBottom + 162;
   const notesRestLift = focusMode ? 0 : clusterLift;
+  // List mode's + comes down with the tab bar tucked away, and the card
+  // rests that much lower over it.
+  const notesRestDrop = focusMode ? 0 : CLUSTER_DROP;
   // How far open the card is: its own clock, or while it opens with the
   // keyboard rising under it, the keyboard's own progress, so the card comes
-  // out of its button and up onto the keyboard as one motion with it (user
+  // out of the + and up onto the keyboard as one motion with it (user
   // report, 2026-11-21: on a clock of its own, it had all but opened before the
   // keyboard started, then went up after it: "it opens once and then expands").
   const notesCardStyle = useAnimatedStyle(() => {
     const v = Math.max(notesAnim.value, notesFollowKb.value * keyboardProgress.value);
     const rest = restShown.value;
-    const resting = notesRestBottom + notesRestLift * rest;
-    const onKeyboard = -keyboardAnim.value + 12 + (ABOVE_REST_ON_KEYBOARD - 12) * rest;
+    const away = tabBarCollapse.value;
+    const resting = notesRestBottom + notesRestLift * rest * (1 - away) - notesRestDrop * away;
+    const onKeyboard = -keyboardAnim.value + ABOVE_KEYBOARD_TOOLS + (ABOVE_REST_ON_KEYBOARD - ABOVE_KEYBOARD_TOOLS) * rest;
     const lift = Math.max(resting, onKeyboard) - notesRestBottom;
     return {
       opacity: Math.min(1, v * 1.6),
@@ -3486,20 +3626,35 @@ function WorkoutScreen() {
     opacity: Math.min(1, keyboardProgress.value * 4),
     transform: [{ translateY: keyboardAnim.value }],
   }));
-  const clusterStyle = useAnimatedStyle(() => ({ transform: [{ translateY: -clusterLift * restShown.value }] }));
+  // List mode's + stands on the rest timer while one runs, and with the tab
+  // bar tucked away comes straight down to the bottom right, the rest timer
+  // above it. (A rest day's +, too.)
+  const clusterStyle = useAnimatedStyle(() => {
+    const away = tabBarCollapse.value;
+    return { transform: [{ translateY: CLUSTER_DROP * away - clusterLift * restShown.value * (1 - away) }] };
+  });
+  // The menu stands on the +. Down in that row, a rest timer sits straight
+  // above the +, right where the menu opens, and is drawn over the page: there
+  // the menu stands on the rest instead (constants/floatingBars.ts). List
+  // mode's alone: focus mode's + is in the page, above both.
+  const menuOverRest = focusMode ? 0 : restAboveCollapsedRow(WORKOUT_PLUS_BTN);
+  const menuRoomStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -menuOverRest * restShown.value * tabBarCollapse.value }],
+  }));
 
   // Cap the notes input so the card never grows past ~3/4 of the screen — and,
-  // while the keyboard is up (the card is lifted to sit just above it), never
-  // past the top safe area. The tick button lives at the top of the card, so an
+  // while the keyboard is up (the card is lifted to sit above its tools), never
+  // past the top safe area. Its title is at the top of the card, so an
   // uncapped card pushes it off-screen on long notes. A bounded multiline
   // TextInput scrolls its overflow natively.
   // 74 = card padding (16×2) + header row (32) + header margin (10).
-  // With the keyboard up the card sits just above it, or above the rest timer
-  // while one runs, which rides above the keyboard's tools there
+  // With the keyboard up the card sits above the keyboard's tools (its Save
+  // key, which covered the card's corner from 12 above the keyboard), or above
+  // the rest timer while one runs, which rides above those tools
   // (constants/floatingBars.ts): under it, the note being typed was hidden.
-  // With it down, list mode's card opens out of (and closes into) the notes
-  // button, which stands on the rest timer while one runs.
-  const notesLift = kbHeight > 0 ? kbHeight + (restBannerActive ? ABOVE_REST_ON_KEYBOARD : 12) : 0;
+  // With it down, list mode's card opens out of (and closes into) the +,
+  // which stands on the rest timer while one runs.
+  const notesLift = kbHeight > 0 ? kbHeight + (restBannerActive ? ABOVE_REST_ON_KEYBOARD : ABOVE_KEYBOARD_TOOLS) : 0;
   const notesCardBottom = Math.max(safeBottom + 162 + (focusMode ? 0 : pinnedLift), notesLift);
   const notesInputMaxH = Math.max(
     72,
@@ -3527,7 +3682,7 @@ function WorkoutScreen() {
       return () => clearTimeout(noKeyboard);
     }
     // Close: from wherever it's got to, accelerating as it gets sucked back
-    // into the button (ease-in), the keyboard going down under it.
+    // into the + (ease-in), the keyboard going down under it.
     notesAnim.set(Math.max(notesAnim.get(), notesFollowKb.get() * keyboardProgress.get()));
     notesFollowKb.set(0);
     notesAnim.set(withTiming(0, { duration: 240, easing: ReEasing.in(ReEasing.cubic) }));
@@ -3540,40 +3695,95 @@ function WorkoutScreen() {
     const id = setTimeout(() => setNotesMounted(false), 300);
     return () => clearTimeout(id);
   }, [showNotes]);
+  // The card is there: open, or on its way out. Its Save stands on the
+  // keyboard for as long (components/NotesSaveKey.tsx), in the place of the
+  // keyboard's down key, which isn't drawn meanwhile.
+  const notesCardThere = notesMounted && !todaysCompletedWorkout && !!workoutInfo;
 
-  // Bottom-left action cluster: [Session Notes button] [round green + Add Exercise].
-  // Rendered in-scroll below the card in focus mode, and pinned above the nav bar
-  // in list mode (see the two call sites). Identical in both for consistency.
+  // The + at the bottom right, and the menu it opens (user request,
+  // 2026-12-08). One button for the three that were here and in the top bar:
+  // Workout Options (the + beside Start), the session notes button and the
+  // green + for an exercise. A tap brings a small glass panel up over it
+  // (components/GlassMenu.tsx), a line each, which opens what that button
+  // did; a tap anywhere else, or on the + again, shuts it. All three lines
+  // with a workout under way as well: Workout Options went from a program's
+  // workout once it had started, and now asks before it replaces one
+  // (handleSelectDay, startCustomWorkout).
+  //
+  // Rendered in-scroll below the card in focus mode, and pinned above the nav
+  // bar in list mode (see the two call sites), the same in both. At the right
+  // since the tab bar, tucked away, leaves its button at the bottom left, and
+  // at the page's edge, where the session notes card that grows out of it has
+  // its corner.
+  //
+  // The menu and the layer that shuts it are the +'s own children, hung off
+  // its box in points, so they're wherever it is with nothing measured: on a
+  // rest timer, down in the row with the tab bar tucked away, or part-way
+  // down a scrolled page in focus mode. The layer reaches a screen out every
+  // way, so it covers the page from anywhere the + can be, and the menu's room
+  // is the page's width, since a child placed by its edges alone is laid out
+  // no wider than its parent, the button. While it's open the page doesn't
+  // scroll and the top bar and ‹ › let taps through to that layer.
+  //
+  // The + is the size of the round button the tab bar leaves at the bottom
+  // left (WORKOUT_PLUS_BTN; user request, 2026-12-08: at 40 it was a size
+  // under it), so with the bar tucked away the row's two ends match. Shut,
+  // the menu shrinks away into the + (GlassMenu `open`; same request: it
+  // vanished at once): the layer goes with the tap, so the page is live
+  // again straight away, and the menu's room stays, empty, for it to go in.
+  const clusterShown = !todaysCompletedWorkout && !!workoutInfo;
+  // Shut with what it stands on: the workout gone or finished, the timer
+  // opened over it. Set in render, as state following state is.
+  if (menuOpen && (!clusterShown || showTimerModal)) setMenuOpen(false);
+  const menuOptions: MenuOption[] = [
+    { key: "options", label: "Workout Options", onPress: () => setWorkoutOptionsOpen(true) },
+    { key: "notes", label: "Add Session Notes", onPress: openNotes },
+    { key: "exercise", label: "Add Exercise", onPress: () => setAddingExercise(true) },
+  ];
+  const toggleMenu = () => {
+    // The keyboard's own tools float where the menu opens.
+    if (!menuOpen) Keyboard.dismiss();
+    setMenuOpen(open => !open);
+  };
   const renderActionCluster = () => (
-    <View style={styles.actionCluster}>
-      {/* The top bar's round control (components/GlassButton.tsx), rather than
-          a raised NeuCard — the green + badge stays pinned to its top-right
-          corner, so the button still reads as "add a note". */}
+    // A view of its own always (collapsable), so the button isn't moved to
+    // another parent as the menu comes and goes.
+    <View style={styles.menuAnchor} collapsable={false} accessibilityViewIsModal={menuOpen}>
+      {menuOpen && (
+        <Pressable
+          style={[styles.menuBackdrop, { top: -winH, bottom: -winH, left: -winW, right: -winW }]}
+          onPress={() => setMenuOpen(false)}
+          accessibilityRole="button"
+          accessibilityLabel="Close menu"
+        />
+      )}
+      {/* Always here, empty till the menu's opened: shut, the menu is still
+          drawn in it while it shrinks away. */}
+      <Reanimated.View pointerEvents="box-none" style={[styles.menuRoom, { width: winW - BAR_INSET_X * 2 }, menuRoomStyle]}>
+        <GlassMenu
+          open={menuOpen}
+          options={menuOptions}
+          onClose={() => setMenuOpen(false)}
+          style={styles.menuPanel}
+          into={MENU_INTO}
+        />
+      </Reanimated.View>
+      {/* Speech-bubble hint: only while the workout has no exercises yet, nudging
+          the user toward the +, where Add Exercise is. Unmounts once the first
+          is added, and while the menu stands in its place. */}
+      {!menuOpen && (workoutInfo?.exercises.length ?? 0) === 0 && <AddExerciseHint />}
+      {/* Plain glass, as the + beside Start was (user pick, 2026-12-08). Last,
+          so it's over the layer and a tap on it shuts the menu, and over the
+          menu, which goes in under it. */}
       <GlassButton
-        onPress={openNotes}
-        accessibilityLabel="Session notes"
+        onPress={toggleMenu}
+        size={WORKOUT_PLUS_BTN}
+        accessibilityLabel="Workout menu"
+        accessibilityState={{ expanded: menuOpen }}
         solidStyle={PILL_SHADOW}
-        badge={
-          <View style={styles.notesTogglePlus} pointerEvents="none">
-            <Text style={styles.notesTogglePlusText}>+</Text>
-          </View>
-        }
       >
-        <Ionicons name="document-text-outline" size={20} color={t.tp} />
+        <Ionicons name="add" size={PLUS_ICON} color={t.tp} />
       </GlassButton>
-      <View style={styles.addBtnAnchor}>
-        {/* Speech-bubble hint: only while the workout has no exercises yet, nudging
-            the user toward the + to start adding. Unmounts once the first is added. */}
-        {(workoutInfo?.exercises.length ?? 0) === 0 && <AddExerciseHint />}
-        <GlassButton
-          tint={ACCT}
-          onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setAddingExercise(true); }}
-          accessibilityLabel="Add exercise"
-          solidStyle={[styles.addGlow, darkGlow(styles.addGlow, isDark)]}
-        >
-          <Ionicons name="add" size={22} color="#fff" />
-        </GlassButton>
-      </View>
     </View>
   );
   useEffect(() => {
@@ -3629,6 +3839,38 @@ function WorkoutScreen() {
     const idx = Math.min(focusIndex, Math.max(0, list.length - 1));
     return blocksOf(list).find(b => b.includes(idx)) ?? [idx];
   }, [workoutInfo, focusIndex]);
+  // Focus Mode switched in Workout Options, part-way through a workout too
+  // (user request, 2026-12-08: "go to focus mode mid workout ... going to and
+  // from that"). On, it opens on the exercise the session is up to (see "Where
+  // you're up to"), the first with nothing ticked: it used to open on the
+  // first whatever was done. Off, the list comes back on the exercise it was
+  // showing, once its cards have laid out (aimAtUpTo).
+  const toggleFocusMode = (on: boolean) => {
+    const exercises = workoutInfo?.exercises ?? [];
+    endUpTo();
+    setFocusMode(on);
+    if (on) {
+      setFocusIndex(upToFocusIndex(upToTargetOf(exercises, log), exercises));
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
+    } else if (exercises.length > 0) {
+      upToRef.current = { target: cardTargetOf(exercises, focusBlock[0] ?? 0), animated: false };
+    }
+  };
+  // In the row the pinned buttons make with the tab bar tucked away
+  // (focusNavStyle), ‹ › go to its right end, as list mode's + is,
+  // and on the last exercise ‹ and Complete Workout start clear of the round
+  // button at the row's left. One style holding both, each 0 when it's the
+  // other's: a view that swaps one animated style for another keeps what the
+  // first one last set.
+  const focusOnLast = (focusBlock[focusBlock.length - 1] ?? 0) >= (workoutInfo?.exercises.length ?? 0) - 1;
+  const focusPairAside = (winW - BAR_INSET_X * 2 - (FOCUS_NAV_BTN * 2 + FOCUS_NAV_GAP)) / 2;
+  const focusRowStyle = useAnimatedStyle(() => {
+    const away = tabBarCollapse.value;
+    return {
+      marginLeft: focusOnLast ? COLLAPSED_ROW_END * away : 0,
+      transform: [{ translateX: focusOnLast ? 0 : focusPairAside * away }],
+    };
+  });
 
   // A restored session in focus mode opens on the exercise it's up to (see
   // "Where you're up to"). An effect, after the reset above (which happens in
@@ -3846,20 +4088,26 @@ function WorkoutScreen() {
 
         {activeProgram && (
           <View style={[styles.topBar, { top: insets.top }]}>
-            <View style={styles.topBarLeft}>
-              <GlassButton
-                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setWorkoutOptionsOpen(true); }}
-                accessibilityLabel="Workout options"
-                solidStyle={PILL_SHADOW}
-              >
-                <Ionicons name="add" size={22} color={t.tp} />
-              </GlassButton>
-            </View>
+            {/* Nothing at the left: the row's own left end, so the timer keeps the right. */}
+            <View style={styles.topBarLeft} />
             {/* Rest days keep the timer/stopwatch available (top-right), same as an active workout. */}
             <GlassButton onPress={() => setShowTimerModal(true)} accessibilityLabel="Open the timer" solidStyle={PILL_SHADOW}>
               <StopwatchIcon size={26} color={t.tp} />
             </GlassButton>
           </View>
+        )}
+
+        {/* Workout Options, at the bottom right where a workout's + is (user
+            request, 2026-12-08: it was in the top bar). With no workout there
+            are no notes to write and no exercise to add, so there's no menu:
+            it opens them straight away. On the tab bar, and on a rest timer
+            or down with the bar, as that one is (clusterStyle). */}
+        {activeProgram && (
+          <Reanimated.View style={[{ position: "absolute", right: BAR_INSET_X, bottom: listClusterBottom }, clusterStyle]}>
+            <GlassButton onPress={() => setWorkoutOptionsOpen(true)} size={WORKOUT_PLUS_BTN} accessibilityLabel="Workout options" solidStyle={PILL_SHADOW}>
+              <Ionicons name="add" size={PLUS_ICON} color={t.tp} />
+            </GlassButton>
+          </Reanimated.View>
         )}
 
         <WorkoutTimerScreen
@@ -3880,7 +4128,7 @@ function WorkoutScreen() {
           onChangeDay={() => { setChangeDayOpen(true); setWorkoutOptionsOpen(false); }}
           onClose={() => setWorkoutOptionsOpen(false)}
           focusMode={focusMode}
-          onToggleFocusMode={(v) => { setFocusMode(v); if (v) setFocusIndex(0); }}
+          onToggleFocusMode={toggleFocusMode}
           history={prevHistory}
           today={effectiveToday}
         />
@@ -3925,17 +4173,6 @@ function WorkoutScreen() {
     return activeProgram;
   })();
 
-  // The + in the top bar: Workout Options, a custom workout's own on one.
-  const optionsButton = (
-    <GlassButton
-      onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setWorkoutOptionsOpen(true); }}
-      accessibilityLabel="Workout options"
-      solidStyle={PILL_SHADOW}
-    >
-      <Ionicons name="add" size={22} color={t.tp} />
-    </GlassButton>
-  );
-
   // ─── Workout ────────────────────────────────────────────────────────────────
   return (
     <FadeScreen style={{ backgroundColor: t.bg }}>
@@ -3964,10 +4201,13 @@ function WorkoutScreen() {
         ref={scrollRef}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        // Still while the +'s menu is open: focus mode's + is in the page,
+        // and a drag would take the menu along with it.
+        scrollEnabled={!menuOpen}
         style={{ backgroundColor: t.bg }}
         // The end leaves room for the pinned controls (on the rest timer while
-        // one runs): in focus mode, exactly enough that the notes and + buttons
-        // stop FOCUS_STACK_GAP above the ‹ › row.
+        // one runs): in focus mode, exactly enough that the + stops
+        // FOCUS_STACK_GAP above the ‹ › row.
         contentContainerStyle={[styles.scroll, {
           paddingTop: insets.top + 50,
           paddingBottom: todaysCompletedWorkout || !workoutInfo ? tabBarTop
@@ -3977,7 +4217,15 @@ function WorkoutScreen() {
         onLayout={e => { scrollMetricsRef.current.viewH = e.nativeEvent.layout.height; aimAtUpTo(); }}
         onContentSizeChange={(_w, h) => { scrollMetricsRef.current.contentH = h; aimAtUpTo(); }}
         onTouchStart={endUpTo}
-        onScrollBeginDrag={endUpTo}
+        onScrollBeginDrag={e => { endUpTo(); tabBarScroll.onScrollBeginDrag(e); }}
+        // A finger's scroll down tucks the tab bar away, and back to the
+        // page's top brings it back (the page's own scrolling, to a set or a
+        // field, does neither).
+        onScroll={tabBarScroll.onScroll}
+        onScrollEndDrag={tabBarScroll.onScrollEndDrag}
+        onMomentumScrollEnd={tabBarScroll.onMomentumScrollEnd}
+        onScrollToTop={tabBarScroll.onScrollToTop}
+        scrollEventThrottle={tabBarScroll.scrollEventThrottle}
       >
         {/* Header scrolls with content. The day's name as it was typed, in
             the tab title's size and place (Home's greeting; user request,
@@ -4187,12 +4435,12 @@ function WorkoutScreen() {
           })
         )}
 
-        {/* Focus mode: bottom-left action cluster FOCUS_STACK_GAP below the
-            exercise / empty card. (In list mode the cluster is pinned instead —
-            see below the ScrollView.) The scroll's bottom padding keeps it
-            clear of the pinned controls. */}
+        {/* Focus mode: the + (and the menu it opens) FOCUS_STACK_GAP below the
+            exercise / empty card, at the page's right as list mode's is. (In
+            list mode it's pinned instead — see below the ScrollView.) The
+            scroll's bottom padding keeps it clear of the pinned controls. */}
         {focusMode && !todaysCompletedWorkout && workoutInfo && (
-          <View style={{ marginTop: FOCUS_STACK_GAP - EX_CARD_GAP }}>
+          <View style={{ marginTop: FOCUS_STACK_GAP - EX_CARD_GAP, alignItems: "flex-end" }}>
             {renderActionCluster()}
           </View>
         )}
@@ -4211,24 +4459,34 @@ function WorkoutScreen() {
 
       </ScrollView>
 
-      {/* List mode: bottom-left action cluster pinned just above the tab bar
-          (listClusterBottom), on the rest timer while one runs. Always
-          available while a workout is active (even with 0 exercises) so notes /
-          extra exercises can be added without scrolling. */}
+      {/* The tab bar, tucked away by a scroll down this page, comes back when
+          the page shows something with nothing to scroll in its place (a rest
+          day, once a workout's discarded). */}
+      <TabBarBackOnLeave />
+
+      {/* List mode: the + (and the menu it opens) pinned at the bottom right
+          just above the tab bar (listClusterBottom), on the rest timer while
+          one runs, and straight down at the bottom right with the tab bar
+          tucked away (clusterStyle), the round button the bar leaves at the
+          row's other end. Always available while a workout is active (even
+          with 0 exercises) so notes / extra exercises can be added without
+          scrolling. */}
       {!focusMode && !todaysCompletedWorkout && workoutInfo && (
-        <Reanimated.View style={[{ position: "absolute", left: 20, bottom: listClusterBottom, zIndex: 6 }, clusterStyle]}>
+        <Reanimated.View style={[{ position: "absolute", right: BAR_INSET_X, bottom: listClusterBottom, zIndex: 6 }, clusterStyle]}>
           {renderActionCluster()}
         </Reanimated.View>
       )}
 
       {/* Floating Session Notes card (both modes). Mounted only while open (plus a
           brief close-animation window) so no full-screen overlay lingers in the tree.
-          The keyboard's down button closes it, and so does a tap on the dimmed
-          page around it. There's no save button: notes are kept in `notes` as
-          they're typed, and saved with the session on Finish (user decision,
-          2026-11-21: the card's green tick did exactly what the down button
-          does, and read as if the note had to be confirmed). */}
-      {notesMounted && !todaysCompletedWorkout && workoutInfo && (
+          Its Save closes it: a glass button standing on the keyboard under its
+          corner, where the keyboard's down key is for every other field
+          (components/NotesSaveKey.tsx, last on this page). So does a tap on
+          the dimmed page around it. Either way the note is kept: it's in
+          `notes` as it's typed, and saved with the session on Finish. The card
+          has no button on it (user decision, 2026-11-21: its green tick did
+          exactly what the keyboard's key did). */}
+      {notesCardThere && (
         <>
           <Reanimated.View
             pointerEvents={showNotes ? "auto" : "none"}
@@ -4237,7 +4495,7 @@ function WorkoutScreen() {
             <TouchableOpacity
               style={{ flex: 1 }}
               activeOpacity={1}
-              onPress={closeNotes}
+              onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); closeNotes(); }}
               accessibilityRole="button"
               accessibilityLabel="Close session notes"
             />
@@ -4301,8 +4559,16 @@ function WorkoutScreen() {
           scrollRef.current?.scrollTo({ y: 0, animated: true });
         };
         return (
-          <Reanimated.View pointerEvents="box-none" style={[{ position: "absolute", left: 20, right: 20, bottom: focusNavBottom, zIndex: 5 }, focusNavStyle]}>
-            <View style={{ flexDirection: "row", gap: 16, alignItems: "center", justifyContent: isLast ? "flex-start" : "center" }}>
+          // Taps go through the row while the +'s menu is open, to the layer
+          // that shuts the menu (the + here is in the page, under the row).
+          <Reanimated.View pointerEvents={menuOpen ? "none" : "box-none"} style={[{ position: "absolute", left: BAR_INSET_X, right: BAR_INSET_X, bottom: focusNavBottom, zIndex: 5 }, focusNavStyle]}>
+            <Reanimated.View
+              pointerEvents="box-none"
+              style={[
+                { flexDirection: "row", gap: FOCUS_NAV_GAP, alignItems: "center", justifyContent: isLast ? "flex-start" : "center" },
+                focusRowStyle,
+              ]}
+            >
               {/* Solid, it's the app's white control button (the pills' surface
                   + soft shadow), not the grey neumorphic circle it was, and
                   dark stays opaque: it floats over the exercise cards, and the
@@ -4341,13 +4607,14 @@ function WorkoutScreen() {
                   <Ionicons name="chevron-forward" size={22} color="#fff" />
                 </GlassButton>
               )}
-            </View>
+            </Reanimated.View>
           </Reanimated.View>
         );
       })()}
 
-      {/* Fixed top bar — workout timer + discard + rest timer */}
-      <View style={[styles.topBar, { top: insets.top }]}>
+      {/* Fixed top bar — workout timer + discard + rest timer. Taps go through
+          it while the +'s menu is open, to the layer that shuts the menu. */}
+      <View style={[styles.topBar, { top: insets.top }]} pointerEvents={menuOpen ? "none" : "auto"}>
         <View style={styles.topBarLeft}>
           {todaysCompletedWorkout ? (
             <GlassSurface style={styles.workoutTimerPill} solidStyle={PILL_SHADOW}>
@@ -4376,25 +4643,19 @@ function WorkoutScreen() {
               <GlassButton onPress={handleDiscard} accessibilityLabel="Discard workout" solidStyle={PILL_SHADOW}>
                 <TrashIcon size={18} color={t.ts} />
               </GlassButton>
-              {/* A custom workout keeps its + under way: its bin only empties
-                  it, so Delete Workout there is the way out of it. */}
-              {customOnTab && optionsButton}
             </View>
           ) : (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <GlassButton
-                pill
-                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); startTimer(); }}
-                accessibilityLabel="Start workout"
-                contentStyle={styles.workoutTimerPill}
-                solidStyle={PILL_SHADOW}
-              >
-                <Text style={[styles.workoutTimerText, { color: t.tp }]}>Start</Text>
-              </GlassButton>
-              {/* With no program, a custom workout's own: without it there was
-                  no way out of one but starting it and binning it. */}
-              {(activeProgram || customOnTab) && optionsButton}
-            </View>
+            // Workout Options, which had its + here beside Start, is in the
+            // menu the + at the bottom right opens (renderActionCluster).
+            <GlassButton
+              pill
+              onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); startTimer(); }}
+              accessibilityLabel="Start workout"
+              contentStyle={styles.workoutTimerPill}
+              solidStyle={PILL_SHADOW}
+            >
+              <Text style={[styles.workoutTimerText, { color: t.tp }]}>Start</Text>
+            </GlassButton>
           )}
         </View>
         <GlassButton onPress={() => setShowTimerModal(true)} accessibilityLabel="Open the timer" solidStyle={PILL_SHADOW}>
@@ -4447,6 +4708,7 @@ function WorkoutScreen() {
         onAddSet={sheetAddSet}
         canAddDrop={sheetDropFits}
         effortOn={!!sheetExId && effortOnFor(sheetExId)}
+        toFailure={sheetToFailure}
         effortScale={setLogging.scale}
         onRateSet={sheetRateSet}
         onRemoveSet={sheetRemoveSet}
@@ -4534,7 +4796,7 @@ function WorkoutScreen() {
         onChangeDay={activeProgram ? () => { setChangeDayOpen(true); setWorkoutOptionsOpen(false); } : undefined}
         onClose={() => setWorkoutOptionsOpen(false)}
         focusMode={focusMode}
-        onToggleFocusMode={(v) => { setFocusMode(v); if (v) setFocusIndex(0); }}
+        onToggleFocusMode={toggleFocusMode}
         custom={customOptions}
         history={prevHistory}
         today={effectiveToday}
@@ -4655,20 +4917,29 @@ function WorkoutScreen() {
             </TouchableOpacity>
           </>
         )}
-        <TouchableOpacity
-          // Typing session notes, this closes the card too: puts the keyboard
-          // away AND closes it. Dismissing alone left it open over the workout
-          // with nothing left to type into.
-          onPress={() => (showNotes && sessionNotesInputRef.current?.isFocused() ? closeNotes() : Keyboard.dismiss())}
-          accessibilityRole="button"
-          accessibilityLabel={showNotes ? "Close session notes" : "Hide keyboard"}
-          activeOpacity={0.75}
-          style={[styles.kbFloatBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff" }]}
-        >
-          <KeyboardDismissIcon color={isDark ? "#fff" : "#333"} />
-        </TouchableOpacity>
+        {/* Not while the session notes card is there (through its close, so it
+            doesn't come back on the keyboard's way down): its Save stands in
+            this key's place, below. */}
+        {!notesCardThere && (
+          <TouchableOpacity
+            onPress={() => Keyboard.dismiss()}
+            accessibilityRole="button"
+            accessibilityLabel="Hide keyboard"
+            activeOpacity={0.75}
+            style={[styles.kbFloatBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff" }]}
+          >
+            <KeyboardDismissIcon color={isDark ? "#fff" : "#333"} />
+          </TouchableOpacity>
+        )}
       </Reanimated.View>
     )}
+    {/* Typing session notes, the keyboard's key is Save (user request,
+        2026-12-08: the down key gave no sign the note was being kept). It does
+        what the down key did there: puts the keyboard away AND closes the
+        card. Dismissing alone left the card open over the workout with nothing
+        left to type into. A round glass button, so it's a view of its own
+        riding the keyboard: the row above fades, and glass can't. */}
+    {notesCardThere && <NotesSaveKey open={showNotes} onPress={closeNotes} />}
 
     </FadeScreen>
   );
@@ -4743,22 +5014,28 @@ const styles = StyleSheet.create({
   notesHeader:    { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
   notesHeaderActions: { flexDirection: "row", alignItems: "center", gap: 10 },
   notesTitleRow:  { flexDirection: "row", alignItems: "baseline", gap: 6, flexShrink: 1 },
-  notesFloatCard: { position: "absolute", left: 20, right: 20, borderRadius: 16, padding: 16, zIndex: 21, transformOrigin: "left bottom", shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.3, shadowRadius: 18 },
+  notesFloatCard: { position: "absolute", left: 20, right: 20, borderRadius: 16, padding: 16, zIndex: 21, transformOrigin: "right bottom", shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.3, shadowRadius: 18 },
 
-  // Bottom-left action cluster: Session Notes button + round green + Add Exercise
-  actionCluster:      { flexDirection: "row", alignItems: "center", gap: 14 },
-  notesTogglePlus:    { position: "absolute", top: -4, right: -6, backgroundColor: ACCT, borderRadius: 7, width: 14, height: 14, alignItems: "center", justifyContent: "center" },
-  notesTogglePlusText: { color: "#fff", fontSize: 10, fontFamily: FontFamily.bold, lineHeight: 14 },
-  // The solid + only: the glass one is lit by the glass.
-  addGlow:            haloGlow(ACCT, 0.6, 12),
-  addBtnAnchor:       { position: "relative" },
-  // Equal negative left/right keeps the wrap symmetric (so it stays centered over
-  // the 44px button) while giving the bubble ~160px to lay its text out on one
-  // line; alignItems:center centers the bubble + tail. bottom clears the button.
-  addHintWrap:        { position: "absolute", bottom: 52, left: -60, right: -60, alignItems: "center" },
+  // The + at the bottom right and the menu it opens (renderActionCluster). The
+  // anchor is the button's own box; the menu's room and the layer that shuts
+  // it hang off it, each placed in points.
+  menuAnchor:         { width: WORKOUT_PLUS_BTN, height: WORKOUT_PLUS_BTN },
+  menuBackdrop:       { position: "absolute" },
+  // Its right edge the button's, MENU_GAP above it, the panel as wide as its
+  // words at the room's right end.
+  menuRoom:           { position: "absolute", right: 0, bottom: WORKOUT_PLUS_BTN + MENU_GAP, alignItems: "flex-end" },
+  // It grows from the corner the + is under, and shrinks back through it
+  // into the + (MENU_INTO).
+  menuPanel:          { transformOrigin: "right bottom" },
+  // The Add Exercises bubble over the +, its right edge the button's (the
+  // page's edge is right beside it) and 200 wide, room for its words on one
+  // line: placed by its edges alone it would be laid out the button's width.
+  // The tail is 12 wide with its point over the button's middle. bottom
+  // clears the button by 12.
+  addHintWrap:        { position: "absolute", bottom: WORKOUT_PLUS_BTN + 12, right: 0, width: 200, alignItems: "flex-end" },
   addHintBubble:      { backgroundColor: ACCT, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 12, shadowColor: ACCT, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.45, shadowRadius: 8 },
   addHintText:        { color: "#fff", fontFamily: FontFamily.semibold, fontSize: 13 },
-  addHintTail:        { width: 0, height: 0, marginTop: -0.5, borderLeftWidth: 6, borderRightWidth: 6, borderTopWidth: 7, borderLeftColor: "transparent", borderRightColor: "transparent", borderTopColor: ACCT },
+  addHintTail:        { width: 0, height: 0, marginTop: -0.5, marginRight: WORKOUT_PLUS_BTN / 2 - 6, borderLeftWidth: 6, borderRightWidth: 6, borderTopWidth: 7, borderLeftColor: "transparent", borderRightColor: "transparent", borderTopColor: ACCT },
 
   // Finish button
   finishWrap:       { borderRadius: PILL_RADIUS, backgroundColor: BTN_SLATE, ...pillGlow(BTN_SLATE, 0.3) },

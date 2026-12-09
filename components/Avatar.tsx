@@ -2,9 +2,11 @@
 // initials (or a person glyph) on a pale circle in the person's own colour:
 // picked from their id (`colorKey`, constants/theme.ts avatarColors), so they
 // look the same on every page and a list of people isn't all green (user
-// request, 2026-10-28). Used across the trainer hub roster. The neumorphic/blur
-// avatars on profile/settings/home keep their bespoke shadow wrappers and
-// render photos inline — this is for the simpler tinted-circle case.
+// request, 2026-10-28). Used across the trainer hub roster. Your own photo is
+// drawn where it's shown: the neumorphic avatars on profile and settings keep
+// their bespoke shadow wrappers, and Home's is the circle on its glass pill
+// (components/StreakProfilePill.tsx). This is for the simpler tinted-circle
+// case.
 
 import { View, Text, StyleSheet, type StyleProp, type ViewStyle, type TextStyle } from "react-native";
 import { Image as ExpoImage } from "expo-image";

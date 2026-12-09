@@ -1,9 +1,9 @@
 // hooks/useSetLogging.ts
 //
 // Settings' set logging switches (utils/setLoggingStore.ts): Log Effort, which
-// way it reads (RPE or RIR), Rate Every Set and Drop Sets. Read as the screen
-// comes into view, so a change in Settings shows on the way back; the defaults
-// (Log Effort off, RPE, Rate Every Set and Drop Sets on) until the read lands.
+// way it reads (RPE or RIR) and Drop Sets. Read as the screen comes into
+// view, so a change in Settings shows on the way back; the defaults (Log
+// Effort off, RPE, Drop Sets on) until the read lands.
 
 import { useCallback, useState } from "react";
 import { useFocusEffect } from "expo-router";
@@ -18,7 +18,7 @@ export function useSetLogging(): SetLogging {
       .then(next => {
         if (!alive) return;
         // Only when it changed, so a screen doesn't redraw on every visit.
-        setLogging(prev => (prev.effort === next.effort && prev.scale === next.scale && prev.drops === next.drops && prev.every === next.every ? prev : next));
+        setLogging(prev => (prev.effort === next.effort && prev.scale === next.scale && prev.drops === next.drops ? prev : next));
       })
       .catch(() => {});
     return () => { alive = false; };

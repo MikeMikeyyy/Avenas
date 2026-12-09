@@ -86,7 +86,8 @@ export type WidgetInputs = {
   flamePick: string | null;
   draft: WorkoutDraft | null;
   clock: SavedClock;
-  /** The app's own Dark Mode, never the phone's, as the Live Activity. */
+  /** The app's own light or dark, as the Live Activity: its Appearance
+   *  (Automatic as the phone was when the app last wrote the snapshot). */
   isDark: boolean;
   /** Settings' Widget Streak Reminder. */
   nudge: boolean;

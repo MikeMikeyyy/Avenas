@@ -1,12 +1,12 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, type ReactNode } from "react";
 import { View, Text, StyleSheet, Image, Animated, TouchableOpacity } from "react-native";
-import { Image as ExpoImage } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../../constants/floatingBars";
 import { useFloatingBarsReach } from "../../hooks/useFloatingBars";
+import { useTabBarScroll } from "../../hooks/useTabBarCollapse";
 import { useRouter, useFocusEffect } from "expo-router";
 import { BlurView } from "expo-blur";
 import MaskedView from "../../components/MaskedView";
@@ -14,10 +14,9 @@ import { Ionicons } from "@expo/vector-icons";
 import Svg, { Path, Circle, Defs, Filter, FeGaussianBlur, Line } from "react-native-svg";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import NeuCard from "../../components/NeuCard";
-import FlameIcon from "../../components/FlameIcon";
 import FadeScreen from "../../components/FadeScreen";
-import { APP_LIGHT, APP_DARK, NEU_BG, CARD_SHADE, CARD_GLOW, CARD_SHADE_DARK, FontFamily, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_DARK, ORB_PASTELS, ORB_PASTEL_EDGE, PAUSED_ORANGE } from "../../constants/theme";
-import { glowOpacity, pill, pillGlow, PILL_RADIUS } from "../../constants/buttons";
+import { APP_LIGHT, APP_DARK, NEU_BG, CARD_SHADE, CARD_GLOW, FontFamily, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_SHADE, ON_FILL, ORB_PASTELS, ORB_PASTEL_EDGE, ORB_PASTEL_GLOW, PAUSED_ORANGE } from "../../constants/theme";
+import { CARD_BUTTON_BORDER, pill, pillGlow, PILL_RADIUS } from "../../constants/buttons";
 import BounceButton from "../../components/BounceButton";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useStreak } from "../../contexts/StreakContext";
@@ -48,20 +47,16 @@ import { loadAchievements } from "../../utils/achievementStore";
 import InsightsCard from "../../components/InsightsCard";
 import ConnectCard from "../../components/ConnectCard";
 import { tabScreen } from "../../components/TabScreen";
+import StreakProfilePill, { STREAK_PROFILE_PILL_H } from "../../components/StreakProfilePill";
 
-const AVATAR_BG = "#ffffffff"; // change this to restyle the settings button independently
-
-/**
- * Where the streak badge sits below the safe area, chosen so the streak NUMBER
- * lines up with the avatar's centre — not so the badge's box does.
- *
- * The avatar is 48 tall and sits at insets.top, so its centre is insets.top+24.
- * Inside the badge the row is as tall as the flame (36 * FlameIcon's FILL ≈ 31),
- * the text centres in that at ~15.5, and the digits sit ~1.8 above their own
- * box's centre because a text box reserves descender space digits never use.
- * 24 - (15.5 - 1.8) ≈ 10. The flame moves down with it, keeping its own offset.
- */
-const STREAK_BADGE_TOP = 10;
+/** The Avenas mark at the top left: its image's box, standing at the safe
+ *  area's top. The mark is centred in its image (its ink runs from row 528 to
+ *  row 1472 of the PNG's 2000, measured), so the box's centre line is the
+ *  mark's, and the pill at the top right is centred on it (user request,
+ *  2026-12-08: "make sure it is centred with the avenas logo"; the circle the
+ *  pill replaced stood 4pt higher). Both take their place from this, so they
+ *  can't come apart. */
+const LOGO_SIZE = 56;
 
 const RING_SIZE          = 110;
 const RING_STROKE        = 7;
@@ -207,13 +202,35 @@ function fmtElapsed(secs: number): string {
   return `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
 }
 
-function StartButton({ isTodayCompleted }: { isTodayCompleted: boolean }) {
+/** Home's Start Workout pill round what it says: the slate button with white
+ *  words, in both themes. Today's Workout's button and the one shown with no
+ *  program are both this. What sets it off its card is the theme's own:
+ *  light's casts a soft dark shadow, dark's lies flat with a hairline round
+ *  it. Dark's was the off-white pill the other slate buttons are there, which
+ *  didn't fit the dark page (user pick, 2026-12-08, option F of six looks
+ *  tried on the real button on the phone). */
+function StartPill({ children }: { children: ReactNode }) {
   const { isDark } = useTheme();
+  return (
+    <View style={[styles.startBtnLift, isDark && styles.startBtnFlat]}>
+      <View style={[styles.startBtn, isDark && styles.startBtnEdge]}>{children}</View>
+    </View>
+  );
+}
+
+/** The arrow after the Start pill's words. */
+function StartArrow() {
+  return (
+    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+      <Path d="M14.4302 5.92969L20.5002 11.9997L14.4302 18.0697" stroke={ON_FILL} strokeWidth="2" strokeMiterlimit="10" strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M3.5 12H20.33" stroke={ON_FILL} strokeWidth="2" strokeMiterlimit="10" strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+function StartButton({ isTodayCompleted }: { isTodayCompleted: boolean }) {
   const router = useRouter();
   const { isRunning, elapsedSeconds, startTimer } = useWorkoutTimer();
-  const btnBg = isDark ? BTN_SLATE_DARK : BTN_SLATE;
-  const contentColor = isDark ? APP_DARK.bg : "#fff";
-  const btnShadow = isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.45)";
 
   const handlePress = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -221,37 +238,28 @@ function StartButton({ isTodayCompleted }: { isTodayCompleted: boolean }) {
     router.navigate("/(tabs)/workout");
   };
 
-  const arrow = (
-    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-      <Path d="M14.4302 5.92969L20.5002 11.9997L14.4302 18.0697" stroke={contentColor} strokeWidth="2" strokeMiterlimit="10" strokeLinecap="round" strokeLinejoin="round" />
-      <Path d="M3.5 12H20.33" stroke={contentColor} strokeWidth="2" strokeMiterlimit="10" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-
   return (
     <BounceButton onPress={handlePress}>
-      <View style={[styles.startBtnDark, { backgroundColor: btnBg, shadowColor: btnShadow }]}>
-        <View style={[styles.startBtn, { backgroundColor: btnBg }]}>
-          {isTodayCompleted ? (
-            <View style={styles.startBtnContent}>
-              <Text style={[styles.startBtnText, { color: contentColor }]}>View Today's Workout</Text>
-              {arrow}
-            </View>
-          ) : isRunning ? (
-            <View style={styles.startBtnContent}>
-              <Text style={[styles.continueTimer, { color: contentColor }]}>{fmtElapsed(elapsedSeconds)}</Text>
-              <View style={[styles.continueDivider, { backgroundColor: contentColor }]} />
-              <Text style={[styles.startBtnText, { color: contentColor }]}>Continue Workout</Text>
-              {arrow}
-            </View>
-          ) : (
-            <View style={styles.startBtnContent}>
-              <Text style={[styles.startBtnText, { color: contentColor }]}>Start Workout</Text>
-              {arrow}
-            </View>
-          )}
-        </View>
-      </View>
+      <StartPill>
+        {isTodayCompleted ? (
+          <View style={styles.startBtnContent}>
+            <Text style={styles.startBtnText}>View Today's Workout</Text>
+            <StartArrow />
+          </View>
+        ) : isRunning ? (
+          <View style={styles.startBtnContent}>
+            <Text style={styles.continueTimer}>{fmtElapsed(elapsedSeconds)}</Text>
+            <View style={styles.continueDivider} />
+            <Text style={styles.startBtnText}>Continue Workout</Text>
+            <StartArrow />
+          </View>
+        ) : (
+          <View style={styles.startBtnContent}>
+            <Text style={styles.startBtnText}>Start Workout</Text>
+            <StartArrow />
+          </View>
+        )}
+      </StartPill>
     </BounceButton>
   );
 }
@@ -264,15 +272,21 @@ function HomeScreen() {
   const insets = useSafeAreaInsets();
   // How far up the workout bar reaches, so the page scrolls clear of it.
   const barsReach = useFloatingBarsReach();
+  // A scroll down tucks the tab bar away, and the page back at its top brings
+  // it back.
+  const tabBarScroll = useTabBarScroll();
   const router = useRouter();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
+  // The quick actions' bubbles: dark's have more of the colour in them than
+  // light's, no rim and a fainter glow (constants/theme.ts ORB_PASTELS).
   const orbMode = isDark ? "dark" : "light";
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good Morning" : hour < 18 ? "Good Afternoon" : "Good Evening";
 
   const { profile } = useUserProfile();
-  const avatarInitials = initialsFromName(profile.name) || "?";
+  // "" before there's a name: the pill draws a person's outline then.
+  const avatarInitials = initialsFromName(profile.name);
 
   const { streakDays } = useStreak();
   const isMax = streakDays >= MAX_TIER_DAYS;
@@ -463,6 +477,7 @@ function HomeScreen() {
         automaticallyAdjustContentInsets={false}
         contentInsetAdjustmentBehavior="never"
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 50, paddingBottom: scrollEndPadding(insets.bottom + 120, barsReach) }]}
+        {...tabBarScroll}
       >
         <View style={styles.header}>
           <Text style={[styles.name, { color: t.tp }]}>{greeting}</Text>
@@ -549,17 +564,12 @@ function HomeScreen() {
                     <Text style={[styles.workoutName, { color: t.tp }]}>NO ACTIVE PROGRAM</Text>
                     <Text style={[styles.metaText, { color: t.ts, marginTop: -8 }]}>Create a program and set it to active or start a custom workout.</Text>
                     <BounceButton onPress={() => router.navigate("/(tabs)/workout")}>
-                      <View style={[styles.startBtnDark, { backgroundColor: isDark ? BTN_SLATE_DARK : BTN_SLATE, shadowColor: isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.45)" }]}>
-                        <View style={[styles.startBtn, { backgroundColor: isDark ? BTN_SLATE_DARK : BTN_SLATE }]}>
-                          <View style={styles.startBtnContent}>
-                            <Text style={[styles.startBtnText, { color: isDark ? APP_DARK.bg : "#fff" }]}>Start Workout</Text>
-                            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                              <Path d="M14.4302 5.92969L20.5002 11.9997L14.4302 18.0697" stroke={isDark ? APP_DARK.bg : "#fff"} strokeWidth="2" strokeMiterlimit="10" strokeLinecap="round" strokeLinejoin="round" />
-                              <Path d="M3.5 12H20.33" stroke={isDark ? APP_DARK.bg : "#fff"} strokeWidth="2" strokeMiterlimit="10" strokeLinecap="round" strokeLinejoin="round" />
-                            </Svg>
-                          </View>
+                      <StartPill>
+                        <View style={styles.startBtnContent}>
+                          <Text style={styles.startBtnText}>Start Workout</Text>
+                          <StartArrow />
                         </View>
-                      </View>
+                      </StartPill>
                     </BounceButton>
                   </>
                 )}
@@ -624,10 +634,10 @@ function HomeScreen() {
                         light end, so iOS draws the glow from the circle's
                         outline at full strength; only its edge shows past the
                         gradient. */}
-                    <View style={[styles.quickOrbGlow, !isDark && styles.quickOrbGlowLight, {
+                    <View style={[styles.quickOrbGlow, {
                       backgroundColor: ORB_PASTELS[a.grad][orbMode].colors[0],
                       shadowColor: ORB_PASTELS[a.grad].glow,
-                      shadowOpacity: isDark ? glowOpacity(0.55, true) : 0.4,
+                      shadowOpacity: ORB_PASTEL_GLOW[orbMode],
                     }]}>
                       <LinearGradient
                         colors={ORB_PASTELS[a.grad][orbMode].colors}
@@ -823,7 +833,7 @@ function HomeScreen() {
                 achievement={a}
                 isDark={isDark}
                 isKg={isKg}
-                // The flame the badge above is wearing, so a streak card can't
+                // The flame the pill at the top is wearing, so a streak card can't
                 // show a different colour from the streak itself.
                 streakColor={activeColor}
                 onOpenWorkout={() => onAchievementPress(a)}
@@ -846,36 +856,18 @@ function HomeScreen() {
       {/* AV logo — fixed in top bar */}
       <Image source={require("../../assets/images/logo.png")} style={[styles.logo, { position: "absolute", top: insets.top, left: 20, zIndex: 10 }]} resizeMode="contain" />
 
-      {/* Streak badge — fixed, always visible */}
-      <View style={[styles.streakFloat, { top: insets.top + STREAK_BADGE_TOP }]}>
-        <BounceButton onPress={() => router.navigate("/streak")}>
-          <View style={styles.streakBadge}>
-            {/* Nudged up to sit optically level with the DIGITS rather than with
-                the text box. A text box reserves descender space that digits
-                never use, so centring against it leaves the flame low and opens
-                a gap above it. transform, not margin, so the row's height and
-                the badge's tap target are untouched. */}
-            <View style={styles.streakBadgeFlame}>
-              <FlameIcon size={36} color={activeColor} />
-            </View>
-            <Text style={[styles.streakBadgeText, { color: t.ts }]}>{streakDays}</Text>
-          </View>
-        </BounceButton>
-      </View>
-
-      <BounceButton style={[styles.avatar, { top: insets.top, right: 20 }]} onPress={() => router.navigate("/settings")}>
-        <View style={[styles.avatarHighlight, isDark && { shadowOpacity: 0 }]}>
-          <View style={[styles.avatarShadow, isDark && styles.avatarShadowDark]}>
-            <BlurView intensity={90} tint="extraLight" style={styles.avatarBorder}>
-              <View style={styles.avatarInner}>
-                {profile.photoUri
-                  ? <ExpoImage source={{ uri: profile.photoUri }} style={styles.avatarImage} contentFit="cover" transition={150} />
-                  : <Text style={styles.avatarText}>{avatarInitials}</Text>}
-              </View>
-            </BlurView>
-          </View>
-        </View>
-      </BounceButton>
+      {/* The streak and the profile, two buttons in one glass pill, pinned at
+          the top right (components/StreakProfilePill.tsx), its centre on the
+          logo's. */}
+      <StreakProfilePill
+        style={[styles.headerPill, { top: insets.top + (LOGO_SIZE - STREAK_PROFILE_PILL_H) / 2 }]}
+        streakDays={streakDays}
+        flameColor={activeColor}
+        initials={avatarInitials}
+        photoUri={profile.photoUri}
+        onStreak={() => router.navigate("/streak")}
+        onProfile={() => router.navigate("/settings")}
+      />
     </FadeScreen>
   );
 }
@@ -886,38 +878,17 @@ const styles = StyleSheet.create({
   header: { flexDirection: "column", marginBottom: 20 },
   greeting: { fontFamily: FontFamily.regular, fontSize: 16, color: TS },
   name: { fontFamily: FontFamily.bold, fontSize: 28, color: TP, marginTop: 2 },
-  logo: { width: 56, height: 56, marginBottom: 20 },
-  avatar: { position: "absolute", zIndex: 10 },
-  avatarHighlight: { borderRadius: 24, backgroundColor: AVATAR_BG, shadowColor: CARD_GLOW, shadowOffset: { width: -3, height: -3 }, shadowOpacity: 0.9, shadowRadius: 6 },
-  avatarShadow: { borderRadius: 24, backgroundColor: AVATAR_BG, shadowColor: CARD_SHADE, shadowOffset: { width: 4, height: 4 }, shadowOpacity: 0.3, shadowRadius: 7 },
-  // On dark the white avatar sits on a plain black shadow, as the cards do.
-  avatarShadowDark: { shadowColor: CARD_SHADE_DARK, shadowOpacity: 0.55, shadowOffset: { width: 0, height: 4 } },
-  avatarBorder: { width: 48, height: 48, borderRadius: 24, overflow: "hidden", alignItems: "center", justifyContent: "center" },
-  avatarInner: { width: 44, height: 44, borderRadius: 22, backgroundColor: AVATAR_BG, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-  avatarImage: { width: 44, height: 44, borderRadius: 22 },
-  avatarText: { fontFamily: FontFamily.bold, fontSize: 16, color: ICON },
+  logo: { width: LOGO_SIZE, height: LOGO_SIZE, marginBottom: 20 },
   topSolid:    { position: "absolute", top: 0, left: 0, right: 0, zIndex: 5 },
   topGradient: { position: "absolute", left: 0, right: 0, zIndex: 5 },
   todayFloat:  { position: "absolute", left: 0, right: 0, zIndex: 9, alignItems: "center" },
   todayLabel:  { fontFamily: FontFamily.bold, fontSize: 17, color: TP },
   todayDate:   { fontFamily: FontFamily.regular, fontSize: 17, color: TS, marginTop: 1 },
-  // Anchored by its RIGHT edge with no width, so the row sizes to its content:
-  // a two- or three-digit streak widens the number and pushes the flame further
-  // left, instead of the number growing into the avatar. Never give this a
-  // width or a `left` — that's what would pin the flame and clip the count.
-  streakFloat:     { position: "absolute", right: 80, zIndex: 10 },
-  // gap 8, not 2: FlameIcon's box hugs the artwork now, so it no longer carries
-  // the dead side-padding a square box used to provide. Without this the flame
-  // sits almost touching the number.
-  streakBadge:     { flexDirection: "row", alignItems: "center", gap: 8 },
-  // Optical centring against the DIGITS, which sit above their text box's centre
-  // because the box reserves descender space they never use. Home only — nothing
-  // else pairs a flame with text. Was -3 when FlameIcon also rested low inside
-  // its own box; that's fixed at the source now, so this only has the text
-  // baseline left to correct.
-  streakBadgeFlame: { transform: [{ translateY: -2 }] },
-  streakBadgeText: { fontFamily: FontFamily.semibold, fontSize: 18, color: TS },
-  streakDot: { width: 3, height: 3, borderRadius: 1.5, backgroundColor: TS, opacity: 0.4 },
+  // The streak and profile pill. Placed by its RIGHT edge and its top, with no
+  // width, so it sizes to what's on it: a two- or three-digit streak widens it
+  // to the left, and the profile circle stays where it is. Never give this a
+  // width or a `left`: that's what would pin its left end and clip the count.
+  headerPill: { position: "absolute", right: 20, zIndex: 10 },
   workoutCard: { marginBottom: 20, borderRadius: 24 },
   workoutCardInner: { padding: 20, gap: 18 },
   workoutRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
@@ -939,20 +910,26 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: "row", flexWrap: "wrap", columnGap: 20, rowGap: 6 },
   metaItem: { flexDirection: "row", alignItems: "center", gap: 6 },
   metaText: { fontFamily: FontFamily.regular, fontSize: 14, color: TS },
-  startBtnDark: { borderRadius: PILL_RADIUS, backgroundColor: ACCT, ...pillGlow(ACCT, 0.4) },
-  startBtn: { ...pill(), backgroundColor: ACCT, overflow: "hidden" },
+  // The Start pill (StartPill): the slate with white words in both themes.
+  // Light's casts a soft dark shadow from the view under it. Dark's casts
+  // none (startBtnFlat) and has the card button's hairline (startBtnEdge),
+  // which is part of its size, so it stays as tall.
+  startBtnLift: { borderRadius: PILL_RADIUS, backgroundColor: BTN_SLATE, ...pillGlow(BTN_SLATE_SHADE, 0.4) },
+  startBtnFlat: { shadowOpacity: 0 },
+  startBtn: { ...pill(), backgroundColor: BTN_SLATE, overflow: "hidden" },
+  startBtnEdge: { borderWidth: CARD_BUTTON_BORDER, borderColor: APP_DARK.div },
   startBtnContent: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
-  startBtnText: { fontFamily: FontFamily.bold, fontSize: 16, color: "#FFFFFF", letterSpacing: 0.3 },
-  continueTimer: { fontFamily: FontFamily.bold, fontSize: 16, letterSpacing: 0.3, opacity: 0.7 },
-  continueDivider: { width: 1, height: 16, opacity: 0.4 },
+  startBtnText: { fontFamily: FontFamily.bold, fontSize: 16, color: ON_FILL, letterSpacing: 0.3 },
+  continueTimer: { fontFamily: FontFamily.bold, fontSize: 16, color: ON_FILL, letterSpacing: 0.3, opacity: 0.7 },
+  continueDivider: { width: 1, height: 16, backgroundColor: ON_FILL, opacity: 0.4 },
   quickRow: { flexDirection: "row", gap: 12, marginBottom: 28 },
   quickCard: { borderRadius: 20 },
   quickInner: { alignItems: "center", paddingVertical: 18, paddingHorizontal: 8, gap: 10 },
-  quickOrbGlow: { width: 56, height: 56, borderRadius: 28, shadowOffset: { width: 0, height: 5 }, shadowRadius: 10 },
-  // Light's glow is smaller and softer, at 0.4 (user request, 2026-11-05:
-  // round the pastel orbs it read too big); dark keeps the orbs' usual glow,
-  // 0.55 at the dark scale.
-  quickOrbGlowLight: { shadowOffset: { width: 0, height: 3 }, shadowRadius: 6 },
+  // The glow is small and soft (user request, 2026-11-05: round the pastel
+  // orbs the usual one read too big), the same size in both themes; how strong
+  // it is, is the theme's (ORB_PASTEL_GLOW; dark had a bigger one, 10pt and
+  // 5pt down, till 2026-12-08).
+  quickOrbGlow: { width: 56, height: 56, borderRadius: 28, shadowOffset: { width: 0, height: 3 }, shadowRadius: 6 },
   quickOrb: { width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center", borderWidth: 1 },
   quickLabel: { fontFamily: FontFamily.regular, fontSize: 14, color: TS, textAlign: "center", lineHeight: 18 },
   sectionTitle: { fontFamily: FontFamily.bold, fontSize: 18, color: TP, marginBottom: 12 },

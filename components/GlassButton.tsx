@@ -1,5 +1,5 @@
 // A button that stays put over a page (back, close, a page's corner actions,
-// the Workout page's top bar and its notes and +, the pills floating at a
+// the Workout page's top bar and its + at the bottom right, the pills floating at a
 // page's foot), drawn in Apple's Liquid Glass on iOS 26 and later, the same
 // glass as the tab bar there (user request, 2026-10-22, after Bevel's buttons).
 // Below 26 and on Android it's the solid control it always was: `t.ctrl`, or
@@ -9,8 +9,8 @@
 // does the tab bar, so it takes no bounce of its own. `tint` is coloured glass,
 // Apple's own treatment for a primary button (the tick in its sheets): the
 // accent green for an add or a save, the slate for the app's other primary,
-// the words on it as before. It follows the app's Dark Mode switch, never the
-// phone's.
+// the words on it as before. It follows the app's Appearance (Settings: Light,
+// Dark, or Automatic, the phone's own).
 //
 // iOS draws glass from whatever is behind it, and draws it wrongly under any
 // opacity below 1 on the glass or on anything above it. So a glass button
@@ -30,6 +30,16 @@
 // outline on top of the real edge. Never clip it either (`overflow: hidden`):
 // under a finger the interactive glass swells past its edge and lights where
 // it's touched, and a clip cut both off at the button's own outline.
+//
+// That swell is iOS's own, a scale it puts on the glass and whatever is on it
+// and bounces back off once the finger lifts (interactive glass scales and
+// bounces under a touch, as Apple describes it), with nothing to stop or
+// follow it. So a button that changes size as it's tapped is `still`, with no
+// press effect at all: the tab bar's copy (components/TabBarStandIn.tsx) grew
+// from a tap to under the bar's size, iOS's scale not yet back off it, and
+// jumped out to it when the real bar took its place (user report,
+// 2026-12-08). Taken to be the cause from the report, not seen: the tap is
+// the one way back that puts a finger on the glass.
 //
 // Chrome buttons were glass once before and went solid on 2026-09-02: they drew
 // as almost nothing over a flat page (expo-glass-effect 0.1 on SDK 54, before
@@ -59,7 +69,7 @@ const DIM_OPACITY = 0.4;
 
 /** The surface alone: inside GlassButton, and for a control that only shows
  *  something (the Workout page's running clock, the timer's mode switch). */
-export function GlassSurface({ tint, interactive = false, shown, style, solidStyle, children }: {
+export function GlassSurface({ tint, interactive = false, shown, dissolve = true, style, solidStyle, children }: {
   /** Coloured glass, and the solid surface's fill. */
   tint?: string;
   /** Swells and lights under a finger. Only a button's. */
@@ -69,6 +79,10 @@ export function GlassSurface({ tint, interactive = false, shown, style, solidSty
    *  in as it does its own bars, since glass can't be faded. The solid
    *  surface isn't drawn while false. Left out, it's always there. */
   shown?: boolean;
+  /** False: `shown` takes the glass away and brings it back at once, with no
+   *  dissolve (the tab bar's copy, components/TabBarStandIn.tsx, which takes
+   *  the real bar's place in the same frame the bar goes). */
+  dissolve?: boolean;
   /** Shape and layout (size, radius, padding, the row inside), never a fill. */
   style?: StyleProp<ViewStyle>;
   /** The solid surface's extras: a shadow, a glow, another fill. */
@@ -81,7 +95,7 @@ export function GlassSurface({ tint, interactive = false, shown, style, solidSty
     // which the glass takes natively (cornerConfiguration), not a clip.
     return (
       <GlassView
-        glassEffectStyle={shown === undefined ? "regular" : { style: shown ? "regular" : "none", animate: true }}
+        glassEffectStyle={shown === undefined ? "regular" : { style: shown ? "regular" : "none", animate: dissolve }}
         isInteractive={interactive}
         tintColor={tint}
         colorScheme={isDark ? "dark" : "light"}
@@ -98,7 +112,7 @@ export function GlassSurface({ tint, interactive = false, shown, style, solidSty
 
 export default function GlassButton({
   onPress, tint, pill = false, grow = false, size = PILL_H_XS, disabled = false, needsConnection = false,
-  fill = false, ghost = false, shown,
+  fill = false, still = false, ghost = false, shown, dissolve,
   style, contentStyle, solidStyle, badge, children,
   accessibilityLabel, accessibilityRole = "button", accessibilityState,
 }: {
@@ -121,6 +135,12 @@ export default function GlassButton({
    *  FilterDock.tsx, where a pill shrinks to a circle as the page scrolls).
    *  What's on it lays itself out. */
   fill?: boolean;
+  /** No press effect, iOS's or the app's own: the glass doesn't swell and
+   *  light under a finger, the solid button doesn't bounce. For a button that
+   *  changes size as it's tapped (the tab bar's copy): either one is a scale
+   *  still easing off as the button reaches its new size, so it ends short of
+   *  it. The tap's haptic is its answer. */
+  still?: boolean;
   /** Its place and size alone, unseen and untouchable, for a button drawn
    *  somewhere else to hold its place in a layout (the filter dock's buttons
    *  in the Progress page's rows). Plain views, so no glass is faded. */
@@ -128,14 +148,16 @@ export default function GlassButton({
   /** Glass that comes and goes (GlassSurface's): false takes it away, iOS
    *  dissolving it out. Left out, it's always there. */
   shown?: boolean;
+  /** False: it comes and goes at once, with no dissolve (GlassSurface's). */
+  dissolve?: boolean;
   /** Where the button sits: absolute placement, margins, a flex share. */
   style?: StyleProp<ViewStyle>;
   /** Lays out what's on it: a pill's padding, the row's gap, a minimum width. */
   contentStyle?: StyleProp<ViewStyle>;
   /** The solid button's extras: a shadow, a glow. */
   solidStyle?: StyleProp<ViewStyle>;
-  /** Drawn over the button's corner, outside the glass (the notes button's +,
-   *  a count waiting). */
+  /** Drawn over the button's corner, outside the glass (Log Workout's notes
+   *  button's +, a count waiting). */
   badge?: ReactNode;
   children: ReactNode;
   accessibilityLabel?: string;
@@ -161,7 +183,14 @@ export default function GlassButton({
     );
   }
 
-  if (!GLASS) {
+  // The solid button bounces under a press (BounceButton). Not one that fills
+  // its parent, which BounceButton can't hold: the view it bounces sizes to
+  // what's inside it, and a surface that only fills gives it no height, so the
+  // button drew 0 high, its taps still landing (below iOS 26, the Progress
+  // page's top buttons since they were made and the tab bar's copy; found
+  // 2026-12-08 by running the layout, never seen on a phone). Nor one that's
+  // `still`. Those are the plain button below, glass or solid.
+  if (!GLASS && !fill && !still) {
     return (
       <BounceButton
         onPress={disabled ? undefined : onPress}
@@ -171,7 +200,7 @@ export default function GlassButton({
         accessibilityRole={accessibilityRole}
         accessibilityState={disabled ? { ...accessibilityState, disabled: true } : accessibilityState}
       >
-        <GlassSurface tint={tint} shown={shown} style={shape} solidStyle={[solidStyle, disabled && styles.dim]}>
+        <GlassSurface tint={tint} shown={shown} dissolve={dissolve} style={shape} solidStyle={[solidStyle, disabled && styles.dim]}>
           <View style={[content, contentStyle]}>{children}</View>
         </GlassSurface>
         {badge}
@@ -193,7 +222,7 @@ export default function GlassButton({
       accessibilityState={disabled || blocked ? { ...accessibilityState, disabled: true } : accessibilityState}
       accessibilityHint={blocked ? "Needs a connection" : undefined}
     >
-      <GlassSurface tint={tint} shown={shown} interactive={!disabled} style={shape}>
+      <GlassSurface tint={tint} shown={shown} dissolve={dissolve} interactive={!disabled && !still} style={shape} solidStyle={solidStyle}>
         <View style={[content, contentStyle, (disabled || blocked) && styles.dim]}>{children}</View>
       </GlassSurface>
       {badge}

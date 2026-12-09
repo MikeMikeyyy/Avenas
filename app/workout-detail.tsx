@@ -1168,8 +1168,9 @@ export default function WorkoutDetailScreen() {
 
       {/* Add an exercise to this logged workout — the same floating round green
           + used by the workout / log-workout screens, pinned bottom-left while
-          editing. History edits never touch the program — only this
-          CompletedWorkout. */}
+          editing, as Log Workout's is (the Workout tab's is at the right, where
+          the tab bar's button leaves it room). History edits never touch the
+          program — only this CompletedWorkout. */}
       {isEditing && (
         <Reanimated.View style={[{ position: "absolute", left: 20, bottom: insets.bottom + 24, zIndex: 6 }, pinnedStyle]}>
           <GlassButton

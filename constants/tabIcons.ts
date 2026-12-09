@@ -60,6 +60,17 @@ export const USERS_ICON: IconDrawing = {
   circles: [{ cx: 9, cy: 7, r: 4 }],
 };
 
+/** The tabs in the bar's order, by route name, and the word under each. */
+export const TAB_NAMES = ["home", "workout", "progress", "trainer-hub"] as const;
+export type TabName = (typeof TAB_NAMES)[number];
+
+export const TAB_LABELS: Record<string, string> = {
+  home: "Home",
+  workout: "Workout",
+  progress: "Progress",
+  "trainer-hub": "Trainer",
+};
+
 /** Each tab's icon, by its route name. The image files Apple's bar shows are
  *  named the same (assets/images/tab-icons/<route>.png). */
 export const TAB_ICONS: Record<string, IconDrawing> = {

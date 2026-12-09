@@ -108,6 +108,50 @@ export const APP_DARK = {
 // The single source for the app's green accent — import this, never hardcode.
 export const ACCT = "#1deca0";
 
+// The app icon's tile (assets/images/icon.png, the Vivid one; the user's own
+// numbers, 2026-12-08: `linear-gradient(135deg, #5EE08F 0%, #3AA7E3 100%)`):
+// green at the top left into blue at the bottom right, so on a square it runs
+// corner to corner (`start` and `end`, as a LinearGradient takes them). The
+// AI's badge is a small one of it (components/AiBadge.tsx), and the Program
+// Builder's build buttons are filled with it. `glow` is the colour halfway
+// along, for what glows round it.
+//
+// Dark takes those numbers as they are. On light they looked "very dark and
+// dull" on the phone (user report, the same day: "only in light mode"): beside
+// a white card the same colours read duller than on near-black, and the glow,
+// a mid teal where the flat green's was a light mint, lay round the badge as a
+// murky ring. So light has its own: each stop pushed out to the most saturated
+// version of itself the phone draws, as ORB_GRADS's are (the same numbers read
+// as Display P3, clipped to sRGB, which is what a wide-colour monitor shows
+// them as: #00E487 into #00AAE9), then taken 38% of the way to white (user
+// requests, the same day: still "too dark" on light, "a little more faded and
+// vibrant", so 30%; then "a tiny bit paler so it seems nicer and smoother"),
+// which leaves its green end a little lighter than the flat green was. The
+// glow is at `glowShare` of its strength, so the white round it is no darker
+// than the green's glow left it. The white mark reads on it much as it did on
+// the flat green's 1.5:1 (1.5:1 at the green end, 1.9:1 at the blue): paler than
+// this and it starts to go.
+//
+// `ink` is the gradient as WORDS: the name beside the badge at the top of the
+// AI's chats (components/GradientText.tsx; user request, the same day: the
+// name's dark green, ACCT_INK, "doesnt really match next to our new icon
+// colour"). On dark, the icon's own numbers. On a light pill those are far too
+// pale to read, so each pushed stop is taken down, its hue kept, to where it
+// reads at 3.5:1 on white: lighter than ACCT_INK's 5.4:1, which was the
+// complaint, and enough for a page's name in semibold beside its mark. It is
+// not for small or plain-weight words: those stay accentTextColor.
+export const ICON_GRADIENT = {
+  start: { x: 0, y: 0 },
+  end: { x: 1, y: 1 },
+  dark:  { colors: ["#5EE08F", "#3AA7E3"] as const, glow: "#4CC4B9", glowShare: 1, ink: ["#5EE08F", "#3AA7E3"] as const },
+  light: { colors: ["#61EEB5", "#61CAF1"] as const, glow: "#61DCD3", glowShare: 0.75, ink: ["#009D5C", "#0093CA"] as const },
+} as const;
+
+/** The app icon's gradient for the theme: its colours, what glows round it, and it as words. */
+export function iconGradient(isDark: boolean) {
+  return isDark ? ICON_GRADIENT.dark : ICON_GRADIENT.light;
+}
+
 // The exercise illustrations' own studio backdrop, top to bottom (sampled from
 // their corners). Laid behind an illustration fitted whole into a square, so
 // the space beside it reads as more of the same studio. Same in both themes:
@@ -130,6 +174,21 @@ export const ACCT_INK = "#067A54";
 /** The accent for text: ACCT_INK on a light card, ACCT on a dark one. */
 export function accentTextColor(isDark: boolean): string {
   return isDark ? ACCT : ACCT_INK;
+}
+
+/** The tab bar's icons and labels: black or white, in the app's own bar and
+ *  in the copy of either bar that narrows into its button
+ *  (components/TabBarStandIn.tsx). Apple's own are its label colour, which is
+ *  the same. */
+export function tabInk(isDark: boolean): string {
+  return isDark ? "#FFFFFF" : "#000000";
+}
+
+/** The highlight behind the open tab, in the app's own bar and in the copy of
+ *  either. On light it's Apple's own to the eye (measured off its bar: about
+ *  7% black); on dark it's the app's bar's, Apple's not measured there. */
+export function tabHighlight(isDark: boolean): string {
+  return isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.07)";
 }
 
 /** `color` laid over `base` at `alpha` (0 to 1), as one solid colour (both
@@ -299,6 +358,28 @@ export function avatarColors(
   return { bg: `${hue.tint}${isDark ? "29" : "2E"}`, ink: isDark ? hue.inkDark : hue.ink };
 }
 
+// ─── Your own circle on Home's glass ──────────────────────────────────────────
+// What stands in for your photo in the glass pill at Home's top right
+// (components/StreakProfilePill.tsx): a very faint grey circle with your
+// initials on it (user request, 2026-12-08, after Bevel's pastel blue one: "a
+// very faint pastel grey circle inside with our initial letters inside"). The
+// ink at a few percent on light and white at a few on dark, see-through, so it
+// takes the light of the glass under it rather than standing on it as a disc
+// of its own colour. The user's pick the same day, of three tried on the pill
+// on the phone (A, the faintest: the ink at 5%, white at 8%. B: the ink at 9%,
+// white at 13%. C: a solid pastel grey that kept its colour whatever was under
+// the glass): B on light ("do B"). Dark had the fainter A for a while ("for
+// dark mode can you use A"), then, the three tried again in dark, B too ("use
+// B in dark mode as well"). Each theme's was picked on its own, by eye. The
+// initials on it are the secondary grey (`ts`), a deeper tone of the same, as
+// Bevel's are a deeper blue on its blue.
+export const SELF_CIRCLE = { light: "rgba(30,39,56,0.09)", dark: "rgba(255,255,255,0.13)" } as const;
+
+/** The faint grey circle your initials sit on, on Home's glass pill. */
+export function selfCircle(isDark: boolean): string {
+  return isDark ? SELF_CIRCLE.dark : SELF_CIRCLE.light;
+}
+
 // ─── Warmups ──────────────────────────────────────────────────────────────────
 // A warmup set: its row's accent on the Workout tab, and its dots beside the
 // working sets' green (the timer's up-next card; the lock screen card draws
@@ -424,42 +505,75 @@ export const ORB_GRADS = {
 
 // Home's quick-action orbs as pastel bubbles (user pick, 2026-11-05, option E
 // of the Home Quick Actions canvas, after "something feels off" with the
-// gradients above): a wash of each colour with the icon in it, and the glow
-// in the full colour. Canvas colours: mint #3DF2B0 (light's icon
-// #008F6E), sky #5AB8FF (#1F5FE0), lilac #C29BFF (#6E3DE0). On light the wash
-// runs from 28% of the colour over white to 55%, the icon in the deep tone.
-// On dark it runs from 48% over
-// the card (NEU_BG_DARK) to 28%, and the icon is the colour 40% of the way to
-// white: brighter than the canvas's 34% to 16% and a fifth of the way (user
-// request, the same day: "a little brighter / more pop" on dark, without more
-// glow). Written out as solid colours: the glow View under the gradient is
-// filled solid, so iOS draws the glow from the circle's outline at full
-// strength (a translucent fill falls back to a weaker shadow drawn
-// offscreen), and that fill would show through a translucent wash. Every
-// value is pushed for the phone as ORB_GRADS' were. The icons read at 3:1 or
-// more on both ends of their bubble in both themes; New Program's on light is
-// the lowest, 3.1:1 at its deep end.
-export const ORB_PASTELS = {
-  green: {
-    light: { colors: ["#BBFDE8", "#6DFBD2"] as const, ink: "#00926C" },
-    dark:  { colors: ["#008564", "#015A48"] as const, ink: "#5CFACE" },
-    glow: "#00F6AB",
-  },
-  aqua: {
-    light: { colors: ["#CBECFF", "#95DAFF"] as const, ink: "#0061E8" },
-    dark:  { colors: ["#28688F", "#244961"] as const, ink: "#8BD6FF" },
-    glow: "#24BBFF",
-  },
-  blush: {
-    light: { colors: ["#F0E3FF", "#E1C7FF"] as const, ink: "#763AE9" },
-    dark:  { colors: ["#705890", "#4C4061"] as const, ink: "#DFC2FF" },
-    glow: "#C999FF",
-  },
-} as const;
+// gradients above): a pale wash of each colour, solid, with the icon in its
+// deep tone and the glow in the full colour. Canvas colours: mint #3DF2B0
+// (its icon #008F6E), sky #5AB8FF (#1F5FE0), lilac #C29BFF (#6E3DE0). The wash
+// runs from 28% of the colour over white to 55%. Written out as solid
+// colours: the glow View under the gradient is filled solid, so iOS draws the
+// glow from the circle's outline at full strength (a translucent fill falls
+// back to a weaker shadow drawn offscreen). Every value is pushed for the
+// phone as ORB_GRADS' were. The icons read at 3:1 or more on both ends of
+// their bubble; New Program's is the lowest, 3.1:1 at its deep end.
+//
+// Dark's bubble has more of the colour in it than light's (user pick,
+// 2026-12-08, from three looks tried side by side on the phone, under Home's
+// real buttons: "tossing up with A and B so lets do B", the brighter of two
+// richer pastels, over the full colour). A pastel is the colour thinned with
+// white. On a white card that reads as a soft tint of the card; on a dark one
+// there's nothing for it to tint, and light's own wash sat there as "thick
+// solid pale buttons", its colours not "aligned" with light's. With the card
+// mixed in to quieten them (0.86 of the bubble over it) the sky and lilac
+// came out near grey: "the pastal is just not hitting the same as in light
+// mode". So dark's wash runs from ORB_ON_DARK's `from` to its `to` of the
+// colour over white, where light's runs from 0.28 to 0.55, solid as light's
+// is, and its icon is the deep tone a little deeper (`icon` of itself over
+// the card), which reads on its bubble at 3.7:1 or more. Dark had a look of
+// its own before all this: a deep wash of the colour over the card (48% to
+// 28% over NEU_BG_DARK) with a light icon, a faint white rim and the orbs'
+// bigger glow, which read as "translucent" with "too much of a glow effect".
+// What else is dark's own: no rim (ORB_PASTEL_EDGE) and a fainter glow
+// (ORB_PASTEL_GLOW).
+const ORB_ON_DARK = { from: 0.45, to: 0.7, icon: 0.85 } as const;
 
-// A pastel orb's rim: all but white on light, a faint white on dark (0.22, up
-// from the canvas's 0.14 with dark's brighter wash, for a crisper edge).
-export const ORB_PASTEL_EDGE = { light: "rgba(255,255,255,0.9)", dark: "rgba(255,255,255,0.22)" } as const;
+/** One of Home's pastel orbs: light's bubble and icon as given, dark's worked
+ *  out from the full colour, which is also what glows round both. */
+function pastelOrb(light: readonly [string, string], ink: string, colour: string) {
+  return {
+    light: { colors: light, ink },
+    dark: {
+      colors: [washOver(NEU_BG, colour, ORB_ON_DARK.from), washOver(NEU_BG, colour, ORB_ON_DARK.to)] as const,
+      ink: washOver(NEU_BG_DARK, ink, ORB_ON_DARK.icon),
+    },
+    glow: colour,
+  };
+}
+
+export const ORB_PASTELS = {
+  green: pastelOrb(["#BBFDE8", "#6DFBD2"], "#00926C", "#00F6AB"),
+  aqua:  pastelOrb(["#CBECFF", "#95DAFF"], "#0061E8", "#24BBFF"),
+  blush: pastelOrb(["#F0E3FF", "#E1C7FF"], "#763AE9", "#C999FF"),
+};
+
+// A pastel orb's rim. On light it's all but white, the card's own colour, so
+// it isn't seen as a line: it goes into the card and the bubble ends softly a
+// point in from its glow. On dark there's none: white round a pale bubble on
+// charcoal is a line (as dark's old 0.22 white was round its dark bubble), and
+// the card's colour there leaves a hairline of the bubble showing outside it,
+// where the two edges are smoothed together. So dark's bubble is the plain
+// disc, a point wider than light's looks.
+export const ORB_PASTEL_EDGE = { light: "rgba(255,255,255,0.9)", dark: "transparent" } as const;
+
+// A pastel orb's glow: how strong it is. The same glow lights a charcoal card
+// far more than it tints a white one. Light's 0.4 turns the white under a
+// bubble into the bubble's own pale end, so it reads as a soft edge; laid on
+// the dark card as strong, it's a lit ring. 0.18 is where the card changes by
+// as much as the white does (the colour difference, OKLab, under and beside a
+// bubble: mint matches at 0.18, sky at 0.23, lilac at 0.17), and dark was
+// that for an hour: the user wanted "a tiny bit more glow" (2026-12-08), so
+// 0.24, which happens to be the app's usual dark share of light's
+// (DARK_GLOW_SCALE). Its size is the same on both (6pt, 3pt down,
+// app/(tabs)/home.tsx).
+export const ORB_PASTEL_GLOW = { light: 0.4, dark: 0.24 } as const;
 
 // ─── The timer and the rest ───────────────────────────────────────────────────
 // The Workout tab's timer ring, the rest pop-up's ring and the workout bar's
@@ -570,13 +684,71 @@ export function trainingStripInk(isDark: boolean): { off: string; ahead: string;
 // switch keeps iOS's own look.
 export const SWITCH_TRACK_LIGHT = "#C4CAD3";
 
+// ─── Settings tiles ───────────────────────────────────────────────────────────
+// Each setting's icon sits white on a small coloured tile (components/
+// SettingsTile.tsx; user request, 2026-12-09: the black icons "had no
+// identity", and Bevel's Settings in "almost identical colours"). The colours
+// are Bevel's, measured off the user's screenshots of its dark Settings page
+// (PC captures, 0.82 pixels a point, no colour profile, so read as sRGB). Each
+// tile is lightest at its top right and deepest at its bottom left, and its
+// middle stays near the light end (its two other corners matched each other on
+// every tile, nearer the top right's colour than the bottom left's), so it's
+// three stops along that diagonal: each corner sampled 4px in, the light and
+// deep stops worked out to the corners from there. Bevel's: teal (Account),
+// lavender (Appearance, Shortcuts), orange (Notifications), amber
+// (Customization), emerald (Language), sky (Integrations, Rate in the App
+// Store), pink (Data Sources), blue (Advanced Settings), indigo (What's New),
+// lime (Getting Started), yellow (Knowledge Base), red (Report a Bug), green
+// (Request a Feature), grey (Terms, Privacy Policy). The same in both themes,
+// as iOS's own Settings tiles are: the screenshots were dark mode only.
+export const SETTINGS_TILES = {
+  teal:     ["#8DD9D4", "#82D4CE", "#67C5BF"],
+  lavender: ["#C1B4FE", "#BAABFE", "#AA94FD"],
+  orange:   ["#FFBB96", "#FDAF82", "#FA8B4F"],
+  amber:    ["#FFD18E", "#FDC876", "#FFAD39"],
+  emerald:  ["#4FBF8A", "#41B97F", "#16A961"],
+  sky:      ["#91D7FD", "#84D0FC", "#67C5FB"],
+  pink:     ["#FFB1D4", "#FDA2C9", "#F975AD"],
+  blue:     ["#88B8FE", "#7AADFC", "#62A0FE"],
+  indigo:   ["#848AF3", "#7B7FED", "#6066E0"],
+  lime:     ["#A3EE45", "#98E339", "#7CC71E"],
+  yellow:   ["#FFD546", "#FDD238", "#F4C516"],
+  red:      ["#FB857F", "#FC7064", "#FC331B"],
+  green:    ["#54E66B", "#48DA5F", "#24B83B"],
+  grey:     ["#7A7C80", "#74767B", "#63656C"],
+} as const;
+
+export type SettingsTileColor = keyof typeof SETTINGS_TILES;
+
+/** A settings tile's shape, as Bevel's measure: 29pt square (24px at 0.82),
+ *  corners about 7pt, the white icon about half its side (12 to 14px), and its
+ *  gradient top right to bottom left. */
+export const SETTINGS_TILE = {
+  size: 29,
+  radius: 7,
+  icon: 17,
+  start: { x: 1, y: 0 },
+  end: { x: 0, y: 1 },
+  locations: [0, 0.5, 1] as const,
+} as const;
+
 // ─── Slate button ─────────────────────────────────────────────────────────────
 // Dark slate-black for primary non-accent buttons (light mode bg).
 // Off-white counterpart used in dark mode.
+//
+// Home's Start Workout button is the one exception: BTN_SLATE in both themes,
+// its words ON_FILL (user pick, 2026-12-08, option F of six looks tried on the
+// real button on the phone: the off-white pill "just does not fit in on this
+// dark page"). On dark it lies flat with a `div` hairline round it, where
+// light's casts BTN_SLATE_SHADE (app/(tabs)/home.tsx StartPill).
 export const BTN_SLATE      = "#53545f";  // light mode: deep slate black
 export const BTN_SLATE_DARK = APP_DARK.tp; // dark mode: app's existing off-white
-// Words and icons on a filled button (ACCT, DANGER_BRIGHT, the light mode
-// slate), in both themes. On the dark mode slate they're APP_DARK.bg instead.
+// What a slate pill casts on a light page, laid on at pillGlow's own strength
+// (constants/buttons.ts). Home's Start Workout button takes it from here; the
+// other slate buttons still write it out.
+export const BTN_SLATE_SHADE = "rgba(0,0,0,0.45)";
+// Words and icons on a filled button (ACCT, DANGER_BRIGHT, BTN_SLATE), in
+// both themes. On the off-white BTN_SLATE_DARK they're APP_DARK.bg instead.
 export const ON_FILL = "#ffffff";
 
 // Behind a chat's photo or video opened full screen (components/trainer/

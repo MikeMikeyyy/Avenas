@@ -8,8 +8,10 @@
 //    Reduce Motion on, an illustration holds its first position.
 //
 // Falls back to a neutral DumbbellIcon tile when no image is bundled for the id
-// (e.g. a custom exercise, or one retired from the list), and when a custom
-// photo won't load (its file isn't on this phone), never a blank box.
+// (e.g. a custom exercise, or one retired from the list), and when any picture
+// won't load, never a blank box: a custom photo whose file isn't on this phone,
+// or, in Expo Go, a bundled one the dev server didn't send (Expo Go downloads
+// each from the computer running it; an App Store build has them inside it).
 
 import { useEffect, useState } from "react";
 import { View, StyleSheet, type StyleProp, type ViewStyle } from "react-native";
@@ -60,21 +62,37 @@ export default function ExerciseImage({
   fallbackColor,
   style,
 }: Props) {
-  // A photo that wouldn't load, by its address, so it shows the dumbbell. A
-  // recycled list row given another photo tries that one.
-  const [failedUri, setFailedUri] = useState<string | null>(null);
+  // A picture that wouldn't load, by what it was, so it shows the dumbbell. A
+  // recycled list row given another exercise or photo tries that one.
+  const [failedPicture, setFailedPicture] = useState<string | null>(null);
 
-  const frames = !overrideUri && variant === "full" ? EXERCISE_FRAMES[exerciseId] : undefined;
-  if (frames && frames.length > 0) {
+  // A custom photo (overrideUri) wins; otherwise the bundled positions (the
+  // exercise screen) or still. Your own photo is a file found by its name in
+  // this install's folder: the full address an older build saved names a
+  // folder a new build's install left behind.
+  const photo = overrideUri ? mediaUri(overrideUri) : undefined;
+  const frames = !photo && variant === "full" ? EXERCISE_FRAMES[exerciseId] : undefined;
+  const hasFrames = !!frames && frames.length > 0;
+  const picture = photo ?? `${hasFrames ? "frames" : "still"}:${exerciseId}`;
+  const failed = failedPicture === picture;
+
+  if (frames && hasFrames && !failed) {
     // Keyed by exercise so a different exercise starts from its first position.
-    return <IllustrationFrames key={exerciseId} frames={frames} size={size} radius={radius} style={style} />;
+    return (
+      <IllustrationFrames
+        key={exerciseId}
+        frames={frames}
+        size={size}
+        radius={radius}
+        style={style}
+        onError={() => setFailedPicture(picture)}
+      />
+    );
   }
 
-  // A custom photo (overrideUri) wins; otherwise the bundled still. Your own is
-  // a file found by its name in this install's folder: the full address an
-  // older build saved names a folder a new build's install left behind.
-  const photo = overrideUri ? mediaUri(overrideUri) : undefined;
-  const source = photo ? (photo === failedUri ? undefined : { uri: photo }) : EXERCISE_THUMBS[exerciseId];
+  // Positions that wouldn't load go to the dumbbell too, never the list's
+  // still: a small square crop, blurred at this size and cut at head and feet.
+  const source = failed ? undefined : photo ? { uri: photo } : EXERCISE_THUMBS[exerciseId];
 
   return (
     <View style={[{ width: size, height: size, borderRadius: radius, backgroundColor, overflow: "hidden" }, styles.center, style]}>
@@ -92,9 +110,10 @@ export default function ExerciseImage({
           cachePolicy={photo && isRemoteUri(photo) ? "memory-disk" : "memory"}
           // The exercise screen's photo fades in; a list's thumbnails don't.
           transition={photo && variant === "full" ? 120 : 0}
-          // Not on this phone (taken on another one, or gone with a reinstall):
-          // the dumbbell, as for an exercise with no photo.
-          onError={photo ? () => setFailedUri(photo) : undefined}
+          // Not on this phone (taken on another one, or gone with a reinstall),
+          // or a bundled still Expo Go's dev server didn't send: the dumbbell,
+          // as for an exercise with no picture.
+          onError={() => setFailedPicture(picture)}
         />
       ) : (
         <DumbbellIcon size={size * 0.5} color={fallbackColor} />
@@ -105,12 +124,14 @@ export default function ExerciseImage({
 
 /** An illustration's positions, one after another. Kept apart from the list
  *  thumbnail so a scrolling list carries no timers. */
-function IllustrationFrames({ frames, size, radius, style }: {
+function IllustrationFrames({ frames, size, radius, style, onError }: {
   /** Bundled assets (assets/exerciseImages.ts). */
   frames: number[];
   size: number;
   radius: number;
   style?: StyleProp<ViewStyle>;
+  /** A position wouldn't load: the parent shows the dumbbell instead. */
+  onError: () => void;
 }) {
   const reduceMotion = useReducedMotion();
   const [index, setIndex] = useState(0);
@@ -136,6 +157,7 @@ function IllustrationFrames({ frames, size, radius, style }: {
         contentFit="contain"
         cachePolicy="memory"
         transition={moving ? { duration: FRAME_FADE_MS, effect: "cross-dissolve" } : 0}
+        onError={onError}
       />
     </View>
   );

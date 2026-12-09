@@ -14,29 +14,35 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRef, useEffect, useState } from "react";
 import * as Haptics from "expo-haptics";
 import DrawnIcon from "../../components/DrawnIcon";
+import { AppErrorBoundary } from "../../components/ErrorBoundary";
+import TabBarStandIn from "../../components/TabBarStandIn";
 import { WindowInsetsContext } from "../../components/TabScreen";
-import { APP_DARK, APP_LIGHT, FontFamily } from "../../constants/theme";
+import { APP_DARK, APP_LIGHT, FontFamily, tabHighlight, tabInk } from "../../constants/theme";
 import { BAR_INSET_X, NAV_BAR_BOTTOM, NAV_BAR_H } from "../../constants/floatingBars";
-import { TAB_ICONS, TAB_ICON_SIZE } from "../../constants/tabIcons";
+import { TAB_ICONS, TAB_ICON_SIZE, TAB_LABELS } from "../../constants/tabIcons";
 import { useTheme } from "../../contexts/ThemeContext";
-import { NATIVE_TAB_BAR } from "../../hooks/useTabBar";
+import { NATIVE_TAB_BAR, TabPageContext } from "../../hooks/useTabBar";
+import { useTabBarComesBack, useTabBarStandsIn } from "../../hooks/useTabBarCollapse";
 import { useTrainerHubPrefetch } from "../../hooks/useTrainerHubPrefetch";
+import { OWN_ICON_GAP, OWN_LABEL_LINE, OWN_PILL_INSET, TAB_LABEL_SIZE } from "../../utils/tabBarMorph";
 
 // Two tab bars, one per launch (NATIVE_TAB_BAR): on iOS 26 and later Apple's
 // own, Liquid Glass, which a finger can press, hold and slide across between
 // tabs (user request, 2026-10-16); below that and on Android, the app's own.
-// Both show the same four icons (constants/tabIcons.ts) and labels.
-
-const TAB_LABELS: Record<string, string> = {
-  home:          "Home",
-  workout:       "Workout",
-  progress:      "Progress",
-  "trainer-hub": "Trainer",
-};
+// Both show the same four icons and labels (constants/tabIcons.ts).
+//
+// Either one is tucked away on a scroll down a tab page and comes back at the
+// page's top or on a tap of what it leaves (hooks/useTabBarCollapse.ts): it
+// narrows into a round button with the open tab's icon at the bottom left,
+// where Apple's own shrink leaves its, and grows back out of it. What
+// narrows is a copy of the bar drawn over it (components/TabBarStandIn.tsx),
+// the bar itself switched off while the copy stands in (`away` below), so
+// what the app's bar is drawn with here is what the copy is drawn with
+// (utils/tabBarMorph.ts).
 
 // ─── Tab Item ─────────────────────────────────────────────────────────────────
 
-const PILL_INSET = 4;
+const PILL_INSET = OWN_PILL_INSET;
 
 function TabItem({ route, focused, onPress, color }: { route: any; focused: boolean; onPress: () => void; color: string }) {
   const [scale] = useState(() => new Animated.Value(1));
@@ -75,8 +81,10 @@ function TabItem({ route, focused, onPress, color }: { route: any; focused: bool
 // ─── Animated Tab Bar ─────────────────────────────────────────────────────────
 
 /** The app's own bar, below iOS 26 and on Android. A tab goes by its route's
- *  key (`navigateToTab`, what expo-router 58 hands a tab bar). */
-function AnimatedTabBar({ state, navigateToTab }: { state: any; navigateToTab: (routeKey: string) => void }) {
+ *  key (`navigateToTab`, what expo-router 58 hands a tab bar). `away`: its
+ *  copy is standing in for it (components/TabBarStandIn.tsx), so it's unseen
+ *  and takes no taps. */
+function AnimatedTabBar({ state, navigateToTab, away }: { state: any; navigateToTab: (routeKey: string) => void; away: boolean }) {
   // In state, not a ref's `.current`: read during render, a ref keeps the
   // React Compiler off the bar.
   const [translateX] = useState(() => new Animated.Value(0));
@@ -116,14 +124,13 @@ function AnimatedTabBar({ state, navigateToTab }: { state: any; navigateToTab: (
   const pillWidth  = tabWidth - PILL_INSET * 2;
   const pillHeight = NAV_BAR_H - PILL_INSET * 2;
 
-  const tabColor = () => isDark ? "#FFFFFF" : "#000000";
 
   const tabItems = state.routes.map((route: any, index: number) => (
     <TabItem
       key={route.key}
       route={route}
       focused={state.index === index}
-      color={tabColor()}
+      color={tabInk(isDark)}
       onPress={() => navigateToTab(route.key)}
     />
   ));
@@ -132,9 +139,9 @@ function AnimatedTabBar({ state, navigateToTab }: { state: any; navigateToTab: (
   // lighter than the cards, the hairline defines its edge (carrying dark mode,
   // where a shadow barely registers), and the shadow lifts it in light mode.
   const t       = isDark ? APP_DARK : APP_LIGHT;
-  const pillBg  = isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.07)";
+  const pillBg  = tabHighlight(isDark);
   return (
-    <View style={styles.tabBarWrapper}>
+    <View style={[styles.tabBarWrapper, away && styles.unseen]} pointerEvents={away ? "none" : "auto"}>
       {/* Two views on purpose: the shadow can't live on the same node as
           overflow:"hidden" (iOS clips it), and the bar needs that overflow to
           clip the sliding pill to its rounded ends. Outer casts, inner clips. */}
@@ -169,19 +176,26 @@ const NATIVE_TABS: { name: string; image: ImageSourcePropType }[] = [
 // iOS blue. The glass turns light or dark over what's behind it, and a system
 // colour turns with it, where a fixed one wouldn't.
 const NATIVE_INK = PlatformColor("label");
-const NATIVE_LABEL = { fontFamily: FontFamily.regular, fontSize: 10, color: NATIVE_INK };
+const NATIVE_LABEL = { fontFamily: FontFamily.regular, fontSize: TAB_LABEL_SIZE, color: NATIVE_INK };
 const NATIVE_LABEL_SELECTED = { ...NATIVE_LABEL, fontFamily: FontFamily.semibold };
 
 /** Apple's own bar, iOS 26 and later. Each page inside it keeps the window's
  *  safe area (tabScreen, components/TabScreen.tsx), read here, outside the
  *  tabs, before they give each page one that takes the bar in. */
-function NativeTabLayout({ bg }: { bg: string }) {
+function NativeTabLayout({ bg, away }: { bg: string; away: boolean }) {
   const windowInsets = useSafeAreaInsets();
   return (
     <WindowInsetsContext.Provider value={windowInsets}>
       <NativeTabs
-        // The workout bar and the rest timer stand on it (hooks/useTabBar.ts),
-        // so it never shrinks away on a scroll.
+        // Its copy is standing in for it (components/TabBarStandIn.tsx): off
+        // and on at once, never iOS's own dissolve, since the copy is there
+        // in its place the same frame.
+        hidden={away}
+        disableHiddenAnimation
+        // Never iOS's own shrink on a scroll: it comes back on any scroll up
+        // and never says it has shrunk, so the bar couldn't wait for the
+        // page's top and nothing standing on it could come down with it
+        // (hooks/useTabBarCollapse.ts).
         minimizeBehavior="never"
         tintColor={NATIVE_INK}
         iconColor={NATIVE_INK}
@@ -215,12 +229,12 @@ function NativeTabLayout({ bg }: { bg: string }) {
 
 // ─── Root Layout ──────────────────────────────────────────────────────────────
 
-function AppTabLayout({ bg }: { bg: string }) {
+function AppTabLayout({ bg, away }: { bg: string; away: boolean }) {
   return (
     <Tabs
       screenOptions={{ headerShown: false, animation: "none", lazy: false, sceneStyle: { backgroundColor: bg } }}
       tabBar={(props) => (
-        <AnimatedTabBar state={props.state} navigateToTab={props.navigateToTab} />
+        <AnimatedTabBar state={props.state} navigateToTab={props.navigateToTab} away={away} />
       )}
     >
       <Tabs.Screen name="home" />
@@ -236,6 +250,12 @@ export default function TabLayout() {
   // The Trainer tab's data, loaded in the background a couple of seconds after
   // the tabs appear, so it's current when opened. Never delays Home.
   useTrainerHubPrefetch();
+  // A bar tucked away comes back when the page changes or the keyboard rises.
+  useTabBarComesBack();
+  // The bar's copy standing in for it, from when it's tucked away until the
+  // copy has grown back to its size: read here once, so the bar goes and the
+  // copy comes in one go.
+  const standsIn = useTabBarStandsIn();
   // The tab scenes sit on this. Without a colour here the tab area is
   // transparent, so a scene being re-created (or fading in) shows the window
   // behind it rather than the app's own background.
@@ -243,7 +263,15 @@ export default function TabLayout() {
 
   return (
     <View style={{ flex: 1, backgroundColor: bg }}>
-      {NATIVE_TAB_BAR ? <NativeTabLayout bg={bg} /> : <AppTabLayout bg={bg} />}
+      {/* The pages are told they're tabs: their scrolling tucks the bar away,
+          and under Apple's bar they keep their scroll view where iOS finds it
+          (components/FadeScreen.tsx). */}
+      <TabPageContext.Provider value>
+        {NATIVE_TAB_BAR ? <NativeTabLayout bg={bg} away={standsIn} /> : <AppTabLayout bg={bg} away={standsIn} />}
+      </TabPageContext.Provider>
+      {/* The bar's copy, which narrows into the button left while it's tucked
+          away: over the tabs and under any screen pushed over them. */}
+      <AppErrorBoundary fallback="nothing" where="tab bar copy"><TabBarStandIn standsIn={standsIn} /></AppErrorBoundary>
     </View>
   );
 }
@@ -257,6 +285,7 @@ const styles = StyleSheet.create({
     left: BAR_INSET_X,
     right: BAR_INSET_X,
   },
+  unseen: { opacity: 0 },
   bar: {
     borderRadius: NAV_BAR_H / 2,
     flexDirection: "row",
@@ -288,12 +317,12 @@ const styles = StyleSheet.create({
   iconContent: {
     alignItems: "center",
     justifyContent: "center",
-    gap: 4,
+    gap: OWN_ICON_GAP,
   },
   label: {
-    fontSize: 10,
+    fontSize: TAB_LABEL_SIZE,
     fontFamily: FontFamily.regular,
-    lineHeight: 12,
+    lineHeight: OWN_LABEL_LINE,
   },
   labelActive: {
     fontFamily: FontFamily.semibold,

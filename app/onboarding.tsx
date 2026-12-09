@@ -41,7 +41,8 @@ export default function OnboardingScreen() {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
 
-  // Grey slate CTA, matching the home "Start Workout" button.
+  // The slate CTA: grey slate on light, off-white on dark (Home's Start
+  // Workout button is the grey slate in both).
   const btnBg = isDark ? BTN_SLATE_DARK : BTN_SLATE;
   const btnContent = isDark ? APP_DARK.bg : ON_FILL;
   const btnShadow = isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.45)";

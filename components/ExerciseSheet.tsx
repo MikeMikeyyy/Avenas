@@ -47,6 +47,7 @@ import TrashIcon from "./TrashIcon";
 import HistoryIcon from "./HistoryIcon";
 import { accentTextColor, APP_DARK, APP_LIGHT, ACCT, DANGER, FontFamily, WARMUP_ORANGE, dangerTextColor, dropTextColor } from "../constants/theme";
 import FilterChip from "./FilterChip";
+import FailureTag from "./FailureTag";
 import {
   EFFORT_RPES, effortMark, effortPickOf, effortValueText, isDropSet, setLabels,
   type EffortPick, type EffortScale,
@@ -92,6 +93,10 @@ interface Props {
   canAddDrop?: boolean;
   /** Settings' Log Effort: each working set's effort, and its Effort step. */
   effortOn?: boolean;
+  /** Which working sets (by place among `working`) the program says to take
+   *  to failure (ProgramSet.failure): a red F on the badge (components/
+   *  FailureTag), and the set's effort to rate whatever Log Effort says. */
+  toFailure?: readonly boolean[];
   effortScale?: EffortScale;
   /** A set rated in the Effort step, or its rating cleared (null). */
   onRateSet?: (type: SetType, localIdx: number, pick: EffortPick) => void;
@@ -121,7 +126,7 @@ function ExerciseSheet({
   visible, onClose, name, position, warmup, working, isHold,
   onAddSet, onRemoveSet, onToggleHold, onMove, onChange, onHistory, onRemove,
   supersetChoices, supersetWith, onSuperset, onLeaveSuperset,
-  canAddDrop = false, effortOn = false, effortScale = "rpe", onRateSet,
+  canAddDrop = false, effortOn = false, toFailure, effortScale = "rpe", onRateSet,
 }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -259,7 +264,8 @@ function ExerciseSheet({
                 const lastWorking = !warm && !drop && straightCount <= 1;
                 const isNew = !!drawn.added?.has(key) && rowHeight > 0;
                 const isClosing = key === closingKey;
-                const spoken = warm ? `Warm-up set ${row.localIdx + 1}` : drop ? "Drop set" : `Set ${labels[i]}`;
+                const failure = !warm && !!toFailure?.[row.localIdx];
+                const spoken = warm ? `Warm-up set ${row.localIdx + 1}` : drop ? "Drop set" : `Set ${labels[i]}${failure ? ", to failure" : ""}`;
                 const mark = effortMark(row.set, effortScale);
                 const markColor = mark?.failure ? dangerTextColor(isDark) : accentTextColor(isDark);
                 const labelColor = warm ? WARMUP_ORANGE : drop ? dropTextColor(isDark) : t.tp;
@@ -279,14 +285,16 @@ function ExerciseSheet({
                         <Text style={[styles.badgeText, { color: labelColor }]}>
                           {labels[i]}
                         </Text>
+                        <FailureTag show={failure} on="badge" />
                       </View>
                       <View style={styles.loggedCol}>
                         <Text style={[styles.logged, { color: text ? t.tp : t.ts }]} numberOfLines={2}>
                           {text ?? "Empty"}
                         </Text>
-                        {/* Its effort: with Log Effort on, a button to rate it or
-                            change it (the Effort step); off, just what's there. */}
-                        {effortOn && !warm ? (
+                        {/* Its effort: with Log Effort on, or a set to failure, a
+                            button to rate it or change it (the Effort step);
+                            otherwise just what's there. */}
+                        {(effortOn || failure) && !warm ? (
                           <TouchableOpacity
                             onPress={() => {
                               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);

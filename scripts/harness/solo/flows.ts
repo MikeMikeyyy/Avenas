@@ -42,7 +42,8 @@ import {
   programsAfterPastLog, runFinishedOn, setWorkoutDay, withTotalWeeks,
 } from "../../../utils/programLifecycle";
 import { completeIfFinished, dropRunPick, reopenIfUnfinished } from "../../../utils/programFinish";
-import { keepsHeldSession } from "../../../utils/heldSession";
+import { dayPickOver, keepsHeldSession } from "../../../utils/heldSession";
+import { confirmWorkoutGoes } from "../../../utils/sessionPrompts";
 import { customPick, withSetsCleared } from "../../../utils/customWorkout";
 import { fileStaleDraft, linkSessionToSaved } from "../../../utils/unfinishedSessionStore";
 import { buildProgramHistory } from "../../../utils/programHistory";
@@ -57,7 +58,10 @@ import { planForDay } from "../../../utils/exerciseChanges";
 import { matchExerciseName } from "../../../utils/exerciseMatch";
 import { broughtBack, loadImports, saveImport, undoImport, type ImportRecord } from "../../../utils/importStore";
 import { joinSuperset, restAfterSet, supersetRuns } from "../../../utils/supersets";
-import { dropSetCount, effortTargetOf, ratingAsked, withDropSetAdded, withEffort, withEffortTarget, withoutDropSets, withRatingAsked } from "../../../utils/setMarks";
+import {
+  dropSetCount, effortTargetOf, isFailureSet, ratingAsked, toFailureAt, withBadgeTapped, withDropSetAdded, withEffort, withEffortTarget, withoutDropSets,
+  withRatingAsked,
+} from "../../../utils/setMarks";
 import { logWithLockScreenTicks } from "../../../utils/liveActivity";
 import { repPrSetsOfWorkout } from "../../../utils/repPrs";
 import { nextSetOf } from "../../../utils/nextSet";
@@ -822,7 +826,7 @@ const workoutSteps: Step[] = [
     },
   },
   {
-    // Rate Every Set (utils/setMarks.ts ratingAsked; user request,
+    // Sets still to rate (utils/setMarks.ts ratingAsked; user request,
     // 2026-11-27): today's first exercise's two working sets ticked on the
     // lock screen, where there are no chips, come back to the app still to
     // rate, filled from what was typed; the first is rated RPE 8 there and the
@@ -847,7 +851,7 @@ const workoutSteps: Step[] = [
       ], () => [], () => true);
       const asked = log[first.id].working.map(x => ratingAsked(x, "working"));
       // Back in the app: the second exercise's set ticked in it, with both
-      // still open (Rate Every Set on leaves them).
+      // still open (a tick shuts no other set's chips).
       log[second.id].working[0] = withRatingAsked({ ...log[second.id].working[0], done: true, doneAt: 3 }, true);
       const stillOpen = log[first.id].working.map(x => ratingAsked(x, "working"));
       // RPE 8 on the first, Skip on the second, and the third rated as well.
@@ -1270,8 +1274,132 @@ const workoutSteps: Step[] = [
     run: s => markOff(s, s.today, "Move to", true),
     check: (b, a, r) => afterMarkingOff(b, a, r as MarkOff),
   },
+  // A workout under way, another put on today in its place (user request,
+  // 2026-12-08: Workout Options is there on a workout that's running, in the
+  // menu the + at the bottom right opens, so Change Workout Day and Custom
+  // Workout are reached with sets logged). The tab asks first, as the change
+  // is made (utils/sessionPrompts.ts): Cancel leaves the workout as it was;
+  // Continue lets it go with everything logged in it, its saved session too,
+  // so nothing of it comes back on the tab or goes to the Journal once its day
+  // is over. The workout under way is made and gone inside each step: between
+  // steps the tab here only ever holds a custom workout begun.
+  {
+    label: "Workout tab: a workout under way, change today to another day",
+    enabled: s => !!otherDayToPick(s),
+    run: async s => {
+      const { shown, day } = otherDayToPick(s)!;
+      const active = activeOf(s)!;
+      const session = await underWay(s, shown);
+      const under = { name: shown.name, programId: shown.programId, dayId: shown.dayId };
+      const picked = { name: day.label, dayId: day.dayId, programId: active.id };
+      // handleSelectDay: the day it's on changes nothing, another asks.
+      const rule = [dayPickOver(under, under), dayPickOver(under, picked), dayPickOver(under, null)].join(", ");
+      const asked = await askBeforeItGoes("Change Workout Day?", session);
+      // Then putDayOnToday: with workouts missed its own question, here kept
+      // missed as the step above keeps them, and applyPick, whose
+      // leaveSession takes the saved session before the pick is written.
+      // (Gone on a Cancel here too, binned: none is held between steps.)
+      const question = missedPickQuestion(active, s.history, s.today, { programId: active.id, dayId: day.dayId }, s.missedDismissal);
+      const answer = asked.go && question
+        ? await answering(pressStartingWith(question.buttons[1].label), () => askMissedPick(question))
+        : null;
+      const goes = asked.go && (!question || answer === "justToday" || answer === "keepMissed");
+      await removeKey(WORKOUT_DRAFT_KEY);
+      if (!goes) return { ...asked, rule, picked: null };
+      if (question) await dismissMissed({ programId: active.id, from: question.run.from });
+      await putPick(s, active, active, day);
+      return { ...asked, rule, picked };
+    },
+    check: (before, after, r) => {
+      const { rule, picked, ...asked } = r as Asked & { rule: string; picked: Day };
+      const issues = askedRight(asked, "Change Workout Day?");
+      if (rule !== "same, ask, ask") issues.push(`over a workout under way, picking its own day, another and Rest Day should be "same, ask, ask"; it's "${rule}"`);
+      if (after.draft) issues.push(`let go, ${after.draft.workoutInfo.name} is still saved on the tab: it would come back, or go to the Journal`);
+      const shown = workoutTab(after).shows;
+      const want = picked ?? workoutTab(before).shows;
+      if (!sameDay(shown, want)) issues.push(`${picked ? `picked ${say(picked)} for today` : "nothing picked"}; the Workout tab shows ${say(shown)}`);
+      return issues;
+    },
+  },
+  {
+    label: "Workout tab: a workout under way, begin a custom workout",
+    enabled: s => { const w = workoutTab(s); return !!activeOf(s) && !w.completed && !!w.shows && !onCustom(s); },
+    run: async s => {
+      const session = await underWay(s, workoutTab(s).shows!);
+      const asked = await askBeforeItGoes("Start Custom Workout?", session);
+      // beginCustomWorkout: leaveSession takes the saved session, then the
+      // custom workout as it's begun. (Gone on a Cancel here too, binned.)
+      await removeKey(WORKOUT_DRAFT_KEY);
+      if (asked.go) await beginCustom(s, "Arms", [exercise("c_curl", "Curl")]);
+      return { ...asked, was: session };
+    },
+    check: (_b, after, r) => {
+      const { was, ...asked } = r as Asked & { was: WorkoutDraft };
+      const issues = askedRight(asked, "Start Custom Workout?");
+      const held = heldCustom(after);
+      if (!held || held.workoutInfo.name !== "Arms") {
+        return [...issues, `begun over a workout under way, the custom workout isn't on the Workout tab: it shows ${say(workoutTab(after).shows)}`];
+      }
+      if (!held.planned) issues.push("begun over a workout under way, the custom workout reads as under way itself");
+      if (hasEnteredSets(held.log) || (held.notes ?? "") !== "" || held.workoutInfo.exercises.some(e => was.workoutInfo.exercises.some(o => o.id === e.id))) {
+        issues.push("the custom workout begun kept something of the workout it replaced");
+      }
+      return issues;
+    },
+  },
   ...missedSteps(),
 ];
+
+/** A program's day on the Workout tab, not logged, and another training day
+ *  of the active program to change today to (Change Workout Day's list). */
+function otherDayToPick(s: Snap): { shown: NonNullable<Day>; day: { label: string; dayId: string } } | null {
+  const active = activeOf(s);
+  const shown = workoutTab(s).shows;
+  if (!active || !shown?.dayId || workoutTab(s).completed || onCustom(s) || pausedScreen(s)) return null;
+  const day = programDays(active).find(d => d.dayId !== shown.dayId);
+  return day ? { shown, day: { label: day.label, dayId: day.dayId } } : null;
+}
+
+/** A program's day under way on the Workout tab, as its autosave saves it:
+ *  today's exercises, the first one's set ticked, a session note. Started, so
+ *  not `planned`. */
+async function underWay(s: Snap, shown: NonNullable<Day>): Promise<WorkoutDraft> {
+  const exercises = todaysExercises(s);
+  const draft: WorkoutDraft = {
+    date: s.today,
+    workoutInfo: { name: shown.name, exercises, programId: shown.programId, dayId: shown.dayId },
+    log: Object.fromEntries(exercises.map((e, i) => [e.id, {
+      warmup: [],
+      working: [i === 0 ? { weight: "60", reps: "8", done: true, doneAt: Date.now() } : { weight: "", reps: "", done: false }],
+      notes: "",
+    }])),
+    unitIsKg: true,
+    isometricExIds: [],
+    notes: "Felt strong",
+    isFreeWorkout: false,
+    freeWorkoutAddToProgram: false,
+    savedAt: Date.now(),
+  };
+  await setJSON(WORKOUT_DRAFT_KEY, draft);
+  return draft;
+}
+
+/** The tab's question before a workout under way goes (confirmWorkoutGoes):
+ *  Cancel, which must leave its saved session as it was, then Continue. */
+type Asked = { stayed: boolean; go: boolean };
+async function askBeforeItGoes(title: string, session: WorkoutDraft): Promise<Asked> {
+  const name = session.workoutInfo.name;
+  const cancelled = !(await answering(() => "Cancel", () => confirmWorkoutGoes(title, name)));
+  const stayed = cancelled && JSON.stringify(await getJSON<WorkoutDraft | null>(WORKOUT_DRAFT_KEY, null)) === JSON.stringify(session);
+  const go = await answering(() => "Continue", () => confirmWorkoutGoes(title, name));
+  return { stayed, go };
+}
+function askedRight({ stayed, go }: Asked, title: string): string[] {
+  return [
+    ...(stayed ? [] : [`${title} Cancel didn't leave the workout under way as it was`]),
+    ...(go ? [] : [`${title} Continue didn't go on with it`]),
+  ];
+}
 
 /** handleSelectDay (applyPick): `day` of `p` picked for today, by slot; and a
  *  day marked off put back (the move a pick replaces stands). */
@@ -1703,6 +1831,9 @@ const offered = (s: Snap): SavedProgram | null => {
   return active && !runFinishedOn(active, s.history, s.today) ? active : null;
 };
 
+/** How many straight working sets a program's exercise has. */
+const straightSets = (e: Parameters<typeof normaliseSets>[0]) => normaliseSets(e).filter(x => x.type === "working" && !x.drop).length;
+
 /** The start step's coming Monday: tomorrow on a Sunday. */
 const comingMonday = (s: Snap) =>
   startOptions(s.calendarDay, s.history).find(o => o.key === "monday")?.ymd ?? addDaysYMD(s.calendarDay, 1);
@@ -1962,7 +2093,10 @@ const programSteps: Step[] = [
       const now = after.programs.find(x => x.id === programId);
       if (!now) return ["the program edited is gone"];
       const sets = normaliseSets(now.workouts[key]?.find(e => e.id === exerciseId) ?? { id: "", name: "", sets: [] });
-      if (effortTargetOf(sets) !== 8 || dropSetCount(sets) !== 2) issues.push(`its exercise saved as ${JSON.stringify(sets)}`);
+      // A set to failure takes no target (utils/setMarks.ts): an exercise
+      // whose straight sets are all to failure has none.
+      const targetable = sets.some(x => x.type === "working" && !x.drop && !isFailureSet(x));
+      if (effortTargetOf(sets) !== (targetable ? 8 : null) || dropSetCount(sets) !== 2) issues.push(`its exercise saved as ${JSON.stringify(sets)}`);
       if (was && (was.startDate !== now.startDate || JSON.stringify(was.cyclePattern) !== JSON.stringify(now.cyclePattern))) {
         issues.push("setting an effort target and drop sets moved the program's days");
       }
@@ -1970,6 +2104,71 @@ const programSteps: Step[] = [
       const loggedSets = logged.find(e => (now.workouts[key] ?? []).find(x => x.id === exerciseId)?.name === e.name)?.sets ?? [];
       const loggedDrops = loggedSets.filter(x => x.drop).length;
       if (loggedDrops !== 2) issues.push(`a session logged from it in the Journal kept ${loggedDrops} of its 2 drop sets`);
+      return issues;
+    },
+  },
+  {
+    // A set to failure (utils/setMarks.ts; user picks, 2026-12-09, the
+    // Failure Sets canvas, B and T1, F before D): taps on the number of an
+    // exercise's last straight set, 1 → W → F, on a hold too, saved as
+    // doUpdate saves an edit. The program keeps its days and dates
+    // and the exercise its one target; the set saves to failure with no RPE;
+    // and the Workout tab's row for it is the one row whose tick asks for its
+    // effort with Log Effort off (toFailureAt), a drop set added before it in
+    // the session never moving it.
+    label: "Program builder: a set to failure by taps on its number, the Workout tab asking for it",
+    enabled: s => !!offered(s) && Object.values(activeOf(s)?.workouts ?? {}).some(list => list.some(e => straightSets(e) >= 1)),
+    run: async s => {
+      const active = activeOf(s)!;
+      const [key, list] = Object.entries(active.workouts).find(([, l]) => l.some(e => straightSets(e) >= 1))!;
+      const at = list.findIndex(e => straightSets(e) >= 1);
+      const target = list[at];
+      // None to failure to start with, whatever a run before left.
+      let sets = normaliseSets(target).map(x => { const { failure: _failure, ...rest } = x; return rest; });
+      const targetBefore = effortTargetOf(sets);
+      const idx = sets.map(x => x.type === "working" && !x.drop).lastIndexOf(true);
+      const opts = { drops: true, hold: !!target.isIsometric };
+      let taps = 0;
+      const others = JSON.stringify(sets.filter((_, i) => i !== idx));
+      while (!isFailureSet(sets[idx]) && taps < 5) { sets = withBadgeTapped(sets, idx, opts); taps++; }
+      const edited: SavedProgram = { ...active, workouts: { ...active.workouts, [key]: list.map((e, i) => (i === at ? { ...e, sets } : e)) } };
+      const today = getEffectiveToday(active, s.history);
+      await writePrograms((await readPrograms()).map(x => (x.id === active.id ? marksAfterEdit(x, edited, today) : x)));
+      return { programId: active.id, key, exerciseId: target.id, taps, expectedTaps: 2, targetBefore, idx, others };
+    },
+    check: (before, after, result) => {
+      const { programId, key, exerciseId, taps, expectedTaps, targetBefore, idx, others } = result as {
+        programId: string; key: string; exerciseId: string; taps: number; expectedTaps: number; targetBefore: number | null | "varies";
+        idx: number; others: string;
+      };
+      const issues: string[] = [];
+      const was = before.programs.find(x => x.id === programId);
+      const now = after.programs.find(x => x.id === programId);
+      if (!now) return ["the program edited is gone"];
+      if (taps !== expectedTaps) issues.push(`a set took ${taps} taps on its number to be to failure, not ${expectedTaps}`);
+      const sets = normaliseSets(now.workouts[key]?.find(e => e.id === exerciseId) ?? { id: "", name: "", sets: [] });
+      const failing = sets.filter(isFailureSet);
+      if (failing.length !== 1) issues.push(`its exercise saved with ${failing.length} sets to failure: ${JSON.stringify(sets)}`);
+      if (failing.some(x => x.rpe !== undefined)) issues.push("a set to failure saved with an RPE beside it");
+      if (JSON.stringify(sets.filter((_, i) => i !== idx)) !== others) issues.push("making one set to failure changed the exercise's other sets");
+      // Its target is the other straight sets' (none when there's none).
+      const targetable = sets.some(x => x.type === "working" && !x.drop && !isFailureSet(x));
+      if (typeof targetBefore === "number" && effortTargetOf(sets) !== (targetable ? targetBefore : null)) {
+        issues.push(`the exercise's target went from ${targetBefore} to ${effortTargetOf(sets)}`);
+      }
+      if (was && (was.startDate !== now.startDate || JSON.stringify(was.cyclePattern) !== JSON.stringify(now.cyclePattern))) {
+        issues.push("making a set to failure moved the program's days");
+      }
+      // The session's working rows as the program starts them, then with a
+      // drop set added in the session before the set to failure.
+      const working = sets.filter(x => x.type === "working").map(x => ({ drop: x.drop }));
+      const place = sets.filter(x => x.type === "working").findIndex(isFailureSet);
+      const asks = working.map((_, i) => toFailureAt(sets, working, i));
+      if (asks.filter(Boolean).length !== 1 || !asks[place]) issues.push(`the Workout tab's rows ask for effort at ${asks.join()}`);
+      const withDrop = [...working.slice(0, place), { drop: true }, ...working.slice(place)];
+      if (!toFailureAt(sets, withDrop, place + 1) || toFailureAt(sets, withDrop, place)) {
+        issues.push("a drop set added in the session before the set to failure moved it");
+      }
       return issues;
     },
   },

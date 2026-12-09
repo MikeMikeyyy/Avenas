@@ -80,17 +80,28 @@ export function sheetFootGap(insetBottom: number): number {
  *  as a green one). The backing is behind the glass, never on it: nothing is
  *  painted over the glass, which stays iOS's own. */
 export function SheetGlass({ radius = GLASS_SHEET_RADIUS }: { radius?: number }) {
+  if (!GLASS) return null;
+  return (
+    <>
+      <SheetBacking radius={radius} />
+      <GlassSurface style={[StyleSheet.absoluteFill, { borderRadius: radius }]}>{null}</GlassSurface>
+    </>
+  );
+}
+
+/** That backing alone, filling whatever it's first in: for glass that isn't a
+ *  sheet's but stands over a dimmed page all the same, drawn after it (the
+ *  session notes card's Save, components/NotesSaveKey.tsx). Nothing below iOS
+ *  26, where there's no glass to back. */
+export function SheetBacking({ radius = GLASS_SHEET_RADIUS }: { radius?: number }) {
   const { isDark } = useTheme();
   if (!GLASS) return null;
   const t = isDark ? APP_DARK : APP_LIGHT;
   const shape = [StyleSheet.absoluteFill, { borderRadius: radius }];
   return (
-    <>
-      <View pointerEvents="none" style={[shape, { backgroundColor: t.bg }]}>
-        <View style={[shape, { backgroundColor: SHEET_DIM }]} />
-      </View>
-      <GlassSurface style={shape}>{null}</GlassSurface>
-    </>
+    <View pointerEvents="none" style={[shape, { backgroundColor: t.bg }]}>
+      <View style={[shape, { backgroundColor: SHEET_DIM }]} />
+    </View>
   );
 }
 

@@ -8,16 +8,20 @@
 // and Log Workout keep them, and Insights is told them. Then (2026-11-27):
 // any number of drop sets, the builder's Add Drop Set one a tap, a tap on a
 // set's number 1 → W → D → 1 with Settings' Drop Sets on (now on by default).
+// Then (2026-12-09): a program's set to failure, the builder's tap going
+// 1 → W → F → D → 1, its F on the Workout tab asking for that set's effort,
+// Failure the target.
 //
 // Run:  npx tsx scripts/verify-set-marks.ts
 // Exits non-zero if any assertion fails.
 
 import type { CompletedSet, CompletedWorkout, ProgramSet, SavedProgram } from "../constants/programs";
 import {
-  countMarks, dropSetCount, dropSetFits, effortMark, effortPickOf, effortTargetOf, effortTargetText, effortValueText, isDropSet,
-  kindAfterTap, kindInWords, kindOf, marksFor, marksInWords, marksLine, normalRpe, prescribesDrop, prescribesEffort,
+  badgeAfterTap, badgeInWords, countMarks, dropSetCount, dropSetFits, effortMark, effortPickOf, effortTargetOf, effortTargetText, effortValueText, isDropSet,
+  isFailureSet, kindAfterTap, kindInWords, kindOf, marksFor, marksInWords, marksLine, normalRpe, prescribesDrop, prescribesEffort, prescribesFailure,
+  setTargetText, toFailureAt,
   asWarmUp, programSetsForRows, ratingAsked, setLabels, withBadgeTapped, withDropSetAdded, withEffort, withEffortTarget, withKind, withoutDrop,
-  withoutDropSets, withoutRatingsAsked, withRatingAsked, withSetType, withStraightSetAdded,
+  withoutDropSets, withRatingAsked, withSetType, withStraightSetAdded,
 } from "../utils/setMarks";
 import { setsText } from "../utils/widgetSnapshot";
 import { blocksOf, restAfterSet, setsInSessionOrder, workingRounds } from "../utils/supersets";
@@ -411,25 +415,23 @@ eq([binned.e1.working[0].drop, binned.e1.working[0].rpe, binned.e1.working[0].fa
   "the bin: a drop set stays one (the workout's shape), its rating goes with its numbers");
 
 // ── Phase 2: Settings ──
-eq(setLoggingOf(null), { effort: false, scale: "rpe", drops: true, every: true }, "nothing stored: Log Effort off, RPE, Drop Sets and Rate Every Set on (on for everyone)");
-eq(setLoggingOf({ effort: true, scale: "rir", drops: "yes" }), { effort: true, scale: "rir", drops: true, every: true }, "a stored value: effort on only when on, drop sets and Rate Every Set on unless off");
-eq(setLoggingOf({ effort: true, scale: "rpe", drops: true, every: false }).every, false, "Rate Every Set turned off: stays off");
+eq(setLoggingOf(null), { effort: false, scale: "rpe", drops: true }, "nothing stored: Log Effort off, RPE, Drop Sets on (on for everyone)");
+eq(setLoggingOf({ effort: true, scale: "rir", drops: "yes" }), { effort: true, scale: "rir", drops: true }, "a stored value: effort on only when on, drop sets on unless off");
+eq(setLoggingOf({ effort: true, scale: "rpe", drops: true, every: false }), { effort: true, scale: "rpe", drops: true }, "Rate Every Set, a setting till 2026-12-08, stored off: read past, nothing kept of it");
 eq(setLoggingOf({ effort: true, scale: "rpe" }).drops, true, "a stored value with no Drop Sets in it: on");
 eq(setLoggingOf({ effort: false, scale: "rpe", drops: false }).drops, false, "turned off: stays off");
 
-// ── Rate Every Set: a set's chips stay open till it's rated or skipped ──
+// ── A set's chips stay open till it's rated or skipped ──
 {
   const open = { weight: "80", reps: "8", done: true, toRate: true as const };
-  eq(ratingAsked(open, "working"), true, "rate every set: a ticked working set still to rate has its chips open");
-  eq(ratingAsked({ ...open, done: false }, "working"), false, "rate every set: an unticked set never shows them");
-  eq(ratingAsked(open, "warmup"), false, "rate every set: a warm-up never shows them");
-  eq("toRate" in withRatingAsked(open, false), false, "rate every set: put away, the mark goes");
-  eq(withRatingAsked(open, true), open, "rate every set: asked again, the same set");
-  const log = { a: { warmup: [], working: [open, { weight: "", reps: "", done: false }] }, b: { warmup: [], working: [{ weight: "", reps: "", done: false }] } };
-  const shut = withoutRatingsAsked(log);
-  eq([ratingAsked(shut.a.working[0], "working"), shut.b === log.b], [false, true], "rate every set off: a tick shuts the others, nothing else redrawn");
-  const none = { b: log.b };
-  eq(withoutRatingsAsked(none) === none, true, "rate every set off: none open, the same log");
+  eq(ratingAsked(open, "working"), true, "still to rate: a ticked working set has its chips open");
+  eq(ratingAsked({ ...open, done: false }, "working"), false, "still to rate: an unticked set never shows them");
+  eq(ratingAsked(open, "warmup"), false, "still to rate: a warm-up never shows them");
+  eq("toRate" in withRatingAsked(open, false), false, "still to rate: put away, the mark goes");
+  eq(withRatingAsked(open, true), open, "still to rate: asked again, the same set");
+  // Another set ticked after it: its own chips open, the first's left as they were.
+  const next = withRatingAsked({ weight: "80", reps: "7", done: true }, true);
+  eq([ratingAsked(open, "working"), ratingAsked(next, "working")], [true, true], "still to rate: the next tick opens its own and shuts no other");
   // The lock screen: a working set ticked there comes back still to rate, a
   // warm-up and an exercise that rates nothing don't.
   const locked = {
@@ -446,7 +448,7 @@ eq(setLoggingOf({ effort: false, scale: "rpe", drops: false }).drops, false, "tu
     [false, true, true, false], "lock screen: both working sets come back to rate, not the warm-up or a lift rating nothing");
   eq([ticked.bench.working[0].weight, ticked.bench.working[0].reps], ["80", "8"], "lock screen: filled from last time and still to rate");
   eq(ratingAsked(logWithLockScreenTicks(locked, [{ exId: "bench", setType: "working", setIdx: 0, ts: 2 }], () => []).bench.working[0], "working"), false,
-    "lock screen with Rate Every Set off: none come back to rate");
+    "lock screen, with nothing saying which lifts are rated: none come back to rate");
   // Finish keeps no mark of it.
   const saved = completedExercises([{ id: "bench", name: "Bench Press", sets: [] }], { bench: { warmup: [], working: [{ ...open, rpe: undefined }], notes: "" } }, true, new Set());
   eq("toRate" in saved[0].sets[0], false, "Finish: a set still to rate saves without the mark, unrated");
@@ -490,26 +492,44 @@ const off = { drops: false, hold: false };
 const tappedToWarmup = withBadgeTapped(targeted, 2, on);
 eq([tappedToWarmup[2].type, tappedToWarmup[2].rpe ?? null], ["warmup", null], "a straight set made a warm-up takes no target with it");
 eq(effortTargetOf(tappedToWarmup), 8, "and the exercise keeps its one target");
-const tappedToWorking = withBadgeTapped(targeted, 0, on);
-eq([tappedToWorking[0].type, tappedToWorking[0].rpe ?? null, effortTargetOf(tappedToWorking)], ["working", 8, 8],
-  "the top set, a warm-up, goes back to a straight set (no set before it to drop from) and takes the exercise's target");
+// What a tap made a program's set, a set to failure apart (it's a straight set).
+const badge = (x: ProgramSet) => (isFailureSet(x) ? "failure" : kindOf(x));
+const topToFailure = withBadgeTapped(targeted, 0, on);
+eq([badge(topToFailure[0]), topToFailure[0].rpe ?? null, effortTargetOf(topToFailure)], ["failure", null, 8],
+  "the top set, a warm-up, goes on to a set to failure, no RPE on it, the exercise keeping its one target");
+const tappedToWorking = withBadgeTapped(topToFailure, 0, on);
+eq([badge(tappedToWorking[0]), tappedToWorking[0].rpe ?? null, effortTargetOf(tappedToWorking)], ["working", 8, 8],
+  "then, with no set before it to drop from, back to a straight set, taking the exercise's target");
 const tappedDrop = withBadgeTapped(dropped, 3, on);
-eq([tappedDrop[3].drop ?? false, tappedDrop[3].rpe ?? null, effortTargetOf(tappedDrop)], [false, 8, 8], "a drop set made straight takes it too");
-eq(withBadgeTapped(plan, 0, on)[0], { type: "working", reps: "10" }, "with no target, nothing is added");
+eq([tappedDrop[3].drop ?? false, tappedDrop[3].failure ?? false, tappedDrop[3].rpe ?? null, effortTargetOf(tappedDrop)], [false, false, 8, 8],
+  "a drop set made straight takes it too");
+eq([withBadgeTapped(plan, 0, on)[0], withBadgeTapped(withBadgeTapped(plan, 0, on), 0, on)[0]],
+  [{ type: "working", reps: "10", failure: true }, { type: "working", reps: "10" }], "with no target, nothing is added: to failure, then plain");
 const varied: ProgramSet[] = [{ type: "warmup", rpe: 6 }, { type: "working", rpe: 7 }, { type: "working", rpe: 8 }];
 eq([withBadgeTapped(varied, 0, on)[0].rpe ?? null, withBadgeTapped(varied, 1, on)[1].rpe ?? null], [null, null],
   "targets that vary: a set switched either way is given none and keeps none");
 
-// A tap on a set's number: 1 → W → D → 1 (user request, 2026-11-27).
+// A tap on a set's number in the builder: 1 → W → F → D → 1 (user requests,
+// 2026-11-27, and 2026-12-09: the Failure Sets canvas, T1, with F before D,
+// "i think people will use failure sets more than drop sets").
 const tap1 = withBadgeTapped(targeted, 2, on);
 const tap2 = withBadgeTapped(tap1, 2, on);
 const tap3 = withBadgeTapped(tap2, 2, on);
-eq([tap1, tap2, tap3].map(x => kindOf(x[2])), ["warmup", "drop", "working"], "1 → W → D → 1");
-eq([tap2[2].rpe ?? null, tap2[2].reps, tap3[2].rpe ?? null], [null, "8", 8], "the drop set takes no target and keeps its reps; made straight again, the target");
-eq(setLabels(tap2), ["W", "1", "D"], "and reads D");
-eq(kindOf(withBadgeTapped(tap1, 2, off)[2]), "working", "Drop Sets off: W goes back to a straight set, as before");
-eq(kindOf(withBadgeTapped(tap1, 2, { drops: true, hold: true })[2]), "working", "a timed hold: never a drop set");
-eq(kindOf(withBadgeTapped(tap2, 2, off)[2]), "working", "Drop Sets off: a drop set already there still taps to a straight set");
+const tap4 = withBadgeTapped(tap3, 2, on);
+eq([tap1, tap2, tap3, tap4].map(x => badge(x[2])), ["warmup", "failure", "drop", "working"], "1 → W → F → D → 1");
+eq([tap2[2].rpe ?? null, tap2[2].reps, tap2[2].drop ?? false, tap3[2].rpe ?? null, tap3[2].reps, tap3[2].failure ?? false, tap4[2].rpe ?? null, tap4[2].failure ?? false],
+  [null, "8", false, null, "8", false, 8, false],
+  "to failure, no RPE beside it; the drop set takes no target, keeps its reps and isn't to failure; made straight again, the target and no failure");
+eq(setLabels(tap2), ["W", "1", "2"], "a set to failure keeps its number");
+eq(setLabels(tap3), ["W", "1", "D"], "and the drop set reads D");
+eq(effortTargetOf(tap2), 8, "set 2 to failure never makes the exercise's target read as varying");
+eq(badge(withBadgeTapped(tap1, 2, off)[2]), "failure", "Drop Sets off: W still goes on to F");
+eq(badge(withBadgeTapped(tap2, 2, off)[2]), "working", "Drop Sets off: F goes back to a straight set, no D between");
+eq([badge(withBadgeTapped(tap1, 2, { drops: true, hold: true })[2]), badge(withBadgeTapped(tap2, 2, { drops: true, hold: true })[2])],
+  ["failure", "working"], "a timed hold: held to failure, then back to a straight set, never a drop set");
+eq(badge(withBadgeTapped(tap3, 2, off)[2]), "working", "Drop Sets off: a drop set already there still taps to a straight set");
+eq([badgeAfterTap(tap2, 2, on), badgeAfterTap(tap3, 2, on), badgeAfterTap([], 0, on), badgeInWords("failure"), badgeInWords("drop")],
+  ["drop", "working", "working", "a set to failure", "a drop set"], "what a builder tap is said to make it");
 eq(kindAfterTap([{ type: "working" }, { type: "warmup" }, { type: "working" }], 1, on), "drop", "a warm-up between straight sets: a drop set from the one before");
 eq(kindAfterTap([{ type: "working", drop: true }, { type: "warmup" }], 1, on), "working", "after only a drop set: nothing to drop from, a straight set");
 eq(kindAfterTap([], 0, on), "working", "no such set: a straight set, harmlessly");
@@ -545,6 +565,7 @@ const linedTwo = programSetsForRows(twoDifferent, [
 eq(linedTwo.map(x => (x ? `${kindOf(x)}${x.reps ?? ""}` : null)), ["warmup10", "working8", "working8", "drop8", "drop12", null],
   "two drop sets: each row the program's drop set of its number, a third added in the session none");
 eq(setsText({ id: "e", name: "Curl", sets: droppedTwice }, "rpe"), "2 × 8 + 2 drop sets · RPE 8", "the widget says how many");
+eq(setsText({ id: "e", name: "Curl", sets: tap2 }, "rpe"), "2 × 8 · RPE 8", "a set to failure is one of the widget's sets, its target the exercise's still");
 eq(setsText({ id: "e", name: "Curl", sets: dropped }, "rpe"), "2 × 8 + drop set · RPE 8", "and one as ever");
 
 eq(savedExercises([{ id: "e1", name: "Barbell Bench Press" }], () => ({ warmup: 1, working: 3, drop: [false, false, true] }), new Set())[0].sets,
@@ -564,6 +585,47 @@ const running = {
 } as unknown as SavedProgram;
 const told = buildTrainingSummary({ history: [], programs: [running], customs: [], isKg: true, now: new Date(2026, 10, 26, 12) });
 eq(told.includes("Barbell Bench Press 2 x 8 RPE 8, + 1 drop set (+1 warm-up)"), true, "Insights is told a program's targets and drop sets");
+
+// ── A set to failure (2026-12-09: the Failure Sets canvas, B and T1) ──
+{
+  const f = (more: Partial<ProgramSet> = {}): ProgramSet => ({ type: "working", reps: "8", failure: true, ...more });
+  eq([isFailureSet(f()), isFailureSet({ type: "warmup", failure: true }), isFailureSet({ type: "working", drop: true, failure: true }), isFailureSet(undefined), isFailureSet({ type: "working" })],
+    [true, false, false, false, false], "only a straight working set is a set to failure");
+  // An older build's Target Effort puts its RPE on every straight set, the
+  // set to failure too: failure wins, and it's no part of the target.
+  const older: ProgramSet[] = [{ type: "warmup" }, { type: "working", reps: "8", rpe: 8 }, { type: "working", reps: "8", rpe: 8 }, f({ rpe: 9 })];
+  eq([effortTargetOf(older), prescribesEffort(older), prescribesFailure(older)], [8, true, true], "the target is the other straight sets'");
+  eq([effortTargetOf([f()]), prescribesEffort([f({ rpe: 9 })]), prescribesFailure(targeted)], [null, false, false],
+    "sets to failure alone: no RPE target, and they don't turn the chips on for the whole exercise");
+  eq(withEffortTarget(older, 7).map(x => x.rpe ?? null), [null, 7, 7, null], "Target Effort: never on a set to failure, an RPE left on one taken off");
+  eq(withEffortTarget(older, 7)[3].failure, true, "and it stays to failure");
+  eq(withStraightSetAdded(older).at(-1), { type: "working", reps: "8", rpe: 8 },
+    "Add Set after a set to failure: a plain set with its reps and the exercise's target, never to failure itself");
+  eq([setTargetText(f(), "rpe"), setTargetText(f({ rpe: 9 }), "rir"), setTargetText({ type: "working", rpe: 8 }, "rir"), setTargetText({ type: "working" }, "rpe")],
+    ["to failure", "to failure", "RIR 2", ""], "its target in words");
+  // The session's rows meet it by kind and number, so a drop set added in
+  // the session before it never moves it, and a set added after it isn't it.
+  const program: ProgramSet[] = [{ type: "warmup" }, { type: "working", reps: "8" }, f()];
+  const rows = [{}, { drop: true }, {}, {}];
+  eq(rows.map((_, i) => toFailureAt(program, rows, i)), [false, false, true, false],
+    "the second straight row is set 2 to failure, the drop set added before it and the set added after it not");
+  eq(toFailureAt(program, [{}], 1), false, "a row the session doesn't have yet: no");
+  eq(programSetsForRows(program, [{ type: "warmup" }, { type: "working" }, { type: "working" }])[2], f(), "the row is given the set itself, its target with it");
+  // The lock screen: a set to failure ticked there comes back to rate, its
+  // exercise's other sets not (Log Effort off).
+  const lockLog = { e1: { warmup: [], working: [{ weight: "", reps: "", done: false }, { weight: "", reps: "", done: false }] } };
+  const lockTicked = logWithLockScreenTicks(lockLog, [
+    { exId: "e1", setType: "working", setIdx: 0, ts: 1 },
+    { exId: "e1", setType: "working", setIdx: 1, ts: 2 },
+  ], () => [], (_exId, working, idx) => toFailureAt([{ type: "working" }, f()], working, idx));
+  eq(lockTicked.e1.working.map(x => ratingAsked(x, "working")), [false, true], "a set to failure ticked on the lock screen comes back to rate, the set before it not");
+  // Insights is told it.
+  const failing = { ...running, workouts: { "0:Push": [{ id: "e1", name: "Barbell Bench Press", sets: older }] } } as unknown as SavedProgram;
+  const toldFailure = buildTrainingSummary({ history: [], programs: [failing], customs: [], isKg: true, now: new Date(2026, 10, 26, 12) });
+  eq(toldFailure.includes("Barbell Bench Press 2 x 8 RPE 8, 1 x 8 to failure (+1 warm-up)"), true, "Insights is told which sets go to failure");
+  // The logged side keeps its own tap: no F on a logged set.
+  eq(kindAfterTap([work("100", "8"), warm("80", "8")], 1, on), "drop", "a logged set's tap is still 1 → W → D → 1");
+}
 
 if (failures.length > 0) {
   console.error(failures.join("\n"));

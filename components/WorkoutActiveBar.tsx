@@ -9,6 +9,7 @@ import { useRestTimer } from "../contexts/RestTimerContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { reportBarsReach, useFloatingBars } from "../hooks/useFloatingBars";
 import { useOpenWorkoutTimer } from "../hooks/useOpenWorkoutTimer";
+import { tabBarCollapse } from "../hooks/useTabBarCollapse";
 import { useUpNext } from "../hooks/useWorkoutTimerStore";
 import BounceButton from "./BounceButton";
 import TrashIcon from "./TrashIcon";
@@ -16,7 +17,8 @@ import { RestActions, RestDrainLine, RestTime, formatRestTime, useRestProgress }
 import { upNextTail } from "../utils/workoutTimer";
 import { FontFamily, ACCT, APP_LIGHT, APP_DARK, CUE_INK, CUE_INK_DARK } from "../constants/theme";
 import {
-  BAR_INSET_X, BAR_RISE, BAR_SETTLE_MS, BAR_SHADOW, REST_DIVIDER_H, REST_SECTION_H, WORKOUT_BAR_H, barButtonFill, workoutBarReach,
+  BAR_INSET_X, BAR_RISE, BAR_SETTLE_MS, BAR_SHADOW, COLLAPSED_BAR_DROP, REST_DIVIDER_H, REST_SECTION_H, WORKOUT_BAR_H, barButtonFill,
+  workoutBarReach,
 } from "../constants/floatingBars";
 
 function fmtTime(secs: number): string {
@@ -60,9 +62,12 @@ export default function WorkoutActiveBar() {
     barY.value = active ? withSpring(0, RISE) : withTiming(workoutBarHideY, { duration: 220 });
   }, [active, barY, workoutBarHideY]);
 
+  // With the tab bar tucked away (hooks/useTabBarCollapse.ts) it comes down
+  // with it, to just above the button left in the bar's place. The pages under
+  // it keep the room they leave for it at its higher place (`reach`, below).
   const animStyle = useAnimatedStyle(() => ({
     bottom: bottomSv.value,
-    transform: [{ translateY: barY.value }],
+    transform: [{ translateY: barY.value + COLLAPSED_BAR_DROP * tabBarCollapse.value }],
   }));
 
   // A rest between sets shows in here off the Workout page: the bar grows

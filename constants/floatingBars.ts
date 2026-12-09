@@ -74,6 +74,65 @@ export const REST_DIVIDER_H = 1;
 /** The gap between two stacked bars. */
 export const BAR_STACK_GAP = 8;
 
+// ─── The tab bar tucked away ─────────────────────────────────────────────────
+// On a scroll down the tab bar goes and a round button with the open tab's
+// icon stays at the bottom left (hooks/useTabBarCollapse.ts), and what stood
+// on the bar comes down with it: the Workout page's pinned buttons into a row
+// with that button, at its right, the lowest floating bar to just above the
+// row. Each keeps
+// the place it has with the bar there and is moved down by a transform, so
+// these are distances, the same above either bar.
+
+/** The round button left in the bar's place, which the bar narrows into (components/TabBarStandIn.tsx). */
+export const COLLAPSED_TAB_BTN = 48;
+
+/** The row's middle, this far below the bar's top edge: about the middle of
+ *  either bar, so the button sits where the bar was. */
+export const COLLAPSED_ROW_MID = 32;
+
+/** The Workout page's focus mode ‹ › buttons, which set the height of their
+ *  row (the Complete Workout pill beside ‹ on the last exercise is shorter):
+ *  the tallest buttons that come down to the row. */
+export const FOCUS_NAV_BTN = 56;
+
+/** The Workout page's + at the bottom right (list mode's and a rest day's,
+ *  which come down to the row, and focus mode's in the page): the size of the
+ *  round button at the row's other end, so the two match (user request,
+ *  2026-12-08: it was 40, a size under the button it shares the row with). */
+export const WORKOUT_PLUS_BTN = COLLAPSED_TAB_BTN;
+
+/** How far above the screen's bottom edge something `height` tall sits in the
+ *  row, the bar's top edge `tabBarTop` up. */
+export function collapsedRowBottom(tabBarTop: number, height: number): number {
+  return tabBarTop - COLLAPSED_ROW_MID - height / 2;
+}
+
+/** How far something `height` tall, standing `gap` above the bar's top edge,
+ *  comes down to sit in the row. */
+export function dropToCollapsedRow(gap: number, height: number): number {
+  return gap + COLLAPSED_ROW_MID + height / 2;
+}
+
+/** How far the lowest floating bar (the workout bar, the Workout page's rest
+ *  pill) comes down: from TAB_BAR_GAP above the bar's top edge to
+ *  BAR_STACK_GAP above the top of the row's tallest buttons, so a rest sits
+ *  above the whole row (user pick, 2026-12-07: between the two there's room
+ *  for the time alone, not Skip and ±15s). */
+export const COLLAPSED_BAR_DROP = TAB_BAR_GAP - (BAR_STACK_GAP + FOCUS_NAV_BTN / 2 - COLLAPSED_ROW_MID);
+
+/** The room the row's own buttons leave at its left end for the tab's
+ *  button: focus mode's ‹ and Complete Workout start this far in. */
+export const COLLAPSED_ROW_END = COLLAPSED_TAB_BTN + 12;
+
+/** With the tab bar tucked away, how far the top edge of the lowest floating
+ *  bar (a rest pill, on the Workout page) is above the top of something
+ *  `height` tall in the row. What opens upward from a button there (the
+ *  Workout page's menu, on its +) rises this much further while a rest shows,
+ *  to stand on the rest and not open under it. */
+export function restAboveCollapsedRow(height: number): number {
+  return TAB_BAR_GAP - COLLAPSED_BAR_DROP + REST_PILL_H + COLLAPSED_ROW_MID - height / 2;
+}
+
 /** The workout bar's moves: the spring it rises and grows on, and how long it
  *  takes to give a rest's room back. Whatever stands on it moves the same way
  *  (usePinnedLift, hooks/useFloatingBars.ts). */
@@ -121,13 +180,19 @@ export function barButtonFill(isDark: boolean): string {
 export const KEYBOARD_TOOLS_GAP = 8;
 export const KEYBOARD_TOOLS_H = 47;
 
-/** Where a bar sits above an open keyboard: clear of its tools. */
+/** The session notes card's Save (components/NotesSaveKey.tsx), a round glass
+ *  button standing in the tools' down key's place while the card is typed in:
+ *  no taller than the tools, so whatever clears them clears it. */
+export const NOTES_SAVE_H = 44;
+
+/** Where a bar sits above an open keyboard: clear of its tools. The session
+ *  notes card too (the Workout page's and Log Workout's), over its Save. */
 export const ABOVE_KEYBOARD_TOOLS = KEYBOARD_TOOLS_GAP + KEYBOARD_TOOLS_H + BAR_STACK_GAP;
 
 /** How far above the screen's bottom edge something stands on the rest pill
  *  on the Workout page, where the pill sits straight above the tab bar: the
  *  page's pinned buttons (focus mode's ‹ › and Complete Workout, list mode's
- *  notes and +) move up to here while a rest runs. */
+ *  +) move up to here while a rest runs. */
 export function aboveRestOnTab(tabBarTop: number): number {
   return tabBarClearance(tabBarTop) + REST_PILL_H + BAR_STACK_GAP;
 }

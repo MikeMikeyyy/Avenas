@@ -1,39 +1,65 @@
 import { createContext, useContext, useState, useEffect, useMemo, useCallback } from "react";
-import { Appearance, Platform } from "react-native";
+import { Appearance, AppState, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SystemUI from "expo-system-ui";
 
 import { APP_DARK, APP_LIGHT } from "../constants/theme";
-import { saveLaunchTheme } from "../modules/avenas-appearance";
+import { canAskPhone, phoneIsDark, saveLaunchTheme, type ThemeChoice } from "../modules/avenas-appearance";
 
+export type { ThemeChoice };
+
+/** "light", "dark" or "system" (Automatic). Builds before Automatic (2.14.5)
+ *  wrote only the first two, and read anything else as light. */
 const THEME_KEY = "@avenas/theme";
+
+/** What's saved, as a choice: nothing saved is the app's default, light. */
+function choiceFrom(saved: string | null): ThemeChoice {
+  return saved === "dark" || saved === "system" ? saved : "light";
+}
 
 interface ThemeContextValue {
   isDark: boolean;
   /** The saved choice has been read. Until then isDark is the light default. */
   loaded: boolean;
-  toggleDark: () => void;
+  /** Settings' Appearance: Light, Dark, or Automatic ("system"): the phone's
+   *  own, followed as it changes (user request, 2026-12-09, after Bevel's). */
+  choice: ThemeChoice;
+  setChoice: (choice: ThemeChoice) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
   isDark: false,
   loaded: false,
-  toggleDark: () => {},
+  choice: "light",
+  setChoice: () => {},
 });
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  // Default to LIGHT. The app follows the in-app Dark Mode toggle only, NOT the
-  // device's system theme — a fresh install starts light and only goes dark once
-  // the user has explicitly turned dark mode on (persisted at THEME_KEY).
-  const [isDark, setIsDark] = useState(false);
+  // Default to LIGHT. A fresh install starts light and goes dark, or follows
+  // the phone, only once that's picked in Settings' Appearance (persisted at
+  // THEME_KEY).
+  const [choice, setChoiceState] = useState<ThemeChoice>("light");
+  // The phone's own light or dark, for Automatic. React Native can't see it in
+  // a build (Info.plist pins the app's windows light), so the app's module
+  // asks the phone (modules/avenas-appearance). Expo Go hasn't the module:
+  // there React Native's own scheme is the phone's, while Automatic leaves it
+  // unset (below).
+  const [phoneDark, setPhoneDark] = useState(() => !canAskPhone && Appearance.getColorScheme() === "dark");
   const [loaded, setLoaded] = useState(false);
+  const isDark = choice === "dark" || (choice === "system" && phoneDark);
 
-  // Apply the saved preference on mount; stay light when none is saved.
+  // Apply the saved preference on mount; stay light when none is saved. For
+  // Automatic the phone is asked first, so a dark phone never opens on a
+  // light app (the splash waits on `loaded`).
   useEffect(() => {
     (async () => {
       try {
-        const saved = await AsyncStorage.getItem(THEME_KEY);
-        if (saved !== null) setIsDark(saved === "dark");
+        const saved = choiceFrom(await AsyncStorage.getItem(THEME_KEY));
+        if (saved === "system") {
+          const dark = await phoneIsDark();
+          if (dark !== null) setPhoneDark(dark);
+        }
+        setChoiceState(saved);
       } catch {
         // keep light on read failure
       } finally {
@@ -42,17 +68,41 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     })();
   }, []);
 
-  // Native UI in the app's theme too, never the phone's: alerts, the keyboard,
-  // menus, and the next launch's splash (modules/avenas-appearance). Following
-  // the phone, a phone in dark mode opened a light app on a dark splash; and
-  // as iOS now starts light for everyone, without this a dark app would get
-  // light alerts. Only once the saved choice is read: "light" before it would
-  // turn a dark user's splash light. (react-native-web has no setColorScheme.)
+  // Automatic follows the phone as it changes. In a build it's asked again
+  // each time the app comes back to the front: a switch in Control Center, or
+  // the phone's own change at sunset while the app was away. In Expo Go React
+  // Native says when it changes, as the app leaves its scheme unset there.
+  // Listening before the scheme is set (the next effect), so Expo Go's change
+  // as Automatic is picked is heard.
+  useEffect(() => {
+    if (choice !== "system") return;
+    if (canAskPhone) {
+      const sub = AppState.addEventListener("change", state => {
+        if (state !== "active") return;
+        void phoneIsDark().then(dark => { if (dark !== null) setPhoneDark(dark); });
+      });
+      return () => sub.remove();
+    }
+    const sub = Appearance.addChangeListener(({ colorScheme }) => setPhoneDark(colorScheme === "dark"));
+    return () => sub.remove();
+  }, [choice]);
+
+  // Native UI in the app's theme too, never the phone's unless it's on
+  // Automatic: alerts, the keyboard, menus, and the next launch's splash
+  // (modules/avenas-appearance). Following the phone, a phone in dark mode
+  // opened a light app on a dark splash; and as iOS now starts light for
+  // everyone, without this a dark app would get light alerts. Only once the
+  // saved choice is read: "light" before it would turn a dark user's splash
+  // light. Automatic in Expo Go unsets it ("auto"), so React Native follows
+  // the phone and says when it changes. (react-native-web has no
+  // setColorScheme.)
   useEffect(() => {
     if (!loaded) return;
-    if (Platform.OS !== "web") Appearance.setColorScheme(isDark ? "dark" : "light");
-    saveLaunchTheme(isDark);
-  }, [isDark, loaded]);
+    if (Platform.OS !== "web") {
+      Appearance.setColorScheme(choice === "system" && !canAskPhone ? "auto" : isDark ? "dark" : "light");
+    }
+    saveLaunchTheme(choice);
+  }, [choice, isDark, loaded]);
 
   // Paint the NATIVE root view behind every screen. Left alone it stays the
   // platform default (white), and any frame where a screen isn't painted yet
@@ -69,15 +119,20 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     SystemUI.setBackgroundColorAsync(isDark ? APP_DARK.bg : APP_LIGHT.bg).catch(() => {});
   }, [isDark]);
 
-  const toggleDark = useCallback(() => {
-    setIsDark((prev) => {
-      const next = !prev;
-      AsyncStorage.setItem(THEME_KEY, next ? "dark" : "light").catch(() => {});
-      return next;
-    });
+  // Saved at once. Automatic asks the phone before it's shown, so the page
+  // doesn't flash the wrong way first.
+  const setChoice = useCallback((next: ThemeChoice) => {
+    AsyncStorage.setItem(THEME_KEY, next).catch(() => {});
+    if (next !== "system" || !canAskPhone) {
+      setChoiceState(next);
+      return;
+    }
+    void phoneIsDark()
+      .then(dark => { if (dark !== null) setPhoneDark(dark); })
+      .finally(() => setChoiceState(next));
   }, []);
 
-  const value = useMemo(() => ({ isDark, loaded, toggleDark }), [isDark, loaded, toggleDark]);
+  const value = useMemo(() => ({ isDark, loaded, choice, setChoice }), [isDark, loaded, choice, setChoice]);
 
   return (
     <ThemeContext.Provider value={value}>

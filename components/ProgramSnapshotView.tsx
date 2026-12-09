@@ -21,8 +21,9 @@ import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 
 import NeuCard from "./NeuCard";
+import FailureTag from "./FailureTag";
 import { accentTextColor, APP_DARK, APP_LIGHT, FontFamily, ACCT, DROP_VIOLET, WARMUP_ORANGE, dropTextColor } from "../constants/theme";
-import { effortTargetText, isDropSet, setLabels, type EffortScale } from "../utils/setMarks";
+import { isDropSet, isFailureSet, setLabels, setTargetText, type EffortScale } from "../utils/setMarks";
 import { useSetLogging } from "../hooks/useSetLogging";
 import { useUnit } from "../contexts/UnitContext";
 import { prescribedWeight, unitLabel } from "../utils/units";
@@ -54,15 +55,19 @@ function repsText(set: ProgramSet, isHold: boolean): string | null {
   return `${reps} ${reps === "1" && !isHold ? "rep" : unit}`;
 }
 
-/** A set's target in words ("60 kg · 8 reps · RPE 8", "8–12 reps", "30 s"),
- *  or null when the builder left its weight, reps and effort blank. Its
- *  effort in the reader's RPE or RIR (utils/setMarks.ts). */
+/** A set's target in words ("60 kg · 8 reps · RPE 8", "8–12 reps", "30 s",
+ *  "100 kg · 8 reps · to failure"), or null when the builder left its weight,
+ *  reps and effort blank. Its effort in the reader's RPE or RIR, or to failure
+ *  (utils/setMarks.ts setTargetText). */
 function targetText(set: ProgramSet, isHold: boolean, isKg: boolean, scale: EffortScale): string | null {
   const weight = set.weightKg?.trim();
   // In the unit it was written in, for everyone.
   const shown = weight ? prescribedWeight(weight, set.weightUnit, isKg) : null;
-  const parts = [shown && `${shown.text} ${unitLabel(shown.unit)}`, repsText(set, isHold), effortTargetText(set.rpe, scale)].filter(Boolean);
-  return parts.length ? parts.join(" · ") : null;
+  const parts = [shown && `${shown.text} ${unitLabel(shown.unit)}`, repsText(set, isHold), setTargetText(set, scale)].filter(Boolean);
+  if (parts.length === 0) return null;
+  const line = parts.join(" · ");
+  // A set with nothing but its failure says so as a line of its own.
+  return line === "to failure" ? "To failure" : line;
 }
 
 /** "2 warm-up · 3 working sets" as one pill, each count after its own dot:
@@ -210,7 +215,7 @@ export default function ProgramSnapshotView({ snapshot, isDark, afterCycle }: {
                       // A drop set is always listed: it's the shape of the
                       // exercise, not a number on it.
                       if (!isDrop && (isWarmup ? !listWarmups : !listWorking)) return [];
-                      return [{ key: i, isWarmup, isDrop, label: labels[i], target: targets[i] }];
+                      return [{ key: i, isWarmup, isDrop, toFailure: isFailureSet(set), label: labels[i], target: targets[i] }];
                     });
                     return (
                       <Animated.View
@@ -288,6 +293,8 @@ export default function ProgramSnapshotView({ snapshot, isDark, afterCycle }: {
                                     <Text style={[styles.setBadgeText, { color: row.isWarmup ? WARMUP_ORANGE : row.isDrop ? dropTextColor(isDark) : t.tp }]}>
                                       {row.label}
                                     </Text>
+                                    {/* A set to failure: its F, the line saying so too. */}
+                                    <FailureTag show={row.toFailure} on="badge" spoken={false} />
                                   </View>
                                   <Text style={[styles.setText, { color: row.target ? t.tp : t.ts }]} numberOfLines={1}>
                                     {row.isDrop ? (row.target ? `Drop set · ${row.target}` : "Drop set") : (row.target ?? "No target")}

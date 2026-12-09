@@ -11,7 +11,8 @@
 // each behind its Settings switch (utils/setLoggingStore.ts). An exercise can
 // have any number of drop sets, anywhere after a straight set (user request,
 // 2026-11-27): the builder adds them one a tap, and a tap on a set's number
-// goes 1 → W → D → 1 (kindAfterTap).
+// goes 1 → W → D → 1 (kindAfterTap), the builder's 1 → W → F → D → 1, F a set
+// the program says to take to failure (badgeAfterTap; 2026-12-09, below).
 //
 // A drop set is a working set with a mark, never a kind of its own
 // (CompletedSet.drop): about 30 files ask whether a set is a working set, and
@@ -123,10 +124,12 @@ export function effortPickOf(s: Pick<CompletedSet, "rpe" | "failure">): EffortPi
  * A Workout tab set whose effort chips are open (`toRate`, in the draft only;
  * Finish copies none of it): a working set as it's ticked, on the page, the
  * timer screen or the lock screen, while its exercise logs effort. They go at
- * a pick, Skip or an untick. With Settings' Rate Every Set on (by default)
- * that's all, so a set ticked on the lock screen, where there are no chips,
- * is there to rate when the app is opened (user request, 2026-11-27); off,
- * the next tick shuts them too, rated or not (`withoutRatingsAsked`).
+ * a pick, Skip or an untick, and at nothing else: another tick leaves them, so
+ * every set still to rate keeps its own, and a set ticked on the lock screen,
+ * where there are no chips, is there to rate when the app is opened (user
+ * request, 2026-11-27). That was a setting, Rate Every Set, with the next tick
+ * shutting them when it was off; it's gone and this is how it always is (user
+ * decision, 2026-12-08).
  */
 export type Rated = { done: boolean; toRate?: true };
 
@@ -141,17 +144,6 @@ export function withRatingAsked<S extends Rated>(s: S, ask: boolean): S {
   if (!s.toRate) return s;
   const { toRate: _toRate, ...rest } = s;
   return rest as S;
-}
-
-/** A log with every set's chips put away (the same log when none were open,
- *  so nothing redraws). */
-export function withoutRatingsAsked<S extends Rated, X extends { warmup: S[]; working: S[] }>(log: Record<string, X>): Record<string, X> {
-  let next = log;
-  for (const [exId, exLog] of Object.entries(log)) {
-    if (!exLog.warmup.some(s => s.toRate) && !exLog.working.some(s => s.toRate)) continue;
-    next = { ...next, [exId]: { ...exLog, warmup: exLog.warmup.map(s => withRatingAsked(s, false)), working: exLog.working.map(s => withRatingAsked(s, false)) } };
-  }
-  return next;
 }
 
 /**
@@ -201,11 +193,11 @@ export function kindOf(s: Pick<CompletedSet, "type" | "drop">): RowKind {
  * What a tap on set `idx`'s number makes it (user request, 2026-11-27: "click
  * the set number similar to it going to warm up where if we click again it
  * will go to the drop set"): a numbered set a warm-up, a warm-up a drop set,
- * a drop set a numbered set again, 1 → W → D → 1. The same in the builder,
- * Log Workout and the Journal's workout page. A drop set only with Settings'
- * Drop Sets on, never on a timed hold, and only after a straight set, the one
- * it drops from, so the top set goes W → 1. Otherwise a warm-up goes back to
- * a numbered set, as it always did.
+ * a drop set a numbered set again, 1 → W → D → 1. The same in Log Workout and
+ * the Journal's workout page; the builder's has a set to failure before the
+ * drop set, 1 → W → F → D → 1 (badgeAfterTap). A drop set only where one fits
+ * (dropFitsAt), so the top set goes W → 1. Otherwise a warm-up goes back to a
+ * numbered set, as it always did.
  */
 export function kindAfterTap(
   sets: readonly Pick<CompletedSet, "type" | "drop">[],
@@ -215,8 +207,13 @@ export function kindAfterTap(
   const s = sets[idx];
   if (!s || isDropSet(s)) return "working";
   if (s.type === "working") return "warmup";
-  const fromOne = sets.slice(0, idx).some(x => kindOf(x) === "working");
-  return opts.drops && !opts.hold && fromOne ? "drop" : "working";
+  return dropFitsAt(sets, idx, opts) ? "drop" : "working";
+}
+
+/** Whether a tap can make set `idx` a drop set: Settings' Drop Sets on, never
+ *  a timed hold, and only after a straight set, the one it drops from. */
+function dropFitsAt(sets: readonly Pick<CompletedSet, "type" | "drop">[], idx: number, opts: { drops: boolean; hold: boolean }): boolean {
+  return opts.drops && !opts.hold && sets.slice(0, idx).some(x => kindOf(x) === "working");
 }
 
 /** A kind as a set's tap says it'll make it: "make it a drop set". */
@@ -270,31 +267,61 @@ export function marksLine(m: { drop: number; failure: number; rpe: number }): st
 // tap on a set's number, the AI builder's from prompt version 3. A session
 // started from one begins with its drop sets, shows its targets, and opens
 // the effort chips by itself.
+//
+// A set to failure (ProgramSet.failure; user request and picks, 2026-12-09,
+// the Failure Sets canvas: B and T1): a straight working set the program says
+// to take to failure, as a coach used to write in a note ("set 4 to
+// failure"). It keeps its number, with a red F off it (components/
+// FailureTag), and failure is its target, in place of the exercise's RPE: it
+// takes none (an older build's Target Effort may have put one on it, and
+// failure wins), and it's no part of the exercise's target. The builder's tap
+// on a set's number goes 1 → W → F → D → 1 (badgeAfterTap). On the Workout
+// tab a tick asks for its effort whatever Settings' Log Effort says, Failure
+// ringed as the target (toFailureAt).
 
-type Prescribed = Pick<ProgramSet, "type" | "drop" | "rpe">;
+type Prescribed = Pick<ProgramSet, "type" | "drop" | "rpe" | "failure">;
+
+/** Whether a program's set is to be taken to failure (ProgramSet.failure):
+ *  only a straight working set is, never a warm-up or a drop set. */
+export function isFailureSet(s: Pick<ProgramSet, "type" | "drop" | "failure"> | null | undefined): boolean {
+  return !!s && s.type === "working" && !s.drop && s.failure === true;
+}
+
+/** The straight sets an exercise's effort target covers: not a set to
+ *  failure, whose target is failure. */
+function targetedSet(s: Prescribed): boolean {
+  return s.type === "working" && !s.drop && !isFailureSet(s);
+}
 
 /** An exercise's effort target, as Target Effort reads it: the RPE its
  *  straight working sets are to be done at, null for none, "varies" when they
- *  differ (an AI program written set by set). */
+ *  differ (an AI program written set by set). A set to failure is no part of
+ *  it, so set 4 to failure never makes it read EFFORT VARIES. */
 export function effortTargetOf(sets: readonly Prescribed[]): number | null | "varies" {
-  const rpes = sets.filter(s => s.type === "working" && !s.drop).map(s => normalRpe(s.rpe) ?? null);
+  const rpes = sets.filter(targetedSet).map(s => normalRpe(s.rpe) ?? null);
   if (rpes.every(r => r === null)) return null;
   return rpes.every(r => r === rpes[0]) ? rpes[0] : "varies";
 }
 
 /** `sets` with each straight working set to be done at `rpe` (null: none).
- *  Warm-ups and drop sets take no target. */
+ *  Warm-ups, drop sets and sets to failure take no target. */
 export function withEffortTarget<S extends Prescribed>(sets: readonly S[], rpe: number | null): S[] {
   const target = rpe === null ? undefined : normalRpe(rpe);
   return sets.map(s => {
     const { rpe: _rpe, ...rest } = s;
-    return (s.type === "working" && !s.drop && target !== undefined ? { ...rest, rpe: target } : rest) as S;
+    return (targetedSet(s) && target !== undefined ? { ...rest, rpe: target } : rest) as S;
   });
 }
 
-/** Whether a program's exercise prescribes an effort target on a working set. */
+/** Whether a program's exercise prescribes an effort target on a working set
+ *  (a set to failure's own aside: it asks for that set alone, toFailureAt). */
 export function prescribesEffort(sets: readonly Prescribed[]): boolean {
-  return sets.some(s => s.type === "working" && normalRpe(s.rpe) !== undefined);
+  return sets.some(s => s.type === "working" && !isFailureSet(s) && normalRpe(s.rpe) !== undefined);
+}
+
+/** Whether a program's exercise has a set to failure. */
+export function prescribesFailure(sets: readonly Prescribed[]): boolean {
+  return sets.some(s => isFailureSet(s));
 }
 
 /** Whether a program's exercise prescribes a drop set. */
@@ -332,10 +359,12 @@ export function withoutDropSets<S extends ProgramSet>(sets: readonly S[]): S[] {
 /** `sets` with a straight set added, the builder's Add Set: a copy of the last
  *  straight set's targets (its effort target with them, never a warm-up's
  *  numbers), put before the drop sets the exercise ends with, so they stay
- *  after the set they drop from. Added after them, the session ran 1, 2, 3, D, 4. */
+ *  after the set they drop from. Added after them, the session ran 1, 2, 3, D, 4.
+ *  Never a set to failure: one more set after set 4 to failure is a set of its
+ *  own, the exercise's target on it (it's the coach's to make it F). */
 export function withStraightSetAdded<S extends ProgramSet>(sets: readonly S[]): S[] {
   const last = [...sets].reverse().find(s => s.type === "working" && !s.drop);
-  const added = { ...(last ?? {}), type: "working" } as S;
+  const added = (last && isFailureSet(last) ? straightFrom(last, effortTargetOf(sets)) : { ...(last ?? {}), type: "working" }) as S;
   let at = sets.length;
   while (at > 0 && isDropSet(sets[at - 1])) at--;
   return [...sets.slice(0, at), added, ...sets.slice(at)];
@@ -347,19 +376,60 @@ function withoutTarget<S extends ProgramSet>(s: S): S {
   return rest as S;
 }
 
+/** `s` a plain straight set, its numbers kept: not to failure, nor a drop
+ *  set, the exercise's effort target on it when it has one. */
+function straightFrom<S extends ProgramSet>(s: S, target: number | null | "varies"): S {
+  const { failure: _failure, drop: _drop, rpe: _rpe, ...rest } = s;
+  return (typeof target === "number" ? { ...rest, type: "working", rpe: target } : { ...rest, type: "working" }) as S;
+}
+
+/** What a set in the builder can be: a session's kinds, or a set to failure. */
+export type BadgeKind = RowKind | "failure";
+
 /**
- * Set `idx` moved on by a tap on its badge in the builder (kindAfterTap: 1 →
- * W → D → 1, the D with Settings' Drop Sets on). The exercise's one target
- * (Target Effort) follows: a set made straight takes it, and a warm-up or a
- * drop set keeps none. A warm-up kept its RPE and showed it as its target,
- * and a set made straight had none, so the card read EFFORT VARIES.
+ * What a tap on a program set's number in the builder makes it: 1 → W → F →
+ * D → 1 (user pick, 2026-12-09, the Failure Sets canvas, T1: the same tap as
+ * W and D; F before D the same day, the user's call: "i think people will use
+ * failure sets more than drop sets"). Every warm-up goes on to F, a hold's too
+ * (held to failure). F goes on to D only where a drop set fits (dropFitsAt:
+ * Settings' Drop Sets on, never a hold, after a straight set), else back to a
+ * straight set, so with none it's 1 → W → F → 1. Only a program's sets go to
+ * F: on a logged set (Log Workout, the Journal, the Workout tab) failure is
+ * the effort it was rated, the chips', so those stay 1 → W → D → 1.
+ */
+export function badgeAfterTap(
+  sets: readonly Pick<ProgramSet, "type" | "drop" | "failure">[],
+  idx: number,
+  opts: { drops: boolean; hold: boolean },
+): BadgeKind {
+  const s = sets[idx];
+  if (!s || isDropSet(s)) return "working";
+  if (s.type === "warmup") return "failure";
+  if (isFailureSet(s)) return dropFitsAt(sets, idx, opts) ? "drop" : "working";
+  return "warmup";
+}
+
+/** A builder kind as its tap says it'll make it: "make it a set to failure". */
+export function badgeInWords(kind: BadgeKind): string {
+  return kind === "failure" ? "a set to failure" : kindInWords(kind);
+}
+
+/**
+ * Set `idx` moved on by a tap on its badge in the builder (badgeAfterTap: 1 →
+ * W → F → D → 1, the D with Settings' Drop Sets on). The exercise's one
+ * target (Target Effort) follows: a set made straight takes it, and a
+ * warm-up, a drop set or a set to failure keeps none. A warm-up kept its RPE
+ * and showed it as its target, and a set made straight had none, so the card
+ * read EFFORT VARIES.
  */
 export function withBadgeTapped<S extends ProgramSet>(sets: readonly S[], idx: number, opts: { drops: boolean; hold: boolean }): S[] {
   const target = effortTargetOf(sets);
-  const kind = kindAfterTap(sets, idx, opts);
+  const kind = badgeAfterTap(sets, idx, opts);
   return sets.map((s, i) => {
     if (i !== idx) return s;
-    const made = withKind(s, kind);
+    if (kind === "failure") return { ...straightFrom(s, null), failure: true } as S;
+    const { failure: _failure, ...plain } = s;
+    const made = withKind(plain as S, kind);
     return kind === "working" && typeof target === "number" ? { ...made, rpe: target } : withoutTarget(made);
   });
 }
@@ -387,8 +457,24 @@ export function programSetsForRows<P extends Prescribed>(
   });
 }
 
+/** Whether a session's working row `idx` (of `working`, its working rows in
+ *  order) meets a set its program says to take to failure: the program's
+ *  straight set of its number (programSetsForRows), so a drop set added in
+ *  the session never moves it. What makes a tick ask for that set's effort
+ *  whatever Settings' Log Effort says. */
+export function toFailureAt(program: readonly Prescribed[], working: readonly { drop?: boolean }[], idx: number): boolean {
+  return isFailureSet(programSetsForRows(program, working.map(r => ({ type: "working" as const, drop: r.drop })))[idx]);
+}
+
 /** A target in words, for a program's set ("RPE 8", "RIR 2"), "" for none. */
 export function effortTargetText(rpe: number | undefined, scale: EffortScale): string {
   const r = normalRpe(rpe);
   return r === undefined ? "" : `${scale === "rir" ? "RIR" : "RPE"} ${effortValueText(r, scale)}`;
+}
+
+/** A program set's target effort in words: "to failure" for a set to
+ *  failure (whatever RPE an older build left on it), else its RPE as
+ *  effortTargetText reads it, "" for none. */
+export function setTargetText(s: Pick<ProgramSet, "type" | "drop" | "failure" | "rpe">, scale: EffortScale): string {
+  return isFailureSet(s) ? "to failure" : effortTargetText(s.rpe, scale);
 }

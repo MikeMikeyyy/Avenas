@@ -234,6 +234,15 @@ export type ProgramSet = {
    *  set's target on the Workout tab, and a program with one turns the effort
    *  chips on for its sessions. */
   rpe?: number;
+  /** To be taken to failure (utils/setMarks.ts isFailureSet; user request,
+   *  2026-12-09: "a way for trainers to make a set a failure set so clients
+   *  know to take it to failure rather than leaving a comment"): only on a
+   *  straight working set, which keeps its number. Set by the builder's tap
+   *  on a set's number (1 → W → F → D). The Workout tab shows a red F off the
+   *  number, and a tick asks for the set's effort, Failure ringed as its
+   *  target. Failure is its target, so it carries no RPE. Rides in the
+   *  workouts jsonb, so it syncs, sends and reviews with no column. */
+  failure?: true;
 };
 
 export type Exercise = {

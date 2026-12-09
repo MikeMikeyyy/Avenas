@@ -49,6 +49,7 @@ import { ALERT_SETTLE_MS } from "../lib/photoPicker";
 import { getJSON } from "../utils/storage";
 import { marksAfterEdit } from "../utils/skippedDates";
 import { getEffectiveToday } from "../utils/workout";
+import { tabBarScrollRules } from "../utils/tabBarCollapse";
 import { scheduleCloudPush } from "../lib/syncManager";
 import { awardProgramAchievement } from "../utils/achievementStore";
 import { batchKeyOf, loadGroupReviewPrograms, loadSentPrograms, loadSharedPrograms, reviewTakenBack, ReviewWithdrawnError, updateSentProgram, updateSharedProgramBatch, type SentProgram } from "../utils/trainerStore";
@@ -56,13 +57,14 @@ import { useOffline } from "../contexts/ConnectivityContext";
 import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
 import GlassButton, { GLASS, GlassSurface } from "../components/GlassButton";
-import { SummaryPill } from "../components/ProgramActionFabs";
+import { ShrinkingSummaryPill } from "../components/ProgramActionFabs";
 import AuroraBackdrop from "../components/AuroraBackdrop";
 import ExercisePicker from "../components/ExercisePicker";
 import CollapsibleCard from "../components/CollapsibleCard";
 import SupersetLink from "../components/SupersetLink";
 import ExpandReveal, { REVEAL_HEIGHT_MS, useReveal } from "../components/ExpandReveal";
 import NumberBadge from "../components/NumberBadge";
+import FailureTag from "../components/FailureTag";
 import ReorderExercisesSheet, { DragHandleIcon, ReorderExerciseList } from "../components/ReorderExercisesSheet";
 import GoToDaySheet, { type GoToDayRow } from "../components/GoToDaySheet";
 import ProgramExerciseSheet, { formatRest } from "../components/ProgramExerciseSheet";
@@ -86,7 +88,7 @@ import { loadCarriedExercises } from "../lib/exerciseMedia";
 import { arrangeTrainingDays, canonicalizeWorkouts, dayLabel, forkChangedDayIds, normalizeDayIds, parseDayKey, readsAsRest, reorderCycleSlots, REST_NAME_TAKEN, trainingDayKeys, trainingDayName, type CycleSlots } from "../utils/programDays";
 import { fillDownRows } from "../utils/setRows";
 import {
-  dropSetCount, effortTargetOf, effortTargetText, isDropSet, kindAfterTap, kindInWords, kindOf, prescribesDrop, setLabels, withBadgeTapped,
+  badgeAfterTap, badgeInWords, dropSetCount, effortTargetOf, effortTargetText, isDropSet, isFailureSet, kindOf, prescribesDrop, setLabels, withBadgeTapped,
   withDropSetAdded, withEffortTarget, withoutDropSets, withStraightSetAdded,
 } from "../utils/setMarks";
 import { useSetLogging } from "../hooks/useSetLogging";
@@ -235,9 +237,10 @@ type WarmupTipPhase = "open" | "closing";
  * working set and a warm-up (user request, 2026-10-29). It sits under the
  * first exercise's sets on the page, pointing up at their numbers, and
  * unfolds a moment after it mounts. Once it's done with (Got it, or any set
- * switched) the screen sets it "closing": it folds away, then unmounts. With
- * Settings' Drop Sets on it says the tap reaches a drop set too
- * (utils/setMarks.ts kindAfterTap), with no order, since the top set skips it.
+ * switched) the screen sets it "closing": it folds away, then unmounts. It says
+ * the tap reaches a set to failure, and with Settings' Drop Sets on a drop set
+ * too (utils/setMarks.ts badgeAfterTap), with no order, since the top set
+ * skips the drop set.
  */
 function WarmupTip({ open, isDark, drops, onDone }: { open: boolean; isDark: boolean; drops: boolean; onDone: () => void }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -271,8 +274,8 @@ function WarmupTip({ open, isDark, drops, onDone }: { open: boolean; isDark: boo
           <View style={styles.tipFoot}>
             <Text style={[styles.tipBody, { color: t.ts }]}>
               {drops
-                ? "Tap a set's number to switch it between a working set, a warm-up and a drop set."
-                : "Tap a set's number to make it a warm-up. Tap it again to make it a working set."}
+                ? "Tap a set's number to switch it between a working set, a warm-up, a set to failure and a drop set."
+                : "Tap a set's number to make it a warm-up. Tap it again for a set to failure, and once more for a working set."}
             </Text>
             <BounceButton onPress={onDone} accessibilityLabel="Got it" accessibilityRole="button">
               <View style={[styles.tipBtn, cardButton(t)]}>
@@ -461,8 +464,8 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
   // above the name, "EXERCISE 3 OF 8 · REST 2m 30s · RPE 8" needed 233pt of a
   // 375pt phone's 195, so the target was the part cut to "…".
   const { scale: effortScale, drops } = useContext(SetLoggingContext);
-  // What a tap on a set's number makes it: 1 → W → D → 1, the D with Drop Sets
-  // on and never on a hold (utils/setMarks.ts kindAfterTap).
+  // What a tap on a set's number makes it: 1 → W → F → D → 1, the D with Drop
+  // Sets on and never on a hold (utils/setMarks.ts badgeAfterTap).
   const tapOpts = { drops, hold: !!exercise.isIsometric };
   const target = effortTargetOf(sets);
   const targetLine = target === null ? "" : target === "varies" ? "EFFORT VARIES" : `TARGET ${effortTargetText(target, effortScale).toUpperCase()}`;
@@ -622,9 +625,13 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
       {sets.map((set, idx) => {
         const isWarmup = set.type === "warmup";
         const isDrop = isDropSet(set);
+        // To be taken to failure (ProgramSet.failure): its number stays, a
+        // red F on the badge's corner, as the client sees it (components/
+        // FailureTag; user picks, 2026-12-09, the Failure Sets canvas, B and T1).
+        const toFailure = isFailureSet(set);
         const label = labels[idx];
         const repMode = set.repMode ?? currentRepMode;
-        const spoken = isWarmup ? "Warm-up set" : isDrop ? "Drop set" : `Set ${label}`;
+        const spoken = isWarmup ? "Warm-up set" : isDrop ? "Drop set" : `Set ${label}${toFailure ? ", to failure" : ""}`;
         return (
           <CollapsibleCard
             key={idx}
@@ -642,10 +649,11 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
               <TouchableOpacity
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  // A working set to W, W to a drop set (D) with Drop Sets on
-                  // and a straight set before it (else back to a working set),
-                  // and D to a straight set: the exercise's effort target goes
-                  // with the switch (utils/setMarks.ts withBadgeTapped).
+                  // A working set to W, W to a set to failure (F), F to a drop
+                  // set (D) with Drop Sets on and a straight set before it
+                  // (else back to a straight set), and D to a straight set: the
+                  // exercise's effort target goes with the switch
+                  // (utils/setMarks.ts withBadgeTapped).
                   onUpdateSets(withBadgeTapped(sets, idx, tapOpts));
                   // Switching a set is what the warm-up tip teaches, so it's done with.
                   onWarmupTipDone();
@@ -653,9 +661,10 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
                 style={[styles.exSetBadge, { borderColor: isWarmup ? WARMUP_ORANGE : isDrop ? dropTextColor(isDark) : divider }]}
                 activeOpacity={0.7}
                 accessibilityRole="button"
-                accessibilityLabel={`${spoken}, make it ${kindInWords(kindAfterTap(sets, idx, tapOpts))}`}
+                accessibilityLabel={`${spoken}, make it ${badgeInWords(badgeAfterTap(sets, idx, tapOpts))}`}
               >
                 <Text style={[styles.exSetBadgeText, { color: isWarmup ? WARMUP_ORANGE : isDrop ? dropTextColor(isDark) : t.tp }]}>{label}</Text>
+                <FailureTag show={toFailure} on="badge" />
               </TouchableOpacity>
             </View>
 
@@ -3185,6 +3194,23 @@ export default function NewProgramScreen() {
   // Reanimated.ScrollView reflow bug).
   const [scrollY] = useState(() => new Animated.Value(0));
   const scrollRef = useRef<ScrollViewInstance>(null);
+
+  // The Summary button goes small on a scroll down Step 2, a round button with
+  // its icon alone, and is the pill again on a scroll back up (user request,
+  // 2026-12-08). The tab bar's own rules (utils/tabBarCollapse.ts): a finger's
+  // scroll and the glide after it, never the page's own scrolling (Go to Day,
+  // a field brought above the keyboard), and whole again at the page's top. A
+  // change of step shows it whole too: Step 1 has no Summary, and its
+  // scrolling isn't Step 2's. The tab bar itself now waits for the page's top
+  // and a scroll back up leaves it away; the Summary keeps the scroll back up
+  // (`backOnScrollUp`), having no tap that brings it back: a tap opens it.
+  const [summarySmall, setSummarySmall] = useState(false);
+  const [summaryScroll] = useState(() => tabBarScrollRules(setSummarySmall, { backOnScrollUp: true }));
+  const [summaryStep, setSummaryStep] = useState(step);
+  if (summaryStep !== step) {
+    setSummaryStep(step);
+    setSummarySmall(false);
+  }
   const dayOffsets = useRef<Record<string, number>>({});
   // What render reads of them: a copy, taken once a frame as they settle (the
   // ref itself is read only by handlers, never while rendering).
@@ -3504,7 +3530,11 @@ export default function NewProgramScreen() {
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
         scrollEventThrottle={16}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true, listener: summaryScroll.onScroll })}
+        onScrollBeginDrag={summaryScroll.onScrollBeginDrag}
+        onScrollEndDrag={summaryScroll.onScrollEndDrag}
+        onMomentumScrollEnd={summaryScroll.onMomentumScrollEnd}
+        onScrollToTop={summaryScroll.onScrollToTop}
         // Clearance for the floating pills, whose top edge sits at roughly
         // insets.bottom + 68. Step 1 leaves ~22pt under the last card; Step 2
         // keeps its longer-standing 120 because its content runs much further.
@@ -3690,10 +3720,16 @@ export default function NewProgramScreen() {
       {/* Floating Workout Summary button — Step 2 only, where the full page gets
           long. Hidden while the keyboard is up so it never overlaps the toolbar.
           Clear, as on every program page (components/ProgramActionFabs.tsx
-          SummaryPill; user request, 2026-11-12: it was green). */}
+          SummaryPill; user request, 2026-11-12: it was green). Scrolled down
+          it's a round button with the icon alone (`summarySmall`, above); its
+          place stays the pill's size, so it lets taps through to the page
+          where the word was. */}
       {step === 2 && kbHeight === 0 && (
-        <Reanimated.View style={[{ position: "absolute", right: 20, bottom: insets.bottom + 24, zIndex: 8 }, pinnedStyle]}>
-          <SummaryPill isDark={isDark} onPress={() => setSummaryOpen(true)} />
+        <Reanimated.View
+          style={[{ position: "absolute", right: 20, bottom: insets.bottom + 24, zIndex: 8 }, pinnedStyle]}
+          pointerEvents="box-none"
+        >
+          <ShrinkingSummaryPill isDark={isDark} small={summarySmall} onPress={() => setSummaryOpen(true)} />
         </Reanimated.View>
       )}
 

@@ -2,7 +2,8 @@ import { View, Text, StyleSheet } from "react-native";
 import BounceButton from "./BounceButton";
 import { APP_DARK, BTN_SLATE, BTN_SLATE_DARK, FontFamily } from "../constants/theme";
 
-// Grey slate primary button, matching the home "Start Workout" / onboarding CTAs.
+// The slate primary button, as onboarding's CTAs: grey slate on light,
+// off-white on dark (Home's Start Workout button is the grey slate in both).
 interface Props {
   label: string;
   onPress: () => void;

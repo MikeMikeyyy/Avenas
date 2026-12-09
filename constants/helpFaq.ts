@@ -26,7 +26,7 @@ export const HELP_FAQ_SECTIONS: { title: string; items: { q: string; a: string }
       },
       {
         q: "Can I work out without a program?",
-        a: "Yes. Start a Custom Workout from the Workout tab (if you have an active program, tap + at the top first), give it a name and add exercises as you go. With an active program, you can also choose to add that workout to it.",
+        a: "Yes. Start a Custom Workout from the Workout tab (if you have an active program, tap + at the bottom right, then Workout Options), give it a name and add exercises as you go. With an active program, you can also choose to add that workout to it.",
       },
     ],
   },
@@ -35,7 +35,7 @@ export const HELP_FAQ_SECTIONS: { title: string; items: { q: string; a: string }
     items: [
       {
         q: "How do I do a different workout today?",
-        a: "Before you tap Start on the Workout tab, tap + at the top, then Change Workout Day. Pick any day from your active program or one of your other programs, or choose Rest Day.",
+        a: "On the Workout tab, tap + at the bottom right, then Workout Options and Change Workout Day. Pick any day from your active program or one of your other programs, or choose Rest Day. If today's workout is already under way, you're asked first, since changing the day deletes what you've logged in it.",
       },
       {
         q: "How do I log a workout I forgot to record?",
@@ -47,7 +47,7 @@ export const HELP_FAQ_SECTIONS: { title: string; items: { q: string; a: string }
       },
       {
         q: "What is Focus Mode?",
-        a: "Focus Mode shows one exercise at a time, with buttons to move to the previous or next one. Turn it on from + at the top of the Workout tab, or with Workout Focus Mode in Settings.",
+        a: "Focus Mode shows one exercise at a time, with buttons to move to the previous or next one. Turn it on or off from + at the bottom right of the Workout tab, under Workout Options, or with Workout Focus Mode in Settings. You can switch part-way through a workout.",
       },
       {
         q: "What does Auto-Fill Sets do?",

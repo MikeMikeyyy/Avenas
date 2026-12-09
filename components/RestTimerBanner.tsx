@@ -18,9 +18,10 @@ import { useRestTimer } from "../contexts/RestTimerContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { useFloatingBars } from "../hooks/useFloatingBars";
 import { useOpenWorkoutTimer } from "../hooks/useOpenWorkoutTimer";
+import { tabBarCollapse } from "../hooks/useTabBarCollapse";
 import { RestActions, RestRing, RestTime, formatRestTime, useRestProgress } from "./RestControls";
 import { APP_LIGHT, APP_DARK } from "../constants/theme";
-import { ABOVE_KEYBOARD_TOOLS, BAR_INSET_X, BAR_SHADOW, REST_PILL_H } from "../constants/floatingBars";
+import { ABOVE_KEYBOARD_TOOLS, BAR_INSET_X, BAR_SHADOW, COLLAPSED_BAR_DROP, REST_PILL_H } from "../constants/floatingBars";
 
 export default function RestTimerBanner() {
   const { restDisplay, restBannerActive } = useRestTimer();
@@ -41,11 +42,17 @@ export default function RestTimerBanner() {
   // `bottom` that sprang between pages, a pill coming back to the Workout page
   // mounted while its `bottom` was still on the way down from the other page's
   // place (above the workout bar), and the slide-in left it up there.
+  //
+  // With the tab bar tucked away (hooks/useTabBarCollapse.ts) it comes down
+  // with it, to just above the row the Workout page's pinned buttons make with
+  // the button left in the bar's place. The bar comes back as the keyboard
+  // rises, so the two never move it at once.
   const { restBottom, restPillShown } = useFloatingBars();
   const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
   const liftStyle = useAnimatedStyle(() => {
     const keyboard = -keyboardHeight.value; // 0 closed, the keyboard's height open
-    return { transform: [{ translateY: keyboard > 0 ? -Math.max(0, keyboard + ABOVE_KEYBOARD_TOOLS - restBottom) : 0 }] };
+    const onKeyboard = keyboard > 0 ? Math.max(0, keyboard + ABOVE_KEYBOARD_TOOLS - restBottom) : 0;
+    return { transform: [{ translateY: COLLAPSED_BAR_DROP * tabBarCollapse.value - onKeyboard }] };
   });
 
   // There only while a rest runs and it's the pill's to show, sliding in and

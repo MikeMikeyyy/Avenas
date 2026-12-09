@@ -24,7 +24,9 @@ import { Ionicons } from "@expo/vector-icons";
 import Svg, { Path } from "react-native-svg";
 import NeuCard from "../components/NeuCard";
 import TrashIcon from "../components/TrashIcon";
-import { APP_LIGHT, APP_DARK, FontFamily, Colors, BUBBLE_LIGHT } from "../constants/theme";
+import { APP_LIGHT, APP_DARK, FontFamily, Colors, BUBBLE_LIGHT, ON_FILL, SETTINGS_TILE, type SettingsTileColor } from "../constants/theme";
+import type { ThemeChoice } from "../contexts/ThemeContext";
+import SettingsTile from "../components/SettingsTile";
 import AppSwitch from "../components/AppSwitch";
 import { alertMessage } from "../utils/errors";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
@@ -38,9 +40,13 @@ import { loadPlateCalcOn, loadPlateSetup, savePlateCalcOn, savePlateSetup } from
 import { loadWidgetNudge, saveWidgetNudge } from "../utils/widgetStore";
 
 // ─── Settings item types ──────────────────────────────────────────────────────
-type BaseItem     = { icon: string; label: string; renderIcon?: (c: string) => React.ReactNode };
+/** `icon` is an Ionicons name, or `renderIcon` draws one of the app's own in
+ *  the colour given; either goes white on the row's `tile`, which every row
+ *  names (null only for one that's part of the row above it, Effort As). */
+type BaseItem     = { icon: string; label: string; tile: SettingsTileColor | null; renderIcon?: (c: string) => React.ReactNode };
 type NavigateItem = BaseItem & { route?: string; onPress?: () => void };
-type ToggleItem   = BaseItem & { toggle: true };
+/** Appearance: Automatic, Light or Dark (ThemeContext's choice). */
+type AppearanceItem = BaseItem & { appearance: true };
 type UnitItem     = BaseItem & { unitToggle: true };
 type ViewModeItem = BaseItem & { viewToggle: true };
 type AutofillItem = BaseItem & { autofillToggle: true };
@@ -52,18 +58,26 @@ type PlateCalcItem = BaseItem & { plateCalcToggle: true };
 /** Your Plates: the Plate Calculator sheet on its second step alone. */
 type YourPlatesItem = BaseItem & { yourPlates: true };
 /** Set logging (utils/setLoggingStore.ts): Log Effort, which way it reads,
- *  Rate Every Set, and Drop Sets. */
+ *  and Drop Sets. */
 type EffortItem = BaseItem & { effortToggle: true };
 type EffortScaleItem = BaseItem & { effortScale: true };
-type RateEveryItem = BaseItem & { rateEveryToggle: true };
 type DropsItem = BaseItem & { dropsToggle: true };
-type SettingsItem = NavigateItem | ToggleItem | UnitItem | ViewModeItem | AutofillItem | LiveActivityItem | WidgetNudgeItem | PlateCalcItem | YourPlatesItem
-  | EffortItem | EffortScaleItem | RateEveryItem | DropsItem;
+type SettingsItem = NavigateItem | AppearanceItem | UnitItem | ViewModeItem | AutofillItem | LiveActivityItem | WidgetNudgeItem | PlateCalcItem | YourPlatesItem
+  | EffortItem | EffortScaleItem | DropsItem;
 
 /** Effort As: RPE as kept, or RIR (utils/setMarks.ts). */
 const SCALE_OPTIONS: readonly SegmentOption<EffortScale>[] = [
   { key: "rpe", label: "RPE" },
   { key: "rir", label: "RIR" },
+];
+
+/** Appearance (user request, 2026-12-09, after Bevel's): Automatic follows
+ *  the phone's own light or dark as it changes; Light and Dark are the app's
+ *  own, whatever the phone does (contexts/ThemeContext.tsx). */
+const APPEARANCE_OPTIONS: readonly SegmentOption<ThemeChoice>[] = [
+  { key: "system", label: "Auto" },
+  { key: "light", label: "Light" },
+  { key: "dark", label: "Dark" },
 ];
 
 // "Rate Avenas" opens the App Store on Avenas' Write a Review sheet. It used to
@@ -86,89 +100,112 @@ const TS   = APP_LIGHT.ts;
 const ICON = APP_LIGHT.icon;
 const DIV  = APP_LIGHT.div;
 
+// Each row's icon is white on its own coloured tile (Bevel's Settings; user
+// request, 2026-12-09: the black icons "had no identity"), filled glyphs as
+// Bevel's are. A row matching one of Bevel's takes its colour (Profile its
+// Account's teal, Notifications, Report a Bug, Request a Feature, Rate, Terms
+// and Privacy Policy theirs, Appearance its Appearance's lavender, Lock Screen
+// Workout its phone's pink, Data & Sync its Integrations' sky, Help & FAQ its
+// Knowledge Base's yellow, Your Plates its sliders' blue); the rest take
+// Bevel's others, no two alike in a card. Effort As, under Log Effort, has none.
 const SECTIONS: { title: string; items: SettingsItem[] }[] = [
   {
     title: "Account",
     items: [
-      { icon: "person-outline",        label: "Profile",          route: "/profile" },
-      { icon: "notifications-outline", label: "Notifications",     route: "/notifications" },
-      { icon: "", label: "Privacy & Security", route: "/privacy-security", renderIcon: (c: string) => (
-        <View style={{ transform: [{ scaleY: 0.9 }] }}>
-          <Ionicons name="lock-closed-outline" size={20} color={c} />
-        </View>
-      ) },
+      { icon: "person",        tile: "teal",   label: "Profile",            route: "/profile" },
+      { icon: "notifications", tile: "orange", label: "Notifications",      route: "/notifications" },
+      { icon: "lock-closed",   tile: "blue",   label: "Privacy & Security", route: "/privacy-security" },
     ],
   },
   {
     title: "App",
     items: [
-      { icon: "moon-outline",           label: "Dark Mode", toggle: true },
-      { icon: "eye-outline",            label: "Workout Focus Mode", viewToggle: true },
-      { icon: "arrow-down-circle-outline", label: "Auto-Fill Sets", autofillToggle: true },
+      { icon: "contrast",          tile: "lavender", label: "Appearance", appearance: true },
+      { icon: "eye",               tile: "indigo",   label: "Workout Focus Mode", viewToggle: true },
+      { icon: "arrow-down-circle", tile: "emerald",  label: "Auto-Fill Sets", autofillToggle: true },
       // The plates key on the keyboard tools and the plates line under the set
       // up next (utils/plates.ts; user request, 2026-11-26). On by default.
-      { icon: "", label: "Plate Calculator", plateCalcToggle: true, renderIcon: (c: string) => <PlatesIcon size={21} color={c} /> },
-      { icon: "options-outline", label: "Your Plates", yourPlates: true },
+      { icon: "", tile: "amber", label: "Plate Calculator", plateCalcToggle: true,
+        renderIcon: (c: string) => <PlatesIcon size={SETTINGS_TILE.icon} color={c} /> },
+      { icon: "options", tile: "blue", label: "Your Plates", yourPlates: true },
       // Logging a set's marks (utils/setMarks.ts; user decisions, 2026-11-26):
       // the effort chips as a set is ticked, off by default, and drop sets
       // (Add Drop Set in an exercise's ··· sheet, the D a set's number taps
       // to), on by default (user decision, 2026-11-27).
-      { icon: "speedometer-outline", label: "Log Effort", effortToggle: true },
-      { icon: "", label: "Effort As", effortScale: true, renderIcon: () => <View style={{ width: 20 }} /> },
-      // Every ticked set waits for its rating, the lock screen's too (user
-      // request, 2026-11-27). On by default.
-      { icon: "", label: "Rate Every Set", rateEveryToggle: true, renderIcon: () => <View style={{ width: 20 }} /> },
-      { icon: "trending-down-outline", label: "Drop Sets", dropsToggle: true },
+      { icon: "speedometer", tile: "orange", label: "Log Effort", effortToggle: true },
+      { icon: "", tile: null, label: "Effort As", effortScale: true },
+      { icon: "trending-down", tile: "teal", label: "Drop Sets", dropsToggle: true },
       // iOS-only: the lock-screen / Dynamic Island workout card (Live Activity).
       ...(Platform.OS === "ios"
-        ? [{ icon: "phone-portrait-outline", label: "Lock Screen Workout", liveActivityToggle: true } as SettingsItem]
+        ? [{ icon: "phone-portrait", tile: "pink", label: "Lock Screen Workout", liveActivityToggle: true } as SettingsItem]
         : []),
       // iOS-only: the home and lock screen widgets' "Open Avenas today to keep
       // your streak" (user decision, 2026-11-26). On by default.
       ...(Platform.OS === "ios"
-        ? [{ icon: "flame-outline", label: "Widget Streak Reminder", widgetNudgeToggle: true } as SettingsItem]
+        ? [{ icon: "flame", tile: "red", label: "Widget Streak Reminder", widgetNudgeToggle: true } as SettingsItem]
         : []),
-      { icon: "", label: "Units", unitToggle: true, renderIcon: (c: string) => (
-        <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-          <Path d="M15.5 9L15.5 15C15.5 15.465 15.5 15.6975 15.5511 15.8882C15.6898 16.4059 16.0941 16.8102 16.6118 16.9489C16.8025 17 17.035 17 17.5 17C17.965 17 18.1975 17 18.3882 16.9489C18.9059 16.8102 19.3102 16.4059 19.4489 15.8882C19.5 15.6975 19.5 15.465 19.5 15V9C19.5 8.535 19.5 8.3025 19.4489 8.1118C19.3102 7.5941 18.9059 7.1898 18.3882 7.0511C18.1975 7 17.965 7 17.5 7C17.035 7 16.8025 7 16.6118 7.0511C16.0941 7.1898 15.6898 7.5941 15.5511 8.1118C15.5 8.3025 15.5 8.535 15.5 9Z" stroke={c} strokeWidth="1.5" />
-          <Path d="M4.5 9L4.5 15C4.5 15.465 4.5 15.6975 4.55111 15.8882C4.68981 16.4059 5.09413 16.8102 5.61177 16.9489C5.80252 17 6.03501 17 6.5 17C6.96499 17 7.19748 17 7.38823 16.9489C7.90587 16.8102 8.31019 16.4059 8.44889 15.8882C8.5 15.6975 8.5 15.465 8.5 15V9C8.5 8.535 8.5 8.3025 8.44889 8.1118C8.31019 7.5941 7.90587 7.1898 7.38823 7.0511C7.19748 7 6.96499 7 6.5 7C6.03501 7 5.80252 7 5.61177 7.0511C5.09413 7.1898 4.68981 7.5941 4.55111 8.1118C4.5 8.3025 4.5 8.535 4.5 9Z" stroke={c} strokeWidth="1.5" />
-          <Path d="M5 10H4C2.89543 10 2 10.8954 2 12C2 13.1046 2.89543 14 4 14H5M9 12H15M19 14H20C21.1046 14 22 13.1046 22 12C22 10.8954 21.1046 10 20 10H19" stroke={c} strokeWidth="1.5" />
+      // A bar with a plate each end, its plates filled on the tile to sit with
+      // the filled glyphs round it.
+      { icon: "", tile: "lime", label: "Units", unitToggle: true, renderIcon: (c: string) => (
+        <Svg width={SETTINGS_TILE.icon} height={SETTINGS_TILE.icon} viewBox="0 0 24 24" fill="none">
+          <Path d="M15.5 9L15.5 15C15.5 15.465 15.5 15.6975 15.5511 15.8882C15.6898 16.4059 16.0941 16.8102 16.6118 16.9489C16.8025 17 17.035 17 17.5 17C17.965 17 18.1975 17 18.3882 16.9489C18.9059 16.8102 19.3102 16.4059 19.4489 15.8882C19.5 15.6975 19.5 15.465 19.5 15V9C19.5 8.535 19.5 8.3025 19.4489 8.1118C19.3102 7.5941 18.9059 7.1898 18.3882 7.0511C18.1975 7 17.965 7 17.5 7C17.035 7 16.8025 7 16.6118 7.0511C16.0941 7.1898 15.6898 7.5941 15.5511 8.1118C15.5 8.3025 15.5 8.535 15.5 9Z" fill={c} stroke={c} strokeWidth="1.5" />
+          <Path d="M4.5 9L4.5 15C4.5 15.465 4.5 15.6975 4.55111 15.8882C4.68981 16.4059 5.09413 16.8102 5.61177 16.9489C5.80252 17 6.03501 17 6.5 17C6.96499 17 7.19748 17 7.38823 16.9489C7.90587 16.8102 8.31019 16.4059 8.44889 15.8882C8.5 15.6975 8.5 15.465 8.5 15V9C8.5 8.535 8.5 8.3025 8.44889 8.1118C8.31019 7.5941 7.90587 7.1898 7.38823 7.0511C7.19748 7 6.96499 7 6.5 7C6.03501 7 5.80252 7 5.61177 7.0511C5.09413 7.1898 4.68981 7.5941 4.55111 8.1118C4.5 8.3025 4.5 8.535 4.5 9Z" fill={c} stroke={c} strokeWidth="1.5" />
+          <Path d="M5 10H4C2.89543 10 2 10.8954 2 12C2 13.1046 2.89543 14 4 14H5M9 12H15M19 14H20C21.1046 14 22 13.1046 22 12C22 10.8954 21.1046 10 20 10H19" stroke={c} strokeWidth="2" strokeLinecap="round" />
         </Svg>
       ) },
-      { icon: "cloud-outline", label: "Data & Sync", route: "/data-sync" },
-      { icon: "swap-vertical-outline", label: "Import & Export", route: "/import-export" },
+      { icon: "cloud",         tile: "sky",   label: "Data & Sync",     route: "/data-sync" },
+      { icon: "swap-vertical", tile: "green", label: "Import & Export", route: "/import-export" },
     ],
   },
   {
     title: "Safety",
     items: [
-      { icon: "people-outline", label: "Community Guidelines", route: "/community-guidelines" },
-      { icon: "ban-outline",    label: "Blocked Accounts",     route: "/blocked-accounts"     },
+      { icon: "people", tile: "lavender", label: "Community Guidelines", route: "/community-guidelines" },
+      { icon: "ban",    tile: "red",      label: "Blocked Accounts",     route: "/blocked-accounts"     },
     ],
   },
   {
     title: "Support",
     items: [
-      { icon: "document-text-outline", label: "Terms of Service",  route: "/terms-of-service" },
-      { icon: "shield-outline",        label: "Privacy Policy",    route: "/privacy-policy"   },
-      { icon: "help-circle-outline",   label: "Help & FAQ",        route: "/help-faq"         },
-      { icon: "warning-outline",       label: "Report a Bug",      route: "/report-bug"       },
-      { icon: "bulb-outline",          label: "Request a Feature", route: "/request-feature"  },
-      // Dev-only backend test harness — must never ship to users.
+      { icon: "help-circle",   tile: "yellow", label: "Help & FAQ",        route: "/help-faq"         },
+      { icon: "warning",       tile: "red",    label: "Report a Bug",      route: "/report-bug"       },
+      { icon: "bulb",          tile: "green",  label: "Request a Feature", route: "/request-feature"  },
       // App Store only: Android copies are sent by hand, with no store listing to rate.
       ...(Platform.OS === "ios"
-        ? [{ icon: "star-outline", label: "Rate Avenas", onPress: openAppStoreReview } as SettingsItem]
+        ? [{ icon: "star", tile: "sky", label: "Rate Avenas", onPress: openAppStoreReview } as SettingsItem]
         : []),
     ],
   },
+  // The legal pages in a card of their own at the end, as Bevel's (user pick,
+  // 2026-12-09): they were the first two rows of Support.
+  {
+    title: "Legal",
+    items: [
+      { icon: "document-text", tile: "grey", label: "Terms of Service", route: "/terms-of-service" },
+      { icon: "shield",        tile: "grey", label: "Privacy Policy",   route: "/privacy-policy"   },
+    ],
+  },
 ];
+
+/** A row's icon, white on its tile. A row without one (Effort As, part of Log
+ *  Effort above it) keeps the tile's room, so its words line up. */
+function RowIcon({ item }: { item: SettingsItem }) {
+  if (!item.tile) return <View style={styles.tileRoom} />;
+  return (
+    <SettingsTile color={item.tile}>
+      {item.renderIcon
+        ? item.renderIcon(ON_FILL)
+        : <Ionicons name={item.icon as any} size={SETTINGS_TILE.icon} color={ON_FILL} />}
+    </SettingsTile>
+  );
+}
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   // How far up the workout bar reaches, so the page scrolls clear of it.
   const barsReach = useFloatingBarsReach();
   const router = useRouter();
-  const { isDark, toggleDark } = useTheme();
+  const { isDark, choice, setChoice } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const { isKg, setIsKg } = useUnit();
   const { profile, resetOnboarding } = useUserProfile();
@@ -240,7 +277,7 @@ export default function SettingsScreen() {
   };
 
   // Set logging (utils/setLoggingStore.ts): Log Effort, which way it reads,
-  // Rate Every Set, and Drop Sets. Read here as the page opens; the Workout tab reads it as it
+  // and Drop Sets. Read here as the page opens; the Workout tab reads it as it
   // comes into view.
   const [setLogging, setSetLogging] = useState<SetLogging>(DEFAULT_SET_LOGGING);
   useEffect(() => {
@@ -408,16 +445,15 @@ export default function SettingsScreen() {
           <View key={section.title} style={styles.section}>
             <Text style={[styles.sectionLabel, { color: t.ts }]}>{section.title}</Text>
             <NeuCard dark={isDark} style={styles.sectionCard}>
-              {/* Effort As and Rate Every Set stay with Log Effort off: a
-                  program's targets read in it too and open the chips
-                  (utils/setMarks.ts effortTargetText, prescribesEffort). */}
+              {/* Effort As stays with Log Effort off: a program's targets
+                  read in it too (utils/setMarks.ts effortTargetText). */}
               {section.items.filter(item => plateCalcOn || !("yourPlates" in item)).map((item, i) => (
                 <View key={item.label}>
                   {i > 0 && <View style={[styles.divider, { backgroundColor: t.div }]} />}
                   {"unitToggle" in item ? (
                     <View style={styles.row}>
                       <View style={styles.rowLeft}>
-                        {item.renderIcon?.(t.icon)}
+                        <RowIcon item={item} />
                         <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
                       </View>
                       <View
@@ -458,9 +494,7 @@ export default function SettingsScreen() {
                   ) : "viewToggle" in item ? (
                     <View style={styles.row}>
                       <View style={styles.rowLeft}>
-                        {item.renderIcon
-                          ? item.renderIcon(t.icon)
-                          : <Ionicons name={item.icon as any} size={20} color={t.icon} />}
+                        <RowIcon item={item} />
                         <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
                       </View>
                       <AppSwitch
@@ -471,9 +505,7 @@ export default function SettingsScreen() {
                   ) : "autofillToggle" in item ? (
                     <View style={styles.row}>
                       <View style={styles.rowLeft}>
-                        {item.renderIcon
-                          ? item.renderIcon(t.icon)
-                          : <Ionicons name={item.icon as any} size={20} color={t.icon} />}
+                        <RowIcon item={item} />
                         <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
                       </View>
                       <AppSwitch
@@ -484,7 +516,7 @@ export default function SettingsScreen() {
                   ) : "effortToggle" in item ? (
                     <View style={styles.row}>
                       <View style={styles.rowLeft}>
-                        <Ionicons name={item.icon as any} size={20} color={t.icon} />
+                        <RowIcon item={item} />
                         <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
                       </View>
                       <AppSwitch
@@ -495,7 +527,7 @@ export default function SettingsScreen() {
                   ) : "effortScale" in item ? (
                     <View style={styles.row}>
                       <View style={styles.rowLeft}>
-                        {item.renderIcon?.(t.icon)}
+                        <RowIcon item={item} />
                         <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
                       </View>
                       <SegmentedControl
@@ -506,21 +538,10 @@ export default function SettingsScreen() {
                         style={styles.scaleSwitch}
                       />
                     </View>
-                  ) : "rateEveryToggle" in item ? (
-                    <View style={styles.row}>
-                      <View style={styles.rowLeft}>
-                        {item.renderIcon?.(t.icon)}
-                        <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
-                      </View>
-                      <AppSwitch
-                        value={setLogging.every}
-                        onValueChange={v => changeSetLogging({ every: v })}
-                      />
-                    </View>
                   ) : "dropsToggle" in item ? (
                     <View style={styles.row}>
                       <View style={styles.rowLeft}>
-                        <Ionicons name={item.icon as any} size={20} color={t.icon} />
+                        <RowIcon item={item} />
                         <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
                       </View>
                       <AppSwitch
@@ -531,9 +552,7 @@ export default function SettingsScreen() {
                   ) : "plateCalcToggle" in item ? (
                     <View style={styles.row}>
                       <View style={styles.rowLeft}>
-                        {item.renderIcon
-                          ? item.renderIcon(t.icon)
-                          : <Ionicons name={item.icon as any} size={20} color={t.icon} />}
+                        <RowIcon item={item} />
                         <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
                       </View>
                       <AppSwitch
@@ -544,9 +563,7 @@ export default function SettingsScreen() {
                   ) : "liveActivityToggle" in item ? (
                     <View style={styles.row}>
                       <View style={styles.rowLeft}>
-                        {item.renderIcon
-                          ? item.renderIcon(t.icon)
-                          : <Ionicons name={item.icon as any} size={20} color={t.icon} />}
+                        <RowIcon item={item} />
                         <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
                       </View>
                       <AppSwitch
@@ -557,7 +574,7 @@ export default function SettingsScreen() {
                   ) : "widgetNudgeToggle" in item ? (
                     <View style={styles.row}>
                       <View style={styles.rowLeft}>
-                        <Ionicons name={item.icon as any} size={20} color={t.icon} />
+                        <RowIcon item={item} />
                         <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
                       </View>
                       <AppSwitch
@@ -565,17 +582,18 @@ export default function SettingsScreen() {
                         onValueChange={toggleWidgetNudge}
                       />
                     </View>
-                  ) : "toggle" in item ? (
+                  ) : "appearance" in item ? (
                     <View style={styles.row}>
                       <View style={styles.rowLeft}>
-                        {item.renderIcon
-                          ? item.renderIcon(t.icon)
-                          : <Ionicons name={item.icon as any} size={20} color={t.icon} />}
+                        <RowIcon item={item} />
                         <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
                       </View>
-                      <AppSwitch
-                        value={isDark}
-                        onValueChange={toggleDark}
+                      <SegmentedControl
+                        options={APPEARANCE_OPTIONS}
+                        value={choice}
+                        onChange={setChoice}
+                        segmentLabel={label => `Appearance ${label === "Auto" ? "Automatic, following your phone" : label}`}
+                        style={styles.appearanceSwitch}
                       />
                     </View>
                   ) : (
@@ -601,9 +619,7 @@ export default function SettingsScreen() {
                       }}
                     >
                       <View style={styles.rowLeft}>
-                        {item.renderIcon
-                          ? item.renderIcon(t.icon)
-                          : <Ionicons name={item.icon as any} size={20} color={t.icon} />}
+                        <RowIcon item={item} />
                         <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
                       </View>
                       <Ionicons name="chevron-forward" size={18} color={t.ts} />
@@ -615,11 +631,14 @@ export default function SettingsScreen() {
           </View>
         ))}
 
-        {/* Sign out */}
+        {/* Sign out. Its red icon has no tile (the screenshots of Bevel's
+            didn't show its own), in the tiles' room so its words line up. */}
         <NeuCard dark={isDark} style={styles.signOutCard}>
           <TouchableOpacity activeOpacity={0.7} style={styles.row} onPress={handleSignOut}>
             <View style={styles.rowLeft}>
-              <Ionicons name="log-out-outline" size={20} color={Colors.error} />
+              <View style={styles.tileRoom}>
+                <Ionicons name="log-out-outline" size={20} color={Colors.error} />
+              </View>
               <Text style={[styles.rowLabel, { color: Colors.error }]}>Sign Out</Text>
             </View>
           </TouchableOpacity>
@@ -629,7 +648,9 @@ export default function SettingsScreen() {
         <NeuCard dark={isDark} style={styles.signOutCard}>
           <TouchableOpacity activeOpacity={0.7} style={styles.row} onPress={handleDeleteAccount}>
             <View style={styles.rowLeft}>
-              <TrashIcon size={20} color={Colors.error} />
+              <View style={styles.tileRoom}>
+                <TrashIcon size={20} color={Colors.error} />
+              </View>
               <Text style={[styles.rowLabel, { color: Colors.error }]}>Delete Account</Text>
             </View>
           </TouchableOpacity>
@@ -640,7 +661,9 @@ export default function SettingsScreen() {
           <NeuCard dark={isDark} style={styles.signOutCard}>
             <TouchableOpacity activeOpacity={0.7} style={styles.row} onPress={handleResetOnboarding}>
               <View style={styles.rowLeft}>
-                <Ionicons name="refresh-outline" size={20} color={t.ts} />
+                <View style={styles.tileRoom}>
+                  <Ionicons name="refresh-outline" size={20} color={t.ts} />
+                </View>
                 <Text style={[styles.rowLabel, { color: t.ts }]}>Reset Onboarding (dev)</Text>
               </View>
             </TouchableOpacity>
@@ -679,9 +702,15 @@ const styles = StyleSheet.create({
   divider:           { height: 1, backgroundColor: DIV, marginHorizontal: 16 },
   row:               { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 16 },
   rowLeft:           { flexDirection: "row", alignItems: "center", gap: 12 },
+  // A tile's room, for a row whose icon has none.
+  tileRoom:          { width: SETTINGS_TILE.size, height: SETTINGS_TILE.size, alignItems: "center", justifyContent: "center" },
   rowLabel:          { fontFamily: FontFamily.regular, fontSize: 16, color: TP },
   // Effort As: RPE or RIR, the width of the unit switch beside it.
   scaleSwitch:       { width: 132 },
+  // Appearance: Auto, Light, Dark. As wide as fits beside its word on the
+  // narrowest iPhone (375pt: 303 inside the card, 29 + 12 + the word's ~86
+  // before it), each segment about Effort As's.
+  appearanceSwitch:  { width: 168 },
   signOutCard:       { borderRadius: 18, marginBottom: 12 },
   unitToggle: { flexDirection: "row", borderRadius: 20, padding: 3 },
   unitPill:   { position: "absolute", top: 3, left: 3, bottom: 3, borderRadius: 17, shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowRadius: 4, elevation: 3 },

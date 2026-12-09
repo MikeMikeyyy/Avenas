@@ -38,7 +38,7 @@ import { computeMuscleGroupStats } from "./progressStats";
 import { dayExercises, programDays } from "./programDays";
 import { startsLater } from "./programStart";
 import { exerciseIdentity } from "./exerciseNames";
-import { marksInWords, normalRpe } from "./setMarks";
+import { isFailureSet, marksInWords, normalRpe } from "./setMarks";
 import { formatWeightForDisplay, loggedKg, prescribedWeight, SAME_KG, toDisplayWeight, trimNumber, unitLabel, unitOf } from "./units";
 import { getEffectiveToday, resolveWorkoutForDate, type DayOverride } from "./workout";
 
@@ -101,8 +101,9 @@ function loggedSet(ex: CompletedExercise, weight: string, reps: string, isKg: bo
 }
 
 /** A program exercise's working sets, collapsed: "4 x 6-8 @ 80 kg",
- *  "3 x 8, 1 x 6", "3 x 30s". Warm-ups counted, not listed. `brief` leaves
- *  out the weights and the warm-ups (a past program's days). */
+ *  "3 x 8, 1 x 6", "3 x 30s", "3 x 8 RPE 8, 1 x 8 to failure". Warm-ups
+ *  counted, not listed. `brief` leaves out the weights and the warm-ups (a
+ *  past program's days). */
 function prescription(ex: Exercise, isKg: boolean, brief = false): string {
   // The straight sets; a drop set is counted after them (utils/setMarks.ts).
   const working = (ex.sets ?? []).filter(s => s.type === "working" && !s.drop);
@@ -116,9 +117,10 @@ function prescription(ex: Exercise, isKg: boolean, brief = false): string {
     const load = !brief && s.weightKg && num(s.weightKg)
       ? (() => { const w = prescribedWeight(s.weightKg, s.weightUnit, isKg); return ` @ ${w.text} ${unitLabel(w.unit)}`; })()
       : "";
-    // Its effort target, as RPE (utils/setMarks.ts).
+    // Its effort target, as RPE, or to failure (utils/setMarks.ts
+    // isFailureSet: failure wins over an RPE an older build left on it).
     const target = normalRpe(s.rpe);
-    const effort = target !== undefined ? ` RPE ${trimNumber(target, 1)}` : "";
+    const effort = isFailureSet(s) ? " to failure" : target !== undefined ? ` RPE ${trimNumber(target, 1)}` : "";
     const text = ex.isIsometric ? `${reps}s${load}${effort}` : `${reps}${load}${effort}`;
     const last = parts[parts.length - 1];
     if (last && last.text === text) last.count += 1;

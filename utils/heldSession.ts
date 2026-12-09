@@ -98,3 +98,29 @@ export function sameWorkout(a: SessionWorkout, b: SessionWorkout): boolean {
   if (a.dayId && b.dayId) return a.dayId === b.dayId;
   return a.name.trim().toLowerCase() === b.name.trim().toLowerCase();
 }
+
+/** What the Workout tab asks before another workout takes the place of one
+ *  under way (user request, 2026-12-08: Workout Options stays on a workout
+ *  that's running, so Change Workout Day and Custom Workout can be reached
+ *  with sets logged). Asked as the change is made, a day picked or a custom
+ *  workout begun, never on the way there (utils/sessionPrompts.ts). `name` as
+ *  the tab shows it. */
+export function workoutGoesMessage(name: string): string {
+  return `Your current workout, "${name}", will be deleted with everything logged in it. Do you want to continue?`;
+}
+
+/** What a day picked on Change Workout Day means for the workout the tab
+ *  holds. `under`: the workout under way (started), null when none is, and
+ *  `custom` on it when it's a custom workout. `picked`: the day picked, null
+ *  for Rest Day.
+ *   - "pick": nothing's under way, so the pick goes ahead as it always has
+ *     (one shaped before it started goes without a word: nothing's logged).
+ *   - "same": the day under way was picked again. Nothing to change, and
+ *     putting it on today afresh would empty it.
+ *   - "ask": another workout would take its place: workoutGoesMessage first.
+ *  A custom workout is never a program's day, even one of its name. */
+export function dayPickOver(under: SessionWorkout | null, picked: SessionWorkout | null): "pick" | "same" | "ask" {
+  if (!under) return "pick";
+  if (picked && !under.custom && sameWorkout(under, picked)) return "same";
+  return "ask";
+}

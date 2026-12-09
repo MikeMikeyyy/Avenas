@@ -10,10 +10,11 @@ import { Ionicons } from "@expo/vector-icons";
 import NeuCard from "../../NeuCard";
 import ExerciseImage from "../../ExerciseImage";
 import BuilderMark from "../../icons/BuilderMark";
+import AiBadge from "../../AiBadge";
 import {
-  ACCT, APP_DARK, APP_LIGHT, BTN_SLATE, BTN_SLATE_DARK, FontFamily, NEU_BG, NEU_BG_DARK, ON_FILL, accentTextColor,
+  ACCT, APP_DARK, APP_LIGHT, BTN_SLATE, FontFamily, NEU_BG, NEU_BG_DARK, ON_FILL, accentTextColor,
 } from "../../../constants/theme";
-import { darkGlow, glowOpacity } from "../../../constants/buttons";
+import { CARD_BUTTON_BORDER, glowOpacity } from "../../../constants/buttons";
 import { sentGradient } from "../../../constants/chat";
 import { useMockupWidth } from "./mockupWidth";
 
@@ -35,6 +36,8 @@ const DAY = 30;
 /** The chat bubble's round corners, as components/trainer/ChatBubble.tsx's. */
 const BIG = 20;
 const SMALL = 6;
+/** The Start pill's room at each side of its word. */
+const START_PAD = 14;
 
 interface MockupProps {
   dark: boolean;
@@ -115,7 +118,6 @@ export default function ProgramMockup({ dark, active }: MockupProps) {
   });
 
   const grad = sentGradient("green");
-  const slate = dark ? BTN_SLATE_DARK : BTN_SLATE;
 
   return (
     <View style={[styles.wrap, { width: w }]}>
@@ -142,8 +144,12 @@ export default function ProgramMockup({ dark, active }: MockupProps) {
               <Text style={[styles.todayTitle, { color: t.tp }]}>Today: Legs</Text>
               <Text style={[styles.todaySub, { color: t.ts }]}>Back Squat, then 4 more</Text>
             </View>
-            <View style={[styles.start, { backgroundColor: slate }]}>
-              <Text style={[styles.startText, { color: dark ? APP_DARK.bg : ON_FILL }]}>Start</Text>
+            {/* Home's Start Workout button, small: the slate with white words
+                in both themes, and on dark a hairline round it (app/(tabs)/
+                home.tsx StartPill), its padding a hairline less there so the
+                pill stays its size. */}
+            <View style={[styles.start, dark && { borderWidth: CARD_BUTTON_BORDER, borderColor: t.div, paddingHorizontal: START_PAD - CARD_BUTTON_BORDER }]}>
+              <Text style={styles.startText}>Start</Text>
             </View>
           </View>
         </View>
@@ -153,9 +159,8 @@ export default function ProgramMockup({ dark, active }: MockupProps) {
         <NeuCard dark={dark} radius={22} style={styles.card}>
           <View style={styles.builderInner}>
             <View style={styles.builderHead}>
-              <View style={[styles.mark, darkGlow(styles.mark, dark)]}>
-                <BuilderMark size={15} color={ON_FILL} />
-              </View>
+              {/* The Builder's badge, as on My Programs' Build with AI. */}
+              <AiBadge Mark={BuilderMark} size={26} radius={9} markSize={15} isDark={dark} />
               <Text style={[styles.builderName, { color: t.tp }]}>Program Builder</Text>
             </View>
             {/* The person's message, as the Builder's chat draws it. */}
@@ -201,15 +206,10 @@ const styles = StyleSheet.create({
   todayText:    { flex: 1 },
   todayTitle:   { fontFamily: FontFamily.bold, fontSize: 15 },
   todaySub:     { fontFamily: FontFamily.semibold, fontSize: 13, marginTop: 1 },
-  start:        { height: 34, borderRadius: 17, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
-  startText:    { fontFamily: FontFamily.bold, fontSize: 14 },
+  start:        { height: 34, borderRadius: 17, paddingHorizontal: START_PAD, alignItems: "center", justifyContent: "center", backgroundColor: BTN_SLATE },
+  startText:    { fontFamily: FontFamily.bold, fontSize: 14, color: ON_FILL },
   builderInner: { paddingVertical: 12, paddingHorizontal: 14, gap: 8 },
   builderHead:  { flexDirection: "row", alignItems: "center", gap: 8 },
-  // The Builder's mark on its own green, as on My Programs' Build with AI.
-  mark:         {
-    width: 26, height: 26, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: ACCT,
-    shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.7, shadowRadius: 6,
-  },
   builderName:  { fontFamily: FontFamily.bold, fontSize: 14 },
   bubbleGlow:   {
     alignSelf: "flex-end", maxWidth: "85%",

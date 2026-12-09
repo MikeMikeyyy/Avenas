@@ -139,9 +139,10 @@ export type LockScreenTick = { exId: string; setType: "warmup" | "working"; setI
  * stamped with when it was ticked there so the set ticked last stays right
  * (and an untick it had is cleared, as a tick in the app clears it). A set
  * already ticked, or no longer there, is left alone. It used to come back
- * ticked but empty (user report, 2026-10-05). A working set of an exercise
- * `asksRating` says is rated comes back with its effort chips open, to rate
- * in the app (Settings' Rate Every Set, utils/setMarks.ts ratingAsked).
+ * ticked but empty (user report, 2026-10-05). A working set `asksRating` says
+ * is rated (given its exercise, the exercise's working rows and its place in
+ * them: a set to failure asks by itself, utils/setMarks.ts toFailureAt) comes
+ * back with its effort chips open, to rate in the app (ratingAsked).
  */
 export function logWithLockScreenTicks<
   S extends LiveSet,
@@ -150,7 +151,7 @@ export function logWithLockScreenTicks<
   log: Record<string, X>,
   ticks: readonly LockScreenTick[],
   prevHintsFor: (exerciseId: string) => readonly string[] | undefined,
-  asksRating: (exerciseId: string) => boolean = () => false,
+  asksRating: (exerciseId: string, working: readonly S[], setIdx: number) => boolean = () => false,
 ): Record<string, X> {
   let next = log;
   for (const t of ticks) {
@@ -160,7 +161,7 @@ export function logWithLockScreenTicks<
     if (!exLog || !sets || !set || set.done) continue;
     const updated = [...sets];
     const prevHint = prevHintsFor(t.exId)?.[flatIndexOf(exLog.warmup.length, t.setType, t.setIdx)];
-    const rate = t.setType === "working" && asksRating(t.exId);
+    const rate = t.setType === "working" && asksRating(t.exId, exLog.working, t.setIdx);
     updated[t.setIdx] = { ...set, ...prevFillFor(set, prevHint), done: true, doneAt: t.ts, untickedAt: undefined, ...(rate ? { toRate: true as const } : {}) };
     next = { ...next, [t.exId]: { ...exLog, [t.setType]: updated } };
   }

@@ -18,6 +18,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../../constants/floatingBars";
 import { useFloatingBarsReach } from "../../hooks/useFloatingBars";
+import { useTabBarScroll } from "../../hooks/useTabBarCollapse";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import MaskedView from "../MaskedView";
@@ -88,6 +89,9 @@ export default function MyPTHome() {
   const insets = useSafeAreaInsets();
   // How far up the workout bar reaches, so the page scrolls clear of it.
   const barsReach = useFloatingBarsReach();
+  // A scroll down tucks the tab bar away, and the page back at its top brings
+  // it back.
+  const tabBarScroll = useTabBarScroll();
   const router = useRouter();
   const { byPerson: unreadByPerson, refresh: refreshUnread } = useUnreadMessages();
   // The account this page's data belongs to. Constant for the page's life: the
@@ -355,6 +359,7 @@ export default function MyPTHome() {
         // +50 top: where every tab's title sits (Home's greeting), as on
         // PTHome — keep the two hub views in sync.
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: insets.top + 50, paddingBottom: scrollEndPadding(insets.bottom + 140, barsReach) }}
+        {...tabBarScroll}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}

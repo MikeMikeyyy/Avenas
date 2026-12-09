@@ -12,10 +12,17 @@
 // reports it). The app's bar stands in until the first report, a moment after
 // launch.
 
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 
 import { NAV_BAR_TOP, aboveRestOnTab, barHideY, tabBarClearance } from "../constants/floatingBars";
+
+/** Whether a page is one of the tabs, which the tabs layout hands its pages
+ *  (app/(tabs)/_layout.tsx); false on a screen pushed over them. A tab page's
+ *  scrolling tucks the bar away (hooks/useTabBarCollapse.ts), and under
+ *  Apple's bar it keeps its scroll view where iOS finds it
+ *  (components/FadeScreen.tsx). */
+export const TabPageContext = createContext(false);
 
 /** Whether the tabs are Apple's own bar: iOS 26 and later, where it's Liquid
  *  Glass that a finger can press, hold and slide across between tabs (user
