@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, type ReactNode } from "react";
-import { View, Text, StyleSheet, Image, Animated, TouchableOpacity } from "react-native";
+import { View, Text, StyleSheet, Image, Animated, TouchableOpacity, Alert } from "react-native";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 
@@ -48,6 +48,9 @@ import InsightsCard from "../../components/InsightsCard";
 import ConnectCard from "../../components/ConnectCard";
 import { tabScreen } from "../../components/TabScreen";
 import StreakProfilePill, { STREAK_PROFILE_PILL_H } from "../../components/StreakProfilePill";
+import UndoToast from "../../components/UndoToast";
+import { unshareWorkout } from "../../lib/groupWins";
+import { takeSharedWorkout, type SharedWorkoutNotice } from "../../utils/sharedWorkoutNotice";
 
 /** The Avenas mark at the top left: its image's box, standing at the safe
  *  area's top. The mark is centred in its image (its ink runs from row 528 to
@@ -341,6 +344,21 @@ function HomeScreen() {
   // Workout screen through the shared getEffectiveToday logic.
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
   useDayRollover(loadData);
+
+  // A workout just shared to a group from the pages after Finish, which close
+  // as it's shared and land here (utils/sharedWorkoutNotice.ts): where it
+  // went, at the top, with Undo for a few seconds.
+  const [sharedNotice, setSharedNotice] = useState<SharedWorkoutNotice | null>(null);
+  useFocusEffect(useCallback(() => {
+    const notice = takeSharedWorkout();
+    if (notice) setSharedNotice(notice);
+  }, []));
+  const undoShared = (notice: SharedWorkoutNotice) => {
+    unshareWorkout(notice.owner, notice.ids).catch(e => {
+      if (__DEV__) console.warn("[avenas]", "unshare workout", e);
+      Alert.alert("Couldn't Undo", "It's still shared. Check your connection and try again.");
+    });
+  };
   // And when the account's other phone's changes merge in while Home is up.
   useSyncedDataReload(loadData);
 
@@ -868,6 +886,19 @@ function HomeScreen() {
         onStreak={() => router.navigate("/streak")}
         onProfile={() => router.navigate("/settings")}
       />
+
+      {/* Over the logo and the pill: a workout just shared, and its Undo. */}
+      {sharedNotice ? (
+        <View style={styles.toastLayer} pointerEvents="box-none">
+          <UndoToast
+            key={sharedNotice.ids.join(",")}
+            message={sharedNotice.message}
+            onUndo={() => undoShared(sharedNotice)}
+            onHidden={() => setSharedNotice(null)}
+            needsConnection
+          />
+        </View>
+      ) : null}
     </FadeScreen>
   );
 }
@@ -889,6 +920,8 @@ const styles = StyleSheet.create({
   // to the left, and the profile circle stays where it is. Never give this a
   // width or a `left`: that's what would pin its left end and clip the count.
   headerPill: { position: "absolute", right: 20, zIndex: 10 },
+  // Over everything on the page, the logo and the pill included.
+  toastLayer: { ...StyleSheet.absoluteFill, zIndex: 20 },
   workoutCard: { marginBottom: 20, borderRadius: 24 },
   workoutCardInner: { padding: 20, gap: 18 },
   workoutRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },

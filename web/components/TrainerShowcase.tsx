@@ -14,7 +14,7 @@ const ITEMS: { icon: LucideIcon; title: string; body: string; screen: Screen }[]
     body: "Clients send the programs they build for you to check.",
     screen: SCREENS.trainerReview,
   },
-  { icon: Users, title: "Groups", body: "Train people together and see their Recent Wins.", screen: SCREENS.trainerGroup },
+  { icon: Users, title: "Groups", body: "Train people together and follow their Group Activity.", screen: SCREENS.trainerGroup },
   { icon: MessageCircle, title: "Messages", body: "Chat one to one or with a whole group.", screen: SCREENS.trainerChat },
 ];
 

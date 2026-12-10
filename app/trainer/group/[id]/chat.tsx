@@ -65,7 +65,8 @@ import {
   markDeletedForMe, reactionsWithout, unmarkDeletedForMe, withHiddenQuotes, withQuotesShown, withReaction,
 } from "../../../../utils/chatMessages";
 import { sendProgramToGroup } from "../../../../utils/chatProgramSend";
-import { filesOf, keepSending, pickChatMedia, sendMediaToGroup, sendingMessage, withSent } from "../../../../utils/chatMediaSend";
+import { filesOf, pickChatMedia, sendMediaToGroup, sendingMessage } from "../../../../utils/chatMediaSend";
+import { keepSending, sendingTextMessage, withSent, withTextSent } from "../../../../utils/chatSending";
 import { removeChatFiles, type ReadyMedia } from "../../../../lib/chatMedia";
 import { MediaSendStep } from "../../../../components/trainer/MediaSendStep";
 import { reportTextOf } from "../../../../utils/chatMedia";
@@ -211,14 +212,30 @@ export default function GroupThreadScreen() {
     }, [groupId, refresh]),
   );
 
-  // Throws on failure — ChatThreadView restores the draft and alerts.
-  const send = useCallback(async (text: string, replyTo: QuotedMessage | null) => {
-    if (!groupId) return;
-    const uid = await getMyUid();
-    if (!uid) throw new Error("not signed in");
-    const msg = await sendGroupMessage(uid, groupId, text, members, replyTo ?? undefined);
-    setMessages(prev => (prev.some(m => m.id === msg.id) ? prev : [msg, ...prev]));
-  }, [groupId, members]);
+  /** What's typed: shown at once under the thread's id for it (it flies in
+   *  from the box), then as sent; gone again if it didn't go, and then this
+   *  throws (ChatThreadView restores the draft and alerts). */
+  const send = useCallback(async (text: string, replyTo: QuotedMessage | null, localId: string) => {
+    if (!groupId) throw new Error("no group");
+    // Mine, so only my side of a run needs it: who I am comes with the sent one.
+    const pending: GroupMessage = {
+      ...sendingTextMessage(localId, text, replyTo),
+      senderId: myUid ?? "",
+      senderName: me?.name ?? "",
+      senderPhotoUri: me?.photoUri,
+    };
+    setMessages(prev => [pending, ...prev]);
+    try {
+      const uid = myUid ?? (await getMyUid());
+      if (!uid) throw new Error("not signed in");
+      const msg = await sendGroupMessage(uid, groupId, text, members, replyTo ?? undefined);
+      // A refresh may have brought it in already (withTextSent keeps one).
+      setMessages(prev => withTextSent(prev, localId, msg));
+    } catch (e) {
+      setMessages(prev => prev.filter(m => m.id !== localId));
+      throw e;
+    }
+  }, [groupId, members, me, myUid]);
 
   /** A voice message (0076): shown at once, played from this phone while it
    *  uploads, then the message as sent; gone again if it didn't go, and the

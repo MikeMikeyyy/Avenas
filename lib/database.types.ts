@@ -22,8 +22,9 @@ export type ProfileRow = {
   /** Whether connections may see last_active_at (migration 0009). When false,
    *  get_my_connections returns this account's last_active_at as NULL. */
   share_activity: boolean;
-  /** Whether this account's wins (shared_wins) show in its groups' Recent
-   *  Wins (migration 0070). When false, get_group_wins returns none of them. */
+  /** Whether this account's wins (shared_wins cards) show in its groups'
+   *  Group Activity (migration 0070). When false, get_group_activity returns
+   *  none of them; a workout shared to a group by hand still shows (0079). */
   share_wins: boolean;
   flame_preference: string | null;
   streak: Record<string, unknown>;

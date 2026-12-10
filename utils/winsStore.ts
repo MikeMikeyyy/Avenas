@@ -1,6 +1,6 @@
 // utils/winsStore.ts
 //
-// This phone's wins kept in step with its groups' Recent Wins (migration 0070,
+// This phone's wins kept in step with its groups' Group Activity (migration 0070,
 // utils/groupWins.ts): its achievement cards (Home's) shared, and the wins of
 // sessions it has deleted taken back. Run as an achievement is earned and
 // each time the app opens and is left (components/GroupWinsWatcher.tsx), in

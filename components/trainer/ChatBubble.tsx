@@ -41,8 +41,15 @@
 // whom, and the words answered, a tap away from scrolling to them), and
 // REACTIONS sit in a pill on the bubble's foot, its most used emoji and how
 // many; a tap on it says who reacted with what.
+//
+// A message SENT FROM THE BOX (user request, 2026-12-10, after Instagram's)
+// flies in from the box to its place: the thread draws a copy of the bubble
+// flying (ChatThreadView) while this one is `arriving`, laid out where it'll
+// be but not drawn, and says where it is on screen as it's laid out
+// (`onPlaced`); its time and a reply's quote fade in once it lands
+// (ArrivalFade). Still on its way, its time says "Sending…".
 
-import { useRef } from "react";
+import { type ReactNode, useRef } from "react";
 import { View, Text, StyleSheet, Pressable, type ViewInstance } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -55,12 +62,17 @@ import { clockTime, reactionSummary } from "../../utils/chatMessages";
 import ProgramMessageCard, { type ProgramCardStatus } from "./ProgramMessageCard";
 import MediaMessageBubble from "./MediaMessageBubble";
 import VoiceMessageBubble from "./VoiceMessageBubble";
+import ArrivalFade from "./ArrivalFade";
 import type { RunPlace } from "./ChatThreadView";
 
 /** A bubble's corners: round, but tucked in on the sender's side, below the
  *  first of a run and at the tail. */
 const BIG = 20;
 const SMALL = 6;
+/** The room round a bubble's words: where they start in it, for the copy
+ *  flying in from the box, whose words start where the box's were. */
+export const BUBBLE_PAD_X = 14;
+export const BUBBLE_PAD_Y = 10;
 /** A group's face beside a received bubble, and the gap to it. */
 export const BUBBLE_FACE = 28;
 export const BUBBLE_FACE_GAP = 8;
@@ -117,12 +129,19 @@ interface Props {
   onUndoDelete?: () => void;
   /** Undo needs the server, which isn't there: it fades. */
   undoOffline?: boolean;
+  /** Sent from the box: flying in (true; the thread's copy stands in for it,
+   *  so it's laid out but not drawn), or just landed (false: its time and a
+   *  reply's quote fade in). Every other message: left out. */
+  arriving?: boolean;
+  /** Where the bubble is on screen, as it's laid out: where the copy flying
+   *  in from the box lands. */
+  onPlaced?: (frame: BubbleFrame) => void;
 }
 
 export default function ChatBubble({
   msg, senderName, senderId, senderPhotoUri, senderInitials, authorName, tone = "green", run,
   onHold, held, lifted, quote, onQuotePress, onReactionsPress, program, onOpen, mediaUri, onOpenMedia,
-  onBubbleCenter, onUndoDelete, undoOffline,
+  onBubbleCenter, onUndoDelete, undoOffline, arriving, onPlaced,
 }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -271,6 +290,14 @@ export default function ChatBubble({
     if (!onHold) return;
     bubbleRef.current?.measureInWindow((x, y, width, height) => onHold({ x, y, width, height }));
   };
+  /** Where it is on screen, for the copy flying in from the box. */
+  const place = () => {
+    if (!onPlaced) return;
+    bubbleRef.current?.measureInWindow((x, y, width, height) => onPlaced({ x, y, width, height }));
+  };
+  /** Its time and a reply's quote: as ever, or, sent from the box, hidden
+   *  while it flies in and faded in as it lands. */
+  const landing = (node: ReactNode) => (arriving === undefined ? node : <ArrivalFade arriving={arriving}>{node}</ArrivalFade>);
   /** A tap: a program opens, a photo or video opens full screen; words do
    *  nothing (a hold is their menu). */
   const tap = onOpen ?? onOpenMedia;
@@ -286,7 +313,7 @@ export default function ChatBubble({
         {!msg.mine && senderName && first && !quote ? (
           <Text style={[styles.senderName, { color: t.ts }]} numberOfLines={1}>{senderName}</Text>
         ) : null}
-        {quote ? (
+        {quote ? landing(
           <Pressable
             onPress={onQuotePress}
             style={[styles.quoteWrap, { alignItems: msg.mine ? "flex-end" : "flex-start" }]}
@@ -301,7 +328,7 @@ export default function ChatBubble({
             <View style={[styles.quoteBox, corners, { backgroundColor: t.field, borderColor: t.div }]}>
               <Text style={[styles.quoteText, { color: t.ts }]} numberOfLines={2}>{quote.text}</Text>
             </View>
-          </Pressable>
+          </Pressable>,
         ) : null}
         <Pressable
           onPress={tap}
@@ -322,7 +349,15 @@ export default function ChatBubble({
             ? e => onBubbleCenter(rowGap.marginTop + e.nativeEvent.layout.y + e.nativeEvent.layout.height / 2)
             : undefined}
         >
-          <View ref={bubbleRef} collapsable={false}>{bubble}</View>
+          {/* Flying in from the box, the thread's copy is what's drawn. */}
+          <View
+            ref={bubbleRef}
+            collapsable={false}
+            style={arriving ? styles.held : undefined}
+            onLayout={onPlaced ? place : undefined}
+          >
+            {bubble}
+          </View>
         </Pressable>
         {summary.total > 0 ? (
           <Pressable
@@ -341,8 +376,10 @@ export default function ChatBubble({
             </View>
           </Pressable>
         ) : null}
-        {last ? (
-          <Text style={[styles.time, { color: t.ts, textAlign: msg.mine ? "right" : "left" }]}>{clockTime(msg.sentAtISO)}</Text>
+        {last ? landing(
+          <Text style={[styles.time, { color: t.ts, textAlign: msg.mine ? "right" : "left" }]}>
+            {msg.sending ? "Sending…" : clockTime(msg.sentAtISO)}
+          </Text>,
         ) : null}
       </View>
     </View>
@@ -362,7 +399,7 @@ const styles = StyleSheet.create({
   liftRow:    { flexDirection: "row", alignItems: "flex-end", gap: BUBBLE_FACE_GAP },
   senderName:     { fontFamily: FontFamily.semibold, fontSize: 11, marginBottom: 3, marginHorizontal: 4 },
   senderInitials: { fontFamily: FontFamily.bold, fontSize: 10 },
-  bubble:     { paddingHorizontal: 14, paddingVertical: 10 },
+  bubble:     { paddingHorizontal: BUBBLE_PAD_X, paddingVertical: BUBBLE_PAD_Y },
   clip:       { overflow: "hidden" },
   // A fade, never a scale: the hold measures the bubble while it's pressed,
   // and a scaled one measured narrower, so the lifted copy's words wrapped

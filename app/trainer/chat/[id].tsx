@@ -51,7 +51,8 @@ import {
 } from "../../../utils/chatMessages";
 import { programOptionsWith } from "../../../utils/chatPrograms";
 import { sendProgramToPerson } from "../../../utils/chatProgramSend";
-import { filesOf, keepSending, pickChatMedia, sendMediaToPerson, sendingMessage, withSent } from "../../../utils/chatMediaSend";
+import { filesOf, pickChatMedia, sendMediaToPerson, sendingMessage } from "../../../utils/chatMediaSend";
+import { keepSending, sendingTextMessage, withSent, withTextSent } from "../../../utils/chatSending";
 import { removeChatFiles, type ReadyMedia } from "../../../lib/chatMedia";
 import { MediaSendStep } from "../../../components/trainer/MediaSendStep";
 import { reportTextOf } from "../../../utils/chatMedia";
@@ -465,11 +466,19 @@ export default function ChatThreadScreen() {
     }
   };
 
-  // Throws on failure — ChatThreadView restores the draft and alerts.
-  const send = useCallback(async (text: string, replyTo: QuotedMessage | null) => {
-    if (!contactId) return;
-    const msg = await appendMessage(contactId, text, replyTo ?? undefined);
-    setMessages(prev => [msg, ...prev]); // prepend → bottom of inverted list
+  /** What's typed: shown at once under the thread's id for it (it flies in
+   *  from the box), then as sent; gone again if it didn't go, and then this
+   *  throws (ChatThreadView restores the draft and alerts). */
+  const send = useCallback(async (text: string, replyTo: QuotedMessage | null, localId: string) => {
+    if (!contactId) throw new Error("no conversation");
+    setMessages(prev => [sendingTextMessage(localId, text, replyTo), ...prev]); // bottom of the inverted list
+    try {
+      const msg = await appendMessage(contactId, text, replyTo ?? undefined);
+      setMessages(prev => withTextSent(prev, localId, msg));
+    } catch (e) {
+      setMessages(prev => prev.filter(m => m.id !== localId));
+      throw e;
+    }
   }, [contactId]);
 
   /** A voice message (0076): shown at once, played from this phone while it

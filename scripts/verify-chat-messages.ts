@@ -6,7 +6,9 @@
 // quote (a message deleted, or hidden from me, never quoted in its words),
 // and when a message was sent as the menu says it. Delete for you (0078):
 // what can be ticked, its question and banner, its Undo, and how this phone's
-// lists and the server's come together (utils/messageHides.ts).
+// lists and the server's come together (utils/messageHides.ts). A message on
+// its way (utils/chatSending.ts): a text one shown at once and kept in the
+// row it flew into once it's sent, one copy whatever a refresh brought in.
 //
 // Run: npx tsx scripts/verify-chat-messages.ts
 
@@ -19,6 +21,7 @@ import {
   attachmentOf, chatProgramKey, declineWords, programAttachment, programMessageBody, programOptionsWith,
 } from "../utils/chatPrograms";
 import { scheduleLine } from "../utils/programSchedule";
+import { keepSending, sendingTextMessage, withSent, withTextSent } from "../utils/chatSending";
 import {
   chatMediaFolder, durationLabel, fitMedia, isPictureAttachment, mediaAttachmentOf, mediaMessageBody, reportTextOf,
   VOICE_MAX_SECONDS, VOICE_MESSAGE_BODY, voiceAttachmentOf,
@@ -270,6 +273,49 @@ eq(reportTextOf({ text: "hi" }), "hi", "...and a message's words alone when that
   eq(mergeHides({ hidden: [], deletedForMe: [] }, [], new Set(), isCloud), { hidden: [], deletedForMe: [] }, "sync: nothing anywhere: nothing");
   eq([listChanged(["a", "b"], ["a", "b"]), listChanged(["a", "b"], ["b", "a"]), listChanged(["a"], ["a", "b"])], [false, true, true],
     "sync: a list is written back only when it changed");
+}
+
+// ── A message on its way (user request, 2026-12-10: a text one flies in from
+// the box; it used to show only once the server had it) ──
+{
+  const now = new Date("2026-12-10T10:00:00.000Z");
+  eq(sendingTextMessage("local_1", "Squat at 6?", null, now),
+    { id: "local_1", localId: "local_1", mine: true, text: "Squat at 6?", sentAtISO: "2026-12-10T10:00:00.000Z", sending: true },
+    "sending: a text message shows at once, mine and on its way, under the thread's id for it");
+  const asked = quoteOf({ id: "u0", mine: false, text: "Gym?", senderId: "sam" });
+  eq(sendingTextMessage("local_1", "Yes", asked, now).replyTo, asked, "sending: ...a reply with the message it answers");
+
+  type S = { id: string; text: string; sending?: boolean; localId?: string };
+  const rowOf = (m: S) => m.localId ?? m.id; // ChatThreadView's row key
+  const older: S = { id: "u0", text: "Gym?" };
+  const flying: S = { id: "local_1", localId: "local_1", text: "Yes", sending: true };
+  const sent: S = { id: "u1", text: "Yes" };
+
+  const landed = withTextSent([flying, older], "local_1", sent);
+  eq(landed, [{ ...sent, localId: "local_1" }, older], "sent: the message as the server has it, in the sending one's place");
+  eq(rowOf(landed[0]), rowOf(flying), "sent: ...in the row it flew into, so the thread doesn't remake the row as it lands");
+  const refreshed = withTextSent([flying, sent, older], "local_1", sent);
+  eq(refreshed.map(m => m.id), ["u1", "u0"], "sent: a refresh brought it in first: one copy, never two");
+  eq(rowOf(refreshed[0]), "local_1", "sent: ...still in the row it flew into");
+  eq(withTextSent([older], "local_1", sent).map(m => m.id), ["u1", "u0"], "sent: a refresh dropped the sending one: it's back, sent");
+  const given = [flying, older];
+  withTextSent(given, "local_1", sent);
+  eq(given, [flying, older], "sent: the thread it was given is left as it was");
+
+  const photoUp: S = { id: "sending_p", text: "Sent a photo", sending: true };
+  eq(withSent([photoUp, older], "sending_p", { id: "u2", text: "Sent a photo" }).map(m => m.id), ["u2", "u0"],
+    "a photo sent: in the uploading one's place");
+  eq(withSent([photoUp, { id: "u2", text: "Sent a photo" }, older], "sending_p", { id: "u2", text: "Sent a photo" }).map(m => m.id), ["u2", "u0"],
+    "a photo sent: ...one copy when a refresh brought it in first");
+
+  const next: S = { id: "local_2", localId: "local_2", text: "See you there", sending: true };
+  const shown = [next, { ...sent, localId: "local_1" }, older];
+  const fresh: S[] = [{ id: "u1", text: "Yes" }, { id: "u0", text: "Gym?" }];
+  const kept = keepSending(shown, fresh);
+  eq(kept.map(m => m.id), ["local_2", "u1", "u0"], "a refresh: what's still on its way stays on top (the server hasn't got it)");
+  eq(kept.map(rowOf), ["local_2", "local_1", "u0"], "a refresh: ...and a message sent from here stays in the row it flew into");
+  const plain = [{ id: "u1", text: "Yes" }];
+  eq(keepSending([{ id: "u1", text: "Yes" }], plain) === plain, true, "a refresh: nothing sent from here: the thread read, as it is");
 }
 
 // ── Uploads never open expo-file-system's background session ──

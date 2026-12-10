@@ -6,7 +6,7 @@
 // imports: the website reads this file as it is.
 
 /** When the text below last changed, shown at its top. */
-export const PRIVACY_UPDATED = "November 2026";
+export const PRIVACY_UPDATED = "December 2026";
 
 // Every statement here was checked against what the app and its database
 // actually do (supabase/migrations, lib/cloud.ts, lib/push.ts, app.json). When a
@@ -23,7 +23,7 @@ export const PRIVACY_SECTIONS: { heading: string; body: string }[] = [
       "Account details: your name, email address and password, or the name and email Apple or Google share with us when you sign in with them. If you use Hide My Email with Apple, you can also add a contact email.\n\n" +
       "Profile: your profile photo if you add one, whether you use Avenas as a Gym User or a Trainer, and your preferred weight unit.\n\n" +
       "Training data: your programs, workout history, journal entries and custom exercises, including the weights, reps, dates and notes you record.\n\n" +
-      "Messages and sharing: messages you send to your connections and groups, programs you share or send for review, and the groups you create or join.\n\n" +
+      "Messages and sharing: messages you send to your connections and groups, programs you share or send for review, workouts you share to a group, and the groups you create or join.\n\n" +
       "Reports: if you report a person or a message, the reason you give and a copy of the reported message.\n\n" +
       "Bug reports and ideas: what you write in Report a Bug or Request a Feature, with your app and iOS version, kept with your account so we can look into it and follow up.\n\n" +
       "Agreements: when you accept the Terms of Service or the Community Guidelines, we record which version you accepted and when, so we can show that you agreed to them.",
@@ -54,8 +54,9 @@ export const PRIVACY_SECTIONS: { heading: string; body: string }[] = [
     heading: "6. What Other People Can See",
     body:
       "People you connect with, and members of groups you join, can see your name, profile photo and account type, the messages you send them and any programs you share with them. They can see when you were last active only if Show Activity Status is on.\n\n" +
-      "Members of groups you join can also see your wins in the group's Recent Wins: your personal records (the exercise and the weight or reps), your workout and streak milestones and the programs you finish, for 30 days, unless you turn off Share My Wins in Privacy & Security.\n\n" +
-      "Trainers you connect with can also see your training data: your programs, workout history, journal entries and custom exercises, so they can follow your progress and coach you. Being in the same group doesn't share it, apart from your wins. It stops as soon as either of you removes the connection or blocks the other. Nobody else can see your training data.\n\n" +
+      "Members of groups you join can also see your wins in the group's Group Activity: your personal records (the exercise and the weight or reps), your workout and streak milestones and the programs you finish, for 30 days, unless you turn off Share My Wins in Privacy & Security.\n\n" +
+      "When you share a finished workout to a group, its members can see it in the group's Group Activity for 30 days: the workout's name, how long it took, the weight you moved, your sets, your exercises and their best sets, your records and the muscles you worked. It goes only to the groups you pick, whether Share My Wins is on or off, and you can remove it at any time. Your notes and photos are never shared.\n\n" +
+      "Trainers you connect with can also see your training data: your programs, workout history, journal entries and custom exercises, so they can follow your progress and coach you. Being in the same group doesn't share it, apart from your wins and the workouts you share there. It stops as soon as either of you removes the connection or blocks the other. Nobody else can see your training data.\n\n" +
       "Your profile photo is stored so it can be shown in the app, which means anyone who has its web link can view it.",
   },
   {
@@ -72,7 +73,7 @@ export const PRIVACY_SECTIONS: { heading: string; body: string }[] = [
   },
   {
     heading: "9. Your Choices",
-    body: "You can view and change your training data, name, email, photo and account type in the app at any time. You can turn off Show Activity Status and Share My Wins in Privacy & Security, choose which notifications you get in Notifications, mute people and groups from their pages, block people and remove connections. You can delete your account and all of its data with Delete Account in Settings. For a copy of your data or any other privacy request, contact us.",
+    body: "You can view and change your training data, name, email, photo and account type in the app at any time. You can turn off Show Activity Status and Share My Wins in Privacy & Security, remove a workout you've shared from a group's Group Activity, choose which notifications you get in Notifications, mute people and groups from their pages, block people and remove connections. You can delete your account and all of its data with Delete Account in Settings. For a copy of your data or any other privacy request, contact us.",
   },
   {
     heading: "10. Security",

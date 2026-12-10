@@ -286,6 +286,9 @@ eq(myTrainersBadge({}, [], null, 0), 0, "pill: nothing waiting");
   eq(groupProgramsTile(quiet, false), { line: "1 awaiting review", tone: "quiet" }, "group tile, member: a request still out");
   const none = groupProgramLists({ groupShares: [], groupReviews: [], iCoachGroup: true, myUid: "me" });
   eq(groupProgramsTile(none, true), { line: "Send one to the group", tone: "quiet" }, "group tile, coach: nothing yet");
+  const noneMember = groupProgramLists({ groupShares: [], groupReviews: [], iCoachGroup: false, myUid: "me" });
+  eq(groupProgramsTile(noneMember, false), { line: "Send one for review", tone: "quiet" },
+    "group tile, member: nothing yet, the way to send one (on the Programs page alone since 2026-12-10)");
   const sentOnly = groupProgramLists({ groupShares: [g("x", "priya", "x", "2026-10-01T00:00:00.000Z", { senderId: "me" })], groupReviews: [], iCoachGroup: true, myUid: "me" });
   eq(groupProgramsTile(sentOnly, true), { line: "1 sent", tone: "quiet" }, "group tile, coach: what's been sent, quietly");
   eq(groupBatches(shares, true, "me").map(b => [b.programName, b.entries.length, b.acceptedCount]),

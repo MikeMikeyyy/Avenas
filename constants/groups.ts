@@ -182,6 +182,8 @@ export type GroupMessage = {
   attachment?: MessageAttachment;
   /** Still on its way (a photo or video uploading). See ChatMessage.sending. */
   sending?: boolean;
+  /** The id it was drawn under while it sent. See ChatMessage.localId. */
+  localId?: string;
 };
 
 /**

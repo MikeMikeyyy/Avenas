@@ -760,6 +760,108 @@ export const MEDIA_BACKDROP = "#000000";
 // on any picture.
 export const MEDIA_SCRIM = "rgba(0,0,0,0.45)";
 
+// ─── The workout story ────────────────────────────────────────────────────────
+// The pages swiped through after Finish, and a workout shared to a group as
+// its members open it from Group Activity (components/story; user pick B of
+// the "Workout Complete Redesign" canvas, 2026-12-10): dark in both themes,
+// white words on a near-black page lit by two glows of its own colours each
+// (STORY_GLOWS), gains in gold, its Done the one white button.
+export const STORY = {
+  base: "#0B0E13",
+  /** The base with none of it showing: where a fade into it starts. */
+  baseClear: "rgba(11,14,19,0)",
+  ink: "#FFFFFF",
+  soft: "rgba(255,255,255,0.74)",
+  gain: GOLD_DARK,
+  line: "rgba(255,255,255,0.14)",
+  barOn: "#FFFFFF",
+  barIdle: "rgba(255,255,255,0.28)",
+  tile: "rgba(255,255,255,0.07)",
+  tileEdge: "rgba(255,255,255,0.08)",
+  pill: "rgba(255,255,255,0.16)",
+  pillEdge: "rgba(255,255,255,0.18)",
+  done: "#FFFFFF",
+  doneInk: "#111214",
+  radarGrid: "rgba(255,255,255,0.2)",
+  radarLine: AURORA.sky,
+  radarFill: "rgba(112,226,255,0.3)",
+  track: "rgba(255,255,255,0.14)",
+} as const;
+
+/** A story page's glows: where each sits (fractions of the page across and
+ *  down), how far it reaches (a fraction of the way to the page's farthest
+ *  corner, as a CSS radial-gradient's stop), its colour and its strength. */
+export type StoryGlow = { x: number; y: number; reach: number; color: string; opacity: number };
+export const STORY_GLOWS: Record<"overview" | "records" | "exercises" | "muscles", readonly StoryGlow[]> = {
+  overview: [
+    { x: 0.12, y: 0.08, reach: 0.52, color: ACCT, opacity: 0.55 },
+    { x: 0.92, y: 0.7, reach: 0.55, color: "#3AA7E3", opacity: 0.55 },
+  ],
+  records: [
+    { x: 0.5, y: 0.16, reach: 0.48, color: GOLD, opacity: 0.55 },
+    { x: 0.08, y: 0.92, reach: 0.5, color: "#FF9500", opacity: 0.32 },
+  ],
+  exercises: [
+    { x: 0.88, y: 0.1, reach: 0.5, color: "#A27BF5", opacity: 0.55 },
+    { x: 0.06, y: 0.78, reach: 0.5, color: "#E35DF0", opacity: 0.32 },
+  ],
+  muscles: [
+    { x: 0.18, y: 0.16, reach: 0.5, color: AURORA.aqua, opacity: 0.5 },
+    { x: 0.92, y: 0.84, reach: 0.52, color: "#2F86FF", opacity: 0.45 },
+  ],
+};
+
+// ─── The pages after Finish ───────────────────────────────────────────────────
+// What opens once a workout's finished (components/summary; user pick, the
+// "Workout Complete Redesign" canvas's first row and its A pages, 2026-12-10):
+// the app's own page in light and dark, the celebrations playing over its
+// first. The story above is what a group sees of a workout shared to it.
+// A stat's tile is the page's colour inside its card; the accent and gold
+// are washed on for a chip or a mark's circle; the page dots are the ink at
+// a share, the open one solid.
+export const SUMMARY = {
+  light: {
+    tile: APP_LIGHT.bg,
+    wash: "rgba(29,236,160,0.16)",
+    goldWash: "rgba(255,198,31,0.18)",
+    tickHalo: "rgba(29,236,160,0.14)",
+    dotOn: "#53545F",
+    dotIdle: "rgba(30,39,56,0.1)",
+    radarFill: "rgba(29,236,160,0.28)",
+    /** The page with none of it showing: where the fade under the buttons starts. */
+    bgClear: "rgba(237,241,246,0)",
+  },
+  dark: {
+    tile: APP_DARK.bg,
+    wash: "rgba(29,236,160,0.16)",
+    goldWash: "rgba(255,211,92,0.16)",
+    tickHalo: "rgba(29,236,160,0.14)",
+    dotOn: "#F3F4F6",
+    dotIdle: "rgba(255,255,255,0.12)",
+    radarFill: "rgba(29,236,160,0.28)",
+    bgClear: "rgba(17,18,20,0)",
+  },
+} as const;
+
+export function summaryInk(isDark: boolean) {
+  return isDark ? SUMMARY.dark : SUMMARY.light;
+}
+
+// The celebrations a story opens with (components/celebrations; user picks,
+// 2026-12-10): the party colours of the confetti, streamers and sparkles, the
+// golds of Gold Rush, the ripple's rings and each firework's colour and its
+// lighter core.
+export const CELEBRATION = {
+  party: [ACCT, AURORA.aqua, GOLD, "#FF5300", "#A27BF5", "#FF6F9E", "#2F86FF"],
+  sparkle: [GOLD, ACCT, AURORA.aqua, "#A27BF5", "#FF6F9E"],
+  gold: [GOLD, GOLD_DARK, "#F5C84C", "#FFE58A", "#E8A800", "#FFB800"],
+  ripple: [ACCT, AURORA.aqua, "#5EE08F", "#3AA7E3"],
+  fireworks: [[ACCT, "#C9FFEA"], [AURORA.aqua, "#DDF5FF"], [GOLD, "#FFF0BF"], [AURORA.orchid, "#FFE0FF"], [ACCT, "#FFFFFF"]],
+  /** On a light page, where the pale cores vanish: each core a deeper shade
+   *  of its colour, the last burst's crackle green. */
+  fireworksOnLight: [[ACCT, ACCT_DEEP], [AURORA.aqua, "#1F8FC4"], [GOLD, "#E8A800"], [AURORA.orchid, "#C24BD6"], [ACCT, ACCT_DEEP]],
+} as const;
+
 // ─── Legacy colours (pre-design-token era) ────────────────────────────────────
 export const Colors = {
   // Main backgrounds

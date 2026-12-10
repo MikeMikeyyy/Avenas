@@ -453,8 +453,9 @@ export type PrevDayScope = {
   savedId?: string;
 };
 
-/** Was completed session `w` performed on `day`? Mirrors `workoutMatchesDay`. */
-function sessionIsOnDay(w: CompletedWorkout, day: PrevDayScope): boolean {
+/** Was completed session `w` performed on `day`? Mirrors `workoutMatchesDay`.
+ *  Also the workout story's "your last Push Day" (utils/workoutStory.ts). */
+export function sessionIsOnDay(w: CompletedWorkout, day: PrevDayScope): boolean {
   // Both a saved workout's: the same one, whatever either is called. One with
   // none (done before it was saved, or a program day's) goes by its name below.
   if (day.savedId && w.savedId) return w.savedId === day.savedId;

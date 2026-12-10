@@ -6,7 +6,8 @@
 // drawn where it's shown: the neumorphic avatars on profile and settings keep
 // their bespoke shadow wrappers, and Home's is the circle on its glass pill
 // (components/StreakProfilePill.tsx). This is for the simpler tinted-circle
-// case.
+// case. A page of its own colours, where the person's pale tint is lost (a
+// shared workout's story, always dark), hands it the circle's own (`colors`).
 
 import { View, Text, StyleSheet, type StyleProp, type ViewStyle, type TextStyle } from "react-native";
 import { Image as ExpoImage } from "expo-image";
@@ -21,6 +22,7 @@ export default function Avatar({
   initials,
   size,
   colorKey,
+  colors,
   textStyle,
   style,
 }: {
@@ -29,23 +31,29 @@ export default function Avatar({
   size: number;
   /** Whose circle it is, their user id: it picks their colour. */
   colorKey?: string;
+  /** Without a photo, the circle's fill, its initials' colour and a hairline
+   *  round it, in place of the person's own: for a page of its own colours. */
+  colors?: { bg: string; ink: string; edge?: string };
   /** The initials' font and size. Their colour is the person's own. */
   textStyle?: StyleProp<TextStyle>;
   style?: StyleProp<ViewStyle>;
 }) {
   const { isDark } = useTheme();
-  const { bg, ink } = avatarColors(colorKey, isDark);
+  const own = avatarColors(colorKey, isDark);
+  const { bg, ink } = colors ?? own;
+  const photo = isShowablePhoto(uri, SUPABASE_URL);
   const radius = size / 2;
   return (
     <View
       style={[
         { width: size, height: size, borderRadius: radius, backgroundColor: bg },
+        !photo && colors?.edge ? { borderWidth: 1, borderColor: colors.edge } : null,
         styles.center,
         style,
       ]}
     >
       {/* Only from this project's storage or this phone (utils/photoLinks.ts). */}
-      {isShowablePhoto(uri, SUPABASE_URL) ? (
+      {photo ? (
         <ExpoImage
           source={{ uri }}
           style={{ width: size, height: size, borderRadius: radius }}

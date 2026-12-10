@@ -22,8 +22,8 @@ export const SCREENS = {
   trainerSend: { label: "Sending a program", src: null },
   /** a program a client sent for review, open to check. */
   trainerReview: { label: "Reviewing a program", src: null },
-  /** a group's page with its Recent Wins. */
-  trainerGroup: { label: "A group's Recent Wins", src: null },
+  /** a group's page with its Group Activity. */
+  trainerGroup: { label: "A group's Group Activity", src: null },
   /** a chat, one to one or a group's. */
   trainerChat: { label: "Messages", src: null },
 } satisfies Record<string, Screen>;

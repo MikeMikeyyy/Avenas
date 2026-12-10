@@ -8,7 +8,17 @@
 // race (the bug that killed the previous attempt). New sends prepend → appear at
 // the bottom automatically. The list + input bar ride the live keyboard frame via
 // react-native-keyboard-controller, so they track the interactive drag-to-dismiss
-// frame-by-frame instead of snapping the way KeyboardAvoidingView did.
+// frame-by-frame instead of snapping the way KeyboardAvoidingView did. It's
+// Reanimated's FlatList, for the rows' glide below.
+//
+// SENDING what's typed (user request, 2026-12-10, after Instagram's): the
+// message shows at once (the screen's `onSend`, under the `localId` given it)
+// and flies in from the box to its place (SendFlight), the rows over it moving
+// up to make room (`glideFor`, a transition on every row that does nothing
+// unless a send is landing) and the box folding back to its height in the same
+// motion; its row is laid out but not drawn till it lands (`arriving`).
+// Scrolled up into older messages, it isn't flown: the thread goes down to it.
+// It used to show only once the server had it, and then all at once.
 //
 // The header is a slot: each screen owns its own (a person vs a group differ in
 // avatar, subtitle and menu), but everything below it is common.
@@ -50,8 +60,8 @@
 
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import {
-  View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, Platform, Alert, Keyboard,
-  type NativeSyntheticEvent, type NativeScrollEvent, type TextInputInstance, type ViewInstance,
+  View, Text, StyleSheet, TextInput, TouchableOpacity, Platform, Alert, Keyboard,
+  type FlatList, type NativeSyntheticEvent, type NativeScrollEvent, type TextInputInstance, type ViewInstance,
 } from "react-native";
 import Animated, {
   useAnimatedStyle, useSharedValue, withTiming, interpolate, Extrapolation, Easing, Keyframe,
@@ -95,6 +105,8 @@ import MediaViewer from "./MediaViewer";
 import { useChatMediaLinks } from "../../hooks/useChatMediaLinks";
 import { chatMediaLinks } from "../../lib/chatMedia";
 import type { BubbleFrame, BubbleQuote } from "./ChatBubble";
+import ArrivalFade from "./ArrivalFade";
+import SendFlight, { glideFor, moveTo, type Flight } from "./SendFlight";
 
 /** How far apart two messages from one person can be and still sit together
  *  as a run. */
@@ -127,6 +139,20 @@ const RISE = new Keyframe({
   100: { transform: [{ translateY: 0 }], easing: Easing.out(Easing.cubic) },
 }).duration(PICK_MS);
 
+/** Within this of the newest message, a message sent flies in from the box;
+ *  scrolled further up, the thread goes down to it instead. */
+const AT_LATEST = 2;
+
+/** How long a message sent waits for its row to be laid out before it just
+ *  shows (it's always a frame or two). */
+const PLACE_WAIT_MS = 500;
+
+/** How long one flying waits to land before it just shows (it always lands). */
+const LAND_WAIT_MS = 1500;
+
+/** What can say where it is on screen. */
+type Measurable = { measureInWindow(callback: (x: number, y: number, width: number, height: number) => void): void };
+
 /** The minimum a message needs to render in the thread. Both ChatMessage and
  *  GroupMessage satisfy it; the screen's renderBubble sees the full type. */
 export type ThreadMessage = {
@@ -148,8 +174,12 @@ export type ThreadMessage = {
   /** What it carries beside its words (0073): a program sent with it; a photo
    *  or video (0074). */
   attachment?: MessageAttachment;
-  /** Still on its way (a photo or video uploading): no menu yet. */
+  /** Still on its way (a photo or video uploading, words not yet on the
+   *  server): no menu yet. */
   sending?: boolean;
+  /** The id it was drawn under as it was sent from the box: its row keeps
+   *  it once it's sent (utils/chatSending.ts). */
+  localId?: string;
 };
 
 /** What the thread hands each bubble beside the message: ChatBubble's props
@@ -169,6 +199,11 @@ export type BubbleExtras = {
   /** Deleted for me: its Undo, and whether that's faded (offline). */
   onUndoDelete?: () => void;
   undoOffline?: boolean;
+  /** Sent from the box: flying in (its row laid out, not drawn), or just
+   *  landed. Left out on every other message. */
+  arriving?: boolean;
+  /** Where its bubble is on screen as it's laid out: where it flies to. */
+  onPlaced?: (frame: BubbleFrame) => void;
 };
 
 /** What holding a message does that's the screen's to do. */
@@ -209,7 +244,14 @@ function sameRun(a: ThreadMessage, b: ThreadMessage): boolean {
 // (once inverted) places it visually ABOVE that day's first message.
 type Row<T> =
   | { type: "msg"; msg: T; run: RunPlace }
-  | { type: "day"; key: string; label: string };
+  /** `of`: the row key of the message the day starts with. */
+  | { type: "day"; key: string; label: string; of: string };
+
+/** A message's row key: the id it was drawn under as it was sent from the
+ *  box, kept once it's sent, so the row isn't remade as it lands. */
+function rowKeyOf(m: ThreadMessage): string {
+  return m.localId ?? m.id;
+}
 
 interface Props<T extends ThreadMessage> {
   /** NEWEST-FIRST, to match the inverted list. */
@@ -218,10 +260,14 @@ interface Props<T extends ThreadMessage> {
   /** The send button's colour: green for a person's chat, orchid for a
    *  group's (the thread's own bubbles take the same). */
   tone?: ChatTone;
-  /** Send handler, with the message it answers when it's a reply. Throws to
-   *  signal failure: the draft (and its reply) is restored and the standard
-   *  "not sent" alert is shown, so neither screen has to reimplement it. */
-  onSend: (text: string, replyTo: QuotedMessage | null) => Promise<void>;
+  /** Send what's typed, with the message it answers when it's a reply: put in
+   *  the thread at once, before anything's awaited, under `localId` (sending:
+   *  utils/chatSending.ts sendingTextMessage), while the thread flies it in
+   *  from the box, then as sent (withTextSent). Throws when it didn't go,
+   *  having taken it back out: the draft (and its reply) is restored and the
+   *  standard "not sent" alert is shown, so neither screen has to
+   *  reimplement it. */
+  onSend: (text: string, replyTo: QuotedMessage | null, localId: string) => Promise<void>;
   placeholder: string;
   emptyText?: string;
   /** Pinned above the thread, never lifted by the keyboard. */
@@ -307,6 +353,21 @@ export default function ChatThreadView<T extends ThreadMessage>({
   const [toast, setToast] = useState<{ key: number; ids: string[]; text: string } | null>(null);
   // The links the thread's photos and videos are drawn through (0074).
   const mediaLinks = useChatMediaLinks(messages);
+  /** A message sent from the box on its way to its row (SendFlight), and the
+   *  last one to land (its time fading in). */
+  const [flight, setFlight] = useState<Flight | null>(null);
+  const [landedKey, setLandedKey] = useState<string | null>(null);
+  /** The flight under way and its wait, for the handlers alone. */
+  const flyingKey = useRef<string | null>(null);
+  const flightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 1 while a message sent is landing: the rows over it glide (glideFor). */
+  const glide = useSharedValue(0);
+  /** The box's height held as it empties on a send, then folding back. */
+  const fold = useSharedValue(0);
+  const foldStyle = useAnimatedStyle(() => ({ minHeight: fold.get() }));
+  /** How far the thread is scrolled up from its newest message. */
+  const scrollY = useRef(0);
+  const glideLayout = useMemo(() => glideFor(glide), [glide]);
 
   /** The picture a photo or video message draws: from the files on this
    *  phone while it sends, then through its link. */
@@ -334,26 +395,95 @@ export default function ChatThreadView<T extends ThreadMessage>({
     }
   }, []);
 
-  const send = useCallback(async () => {
+  // ── Sending what's typed: it flies in from the box (SendFlight) ──────────
+
+  /** Where `view` is in this view's own points, or null when that can't be
+   *  told at once (Fabric measures at once; anywhere it didn't, a message
+   *  sent would just show in place). */
+  const frameOf = useCallback((view: Measurable | null): BubbleFrame | null => {
+    const root = rootRef.current;
+    if (!root || !view) return null;
+    const got: { frame?: BubbleFrame } = {};
+    root.measureInWindow((rx, ry) => {
+      view.measureInWindow((x, y, width, height) => {
+        got.frame = { x: x - rx, y: y - ry, width, height };
+      });
+    });
+    return got.frame && got.frame.width > 0 ? got.frame : null;
+  }, []);
+
+  /** The flight under way ends: landed, its row shows (its time fading in),
+   *  or dropped (the message didn't go). The rows' glide and the box's fold
+   *  go back to rest. One since begun is left alone. */
+  const endFlight = useCallback((key: string, landed: boolean) => {
+    if (flyingKey.current !== key) return;
+    flyingKey.current = null;
+    if (flightTimer.current) clearTimeout(flightTimer.current);
+    flightTimer.current = null;
+    glide.set(0);
+    fold.set(0);
+    setFlight(null);
+    if (landed) setLandedKey(key);
+  }, [fold, glide]);
+
+  const landFlight = useCallback((key: string) => endFlight(key, true), [endFlight]);
+
+  /** It's off: the box folds back to its height with it. */
+  const takeOff = useCallback((key: string) => {
+    if (flyingKey.current === key) fold.set(moveTo(FIELD_H));
+  }, [fold]);
+
+  /** Its row laid out: where its bubble lands, once the box has folded back
+   *  (the thread's foot moves down as much as the box gets shorter). */
+  const place = useCallback((key: string, frame: BubbleFrame) => {
+    if (flyingKey.current !== key) return;
+    rootRef.current?.measureInWindow((rx, ry) => {
+      // In case it never lands (it always does): the message just shows.
+      if (flightTimer.current) clearTimeout(flightTimer.current);
+      flightTimer.current = setTimeout(() => endFlight(key, true), LAND_WAIT_MS);
+      setFlight(f => (f && f.key === key && !f.to ? {
+        ...f,
+        to: { x: frame.x - rx, y: frame.y - ry + Math.max(0, f.boxH - FIELD_H), width: frame.width, height: frame.height },
+      } : f));
+    });
+  }, [endFlight]);
+
+  const send = useCallback(() => {
     const text = input.trim();
     if (!text) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const answering = replyTo;
+    const localId = `local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    // One still flying lands at once: this one takes over.
+    if (flyingKey.current) endFlight(flyingKey.current, true);
+    // At the thread's foot it flies in from the box, its words' place
+    // measured before the box empties; scrolled up into older messages, the
+    // thread goes down to it instead.
+    const from = scrollY.current <= AT_LATEST ? frameOf(inputRef.current) : null;
+    if (from) {
+      flyingKey.current = localId;
+      // Before it goes in: the rows over it glide up to make room, and the
+      // box keeps its height as it empties, so the thread doesn't jump.
+      glide.set(1);
+      fold.set(composerH);
+      setFlight({ key: localId, text, from, boxH: composerH, to: null });
+      flightTimer.current = setTimeout(() => endFlight(localId, true), PLACE_WAIT_MS);
+    } else {
+      listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    }
     setInput("");
     setReplyTo(null);
-    try {
-      await onSend(text, answering ? quoteOf(answering) : null);
-      // If the user had scrolled into history, bring their new message into view.
-      listRef.current?.scrollToOffset({ offset: 0, animated: true });
-    } catch (err) {
-      // Backend send failed (offline / connection severed / removed from the
-      // group) — hand the draft back rather than pretending it went through.
+    onSend(text, answering ? quoteOf(answering) : null, localId).catch(err => {
+      // It didn't go (offline, connection severed, removed from the group):
+      // the screen took it back out, and the draft (and its reply) come back
+      // rather than pretending it went through.
       if (__DEV__) console.warn("[avenas] send message", err);
+      endFlight(localId, false);
       setInput(text);
       setReplyTo(answering);
       Alert.alert("Message not sent", "Check your connection and try again.");
-    }
-  }, [input, onSend, replyTo]);
+    });
+  }, [composerH, endFlight, fold, frameOf, glide, input, onSend, replyTo]);
 
   /** Start a voice message: the keyboard goes, the composer becomes the
    *  recording bar. */
@@ -387,6 +517,7 @@ export default function ChatThreadView<T extends ThreadMessage>({
   const grad = sentGradient(tone);
 
   const onListScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollY.current = e.nativeEvent.contentOffset.y;
     const show = e.nativeEvent.contentOffset.y > 300;
     if (show !== showJumpRef.current) {
       showJumpRef.current = show;
@@ -418,7 +549,7 @@ export default function ChatThreadView<T extends ThreadMessage>({
       const curYMD = toYMD(new Date(m.sentAtISO));
       const olderYMD = older ? toYMD(new Date(older.sentAtISO)) : null;
       if (olderYMD !== curYMD) {
-        out.push({ type: "day", key: `day_${curYMD}_${m.id}`, label: relativeDayLabel(new Date(m.sentAtISO)) });
+        out.push({ type: "day", key: `day_${curYMD}_${rowKeyOf(m)}`, label: relativeDayLabel(new Date(m.sentAtISO)), of: rowKeyOf(m) });
       }
     }
     return out;
@@ -563,6 +694,17 @@ export default function ChatThreadView<T extends ThreadMessage>({
     text: quoteText(m.replyTo),
   } : undefined);
 
+  /** A row's message (or the day it starts) sent from the box: flying in
+   *  (true), just landed (false), or neither (left out). */
+  const arrivalOf = (key: string): boolean | undefined =>
+    (flight?.key === key ? true : landedKey === key ? false : undefined);
+
+  // The message flying in, as its row has it (its run's corners), once its
+  // row's laid out.
+  const flightRow = flight?.to
+    ? items.find((r): r is Extract<Row<T>, { type: "msg" }> => r.type === "msg" && rowKeyOf(r.msg) === flight.key)
+    : undefined;
+
   // height.value is 0 closed, -keyboardHeight open — updated frame-by-frame
   // through the interactive drag. -height.value is the live keyboard height we
   // reserve at the bottom, lifting the list + input bar in lock-step with the keys.
@@ -586,11 +728,14 @@ export default function ChatThreadView<T extends ThreadMessage>({
       <Animated.View style={[{ flex: 1 }, liftStyle]}>
         {/* Messages */}
         <View style={{ flex: 1 }}>
-          <FlatList
+          <Animated.FlatList
             ref={listRef}
             data={items}
-            extraData={`${held?.id ?? ""}|${flashId ?? ""}|${seenId ?? ""}|${picked ? picked.join(",") : "-"}|${offline}`}
+            extraData={`${held?.id ?? ""}|${flashId ?? ""}|${seenId ?? ""}|${picked ? picked.join(",") : "-"}|${offline}|${flight?.key ?? ""}|${flight?.to ? 1 : 0}|${landedKey ?? ""}`}
             inverted
+            // The rows over a message sent glide up to make room for it, in
+            // step with its flight; every other change shows at once.
+            itemLayoutAnimation={glideLayout}
             onScroll={onListScroll}
             scrollEventThrottle={32}
             // flex:1 makes the scroll surface fill the whole page; without it the
@@ -599,12 +744,19 @@ export default function ChatThreadView<T extends ThreadMessage>({
             // interactive keyboard dismiss) register even when content doesn't fill.
             style={{ flex: 1 }}
             alwaysBounceVertical
-            keyExtractor={it => (it.type === "msg" ? it.msg.id : it.key)}
-            renderItem={({ item }) =>
+            keyExtractor={(it: Row<T>) => (it.type === "msg" ? rowKeyOf(it.msg) : it.key)}
+            renderItem={({ item }: { item: Row<T> }) =>
               item.type === "day" ? (
-                // Plain words, quieter than the messages they sit over.
+                // Plain words, quieter than the messages they sit over; a day
+                // begun by a message sent comes in as it lands.
                 <View style={styles.dayWrap}>
-                  <Text style={[styles.dayText, { color: t.ts }]}>{item.label}</Text>
+                  {arrivalOf(item.of) === undefined ? (
+                    <Text style={[styles.dayText, { color: t.ts }]}>{item.label}</Text>
+                  ) : (
+                    <ArrivalFade arriving={arrivalOf(item.of) === true}>
+                      <Text style={[styles.dayText, { color: t.ts }]}>{item.label}</Text>
+                    </ArrivalFade>
+                  )}
                 </View>
               ) : (
                 // Holds belong to the bubble (ChatBubble's onHold), not the row:
@@ -631,10 +783,17 @@ export default function ChatThreadView<T extends ThreadMessage>({
                         />
                       ) : null}
                       {renderBubble(item.msg, item.run, {
-                        // Nothing to hold yet on one still sending, nor while ticking.
+                        // Nothing to hold yet on one still sending or flying
+                        // in, nor while ticking.
                         onHold: selecting || item.msg.deleted || item.msg.deletedForMe || item.msg.sending
+                          || flight?.key === rowKeyOf(item.msg)
                           ? undefined
                           : frame => hold(item.msg, item.run, frame),
+                        // Sent from the box: drawn once it's flown in.
+                        arriving: arrivalOf(rowKeyOf(item.msg)),
+                        onPlaced: flight && !flight.to && flight.key === rowKeyOf(item.msg)
+                          ? frame => place(flight.key, frame)
+                          : undefined,
                         held: held?.id === item.msg.id,
                         quote: quoteFor(item.msg),
                         onQuotePress: item.msg.replyTo && !item.msg.replyTo.hidden
@@ -719,6 +878,9 @@ export default function ChatThreadView<T extends ThreadMessage>({
               </GlassButton>
             </Animated.View>
           ) : (
+          // On a send it keeps its height as it empties and folds back with
+          // the message's flight (fold), the field at its foot meanwhile.
+          <Animated.View style={[styles.composerFold, foldStyle]}>
           <View style={styles.composerInner} onLayout={e => setComposerH(e.nativeEvent.layout.height)}>
             {replyTo ? (
               // What the draft answers, until it's sent or dropped.
@@ -792,9 +954,25 @@ export default function ChatThreadView<T extends ThreadMessage>({
             </View>
             )}
           </View>
+          </Animated.View>
           )}
         </Animated.View>
       </Animated.View>
+
+      {/* Over the thread and the box: a message sent, flying in from the box
+          to its row. */}
+      {flight ? (
+        <SendFlight
+          key={flight.key}
+          flight={flight}
+          bubble={flight.to && flightRow
+            ? renderBubble(flightRow.msg, flightRow.run, { lifted: { width: flight.to.width } })
+            : null}
+          color={t.tp}
+          onTakeOff={takeOff}
+          onLanded={landFlight}
+        />
+      ) : null}
 
       {/* Over the thread: what the + offers, standing just over the composer
           as it sits with the keyboard away (its padding, the home indicator's
@@ -863,6 +1041,9 @@ const styles = StyleSheet.create({
   seen:       { alignSelf: "flex-end", fontFamily: FontFamily.semibold, fontSize: 11, marginTop: -4, marginRight: 4, marginBottom: 4 },
 
   composer:   { paddingHorizontal: 16, paddingTop: COMPOSER_TOP },
+  // Held taller than what it holds as a message sent flies (its minHeight),
+  // the field at its foot.
+  composerFold: { justifyContent: "flex-end" },
   composerInner: { gap: 8 },
   // Ticking: Cancel at the left, Delete for you taking the rest.
   pickBar:    { flexDirection: "row", alignItems: "center", gap: 10 },

@@ -1,12 +1,14 @@
-// A group's Recent Wins, all of them (user request and canvas pick, 2026-11-26,
-// "Group Wins Feed" canvas): the last 30 days, by day, newest first, with
-// All / PRs / Milestones / Programs to pick from. The group page's card shows
-// the newest four (utils/groupWins.ts). It reads and saves the group page's
-// copy (utils/groupPage.ts), so it opens whole and refreshes in place.
+// A group's Group Activity, all of it (Recent Wins until 2026-12-10; user
+// request and canvas pick, 2026-11-26, "Group Wins Feed" canvas): the last 30
+// days, by day, newest first, with All / Workouts / PRs / Milestones /
+// Programs to pick from. A shared workout opens its story
+// (app/trainer/group/[id]/workout.tsx). The group page's card shows the newest
+// four (utils/groupWins.ts). It reads and saves the group page's copy
+// (utils/groupPage.ts), so it opens whole and refreshes in place.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import BackButton, { BACK_SIZE, BACK_TOP } from "../../../../components/BackButton";
@@ -23,10 +25,11 @@ import { useUnit } from "../../../../contexts/UnitContext";
 import {
   hydrateGroupPage, loadGroupPage, peekGroupPage, saveGroupPage, type GroupPageData,
 } from "../../../../utils/groupPage";
-import { WIN_DAYS, shownWins, winDays, winsOf, type WinFilter } from "../../../../utils/groupWins";
+import { WIN_DAYS, shownWins, winDays, winsOf, type SharedWin, type WinFilter } from "../../../../utils/groupWins";
 
 const FILTERS: { key: WinFilter; label: string }[] = [
   { key: "all", label: "All" },
+  { key: "workouts", label: "Workouts" },
   { key: "prs", label: "PRs" },
   { key: "milestones", label: "Milestones" },
   { key: "programs", label: "Programs" },
@@ -42,6 +45,10 @@ export default function GroupWinsScreen() {
   const { userId } = useAuth();
   const owner = userId ?? "";
   const { isKg } = useUnit();
+  const router = useRouter();
+  const openWorkout = useCallback((w: SharedWin) => {
+    router.navigate({ pathname: "/trainer/group/[id]/workout", params: { id: groupId, user: w.userId, win: w.id } });
+  }, [router, groupId]);
 
   // The group page's copy, so this opens on what that page showed.
   const [page, setPage] = useState<GroupPageData | null>(() => peekGroupPage(owner, groupId));
@@ -94,7 +101,7 @@ export default function GroupWinsScreen() {
         }
       >
         <OfflineBanner />
-        <Text style={[styles.title, { color: t.tp }]}>Recent Wins</Text>
+        <Text style={[styles.title, { color: t.tp }]}>Group Activity</Text>
         <Text style={[styles.subtitle, { color: t.ts }]}>{`${displayName} · the last ${WIN_DAYS} days`}</Text>
 
         <View style={styles.filters}>
@@ -104,13 +111,13 @@ export default function GroupWinsScreen() {
         </View>
 
         {wins === null ? (
-          <Text style={[styles.note, { color: t.ts }]}>The group's wins couldn't be loaded. Pull down to try again.</Text>
+          <Text style={[styles.note, { color: t.ts }]}>The group's activity couldn't be loaded. Pull down to try again.</Text>
         ) : days.length === 0 ? (
           <NeuCard dark={isDark} radius={16} style={styles.emptyCard}>
             <View style={styles.empty}>
-              <Text style={[styles.emptyTitle, { color: t.tp }]}>{filter === "all" ? "No wins yet" : "None of these yet"}</Text>
+              <Text style={[styles.emptyTitle, { color: t.tp }]}>{filter === "all" ? "Nothing yet" : "None of these yet"}</Text>
               <Text style={[styles.emptyBody, { color: t.ts }]}>
-                When someone here sets a PR, finishes a program or hits a milestone, it shows here.
+                When someone here sets a PR, finishes a program, hits a milestone or shares a workout, it shows here.
               </Text>
             </View>
           </NeuCard>
@@ -122,7 +129,11 @@ export default function GroupWinsScreen() {
                 {day.wins.map((w, i) => {
                   const member = membersById.get(w.userId);
                   return member ? (
-                    <WinRow key={`${w.userId}:${w.id}`} win={w} member={member} isMe={w.userId === page?.myUid} isKg={isKg} isDark={isDark} now={now} first={i === 0} />
+                    <WinRow
+                      key={`${w.userId}:${w.id}`}
+                      win={w} member={member} isMe={w.userId === page?.myUid} isKg={isKg} isDark={isDark} now={now} first={i === 0}
+                      onOpen={openWorkout}
+                    />
                   ) : null;
                 })}
               </NeuCard>

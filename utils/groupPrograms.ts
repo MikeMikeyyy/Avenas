@@ -128,5 +128,7 @@ export function groupProgramsTile(lists: GroupProgramLists, iCoachGroup: boolean
   if (!iCoachGroup && awaiting > 0) return { line: `${awaiting} awaiting review`, tone: "quiet" };
   const total = iCoachGroup ? lists.sent.length : lists.added.length;
   if (total > 0) return { line: iCoachGroup ? `${total} sent` : plural(total, "program"), tone: "quiet" };
-  return { line: iCoachGroup ? "Send one to the group" : "None yet", tone: "quiet" };
+  // Nothing yet: the way to send one, which is on the Programs page alone
+  // (user request, 2026-12-10: the group page's own send button went).
+  return { line: iCoachGroup ? "Send one to the group" : "Send one for review", tone: "quiet" };
 }

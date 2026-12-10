@@ -21,6 +21,10 @@ export const UNFINISHED_NOTICE_KEY = "@avenas/unfinished_notice";
 // missed (utils/missedWorkouts.ts MissedDismissal): the active program's id
 // and the first day missed. Local-only, never synced.
 export const MISSED_DISMISSED_KEY = "@avenas/missed_dismissed";
+// The everyday celebration played last as a workout's story opened
+// (utils/celebration.ts), never played twice in a row. Local-only, never
+// synced.
+export const LAST_CELEBRATION_KEY = "@avenas/last_celebration";
 export const WORKOUT_VIEW_MODE_KEY = "@avenas/workout_view_mode"; // "focus" | "list"
 export const LOG_DRAFT_KEY_PREFIX = "@avenas/log_draft:";
 // What each import from another app added, newest first, so it can be undone

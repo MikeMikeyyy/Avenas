@@ -6,9 +6,9 @@
 // and member count as the page's title (the owner taps them to manage the
 // group); two tiles, Group Chat in orchid (its unread count as "3 new
 // messages") and Programs (orange while reviews wait on a coach, periwinkle
-// with something to accept); the green send button, "Send a Program" for the
-// group's trainers and "Send a Program for Review" for everyone else; then
-// Members, one line each in one card, with search and an add: the owner's
+// with something to accept); Group Activity, the week's numbers over the
+// latest wins; then Members, one line each in one card, with search and an
+// add: the owner's
 // opens Manage Group, a trainer of the group's opens Invite People
 // (components/trainer/GroupInviteSheet.tsx; 0071, user request, 2026-11-30).
 // A member's row opens their sheet (components/trainer/GroupMemberSheet.tsx,
@@ -22,6 +22,9 @@
 // The group's programs are their own page now (./programs.tsx), where its
 // archive is too. They were sections down this page, under the banner and
 // above every member, each with a collapse, a green count and big cards.
+// Sending one, out to the group or for review, is there alone (user request,
+// 2026-12-10): the green Send a Program / Send a Program for Review under the
+// tiles was the Programs page's own button again, one tap from it.
 //
 // The CHAT lives one level down at ./chat: a group is a roster first and a
 // conversation second.
@@ -42,7 +45,6 @@ import MaskedView from "../../../../components/MaskedView";
 
 import FadeScreen from "../../../../components/FadeScreen";
 import NeuCard from "../../../../components/NeuCard";
-import BounceButton from "../../../../components/BounceButton";
 import GlassButton from "../../../../components/GlassButton";
 import OfflineBanner from "../../../../components/OfflineBanner";
 import Avatar from "../../../../components/Avatar";
@@ -50,13 +52,11 @@ import GroupAvatar from "../../../../components/trainer/GroupAvatar";
 import SimpleSheet from "../../../../components/trainer/SimpleSheet";
 import GroupMemberSheet from "../../../../components/trainer/GroupMemberSheet";
 import HubTile from "../../../../components/trainer/HubTile";
-import GroupSendSheet, { type GroupSendMode } from "../../../../components/trainer/GroupSendSheet";
 import GroupInviteSheet from "../../../../components/trainer/GroupInviteSheet";
 import KeyboardDismissButton from "../../../../components/KeyboardDismissButton";
 import GroupChatIcon from "../../../../components/icons/GroupChatIcon";
 import NotebookIcon from "../../../../components/icons/NotebookIcon";
 import UserPlusIcon from "../../../../components/icons/UserPlusIcon";
-import SendIcon from "../../../../components/icons/SendIcon";
 import PeopleIcon from "../../../../components/icons/PeopleIcon";
 import FavouriteStar, { useFavouriteGold } from "../../../../components/FavouriteStar";
 import MutedBell from "../../../../components/MutedBell";
@@ -73,13 +73,12 @@ import {
   chatOrchidText,
   compareBlue,
   compareBlueText,
-  accentTextColor,
   dangerTextColor,
   replacedTextColor,
   roleColor,
   roleTextColor,
 } from "../../../../constants/theme";
-import { darkGlow, pill, pillGlow, PILL_H_SM, PILL_SHADOW } from "../../../../constants/buttons";
+import { PILL_SHADOW } from "../../../../constants/buttons";
 import { CARD_META, CARD_TITLE, SUMMARY_ROW } from "../../../../constants/cards";
 import { scrollEndPadding } from "../../../../constants/floatingBars";
 import { useFloatingBarsReach } from "../../../../hooks/useFloatingBars";
@@ -91,7 +90,8 @@ import { useReadMarks } from "../../../../hooks/useReadMarks";
 import { groupMark, unreadNow } from "../../../../utils/readMarks";
 import { useUnit } from "../../../../contexts/UnitContext";
 import WinRow from "../../../../components/trainer/WinRow";
-import { WINS_ON_CARD, shownWins } from "../../../../utils/groupWins";
+import WeekRecap from "../../../../components/trainer/WeekRecap";
+import { shownWins, weekRecapStats, weekTotals, type SharedWin } from "../../../../utils/groupWins";
 import {
   fetchGroupMemberStatus, fetchGroupMembers, isNotTrainerAccountError, leaveGroup, setGroupMemberRole, setGroupMembers, subscribeToGroup,
 } from "../../../../lib/groups";
@@ -102,7 +102,6 @@ import { connectionAfter, groupAddAction, NOT_TRAINER_ACCOUNT_TITLE, notTrainerA
 import { isActiveNow, presenceLabel, PRESENCE_REFRESH_MS } from "../../../../utils/presence";
 import { getMyUid } from "../../../../lib/chat";
 import { groupMemberOrder, loadFavouriteMemberIds, loadGroupUnread, toggleFavouriteGroup, toggleFavouriteMember } from "../../../../utils/groupStore";
-import { loadGroupReviewPrograms, loadGroupSharedPrograms } from "../../../../utils/trainerStore";
 import {
   dropGroupPage,
   EMPTY_GROUP_PAGE,
@@ -130,6 +129,10 @@ const SEARCH_KEYBOARD_GAP = 130;
 const SECTION_BTN = 36;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Group Activity's latest wins, under the week's numbers (user pick C,
+ *  2026-12-10), then See all. */
+const RECAP_ROWS = 3;
 
 export default function GroupPageScreen() {
   const router = useRouter();
@@ -180,8 +183,10 @@ export default function GroupPageScreen() {
   } = page ?? EMPTY_GROUP_PAGE;
   const blockedMembers = useMemo(() => new Set(blockedMemberIds ?? []), [blockedMemberIds]);
   const { isKg } = useUnit();
-  // Recent Wins (utils/groupWins.ts; canvas pick A): only people still in the
-  // group, never anyone I've blocked. Undefined till they've been read.
+  // Group Activity (utils/groupWins.ts; canvas pick A, and the workouts
+  // shared here, 0079): only people still in the group, never anyone I've
+  // blocked, a shared workout's PRs in its row alone. Undefined till they've
+  // been read.
   const recentWins = useMemo(() => {
     if (!wins) return null;
     return shownWins(wins, new Set(members.filter(m => m.accepted).map(m => m.id)), blockedMembers);
@@ -215,7 +220,6 @@ export default function GroupPageScreen() {
   const [menuOpen, setMenuOpen] = useState(false);
   /** The member whose sheet is open (null = closed). */
   const [memberMenu, setMemberMenu] = useState<GroupMember | null>(null);
-  const [picker, setPicker] = useState<GroupSendMode | null>(null);
   /** Invite People is open: a trainer of the group's + (the owner's opens
    *  Manage Group). */
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -226,8 +230,8 @@ export default function GroupPageScreen() {
   // Compiler stopped taking those setters for setters and skipped the page.
   const marks = useReadMarks(owner);
   const unread = unreadNow(keptUnread, unreadLastInAtISO, marks[groupMark(groupId)]);
-  // Local, and only the program picker and my own row read it, so it's not
-  // part of the page's saved copy.
+  // Local, and only my own row reads it (the program I'm running), so it's
+  // not part of the page's saved copy.
   const [myPrograms, setMyPrograms] = useState<SavedProgram[]>([]);
 
   const displayName = group?.name || name || "Group";
@@ -354,17 +358,6 @@ export default function GroupPageScreen() {
     setRefreshing(false);
   }, [owner, groupId, applyLoad, loadMyPrograms]);
 
-  /** After a send from here: re-read the group's programs so the Programs
-   *  tile counts it on this tick. */
-  const refreshPrograms = useCallback(async () => {
-    try {
-      const [shares, reviews] = await Promise.all([loadGroupSharedPrograms(groupId), loadGroupReviewPrograms(groupId)]);
-      setPage(p => p && { ...p, groupShares: shares, groupReviews: reviews });
-    } catch (err) {
-      if (__DEV__) console.warn("[avenas] refresh group programs", err);
-    }
-  }, [groupId]);
-
   const openChat = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     router.navigate({ pathname: "/trainer/group/[id]/chat", params: { id: groupId, name: displayName } });
@@ -379,6 +372,11 @@ export default function GroupPageScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     router.navigate({ pathname: "/trainer/group/[id]/wins", params: { id: groupId, name: displayName } });
   }, [router, groupId, displayName]);
+
+  // A shared workout's story (app/trainer/group/[id]/workout.tsx).
+  const openWorkout = useCallback((w: SharedWin) => {
+    router.navigate({ pathname: "/trainer/group/[id]/workout", params: { id: groupId, user: w.userId, win: w.id } });
+  }, [router, groupId]);
 
   const openManage = useCallback(() => {
     setMenuOpen(false);
@@ -589,10 +587,6 @@ export default function GroupPageScreen() {
     else if (result === "stale") void loadGroupPage(owner, groupId).then(applyLoad);
   }, [groupId, displayName, owner, applyLoad]);
 
-  // Everyone in the group except me. A trainer never sends a program to
-  // themselves, and only real connections can receive one.
-  const recipientIds = useMemo(() => members.filter(m => m.id !== myUid).map(m => m.id), [members, myUid]);
-
   /** What their sheet offers for connecting with them (utils/groupConnect.ts). */
   const menuAdd = menuMember
     ? groupAddAction(myAccountType, menuMember, { isMe: menuMember.id === myUid, blocked: blockedMembers.has(menuMember.id) })
@@ -685,6 +679,12 @@ export default function GroupPageScreen() {
     : programsTile.tone === "new" ? compareBlueText(isDark)
     : programsTile.tone === "alert" ? dangerTextColor(isDark) : t.ts;
   const chatLine = unread > 0 ? plural(unread, "new message") : "Message everyone";
+
+  // Group Activity's card: the week's numbers, then the latest few wins.
+  const now = new Date();
+  const recapStats = recentWins && recentWins.length > 0
+    ? weekRecapStats(weekTotals(recentWins, now), isKg)
+    : null;
 
   return (
     <FadeScreen style={{ backgroundColor: t.bg }}>
@@ -791,58 +791,54 @@ export default function GroupPageScreen() {
             />
           </View>
 
-          {/* Sending OUT to the group belongs to the owner and anyone they've
-              made a trainer here; everyone else asks for a review. A trainer
-              here who isn't the owner asks for one from the Programs page. */}
-          <BounceButton
-            style={styles.sendWrap}
-            onPress={() => setPicker(iCoachGroup ? "send" : "review")}
-            needsConnection
-            accessibilityLabel={iCoachGroup ? "Send a program to this group" : "Send a program to this group for review"}
-          >
-            <View style={[styles.sendBtn, { backgroundColor: ACCT }, darkGlow(styles.sendBtn, isDark)]}>
-              <SendIcon size={18} color="#fff" />
-              <Text style={styles.sendText}>{iCoachGroup ? "Send a Program" : "Send a Program for Review"}</Text>
-            </View>
-          </BounceButton>
-
-          {/* Recent Wins (utils/groupWins.ts; user request and canvas pick A,
-              2026-11-26): the group's PRs, milestones and finished programs,
+          {/* Group Activity (Recent Wins until 2026-12-10; utils/groupWins.ts;
+              user request and canvas pick A, 2026-11-26): the group's PRs,
+              milestones, finished programs and the workouts shared here,
               newest first, See all for the last 30 days. A feed, never a
-              notification. No card till they've been read (a database
-              without 0070, or a first visit offline). */}
+              notification. No card till it's been read (a database without
+              0070, or a first visit offline). See all is a button, as the
+              Members row's are (user request, 2026-12-10: the green words
+              didn't look like one). */}
           {recentWins ? (
             <>
               <View style={styles.sectionRow}>
                 <View style={styles.sectionTitle}>
-                  <Text style={[styles.sectionHeading, { color: t.tp }]}>Recent Wins</Text>
+                  <Text style={[styles.sectionHeading, { color: t.tp }]}>Group Activity</Text>
                 </View>
                 {recentWins.length > 0 ? (
-                  <TouchableOpacity
+                  <GlassButton
                     onPress={openWins}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    accessibilityRole="button"
-                    accessibilityLabel="See all of the group's wins"
+                    pill
+                    size={SECTION_BTN}
+                    solidStyle={PILL_SHADOW}
+                    accessibilityLabel="See all of the group's activity"
                   >
-                    <Text style={[styles.seeAll, { color: accentTextColor(isDark) }]}>See all</Text>
-                  </TouchableOpacity>
+                    <Text style={[styles.seeAll, { color: t.tp }]}>See all</Text>
+                  </GlassButton>
                 ) : null}
               </View>
               <NeuCard dark={isDark} radius={16}>
-                {recentWins.length === 0 ? (
+                {recentWins.length === 0 || !recapStats ? (
                   <View style={styles.winsEmpty}>
-                    <Text style={[styles.rowTitle, { color: t.tp, textAlign: "center" }]}>No wins yet</Text>
+                    <Text style={[styles.rowTitle, { color: t.tp, textAlign: "center" }]}>Nothing yet</Text>
                     <Text style={[styles.rowMeta, { color: t.ts, textAlign: "center" }]}>
-                      When someone here sets a PR, finishes a program or hits a milestone, it shows here.
+                      When someone here sets a PR, finishes a program, hits a milestone or shares a workout, it shows here.
                     </Text>
                   </View>
                 ) : (
-                  recentWins.slice(0, WINS_ON_CARD).map((w, i) => {
-                    const member = membersById.get(w.userId);
-                    return member ? (
-                      <WinRow key={`${w.userId}:${w.id}`} win={w} member={member} isMe={w.userId === myUid} isKg={isKg} isDark={isDark} now={new Date()} first={i === 0} />
-                    ) : null;
-                  })
+                  <>
+                    <WeekRecap stats={recapStats} isDark={isDark} />
+                    {recentWins.slice(0, RECAP_ROWS).map(w => {
+                      const member = membersById.get(w.userId);
+                      return member ? (
+                        <WinRow
+                          key={`${w.userId}:${w.id}`}
+                          win={w} member={member} isMe={w.userId === myUid} isKg={isKg} isDark={isDark} now={now} first={false}
+                          onOpen={openWorkout}
+                        />
+                      ) : null;
+                    })}
+                  </>
                 )}
               </NeuCard>
             </>
@@ -1011,17 +1007,6 @@ export default function GroupPageScreen() {
         }
       />
 
-      <GroupSendSheet
-        mode={picker}
-        onClose={() => setPicker(null)}
-        groupId={groupId}
-        groupName={displayName}
-        ownerId={group?.ownerId}
-        recipientIds={recipientIds}
-        programs={myPrograms}
-        onSent={refreshPrograms}
-      />
-
       <GroupInviteSheet
         visible={inviteOpen}
         onClose={() => setInviteOpen(false)}
@@ -1054,9 +1039,6 @@ const styles = StyleSheet.create({
   memberCount: { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 19, marginTop: 2 },
 
   tiles: { flexDirection: "row", gap: 12, marginTop: 20 },
-  sendWrap: { marginTop: 16 },
-  sendBtn: { ...pill(PILL_H_SM), gap: 10, ...pillGlow(ACCT, 0.4) },
-  sendText: { fontFamily: FontFamily.bold, fontSize: 15, color: "#fff", letterSpacing: 0.2 },
 
   // The Trainer tab's section row (PTHome), value for value: the count on the
   // heading's baseline, the round buttons centred in the row.

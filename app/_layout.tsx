@@ -277,7 +277,7 @@ function AppShell() {
                   {/* The home and lock screen widgets kept in step with the
                       app (utils/widgetStore.ts). Draws nothing. */}
                   <AppErrorBoundary fallback="nothing" where="home widget"><HomeWidgetWatcher /></AppErrorBoundary>
-                  {/* This phone's wins kept in its groups' Recent Wins
+                  {/* This phone's wins kept in its groups' Group Activity
                       (utils/winsStore.ts). Draws nothing. */}
                   <AppErrorBoundary fallback="nothing" where="group wins"><GroupWinsWatcher /></AppErrorBoundary>
                   {/* Move and Scale for a picked photo, over everything,

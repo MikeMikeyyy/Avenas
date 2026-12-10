@@ -54,8 +54,13 @@ export type ChatMessage = {
   /** What it carries beside its words (0073): a program sent with it; a
    *  photo or video (0074). */
   attachment?: MessageAttachment;
-  /** Still on its way (a photo or video uploading): drawn, not yet sent. */
+  /** Still on its way (a photo or video uploading, words not yet on the
+   *  server): drawn, not yet sent. */
   sending?: boolean;
+  /** The id a text message was drawn under while it sent from this phone
+   *  (utils/chatSending.ts): its row in the thread keeps it once it's sent,
+   *  so the row isn't remade as it lands. On this phone only, never saved. */
+  localId?: string;
 };
 
 /** A program sent in a chat (0073), as its message carries it: the send it

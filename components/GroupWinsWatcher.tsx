@@ -1,6 +1,6 @@
 // components/GroupWinsWatcher.tsx
 //
-// Keeps this phone's wins in its groups' Recent Wins (utils/winsStore.ts): as
+// Keeps this phone's wins in its groups' Group Activity (utils/winsStore.ts): as
 // an achievement is earned, as the app opens, and as it comes back and is
 // left, so one earned offline goes once there's a connection and a deleted
 // session's win goes too. In the background; draws nothing.

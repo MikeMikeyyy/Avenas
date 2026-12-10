@@ -31,7 +31,11 @@ export const TERMS_BY_ACCOUNT_KEY = "@avenas/terms_by_account";
 // 2 (2026-11-26): the Privacy Policy's section 6, a group's members see
 // your wins (Recent Wins, migration 0070). Sign-ups from then on record 2;
 // accounts from before keep the 1 they agreed to.
-export const TERMS_VERSION = 2;
+// 3 (2026-12-10, user decision): section 6 names Group Activity and says a
+// group's members see a workout shared to it (migration 0079), whatever
+// Share My Wins says. Sign-ups from then on record 3; accounts from before
+// keep what they agreed to.
+export const TERMS_VERSION = 3;
 
 export const FEATURE_SLIDES: FeatureSlideCopy[] = [
   {

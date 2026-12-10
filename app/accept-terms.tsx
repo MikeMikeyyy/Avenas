@@ -26,12 +26,13 @@ import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 // up to the account) and mention an optional Pro plan that doesn't exist. Since
 // Recent Wins (0070) a group's members see your wins, so it says so (the
 // Privacy Policy's section 6; found on the Onboarding Redesign canvas,
-// 2026-11-27): "only you and trainers" was no longer the whole story.
+// 2026-11-27): "only you and trainers" was no longer the whole story. Since
+// Group Activity (0079) they also see a workout you share with them.
 type PointMark = "free" | "backup" | "wins" | "respect" | "edit";
 const POINTS: { mark: PointMark; text: string }[] = [
   { mark: "free",    text: "Avenas is free to use." },
   { mark: "backup",  text: "Your training is backed up while you're signed in. Only you and trainers you connect with can see it." },
-  { mark: "wins",    text: "Members of groups you join see your wins, like a new PR, unless you turn off Share My Wins." },
+  { mark: "wins",    text: "Members of groups you join see the workouts you share with them, and your wins, like a new PR, unless you turn off Share My Wins." },
   { mark: "respect", text: "Be respectful when using community and trainer features." },
   { mark: "edit",    text: "You can edit or delete your details anytime in Settings." },
 ];

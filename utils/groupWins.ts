@@ -1,13 +1,23 @@
 // utils/groupWins.ts
 //
-// Recent Wins on a group's page (user request and canvas pick, 2026-11-26,
-// "Group Wins Feed" canvas, option A): each member's PRs, rep PRs, workout and
-// streak milestones and finished programs, the last 30 days, newest first. A
-// feed, never a notification.
+// Group Activity on a group's page (Recent Wins until 2026-12-10; user request
+// and canvas pick, 2026-11-26, "Group Wins Feed" canvas, option A): each
+// member's PRs, rep PRs, workout and streak milestones and finished programs,
+// and the workouts they shared there (0079, "Workout Complete Redesign"
+// canvas), the last 30 days, newest first. A feed, never a notification.
+//
+// A shared workout (kind "session") is shared on purpose, from its summary's
+// Share to Group, to the groups picked there and only those, as its story
+// (utils/workoutStory.ts), which a member opens from its row. Share My Wins
+// doesn't hide one (user decision): that switch is for what's shared without
+// asking. A session's own PRs, rep PRs, milestone and finished program are in
+// its story, so in a group it's shared to they're folded into its row and
+// never shown again as rows of their own (user request: "if we set a pr on an
+// exercise it doesnt show twice"; foldedWins).
 //
 // A win is one of Home's achievement cards (constants/achievements.ts), shared
 // by the phone that earned it (utils/winsStore.ts, into shared_wins, 0070) and
-// read back by a group's members (get_group_wins), so it's earned by the same
+// read back by a group's members (get_group_activity), so it's earned by the same
 // rules and said the same way: the same lines, the same numbers, in each
 // viewer's unit. What's here is pure (scripts/verify-group-wins.ts): a card as
 // the row it's shared as, which to share and which to take back, a row read
@@ -16,32 +26,37 @@
 // Copy rule: no em dashes.
 
 import type { Achievement, PRDetail, RepPRDetail } from "../constants/achievements";
-import { formatPRLine, formatRepPRLine } from "./achievements";
+import { formatPRLine, formatRepPRLine, formatRepSet, formatWeight } from "./achievements";
 import { MONTH_NAMES, toYMD } from "./dates";
 import type { Tombstone } from "./syncMerge";
+import { toDisplayWeight, trimNumber } from "./units";
 import { ordinal } from "./workoutSummary";
+import { isMilestone, storyOf, storyPayload, type WorkoutStory } from "./workoutStory";
 
 /** How far back a group's wins go. */
 export const WIN_DAYS = 30;
-/** The card on the group page shows this many, then See all. */
-export const WINS_ON_CARD = 4;
 /** The most deleted sessions taken back in one go, the newest: one call's worth. */
 export const MAX_TAKEN_BACK = 100;
 
-export type WinKind = Achievement["category"];
+export type WinKind = Achievement["category"] | "session";
 
 export type WinPayload =
   | { kind: "pr"; prs: PRDetail[] }
   | { kind: "reps"; repPrs: RepPRDetail[] }
   | { kind: "workouts"; count: number }
   | { kind: "program"; programName: string; totalWeeks: number }
-  | { kind: "streak"; days: number };
+  | { kind: "streak"; days: number }
+  | { kind: "session"; story: WorkoutStory };
 
-/** One win as a group reads it. */
-export type SharedWin = { userId: string; id: string; earnedAt: string } & WinPayload;
+/** One win as a group reads it. `workoutId`: the session it came from (a
+ *  server from before 0079 doesn't say: null). */
+export type SharedWin = { userId: string; id: string; earnedAt: string; workoutId: string | null } & WinPayload;
 
-/** A card as it's shared (a shared_wins row, its owner the server's). */
-export type WinRow = { id: string; kind: WinKind; payload: Record<string, unknown>; workout_id: string | null; earned_at: string };
+/** A card as it's shared (a shared_wins row, its owner the server's).
+ *  `group_id`: a shared workout's group, null for a card (every group). */
+export type WinRow = {
+  id: string; kind: WinKind; payload: Record<string, unknown>; workout_id: string | null; earned_at: string; group_id?: string | null;
+};
 
 const DAY_MS = 86400000;
 
@@ -60,6 +75,22 @@ export function winRowOf(a: Achievement): WinRow {
     case "streak":
       return { ...base, workout_id: null, payload: { days: a.days } };
   }
+}
+
+/** A shared workout's id in a group: one row a group, so Undo and Remove
+ *  take it back from the one group alone. */
+export const sessionWinId = (workoutId: string, groupId: string) => `session:${workoutId}:${groupId}`;
+
+/** `story` shared to `groupId`: the row Share to Group writes. */
+export function sessionRowOf(workout: { id: string; completedAt: string }, story: WorkoutStory, groupId: string): WinRow {
+  return {
+    id: sessionWinId(workout.id, groupId),
+    kind: "session",
+    group_id: groupId,
+    workout_id: workout.id,
+    earned_at: workout.completedAt,
+    payload: storyPayload(story) as unknown as Record<string, unknown>,
+  };
 }
 
 /** The sessions deleted in the last WIN_DAYS (the backup's tombstones, this
@@ -92,15 +123,15 @@ const text = (v: unknown, max = 80): string | null =>
   typeof v === "string" && v.trim() !== "" ? v.trim().slice(0, max) : null;
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 100000 ? v : null);
 
-/** A row get_group_wins returned, or null when it isn't a win this app can
+/** A row get_group_activity returned, or null when it isn't a win this app can
  *  say: anyone writes their own rows, so nothing is taken on trust. */
-export function winOf(row: { user_id: unknown; id: unknown; kind: unknown; payload: unknown; earned_at: unknown }): SharedWin | null {
+export function winOf(row: { user_id: unknown; id: unknown; kind: unknown; payload: unknown; earned_at: unknown; workout_id?: unknown }): SharedWin | null {
   const userId = text(row.user_id, 64);
   const id = text(row.id, 200);
   const earnedAt = typeof row.earned_at === "string" && Number.isFinite(new Date(row.earned_at).getTime()) ? row.earned_at : null;
   const p = (row.payload && typeof row.payload === "object" ? row.payload : {}) as Record<string, unknown>;
   if (!userId || !id || !earnedAt) return null;
-  const base = { userId, id, earnedAt };
+  const base = { userId, id, earnedAt, workoutId: text(row.workout_id, 200) };
   switch (row.kind) {
     case "pr": {
       const prs = (Array.isArray(p.prs) ? p.prs : []).slice(0, 20).flatMap((x: Record<string, unknown>) => {
@@ -135,19 +166,19 @@ export function winOf(row: { user_id: unknown; id: unknown; kind: unknown; paylo
       const days = num(p.days);
       return days !== null && days > 0 ? { ...base, kind: "streak", days: Math.round(days) } : null;
     }
+    case "session": {
+      // A shared workout always names its session: it's what takes it back
+      // when the session is deleted, and what its PRs fold into.
+      const story = storyOf(row.payload);
+      return story && base.workoutId ? { ...base, kind: "session", story } : null;
+    }
     default:
       return null;
   }
 }
 
-// ─── In words ────────────────────────────────────────────────────────────────
-
-export type WinWords = {
-  title: string;
-  detail: string;
-  /** Each PR of a session that set several, its line, for the row opened. */
-  lines: { name: string; line: string }[];
-};
+// ─── In words: key words (user request, 2026-12-10: "less info and more of
+// the key words"; the badges and the shared workout's tick gone) ──────────────
 
 /** Who did it, as the row says: "You", or their first name. */
 export function winnerName(name: string, isMe: boolean): string {
@@ -155,31 +186,154 @@ export function winnerName(name: string, isMe: boolean): string {
   return name.trim().split(/\s+/)[0] || "Someone";
 }
 
-export function winWords(win: SharedWin, who: { name: string; isMe: boolean }, isKg: boolean): WinWords {
-  const by = winnerName(who.name, who.isMe);
+/** A stretch of a line's words; the `key` ones stand out. */
+export type HeadlinePart = { text: string; key?: true };
+
+/** A win as one line: who, what they did ("hit a", "finished"), and what it
+ *  was in its key words ("Bench Press PR" standing out, " · 100 kg" after);
+ *  for a session that set several PRs, each of them, for the row opened. */
+export type WinHeadline = {
+  who: string;
+  verb: string;
+  what: HeadlinePart[];
+  lines: { name: string; line: string }[];
+};
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "a" or "an" before `words`, by how they're said: an Incline Bench Press, an
+ *  EZ-Bar Curl, an L-Sit, an RDL, an 800-day streak; a T-Bar Row, a JM Press,
+ *  a 90/90 Hip Stretch, a One-Arm Row, a HIIT Circuit. Up to three capitals
+ *  on their own are said letter by letter; a number by how it starts. */
+export function aOrAn(words: string): "a" | "an" {
+  const w = words.trim();
+  const digits = /^\d[\d,]*/.exec(w)?.[0].replace(/,/g, "");
+  if (digits) return digits.startsWith("8") || (digits.length % 3 === 2 && /^1[18]/.test(digits)) ? "an" : "a";
+  const letters = /^[A-Z]{1,3}(?![A-Za-z])/.exec(w)?.[0];
+  if (letters) return "AEFHILMNORSX".includes(letters[0]) ? "an" : "a";
+  if (/^(one|once|uni|us[eu]|uti|eu|ewe)/i.test(w)) return "a";
+  return /^([aeiou]|hour|honest|honou?r|heir)/i.test(w) ? "an" : "a";
+}
+
+/** A PR's new best, short: "100 kg"; an assisted lift's "20 kg assistance",
+ *  "no assistance" at none (less help is its record: utils/assisted.ts). */
+function prBest(pr: { valueKg: number; prevKg: number }, isKg: boolean): string {
+  if (pr.valueKg >= pr.prevKg) return formatWeight(pr.valueKg, isKg);
+  return pr.valueKg > 0 ? `${formatWeight(pr.valueKg, isKg)} assistance` : "no assistance";
+}
+
+/** A shared workout's one tail, its biggest news: the program it finished,
+ *  else its milestone, else its PRs. */
+function sessionTail(story: WorkoutStory): string | null {
+  if (story.program) return `${story.program.name} done`;
+  if (isMilestone(story)) return `${ordinal(story.number)} workout`;
+  return story.prs.length > 0 ? plural(story.prs.length, "PR") : null;
+}
+
+export function winHeadline(win: SharedWin, who: { name: string; isMe: boolean }, isKg: boolean): WinHeadline {
+  const base = { who: winnerName(who.name, who.isMe), lines: [] as { name: string; line: string }[] };
   switch (win.kind) {
     case "pr": {
-      const lines = win.prs.map(p => ({ name: p.exerciseName, line: formatPRLine(p, isKg) }));
-      if (win.prs.length === 1) return { title: `${by} set a PR`, detail: `${lines[0].name} · ${lines[0].line}`, lines: [] };
-      return { title: `${by} set ${win.prs.length} PRs`, detail: lines.map(l => l.name).join(", "), lines };
+      if (win.prs.length === 1) {
+        const p = win.prs[0];
+        return { ...base, verb: `hit ${aOrAn(p.exerciseName)}`, what: [{ text: `${p.exerciseName} PR`, key: true }, { text: ` · ${prBest(p, isKg)}` }] };
+      }
+      return {
+        ...base, verb: "hit", what: [{ text: plural(win.prs.length, "PR"), key: true }],
+        lines: win.prs.map(p => ({ name: p.exerciseName, line: formatPRLine(p, isKg) })),
+      };
     }
     case "reps": {
       const kind = win.repPrs.every(r => r.hold) ? "hold" : "rep";
-      const lines = win.repPrs.map(r => ({ name: r.exerciseName, line: formatRepPRLine(r, isKg) }));
-      if (win.repPrs.length === 1) return { title: `${by} set a ${kind} PR`, detail: `${lines[0].name} · ${lines[0].line}`, lines: [] };
-      return { title: `${by} set ${win.repPrs.length} ${kind} PRs`, detail: lines.map(l => l.name).join(", "), lines };
+      if (win.repPrs.length === 1) {
+        const r = win.repPrs[0];
+        return { ...base, verb: `hit ${aOrAn(r.exerciseName)}`, what: [{ text: `${r.exerciseName} ${kind} PR`, key: true }, { text: ` · ${formatRepSet(r, isKg)}` }] };
+      }
+      return {
+        ...base, verb: "hit", what: [{ text: plural(win.repPrs.length, `${kind} PR`), key: true }],
+        lines: win.repPrs.map(r => ({ name: r.exerciseName, line: formatRepPRLine(r, isKg) })),
+      };
     }
     case "workouts":
-      return { title: `${by} logged ${who.isMe ? "your" : "their"} ${ordinal(win.count)} workout`, detail: "A milestone", lines: [] };
+      return { ...base, verb: `logged ${who.isMe ? "your" : "their"}`, what: [{ text: `${ordinal(win.count)} workout`, key: true }] };
     case "program":
-      return {
-        title: `${by} finished a program`,
-        detail: `${win.programName} · ${win.totalWeeks === 1 ? "its whole week" : `all ${win.totalWeeks} weeks`}`,
-        lines: [],
-      };
+      return { ...base, verb: "finished", what: [{ text: win.programName, key: true }, { text: ` · ${plural(win.totalWeeks, "week")}` }] };
     case "streak":
-      return { title: `${by} hit a ${win.days}-day streak`, detail: "A streak milestone", lines: [] };
+      return { ...base, verb: `hit ${aOrAn(String(win.days))}`, what: [{ text: `${win.days}-day streak`, key: true }] };
+    case "session": {
+      const tail = sessionTail(win.story);
+      return { ...base, verb: "finished", what: [{ text: win.story.name, key: true }, ...(tail ? [{ text: ` · ${tail}` }] : [])] };
+    }
   }
+}
+
+/** A headline as plain words, for VoiceOver. */
+export const headlineText = (h: WinHeadline): string => `${h.who} ${h.verb} ${h.what.map(p => p.text).join("")}`;
+
+// ─── The week (WeekRecap, over Group Activity's latest rows; user pick C,
+// 2026-12-10) ─────────────────────────────────────────────────────────────────
+
+/** How far back a group's week goes. */
+export const WEEK_DAYS = 7;
+
+/** The wins of the last WEEK_DAYS. */
+export function weekWins(wins: readonly SharedWin[], now: Date): SharedWin[] {
+  const since = now.getTime() - WEEK_DAYS * DAY_MS;
+  return wins.filter(w => new Date(w.earnedAt).getTime() >= since);
+}
+
+/** The PRs a win counts: a card's, or a shared workout's own. */
+export function prsIn(win: SharedWin): number {
+  if (win.kind === "pr") return win.prs.length;
+  if (win.kind === "reps") return win.repPrs.length;
+  return win.kind === "session" ? win.story.prs.length : 0;
+}
+
+/** The group's week, from what's shared to it alone: the workouts it saw,
+ *  the PRs, and the weight lifted (user pick, 2026-12-10, of Lifted, Time,
+ *  Active, Top muscle and Milestones tried on the phone: the milestones
+ *  weren't good info). A workout counts once whether it was shared or a PR,
+ *  rep PR or milestone card came from it (user request: "call it workouts
+ *  when we have more than 1 done", the count of the workouts shared alone
+ *  saying 1 with more done), so it counts as the PRs do; one nobody shared
+ *  that set nothing isn't seen. The weight is the workouts shared alone: a
+ *  card doesn't carry its workout's. */
+export type WeekTotals = {
+  workouts: number;
+  prs: number;
+  /** Weight moved in the workouts shared, kg. */
+  volumeKg: number;
+};
+
+export function weekTotals(wins: readonly SharedWin[], now: Date): WeekTotals {
+  const week = weekWins(wins, now);
+  const workouts = new Set(week.flatMap(w => (w.kind !== "program" && w.kind !== "streak" && w.workoutId ? [`${w.userId}|${w.workoutId}`] : [])));
+  return {
+    workouts: workouts.size,
+    prs: week.reduce((n, w) => n + prsIn(w), 0),
+    volumeKg: week.reduce((n, w) => n + (w.kind === "session" ? w.story.volumeKg : 0), 0),
+  };
+}
+
+/** A big number short enough for a third of a card: "780", "6,780",
+ *  "12.5k", "1.2M". */
+export function compactNumber(n: number): string {
+  const r = Math.round(n);
+  if (r < 10000) return r.toLocaleString("en-US");
+  const k = Math.round(r / 100) / 10;
+  return k < 1000 ? `${trimNumber(k, 1)}k` : `${trimNumber(r / 1000000, 1)}M`;
+}
+
+export type RecapStat = { value: string; label: string };
+
+/** The week's numbers as WeekRecap shows them, the weight in the viewer's
+ *  unit. */
+export function weekRecapStats(totals: WeekTotals, isKg: boolean): RecapStat[] {
+  return [
+    { value: String(totals.workouts), label: totals.workouts === 1 ? "Workout" : "Workouts" },
+    { value: String(totals.prs), label: totals.prs === 1 ? "PR" : "PRs" },
+    { value: compactNumber(toDisplayWeight(totals.volumeKg, isKg)), label: isKg ? "kg lifted" : "lbs lifted" },
+  ];
 }
 
 const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -205,12 +359,43 @@ export function winWhen(iso: string, now: Date): string {
 }
 
 /** See all's filters. */
-export type WinFilter = "all" | "prs" | "milestones" | "programs";
+export type WinFilter = "all" | "workouts" | "prs" | "milestones" | "programs";
 
+/** A filter's wins. A shared workout is under Workouts, and also under PRs,
+ *  Milestones or Programs for what's folded into it. */
 export function winsOf(wins: readonly SharedWin[], filter: WinFilter): SharedWin[] {
   if (filter === "all") return [...wins];
-  const kinds: Record<Exclude<WinFilter, "all">, WinKind[]> = { prs: ["pr", "reps"], milestones: ["workouts", "streak"], programs: ["program"] };
-  return wins.filter(w => kinds[filter].includes(w.kind));
+  const kinds: Record<Exclude<WinFilter, "all">, WinKind[]> = {
+    workouts: ["session"], prs: ["pr", "reps"], milestones: ["workouts", "streak"], programs: ["program"],
+  };
+  return wins.filter(w => {
+    if (kinds[filter].includes(w.kind)) return true;
+    if (w.kind !== "session") return false;
+    if (filter === "prs") return w.story.prs.length > 0;
+    if (filter === "milestones") return isMilestone(w.story);
+    if (filter === "programs") return !!w.story.program;
+    return false;
+  });
+}
+
+/** `wins` with what a shared workout tells folded into it: the PRs, rep PRs
+ *  and milestone of its session (by its workout id), and the program it
+ *  finished (by that win's id), each its sharer's own. Their rows stay in a
+ *  group the workout wasn't shared to. */
+export function foldedWins(wins: readonly SharedWin[]): SharedWin[] {
+  const folded = new Set<string>();
+  for (const w of wins) {
+    if (w.kind !== "session") continue;
+    if (w.workoutId) folded.add(`${w.userId}|w|${w.workoutId}`);
+    if (w.story.program) folded.add(`${w.userId}|id|${w.story.program.winId}`);
+  }
+  if (folded.size === 0) return [...wins];
+  return wins.filter(w => {
+    if (w.kind === "session") return true;
+    if (folded.has(`${w.userId}|id|${w.id}`)) return false;
+    const fromSession = w.kind === "pr" || w.kind === "reps" || w.kind === "workouts";
+    return !(fromSession && w.workoutId && folded.has(`${w.userId}|w|${w.workoutId}`));
+  });
 }
 
 /** See all's days: TODAY, YESTERDAY, a weekday this past week, else the
@@ -235,9 +420,15 @@ export function winDays(wins: readonly SharedWin[], now: Date): { key: string; l
 }
 
 /** The wins to show, newest first: only people still in the group (who the
- *  page lists, for their face and name), never anyone I've blocked. */
+ *  page lists, for their face and name), never anyone I've blocked, and a
+ *  shared workout's own PRs and milestones only in its row (foldedWins). */
 export function shownWins(wins: readonly SharedWin[], memberIds: ReadonlySet<string>, blocked: ReadonlySet<string>): SharedWin[] {
-  return wins
-    .filter(w => memberIds.has(w.userId) && !blocked.has(w.userId))
+  return foldedWins(wins.filter(w => memberIds.has(w.userId) && !blocked.has(w.userId)))
     .sort((a, b) => b.earnedAt.localeCompare(a.earnedAt));
+}
+
+/** A shared workout's win, by its sharer and id, among a group's. */
+export function sessionWin(wins: readonly SharedWin[] | undefined, userId: string, id: string): Extract<SharedWin, { kind: "session" }> | null {
+  const w = (wins ?? []).find(x => x.userId === userId && x.id === id);
+  return w && w.kind === "session" ? w : null;
 }

@@ -70,6 +70,7 @@ import { lastTimeCues, planForDay, planOf, sessionChanges, type LastTimeCue, typ
 import { LastTimeCueLine, PrevFromLine, SessionCueLine, SkippedRow } from "../../components/ChangeCue";
 import { dayPickOver, keepsHeldSession } from "../../utils/heldSession";
 import { confirmWorkoutGoes } from "../../utils/sessionPrompts";
+import { noteSharedWorkout } from "../../utils/sharedWorkoutNotice";
 import { CUSTOM_WORKOUT_NAME, customPick, withSetsCleared } from "../../utils/customWorkout";
 import { SAVED_WORKOUTS_MAX, isSavedAsIs, roomNeeded, savedExercises, withFreshIds } from "../../utils/savedWorkouts";
 import { confirmDeleteSaved, saveAfterRoom, saveCustomWorkout, sayWorkoutSaved, type SaveDone, type SaveRequest } from "../../utils/savedWorkoutPrompts";
@@ -1489,6 +1490,9 @@ function WorkoutScreen() {
   // A custom workout's Save Workout on the summary: what's kept of it, made
   // as it was finished (the session's torn down after).
   const [summarySave, setSummarySave] = useState<SaveRequest | null>(null);
+  // The program the session finished, once Finish's writes say (undefined
+  // till then): the summary's story and celebration tell of it.
+  const [summaryFinished, setSummaryFinished] = useState<SavedProgram | null | undefined>(undefined);
   // Finish's writes in the background (finalizeComplete), for what follows
   // them: a save from the summary tying the session to its saved workout.
   // Read only in callbacks.
@@ -2872,6 +2876,7 @@ function WorkoutScreen() {
     setTodaysCompletedWorkout(completed);
     setSummaryWorkout(completed);
     setSummarySave(isFreeWorkout ? customSaveRequest() : null);
+    setSummaryFinished(undefined);
     const addTo = isFreeWorkout && freeWorkoutAddToProgram && activeProgram && workoutInfo
       ? { programId: activeProgram.id, name: workoutInfo.name }
       : null;
@@ -2888,7 +2893,9 @@ function WorkoutScreen() {
         await addExtraWorkout(addTo.programId, addTo.name)
           .catch((e) => warnStorage("addExtraWorkout", PROGRAMS_KEY, e));
       }
-      if (await completeIfFinished()) loadData();
+      const ended = await completeIfFinished();
+      setSummaryFinished(ended);
+      if (ended) loadData();
     })();
     if (isFreeWorkout) {
       // A finished custom workout shouldn't leave its name as a day-override —
@@ -4860,8 +4867,12 @@ function WorkoutScreen() {
           visible
           workout={summaryWorkout}
           save={summarySave}
+          finished={summaryFinished}
           onSaved={saved => linkSummarySession(summaryWorkout.id, saved)}
-          onDone={() => {
+          onDone={shared => {
+            // Shared to a group (Share closes the pages too): Home says where
+            // it went, with Undo, as it comes into view.
+            if (shared) noteSharedWorkout(shared);
             setSummaryWorkout(null);
             setSummarySave(null);
             // Land on Home after the celebration — it picks the finished

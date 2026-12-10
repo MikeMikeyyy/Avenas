@@ -78,7 +78,7 @@ export type GroupPageData = {
    *  were last active, absent when they've hidden it. Optional because a copy
    *  saved before it existed has none. */
   memberStatus?: Record<string, GroupMemberStatus>;
-  /** Recent Wins (0070, utils/groupWins.ts): the group's last 30 days,
+  /** Group Activity (0070, 0079, utils/groupWins.ts): the group's last 30 days,
    *  newest first. Absent when they couldn't be read, and on a copy saved
    *  before them: no card then, rather than an empty one. */
   wins?: SharedWin[];

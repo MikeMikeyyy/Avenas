@@ -120,21 +120,6 @@ export function sendingMessage(media: ReadyMedia, note: string): ChatMessage {
   };
 }
 
-/** The thread (newest first) with the message `sent` in place of the one
- *  that showed while it uploaded, once: a refresh may have brought the sent
- *  one in already, or dropped the one sending. */
-export function withSent<T extends { id: string }>(thread: T[], sendingId: string, sent: T): T[] {
-  const rest = thread.filter(m => m.id !== sendingId);
-  return rest.some(m => m.id === sent.id) ? rest : [sent, ...rest];
-}
-
-/** A thread read afresh, keeping what's still uploading on top: it isn't on
- *  the server yet, and a refresh mid-upload would otherwise take it away. */
-export function keepSending<T extends { sending?: boolean }>(shown: T[], fresh: T[]): T[] {
-  const sending = shown.filter(m => m.sending);
-  return sending.length ? [...sending, ...fresh] : fresh;
-}
-
 /** Send `media` to the person in this chat. Returns its message for the
  *  thread. Throws when it didn't go, and then nothing of it is left behind. */
 export async function sendMediaToPerson(peerId: string, media: ReadyMedia, note: string): Promise<ChatMessage> {

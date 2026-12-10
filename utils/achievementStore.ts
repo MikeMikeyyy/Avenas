@@ -60,7 +60,7 @@ export async function loadAchievements(): Promise<AchievementsState> {
 // a workout is saved can't overwrite the other's card.
 let chain: Promise<unknown> = Promise.resolve();
 
-// Told when something's earned, once it's written: the groups' Recent Wins
+// Told when something's earned, once it's written: the groups' Group Activity
 // share it then (components/GroupWinsWatcher.tsx, utils/winsStore.ts). A
 // listener, so this store needs nothing of the server's.
 const earnedListeners = new Set<() => void>();

@@ -70,6 +70,16 @@
 //      can see; a report hides over a delete or an undo and nothing takes it
 //      back; an undo keeps its row (an older build's sync can't hide it
 //      again); rows from before 0078 stay hidden for good.
+//  22. GROUP ACTIVITY (0079, groupActivity below): a workout shared to a group
+//      names it and a card never does; only a joined member shares one there,
+//      never as someone else or into a group they aren't in; a group reads
+//      its cards and the workouts shared to it alone (get_group_activity), a
+//      workout whatever Share My Wins says, with the session each came from;
+//      older builds read the cards alone (get_group_wins); Undo, deleting its
+//      session and deleting the group take it back; the biggest story the
+//      app shares fits the row; and nothing rings a phone for someone's win
+//      or workout (only messages, programs sent, connections and reactions
+//      do, and nothing that does reads anyone's training).
 //  16. SAVED WORKOUTS (0066, in twoPhones below): every field comes back from a
 //      backup, a backup that sends none of them (an app from before them)
 //      leaves them be, an empty list empties them, only the owner reads them
@@ -104,6 +114,8 @@ import { baseOf, sameBase } from "../utils/syncMerge";
 import { migrationFiles, readMigration, SUPABASE_STANDINS } from "./harness/db";
 import { compareCandidates, greenRunFor } from "../utils/programCompare";
 import type { ProgramRunView } from "../utils/programRuns";
+import { sessionRowOf, winOf, type WinRow } from "../utils/groupWins";
+import { STORY_MAX, storyPayload, type WorkoutStory } from "../utils/workoutStory";
 
 let passed = 0;
 const failures: string[] = [];
@@ -1888,6 +1900,7 @@ async function main() {
   await programMessages(db, as);
   await chatMedia(db, as);
   await deleteForYouUndo(db, as);
+  await groupActivity(db, as);
 
   return finish(db);
 }
@@ -2694,7 +2707,7 @@ async function groupTrainerInvites(db: PGlite, as: (uid: string | null) => Promi
   await as(null);
 }
 
-/** Recent Wins (0070): who writes a win, and who reads a group's. */
+/** Recent Wins (0070, Group Activity since 0079): who writes a win, and who reads a group's. */
 async function groupWins(db: PGlite, as: (uid: string | null) => Promise<unknown>) {
   const W_OWNER = "a7a7a7a7-0000-4000-8000-000000000001";   // owns the group, shares
   const W_ME = "a7a7a7a7-0000-4000-8000-000000000002";      // a member reading the page
@@ -2761,6 +2774,194 @@ async function groupWins(db: PGlite, as: (uid: string | null) => Promise<unknown
     "wins: their own, taken back by its session");
   await db.query(`delete from auth.users where id = $1`, [W_OWNER]);
   eq((await db.query(`select 1 from public.shared_wins where user_id = $1`, [W_OWNER])).rows.length, 0, "wins: they go with the account");
+  await as(null);
+}
+
+/**
+ * Group Activity (0079): a finished workout shared to a group, as its story.
+ * It names its group and a card never does; only a joined member of the group
+ * shares one there, never as someone else, and never moves one to a group
+ * they aren't in. A group reads, through get_group_activity, its cards as
+ * before and the workouts shared to it alone, a workout whatever Share My
+ * Wins says (the cards still not), each with the session it came from; builds
+ * before it read get_group_wins, the cards alone. Its sharer takes it back
+ * (Undo), deleting its session does, and it goes with its group. The biggest
+ * story the app shares fits the row. The migration runs again cleanly.
+ */
+async function groupActivity(db: PGlite, as: (uid: string | null) => Promise<unknown>) {
+  const id = (n: number) => `c9c9c9c9-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const OWNER = id(1);    // owns group A
+  const ME = id(2);       // in A and B: shares workouts
+  const HIDER = id(3);    // in A, Share My Wins off
+  const OTHER = id(4);    // owns B and C, never in A
+  const INVITEE = id(5);  // invited to A, not in it yet
+  const OUTSIDER = id(6); // in no group
+  const who: Record<string, string> = { [OWNER]: "owner", [ME]: "me", [HIDER]: "hider", [OTHER]: "other", [INVITEE]: "invitee", [OUTSIDER]: "outsider" };
+  for (const uid of Object.keys(who)) {
+    await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [uid, `${uid}@example.com`]);
+  }
+  await db.query(`update public.profiles set account_type = 'pt' where id = any($1::uuid[])`, [[OWNER, OTHER]]);
+  await db.query(`update public.profiles set share_wins = false where id = $1`, [HIDER]);
+  const group = async (owner: string, name: string, members: [string, boolean][]) => {
+    const g = (await db.query<{ id: string }>(`insert into public.groups (owner_id, name) values ($1, $2) returning id`, [owner, name])).rows[0].id;
+    for (const [uid, joined] of members) {
+      await db.query(`insert into public.group_members (group_id, user_id, accepted_at) values ($1, $2, ${joined ? "now()" : "null"})`, [g, uid]);
+    }
+    return g;
+  };
+  const A = await group(OWNER, "A", [[OWNER, true], [ME, true], [HIDER, true], [INVITEE, false]]);
+  const B = await group(OTHER, "B", [[OTHER, true], [ME, true]]);
+  const C = await group(OTHER, "C", [[OTHER, true]]);
+  // Everyone here can be told something (the pushes are recorded: section 10),
+  // so a push for a shared workout or card would show below.
+  for (const uid of Object.keys(who)) {
+    await db.query(`insert into public.push_tokens (user_id, token) values ($1, $2)`, [uid, `tok-${uid}`]);
+  }
+  await db.query(`delete from public._pushes`);
+
+  /** As an API role: the rows, how many changed, or the error. */
+  const run = async (role: "authenticated" | "anon", uid: string | null, sql: string, params: unknown[] = []) => {
+    await as(uid);
+    await db.exec(`set role ${role}`);
+    try {
+      const r = await db.query<Record<string, unknown>>(sql, params);
+      return { rows: r.rows, changed: r.affectedRows ?? 0, error: null as string | null };
+    } catch (e) {
+      return { rows: [] as Record<string, unknown>[], changed: 0, error: (e as Error).message };
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  const story = (name: string): WorkoutStory => ({
+    name, number: 12, durationSeconds: 3120, volumeKg: 6780, volumeChange: 6, sets: 18,
+    prs: [{ kind: "weight", name: "Barbell Bench Press", kg: 100, prevKg: 97.5 }], records: [], firsts: [],
+    exercises: [{ name: "Barbell Bench Press", sets: 4, best: { kg: 100, reps: 5 }, mark: "pr" }], muscles: [{ group: "Chest", sets: 4 }],
+  });
+  const at = new Date().toISOString();
+  /** The row the app's Share to Group writes (utils/groupWins.ts sessionRowOf). */
+  const workoutTo = (g: string, workoutId: string, s: WorkoutStory = story("Push Day")) => sessionRowOf({ id: workoutId, completedAt: at }, s, g);
+  const card = (workoutId: string): WinRow => ({
+    id: `pr:${workoutId}`, kind: "pr", workout_id: workoutId, earned_at: at,
+    payload: { prs: [{ exerciseName: "Barbell Bench Press", valueKg: 100, prevKg: 97.5 }] },
+  });
+  const write = (uid: string, r: WinRow, owner = uid, payload: unknown = r.payload) => run("authenticated", uid,
+    `insert into public.shared_wins (user_id, id, kind, payload, workout_id, earned_at, group_id) values ($1, $2, $3, $4::jsonb, $5, $6, $7)`,
+    [owner, r.id, r.kind, JSON.stringify(payload), r.workout_id, r.earned_at, r.group_id ?? null]);
+  const refused = (e: string | null, rule: RegExp) => rule.test(String(e));
+  const RLS = /row-level security/;
+  const activity = async (uid: string | null, g: string, fn = "get_group_activity", role: "authenticated" | "anon" = "authenticated") => {
+    const r = await run(role, uid, `select * from public.${fn}($1)`, [g]);
+    return r.error ? r.error : r.rows.map(x => `${who[String(x.user_id)]}:${x.kind}:${x.workout_id ?? "-"}`).sort();
+  };
+
+  // Shared.
+  eq((await write(ME, workoutTo(A, "w1"))).error, null, "group activity: a member shares a workout to their group");
+  eq((await write(ME, workoutTo(B, "w1"))).error, null, "group activity: ...and to another of theirs, a row each");
+  eq(refused((await write(ME, { ...workoutTo(A, "w2"), group_id: null })).error, /shared_wins_group_check/), true,
+    "group activity: a workout names its group");
+  eq(refused((await write(ME, { ...card("w1"), group_id: A })).error, /shared_wins_group_check/), true,
+    "group activity: a card never does (every group its sharer is in reads it)");
+  eq(refused((await write(OUTSIDER, workoutTo(A, "w3"))).error, RLS), true, "group activity: nobody shares to a group they aren't in");
+  eq(refused((await write(INVITEE, workoutTo(A, "w3"))).error, RLS), true, "group activity: ...nor someone only invited");
+  eq(refused((await write(ME, workoutTo(A, "w4"), OWNER)).error, RLS), true, "group activity: ...nor as someone else");
+  eq(refused((await run("authenticated", ME, `update public.shared_wins set group_id = $1 where id = $2`, [C, workoutTo(A, "w1").id])).error, RLS),
+    true, "group activity: nor moves one to a group they aren't in");
+  eq((await write(HIDER, workoutTo(A, "w5"))).error, null, "group activity: with Share My Wins off, a workout is shared by hand");
+  eq((await write(HIDER, card("w5"))).error, null, "group activity: ...and their cards as ever");
+  eq((await write(OWNER, card("w9"))).error, null, "group activity: a card, with no group, as before");
+
+  // Read.
+  eq(await activity(OWNER, A), ["hider:session:w5", "me:session:w1", "owner:pr:w9"],
+    "group activity: the group's cards and the workouts shared to it, a workout whatever Share My Wins says, a card not");
+  eq(await activity(HIDER, A), ["hider:pr:w5", "hider:session:w5", "me:session:w1", "owner:pr:w9"], "group activity: their own cards to themselves");
+  eq((await run("authenticated", OWNER, `select id from public.get_group_activity($1) where kind = 'session' and user_id = $2`, [A, ME])).rows.map(r => r.id),
+    [workoutTo(A, "w1").id], "group activity: a workout shared to two groups shows in each only once, its own row");
+  eq(await activity(OTHER, B), ["me:session:w1"], "group activity: one shared to another group shows there");
+  eq(await activity(OTHER, C), [], "group activity: ...and never in a group it wasn't shared to");
+  eq([await activity(OUTSIDER, A), await activity(INVITEE, A)], [[], []], "group activity: nobody outside the group reads it, nor anyone only invited");
+  eq(refused(String(await activity(null, A, "get_group_activity", "anon")), /permission denied/), true, "group activity: nor anyone signed out");
+  eq(await activity(OWNER, A, "get_group_wins"), ["owner:pr:-"], "group activity: builds before 0079 read the cards alone, never a shared workout");
+  for (const fn of ["public.get_group_activity(uuid)", "public.get_group_wins(uuid)"]) {
+    eq((await db.query(
+      `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+      { anon: false, authed: true }, `group activity: ${fn} is the signed-in API's, never anon's`);
+  }
+  const rows = (await run("authenticated", OWNER, `select * from public.get_group_activity($1)`, [A])).rows
+    .map(x => winOf({
+      user_id: x.user_id, id: x.id, kind: x.kind, payload: x.payload, workout_id: x.workout_id,
+      earned_at: x.earned_at instanceof Date ? x.earned_at.toISOString() : x.earned_at,
+    }));
+  const mine = rows.find(w => w?.kind === "session" && w.userId === ME);
+  eq(mine?.kind === "session" ? [mine.workoutId, mine.story] : null, ["w1", storyPayload(story("Push Day"))],
+    "group activity: the app reads a shared workout back as it was shared, with its session");
+  eq((await db.query(`select 1 from public._pushes`)).rows.length, 0,
+    "group activity: a workout or a card shared rings nobody's phone, and nor does reading them (user request, 2026-12-10)");
+
+  // Taken back.
+  eq((await run("authenticated", OTHER, `delete from public.shared_wins where id = $1`, [workoutTo(B, "w1").id])).changed, 0,
+    "group activity: nobody takes back someone else's");
+  eq((await run("authenticated", ME, `delete from public.shared_wins where user_id = $1 and kind = 'session' and id = any($2)`,
+    [ME, [workoutTo(A, "w1").id]])).changed, 1, "group activity: Undo takes it back from the one group");
+  eq(await activity(OTHER, B), ["me:session:w1"], "group activity: ...it's still in the other");
+  await write(ME, workoutTo(A, "w1"));
+  eq((await run("authenticated", ME, `delete from public.shared_wins where user_id = $1 and workout_id = any($2)`, [ME, ["w1"]])).changed, 2,
+    "group activity: deleting its session takes it back from every group (utils/winsStore.ts)");
+  await db.query(`delete from public.groups where id = $1`, [A]);
+  eq((await db.query<{ kind: string }>(`select kind from public.shared_wins where user_id = $1 order by kind`, [HIDER])).rows.map(r => r.kind), ["pr"],
+    "group activity: a workout goes with the group it was shared to; the cards stay");
+
+  // The biggest story the app shares fits the row (8 KB of jsonb).
+  const biggest = (name: (i: number) => string): WorkoutStory => ({
+    name: name(0), number: 99999, durationSeconds: 99999, volumeKg: 99999.5, volumeChange: -99999, sets: 99999,
+    prs: Array.from({ length: STORY_MAX.prs }, (_, i) => ({ kind: "reps" as const, name: name(i), kg: 9999.75, reps: 999.5, prevReps: 998.5, hold: true as const, assisted: true as const })),
+    records: Array.from({ length: STORY_MAX.records }, (_, i) => ({ kind: "bestSetVolume" as const, name: name(i), kg: 99999.75, prevKg: 99998.25, set: { kg: 9999.75, reps: 999.5 } })),
+    firsts: Array.from({ length: STORY_MAX.firsts }, (_, i) => ({ name: name(i), best: { kg: 9999.75, reps: 999.5, hold: true as const, assisted: true as const } })),
+    exercises: Array.from({ length: STORY_MAX.exercises }, (_, i) => ({
+      name: name(i), sets: 999, best: { kg: 9999.75, reps: 999.5, hold: true as const, assisted: true as const }, mark: "reps" as const, first: true as const,
+    })),
+    muscles: (["Chest", "Back", "Legs", "Core", "Shoulders", "Arms"] as const).map(group => ({ group, sets: 999 })),
+    program: { name: name(99), weeks: 9999, winId: `program:${"p".repeat(36)}:2026-01-01` },
+  });
+  const names: [string, (i: number) => string][] = [
+    ["short names", i => `Lift ${i}`.padEnd(8, "x")],
+    ["long names", i => `Lift ${i}`.padEnd(80, "x")],
+    ["names in Chinese", i => "字".repeat(78) + i],
+    ["names in emoji", i => "💪".repeat(39) + i],
+  ];
+  for (const [label, name] of names) {
+    eq((await write(ME, workoutTo(B, `big-${label}`, biggest(name)))).error, null, `group activity: the biggest story the app shares fits (${label})`);
+  }
+  eq(refused((await write(ME, workoutTo(B, "big-raw"), ME, biggest(names[2][1]))).error, /shared_wins_payload_size/), true,
+    "group activity: ...which it wouldn't untrimmed");
+
+  const count = async () => (await db.query(`select 1 from public.shared_wins`)).rows.length;
+  const kept = await count();
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0079"))!));
+  eq(await count(), kept, "group activity: the migration runs again without touching a row");
+
+  // What can ring a phone: send_expo_push and every function calling it, however
+  // far down. A message, a program sent, a connection and a reaction; never
+  // someone's win or workout, which their groups see in Group Activity alone
+  // (user request, 2026-12-10). A new kind of push is added here on purpose,
+  // and never one for those.
+  const fns = (await db.query<{ name: string; src: string }>(
+    `select p.proname as name, p.prosrc as src from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'`)).rows;
+  const rings = new Set(["send_expo_push"]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const f of fns) {
+      if (!rings.has(f.name) && [...rings].some(r => new RegExp(`\\b${r}\\s*\\(`).test(f.src))) { rings.add(f.name); grew = true; }
+    }
+  }
+  const pushTables = (await db.query<{ tbl: string; fn: string }>(
+    `select c.relname as tbl, p.proname as fn from pg_trigger t
+       join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace join pg_proc p on p.oid = t.tgfoid
+      where not t.tgisinternal and n.nspname = 'public'`)).rows.filter(r => rings.has(r.fn)).map(r => r.tbl);
+  eq([...new Set(pushTables)].sort(), ["connections", "group_messages", "messages", "shared_programs"],
+    "no notifications: only a message, a program sent and a connection ring a phone as they're written, never a win or a workout");
+  const TRAINING = /\b(?:from|join|into|update)\s+(?:public\.)?(?:shared_wins|workouts|programs|journal_entries|custom_exercises|saved_workouts)\b/i;
+  eq(fns.filter(f => rings.has(f.name) && TRAINING.test(f.src)).map(f => f.name), [],
+    "no notifications: nothing that rings a phone reads a win, a workout or anyone's training");
   await as(null);
 }
 
