@@ -31,7 +31,7 @@ import { ReactionsList, type Reactor } from "../../../components/trainer/Reactio
 import { ProgramPickerList } from "../../../components/trainer/ProgramPickerSheet";
 import { ProgramSendStep } from "../../../components/trainer/ProgramSendStep";
 import type { AttachOption } from "../../../components/trainer/AttachMenu";
-import DumbbellIcon from "../../../components/DumbbellIcon";
+import ProgramsIcon from "../../../components/icons/ProgramsIcon";
 import SendIcon from "../../../components/icons/SendIcon";
 import SheetPill from "../../../components/SheetPill";
 import UserRoundMinusIcon from "../../../components/icons/UserRoundMinusIcon";
@@ -221,10 +221,10 @@ export default function ChatThreadScreen() {
       ? [{ key: "media", label: "Send a Photo or Video", icon: (c: string) => <Ionicons name="images-outline" size={21} color={c} />, onPress: () => { void pickMedia(); } }]
       : []),
     ...(programOptions.send
-      ? [{ key: "program", label: "Send a Program", icon: (c: string) => <DumbbellIcon size={20} color={c} />, onPress: () => openPrograms("share") }]
+      ? [{ key: "program", label: "Send a Program", icon: (c: string) => <ProgramsIcon size={22} color={c} />, onPress: () => openPrograms("share") }]
       : []),
     ...(programOptions.review
-      ? [{ key: "review", label: "Send for Review", icon: (c: string) => <DumbbellIcon size={20} color={c} />, onPress: () => openPrograms("review") }]
+      ? [{ key: "review", label: "Send for Review", icon: (c: string) => <ProgramsIcon size={22} color={c} />, onPress: () => openPrograms("review") }]
       : []),
   ];
 

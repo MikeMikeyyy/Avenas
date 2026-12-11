@@ -30,6 +30,7 @@ import type { Achievement } from "../../constants/achievements";
 import { buildJournalFeed, RECENT_ACTIVITY_DAYS, type JournalFeedItem } from "../../utils/journalFeed";
 import { deriveClientAchievements } from "../../utils/clientAchievements";
 import { plannedThisWeek } from "../../utils/trainingTotals";
+import { firstName } from "../../utils/trainerLists";
 import { getEffectiveToday } from "../../utils/workout";
 import JournalTrainingCard from "./JournalTrainingCard";
 
@@ -123,6 +124,8 @@ function EntryCard({ entry, isDark }: { entry: JournalEntry; isDark: boolean }) 
 }
 
 interface ClientJournalViewProps {
+  /** The client's name, for the words that say whose training this is. */
+  clientName: string;
   entries: JournalEntry[];
   workoutHistory: CompletedWorkout[];
   programs: SavedProgram[];
@@ -137,7 +140,7 @@ interface ClientJournalViewProps {
 }
 
 export default function ClientJournalView({
-  entries, workoutHistory, programs, bottomPadding, onOpenWorkout, onOpenPrograms, refreshControl,
+  clientName, entries, workoutHistory, programs, bottomPadding, onOpenWorkout, onOpenPrograms, refreshControl,
 }: ClientJournalViewProps) {
   const { isDark } = useTheme();
   const { isKg } = useUnit();
@@ -232,12 +235,13 @@ export default function ClientJournalView({
       />
 
       {/* The client's whole history at a glance, the card their own Journal
-          draws; nothing until their first workout */}
+          draws, under their first name; nothing until their first workout */}
       <JournalTrainingCard
         history={workoutHistory}
         programs={programs}
         today={effectiveToday}
         plannedThisWeek={weekPlan}
+        name={firstName(clientName)}
         isDark={isDark}
         onOpenWorkout={onOpenWorkout}
       />

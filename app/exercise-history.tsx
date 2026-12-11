@@ -266,7 +266,7 @@ export default function ExerciseHistoryScreen() {
     const ids = new Set(sessions.map(r => r.workoutId));
     const listed = history.filter(w => ids.has(w.id));
     const ref = { name: exerciseName, customId };
-    const prs = computePRs(collectExerciseHistory(listed, ref), listed, ref);
+    const prs = computePRs(collectExerciseHistory(listed, ref, undefined, { warmUps: true }), listed, ref);
     const hold = sessions.every(r => r.isHold);
     const fmtW = (kg: number) => trimNumber(toDisplayWeight(kg, isKg), isKg ? 2 : 1);
     const out: SummaryTile[] = [];

@@ -113,8 +113,13 @@ export type Exercise = {
   assisted?: boolean;
   /** What it's loaded on, where its equipment says wrong (utils/plates.ts
    *  catalogueKind): a plate-loaded machine, a trap bar, or "none" for a lift
-   *  on a bar the plate calculator can't count (a landmine, an inverted row). */
+   *  on a bar the plate calculator leaves alone till it's switched on (a
+   *  landmine, an inverted row). */
   plates?: PlateKind | "none";
+  /** Its plates go on one side: where the plate calculator starts on a machine
+   *  (the Hip Thrust Machine), and all a landmine's bar has (utils/plates.ts
+   *  plateLiftFor). */
+  oneSide?: true;
 };
 
 /** What a plate-loaded lift is loaded on (utils/plates.ts): a bar, its
@@ -125,5 +130,7 @@ export type PlateKind = "barbell" | "ez" | "smith" | "trap" | "machine";
  *  (the default). Read by the Workout tab on focus (utils/plateStore.ts). */
 export const PLATE_CALC_KEY = "@avenas/plate_calculator";
 /** Your Plates (utils/plates.ts PlateSetup): the plates a gym has and each
- *  bar's weight, per unit. Absent: the defaults. On this phone only. */
+ *  bar's weight, per unit, and what's been picked for a lift (its calculator
+ *  on or off, its plates on one side or both). Absent: the defaults. On this
+ *  phone only. */
 export const PLATE_SETUP_KEY = "@avenas/plate_setup";

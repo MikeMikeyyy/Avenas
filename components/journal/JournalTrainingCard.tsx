@@ -7,8 +7,9 @@
 //
 // Drawn by the user's own Journal (between Active Program and Recent Activity)
 // and a trainer's view of a client's (ClientJournalView, between the calendar
-// and Recent Activity), from that person's history, so the two read the same.
-// Nothing until the first workout.
+// and Recent Activity), from that person's history, so the two read the same
+// but for whose it is: a client's says their first name, "Mikey's Training"
+// (`name`). Nothing until the first workout.
 //
 // The bars are laid out by flex, one column a week, never measured: right on
 // the first frame at any width. A label or a week's still-to-come part is
@@ -27,7 +28,7 @@ import { PROGRAM_DONE_ICON, TROPHY_ICON } from "../../constants/icons";
 import type { CompletedWorkout, SavedProgram } from "../../constants/programs";
 import { useUnit } from "../../contexts/UnitContext";
 import {
-  groupDigits, memoryWhen, sinceText, stripMonths, stripSentence, topSetText, trainingFacts, trainingTotals,
+  groupDigits, memoryWhen, sinceText, stripMonths, stripSentence, topSetText, trainingFacts, trainingTotals, whose,
   type TrainingFact,
 } from "../../utils/trainingTotals";
 
@@ -47,7 +48,7 @@ const FACT_ART: Partial<Record<TrainingFact["key"], number>> = {
   programs: PROGRAM_DONE_ICON,
 };
 
-function JournalTrainingCard({ history, programs, today, plannedThisWeek, isDark, onOpenWorkout }: {
+function JournalTrainingCard({ history, programs, today, plannedThisWeek, name, isDark, onOpenWorkout }: {
   history: CompletedWorkout[];
   programs: SavedProgram[];
   /** The training day the app is on (getEffectiveToday). */
@@ -55,6 +56,9 @@ function JournalTrainingCard({ history, programs, today, plannedThisWeek, isDark
   /** Workouts this week holds (utils/trainingTotals.ts plannedThisWeek), null
    *  with no program: past what's done, the rest of this week's bar is pale. */
   plannedThisWeek: number | null;
+  /** Whose training it is, by first name, on a trainer's view of a client's;
+   *  left out on your own Journal, where it's "Your Training". */
+  name?: string;
   isDark: boolean;
   onOpenWorkout: (workoutId: string) => void;
 }) {
@@ -71,7 +75,7 @@ function JournalTrainingCard({ history, programs, today, plannedThisWeek, isDark
   const ahead = plannedThisWeek !== null && plannedThisWeek > doneThisWeek ? plannedThisWeek : 0;
   const tallest = Math.max(MIN_SCALE, ahead, ...weeks.map(w => w.workouts ?? 0));
   const unit = STRIP_H / tallest;
-  const say = stripSentence(totals);
+  const say = stripSentence(totals, name);
   const facts = trainingFacts(totals);
   const memory = totals.memory;
   const accent = accentTextColor(isDark);
@@ -82,7 +86,7 @@ function JournalTrainingCard({ history, programs, today, plannedThisWeek, isDark
   return (
     <View>
       <View style={styles.headingRow}>
-        <Text style={[styles.heading, { color: t.tp }]}>Your Training</Text>
+        <Text style={[styles.heading, { color: t.tp }]} numberOfLines={1}>{whose(name)} Training</Text>
       </View>
       <NeuCard dark={isDark} style={styles.card}>
         <View style={styles.inner}>
@@ -158,7 +162,7 @@ function JournalTrainingCard({ history, programs, today, plannedThisWeek, isDark
               <BounceButton
                 onPress={() => onOpenWorkout(memory.workoutId)}
                 accessibilityRole="button"
-                accessibilityLabel={`${memoryWhen(memory, today)}: ${memory.exerciseName}, ${topSetText(memory.then, isKg)}, now ${topSetText(memory.now, isKg)}. Open that workout`}
+                accessibilityLabel={`${memoryWhen(memory, today, name)}: ${memory.exerciseName}, ${topSetText(memory.then, isKg)}, now ${topSetText(memory.now, isKg)}. Open that workout`}
               >
                 <View style={styles.memRow}>
                   {/* The badge colour alone at ~15% for the wash, as the
@@ -167,7 +171,7 @@ function JournalTrainingCard({ history, programs, today, plannedThisWeek, isDark
                     <Ionicons name="trending-up" size={19} color={ACCT} />
                   </View>
                   <View style={styles.memText}>
-                    <Text style={[styles.memWhen, { color: t.ts }]}>{memoryWhen(memory, today)}</Text>
+                    <Text style={[styles.memWhen, { color: t.ts }]}>{memoryWhen(memory, today, name)}</Text>
                     <Text style={[styles.memLift, { color: t.tp }]}>{memory.exerciseName}</Text>
                     <View style={styles.memSets}>
                       <Text style={[styles.memThen, { color: t.ts }]}>{topSetText(memory.then, isKg)}</Text>
@@ -191,7 +195,8 @@ export default memo(JournalTrainingCard);
 const styles = StyleSheet.create({
   // Recent Activity's heading's height and gaps (components/journal/SessionFilter.tsx).
   headingRow:     { flexDirection: "row", alignItems: "center", height: 36, marginTop: 18, marginBottom: 6 },
-  heading:        { fontFamily: FontFamily.bold, fontSize: 18 },
+  // A long name gives way on its one line.
+  heading:        { flexShrink: 1, fontFamily: FontFamily.bold, fontSize: 18 },
   card:           { borderRadius: 20, marginBottom: 4 },
   inner:          { padding: 18 },
 

@@ -30,7 +30,7 @@ import Avatar from "../Avatar";
 import UnreadBadge from "../UnreadBadge";
 import OfflineBanner from "../OfflineBanner";
 import ChatIcon from "../icons/ChatIcon";
-import NotebookIcon from "../icons/NotebookIcon";
+import ProgramsIcon from "../icons/ProgramsIcon";
 import PeopleIcon from "../icons/PeopleIcon";
 import SendIcon from "../icons/SendIcon";
 import HubTitle from "./HubTitle";
@@ -492,7 +492,7 @@ export default function MyPTHome() {
         {showTiles ? (
           <View style={styles.tiles}>
             <HubTile
-              icon={<NotebookIcon size={18} color={programsMark} />}
+              icon={<ProgramsIcon size={20} color={programsMark} />}
               mark={programsMark}
               title="Programs"
               meta={programsMeta}

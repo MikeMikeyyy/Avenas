@@ -47,9 +47,6 @@ import { fmtGain } from "./CompareGlanceCard";
 const W = 96;
 const H = 36;
 const PAD = 4;
-/** The pause between the first little chart coming into sight and all of
- *  them drawing out, so there's time to look. */
-const DRAW_PAUSE_MS = 1000;
 /** How far the lines have drawn out when the changes beside them start to
  *  come in, so each arrives as its line reaches it. */
 const CHANGES_FROM = 0.7;
@@ -218,10 +215,11 @@ export default function CompareLiftList({
   const card = isDark ? NEU_BG_DARK : NEU_BG;
   const wash = washOver(card, ACCT, SELECTED_WASH);
 
-  // Every little chart draws out together, a moment after the first of them
-  // is scrolled into sight, so the whole list can be watched coming in (user
-  // request, 2026-10-14: drawn one by one as each was reached, a short scroll
-  // set off only some). A chart that comes in later (another muscle picked,
+  // Every little chart draws out together, as soon as the first of them is
+  // scrolled into sight, the page still moving or not (user requests:
+  // 2026-10-14, drawn one by one as each was reached, a short scroll set off
+  // only some; 2026-12-11, waiting a second and for the page to stop, the
+  // list was mostly blank space on the way down). A chart that comes in later (another muscle picked,
   // Show all) is drawn already.
   const reduceMotion = useReducedMotion();
   const shown = useSharedValue(reduceMotion ? 1 : 0);
@@ -229,7 +227,7 @@ export default function CompareLiftList({
   const onSeen = useCallback(() => {
     if (started.current) return;
     started.current = true;
-    playEntrance(shown, "draw", DRAW_PAUSE_MS, reduceMotion);
+    playEntrance(shown, "draw", 0, reduceMotion);
   }, [reduceMotion, shown]);
 
   // Each list by muscle, and the chips: every muscle either program did, with

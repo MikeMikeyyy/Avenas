@@ -9,7 +9,7 @@
 
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
-import DumbbellIcon from "../DumbbellIcon";
+import ProgramsIcon from "../icons/ProgramsIcon";
 import { APP_DARK, APP_LIGHT, FontFamily } from "../../constants/theme";
 import type { SavedProgram } from "../../constants/programs";
 import { useTheme } from "../../contexts/ThemeContext";
@@ -35,7 +35,7 @@ export function ProgramSendStep({ title, to, program, note, onNoteChange }: {
       <View style={[styles.program, { borderColor: t.sheetLine }]}>
         {/* Grey, the sheet's quiet ink, never the chat's colour (user
             request, 2026-12-03: the group's orchid one stood out). */}
-        <DumbbellIcon size={20} color={t.ts} />
+        <ProgramsIcon size={22} color={t.ts} />
         <View style={styles.programWords}>
           {/* A program's name wraps, never cut short (CLAUDE.md). */}
           <Text style={[styles.name, { color: t.tp }]}>{program.name}</Text>

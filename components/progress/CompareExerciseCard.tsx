@@ -255,8 +255,8 @@ export default function CompareExerciseCard({ lift, slots, names, prs, metric: p
               <DumbbellIcon size={28} color={t.ts} />
               <Text style={[styles.emptyText, { color: t.ts }]}>
                 {metric === "volume"
-                  ? (hold ? "A hold moves no volume. Sets shows the seconds held." : "Done at bodyweight so far, so there's no volume. Sets shows your reps.")
-                  : (hold ? "Held at bodyweight so far. Sets shows the seconds held." : "Done at bodyweight so far. Sets shows your reps.")}
+                  ? (hold ? "A hold moves no volume. Sets shows the seconds held." : "Done at bodyweight so far, so there's no volume. Sets shows the reps.")
+                  : (hold ? "Held at bodyweight so far. Sets shows the seconds held." : "Done at bodyweight so far. Sets shows the reps.")}
               </Text>
             </View>
           )}

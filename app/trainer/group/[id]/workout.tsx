@@ -23,6 +23,7 @@ import { StoryButtonRow, StoryPill } from "../../../../components/story/StoryBut
 import { FontFamily, STORY } from "../../../../constants/theme";
 import { useAuth } from "../../../../contexts/AuthContext";
 import { useUnit } from "../../../../contexts/UnitContext";
+import { usePageStatusBar } from "../../../../hooks/usePageStatusBar";
 import { fetchGroupWins, unshareWorkout } from "../../../../lib/groupWins";
 import { hydrateGroupPage, peekGroupPage, saveGroupPage } from "../../../../utils/groupPage";
 import { sessionWin, winWhen, winnerName, type SharedWin } from "../../../../utils/groupWins";
@@ -44,6 +45,8 @@ export default function GroupWorkoutScreen() {
   const { userId } = useAuth();
   const owner = userId ?? "";
   const { isKg } = useUnit();
+  // The story is dark in both themes.
+  usePageStatusBar(true);
 
   const [shown, setShown] = useState<Shown | null>(() => sessionWin(peekGroupPage(owner, groupId)?.wins, user ?? "", win ?? ""));
   const [missing, setMissing] = useState(false);

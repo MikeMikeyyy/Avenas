@@ -17,6 +17,7 @@ import NeuCard from "../../components/NeuCard";
 import FadeScreen from "../../components/FadeScreen";
 import { APP_LIGHT, APP_DARK, NEU_BG, CARD_SHADE, CARD_GLOW, FontFamily, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_SHADE, ON_FILL, ORB_PASTELS, ORB_PASTEL_EDGE, ORB_PASTEL_GLOW, PAUSED_ORANGE } from "../../constants/theme";
 import { CARD_BUTTON_BORDER, pill, pillGlow, PILL_RADIUS } from "../../constants/buttons";
+import ProgramsIcon from "../../components/icons/ProgramsIcon";
 import BounceButton from "../../components/BounceButton";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useStreak } from "../../contexts/StreakContext";
@@ -185,7 +186,7 @@ type QuickAction = {
 
 const QUICK_ACTIONS: QuickAction[] = [
   { id: "log",      label: "New\nProgram",  route: "/new-program", grad: "green", renderIcon: (c: string) => <Ionicons name="add-outline" size={26} color={c} /> },
-  { id: "programs", label: "My\nPrograms",  route: "/programs", grad: "aqua", renderIcon: (c: string) => <Ionicons name="list-outline" size={22} color={c} /> },
+  { id: "programs", label: "My\nPrograms",  route: "/programs", grad: "aqua", renderIcon: (c: string) => <ProgramsIcon size={22} color={c} /> },
   { id: "journal",  label: "View\nJournal", route: "/journal",  grad: "blush", renderIcon: (c: string) => (
     <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
       <Path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />

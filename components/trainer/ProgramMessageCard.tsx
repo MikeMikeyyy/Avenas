@@ -21,7 +21,7 @@ import { ActivityIndicator, StyleSheet, Text, View, type StyleProp, type ViewSty
 import { Ionicons } from "@expo/vector-icons";
 
 import BounceButton from "../BounceButton";
-import DumbbellIcon from "../DumbbellIcon";
+import ProgramsIcon from "../icons/ProgramsIcon";
 import {
   ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL, accentTextColor, chatOrchidText,
 } from "../../constants/theme";
@@ -131,7 +131,7 @@ export default function ProgramMessageCard({
   return (
     <View style={[styles.card, { backgroundColor: isDark ? t.ctrl : APP_LIGHT.ctrl }, !isDark && styles.lift, style]}>
       <View style={styles.kindRow}>
-        <DumbbellIcon size={14} color={accent} />
+        <ProgramsIcon size={16} color={accent} />
         <Text style={[styles.kind, { color: accent }]}>{review ? "FOR REVIEW" : "PROGRAM"}</Text>
       </View>
       {/* A program's name wraps, never cut short (CLAUDE.md). */}

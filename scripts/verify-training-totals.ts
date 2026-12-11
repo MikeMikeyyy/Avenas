@@ -9,7 +9,7 @@
 import type { CompletedExercise, CompletedSet, CompletedWorkout, SavedProgram } from "../constants/programs";
 import {
   STRIP_WEEKS, groupDigits, memoryWhen, monthsBeforeYMD, plannedThisWeek, programsFinished, sinceText,
-  stripMonths, stripSentence, thenAndNow, topSetText, trainingFacts, trainingTotals,
+  stripMonths, stripSentence, thenAndNow, topSetText, trainingFacts, trainingTotals, whose,
 } from "../utils/trainingTotals";
 import { countTrophies, prSetsOfWorkout } from "../utils/achievements";
 import { countMedals, repPrSetsOfWorkout } from "../utils/repPrs";
@@ -300,6 +300,31 @@ eq(
   eq(memoryWhen({ date: "2025-10-01", first: false }, TODAY), "1 year ago  ·  1 Oct 2025", "a year ago, with its year");
   eq(memoryWhen({ date: "2024-06-01", first: false }, TODAY), "2 years ago  ·  1 Jun 2024", "years ago");
   eq(thenAndNow([], TODAY), null, "no history, no line");
+}
+
+// ─── Whose training it is ────────────────────────────────────────────────────
+// A trainer's view of a client's Journal says the client's first name: there,
+// "You trained" would be the trainer.
+{
+  const said = (t: Parameters<typeof stripSentence>[0], name?: string) => {
+    const s = stripSentence(t, name);
+    return s.lead + s.strong + s.tail;
+  };
+  const cases = [
+    { t: { weeksTrained: 24, weeksCounted: 26, sinceStart: false }, own: "You trained 24 of the last 26 weeks.", theirs: "Mikey trained 24 of the last 26 weeks." },
+    { t: { weeksTrained: 26, weeksCounted: 26, sinceStart: false }, own: "You trained every one of the last 26 weeks.", theirs: "Mikey trained every one of the last 26 weeks." },
+    { t: { weeksTrained: 2, weeksCounted: 3, sinceStart: true }, own: "You trained 2 of the 3 weeks since you started.", theirs: "Mikey trained 2 of the 3 weeks since starting." },
+    { t: { weeksTrained: 4, weeksCounted: 4, sinceStart: true }, own: "You've trained every week since you started.", theirs: "Mikey has trained every week since starting." },
+    { t: { weeksTrained: 1, weeksCounted: 1, sinceStart: true }, own: "Your first week of training.", theirs: "Mikey's first week of training." },
+  ];
+  for (const c of cases) {
+    eq(said(c.t), c.own, `your own: ${c.own}`);
+    eq(said(c.t, "Mikey"), c.theirs, `a client's: ${c.theirs}`);
+    eq(stripSentence(c.t, "Mikey").strong, stripSentence(c.t).strong, `the same part stands out in green: ${c.theirs}`);
+  }
+  eq([whose(), whose("Mikey")], ["Your", "Mikey's"], "the heading's first word");
+  eq(memoryWhen({ date: "2026-10-26", first: true }, TODAY, "Mikey"), "Mikey's first workout  ·  26 Oct", "a client's first workout, by their name");
+  eq(memoryWhen({ date: "2026-08-19", first: false }, TODAY, "Mikey"), "3 months ago  ·  19 Aug", "any other of a client's workouts, by when it was");
 }
 
 if (failures.length) {

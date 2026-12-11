@@ -32,7 +32,7 @@ import ArchiveButton from "../../../../components/ArchiveButton";
 import OfflineBanner from "../../../../components/OfflineBanner";
 import Avatar from "../../../../components/Avatar";
 import SendIcon from "../../../../components/icons/SendIcon";
-import NotebookIcon from "../../../../components/icons/NotebookIcon";
+import ProgramsIcon from "../../../../components/icons/ProgramsIcon";
 import ProgramRow, { CycleStrip, RecipientList, RowActions, StatusPill, rowButtonStyles } from "../../../../components/trainer/ProgramRow";
 import ReviewStatusPill, { reviewStage, reviewStatusLabel } from "../../../../components/trainer/ReviewStatusPill";
 import GroupSendSheet, { type GroupSendMode } from "../../../../components/trainer/GroupSendSheet";
@@ -711,7 +711,7 @@ export default function GroupProgramsScreen() {
             <NeuCard dark={isDark} radius={20} style={{ marginTop: 24 }}>
               <View style={styles.emptyInner}>
                 <View style={[styles.emptyIcon, { backgroundColor: `${ACCT}24` }]}>
-                  <NotebookIcon size={26} color={ACCT} />
+                  <ProgramsIcon size={30} color={ACCT} />
                 </View>
                 <Text style={[styles.emptyTitle, { color: t.tp }]}>No programs yet</Text>
                 <Text style={[styles.emptyBody, { color: t.ts }]}>

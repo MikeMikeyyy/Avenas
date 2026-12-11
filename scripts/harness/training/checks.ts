@@ -399,13 +399,13 @@ export function checkProgressDays(l: Lifter, snap: Snapshot): { problems: Proble
       // active one's own scope, the same charts again.
       if (scope.kind === "current") continue;
       for (const r of rows) {
-        const points = collectExerciseHistory(scoped, r.name, day);
+        const points = collectExerciseHistory(scoped, r.name, day, { warmUps: true });
         // As the page reads them: the program's every session of it.
         const everyKey = `${day.programId}|${r.name}`;
         let programPoints = everyDay.get(everyKey);
         if (!programPoints) {
           const program = snap.programs.find(p => p.id === day.programId);
-          programPoints = program ? collectExerciseHistory(snap.history.filter(w => workoutBelongsToProgram(w, program)), r.name) : [];
+          programPoints = program ? collectExerciseHistory(snap.history.filter(w => workoutBelongsToProgram(w, program)), r.name, undefined, { warmUps: true }) : [];
           everyDay.set(everyKey, programPoints);
         }
         const slots = exerciseDaySlots({
@@ -475,7 +475,7 @@ function checkAllExercises(l: Lifter, snap: Snapshot, scoped: CompletedWorkout[]
   }
 
   for (const r of rows) {
-    const points = collectExerciseHistory(scoped, r);
+    const points = collectExerciseHistory(scoped, r, undefined, { warmUps: true });
     const slots = exerciseDateSlots(points, snap.history, snap.programs);
     charts.push({ name: r.name, points, slots, scopeLabel: where });
     out.push(...checkChart(l, snap, scoped, undefined, r.name, points, l.sessions, where));

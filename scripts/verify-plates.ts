@@ -1,15 +1,18 @@
 // The plate calculator (utils/plates.ts): which lifts take plates, what goes
-// on each side, the fewest changes from the set before, the line under the
-// set up next, a lift's own bar, and a stored setup read back.
+// on each side or on one, the fewest changes from the set before, the line
+// under the set up next, a lift's own bar, its switch and its sides, and a
+// stored setup read back.
 //
 // Run:  npx tsx scripts/verify-plates.ts
 // Exits non-zero if any assertion fails.
 
 import {
-  DEFAULT_PLATE_SETUP, barFor, catalogueKind, changeLabel, isPlateKind, loadFor, plateChange, plateKindFor, plateLineFor,
-  plateRowUpNext, plateSetupOf, plateStartWeight, plateStep, sideCounts, sideLabel, sideOnBar, typedWeight, withLiftBar,
-  type PlateRow,
+  DEFAULT_PLATE_SETUP, barFor, catalogueKind, changeLabel, isPlateKind, loadFor, plateChange, plateKindFor, plateLiftFor,
+  plateLineFor, plateRowUpNext, plateSetupOf, plateStartWeight, plateStep, sideCounts, sideLabel, sideOnBar, typedWeight,
+  withLiftBar, withPick, withoutSwitch,
+  type LiftPick, type PlateRow,
 } from "../utils/plates";
+import { exerciseIdentity } from "../utils/exerciseNames";
 import { EXERCISES } from "../constants/exerciseData";
 import type { CustomExercise } from "../constants/exercises";
 
@@ -53,6 +56,65 @@ eq(plateKindFor({ name: "Barbell Back Squat", customId: "cx_gone" }, []), null, 
 eq(plateKindFor({ name: "Trainer Lift", customId: "cx_t", customDetails: { name: "Trainer Lift", muscles: ["Legs"], plates: "barbell" } }, []),
   "barbell", "a custom exercise a program carried, by its details");
 
+// ── A lift's own switch and sides (user request, 2026-12-11) ──
+{
+  type Asked = Parameters<typeof plateLiftFor>[0];
+  const lift = (ex: string | Asked, pick?: LiftPick) => {
+    const ref = typeof ex === "string" ? { name: ex } : ex;
+    const p = plateLiftFor(ref, customs, pick ? { [exerciseIdentity(ref)]: pick } : {});
+    return [p.on, p.kind, p.sides, p.pickSides];
+  };
+  eq(lift("Hip Thrust Machine"), [true, "machine", 1, true], "the Hip Thrust Machine: on, one side to begin with");
+  eq(lift("Machine Hip Thrust"), [true, "machine", 1, true], "under its old name too");
+  eq(lift("Hip Thrust Machine", { sides: 2 }), [true, "machine", 2, true], "both sides picked: both");
+  eq(lift("Hip Thrust Machine", { sides: 1 }), [true, "machine", 1, true], "one side picked again: one");
+  eq(lift("Hip Thrust Machine", { on: false }), [false, "machine", 1, true], "switched off");
+  eq(lift("Leg Press"), [true, "machine", 2, true], "any other plate-loaded machine: both sides");
+  eq(lift("Leg Press", { sides: 1 }), [true, "machine", 1, true], "one side picked on it: one");
+  eq(lift("Leg Extension"), [false, "machine", 2, true], "a stack machine: off, nothing turned on for it");
+  eq(lift("Leg Extension", { on: true }), [true, "machine", 2, true], "switched on: plates alone, both sides");
+  eq(lift("Leg Extension", { on: true, sides: 1 }), [true, "machine", 1, true], "and one side picked");
+  eq(lift("Leg Extension", { sides: 1 }), [false, "machine", 1, true], "a side picked alone doesn't switch it on");
+  eq(lift("Barbell Back Squat"), [true, "barbell", 2, false], "a barbell: both sides, none to pick");
+  eq(lift("Barbell Back Squat", { sides: 1 }), [true, "barbell", 2, false], "whatever's stored for it");
+  eq(lift("Barbell Back Squat", { on: false }), [false, "barbell", 2, false], "a barbell lift switched off");
+  eq([lift("EZ-Bar Curl"), lift("Smith Machine Squat"), lift("Trap Bar Deadlift")],
+    [[true, "ez", 2, false], [true, "smith", 2, false], [true, "trap", 2, false]], "every other bar the same");
+  eq(lift("Landmine Press"), [false, "barbell", 1, false], "a landmine lift: off");
+  eq(lift("Landmine Press", { on: true }), [true, "barbell", 1, false], "switched on: its bar counted, its one end loaded");
+  eq(lift("Inverted Row", { on: true }), [true, "machine", 1, true], "an inverted row switched on: plates alone, one lot of them");
+  eq(lift("Dumbbell Bench Press", { on: true }), [true, "machine", 2, true], "dumbbells switched on: plates alone");
+  const oneLot = EXERCISES.find(e => e.equipment === "Body weight");
+  if (oneLot) eq(lift(oneLot.name, { on: true }), [true, "machine", 1, true], "a body weight lift switched on: one lot of plates, on a belt");
+  eq(lift({ name: "Belt Squat Pin", customId: "cx_1" }), [true, "machine", 2, true], "a custom exercise loaded with plates: on, both sides");
+  eq(lift({ name: "Belt Squat Pin", customId: "cx_1" }, { on: false }), [false, "machine", 2, true], "and switched off");
+  eq(lift({ name: "Cable Thing", customId: "cx_2" }), [false, "machine", 2, true], "a custom exercise with none: off");
+  eq(lift({ name: "Cable Thing", customId: "cx_2" }, { on: true, sides: 1 }), [true, "machine", 1, true], "switched on, one side");
+  eq(lift({ name: "Barbell Back Squat", customId: "cx_gone" }), [false, "machine", 2, true], "an unknown custom never takes the catalogue's bar");
+  eq(lift({ name: "Hip Thrust Machine", customId: "cx_hip" }), [false, "machine", 2, true], "nor its one side");
+  const trainers = { name: "Trainer Lift", customId: "cx_t", customDetails: { name: "Trainer Lift", muscles: ["Legs"], plates: "barbell" } } as Asked;
+  eq(lift(trainers), [true, "barbell", 2, false], "a custom exercise a program carried, by its details");
+
+  // Nobody's exercise starts with a calculator it didn't have, or loses one.
+  eq(EXERCISES.filter(e => plateLiftFor({ name: e.name }, [], {}).on !== (plateKindFor({ name: e.name }, []) !== null)).map(e => e.name), [],
+    "with nothing picked, on is what it always was");
+  eq(EXERCISES.filter(e => plateLiftFor({ name: e.name }, [], {}).on && plateLiftFor({ name: e.name }, [], {}).sides === 1).map(e => e.name),
+    ["Hip Thrust Machine"], "the one exercise on one side from the start: the Hip Thrust Machine");
+  eq(EXERCISES.filter(e => e.oneSide && e.plates !== "machine" && e.plates !== "none").map(e => e.name), [], "oneSide is a plate machine's or a landmine's");
+}
+{
+  const off = withPick(DEFAULT_PLATE_SETUP, "leg press", { on: false });
+  eq(off.picks, { "leg press": { on: false } }, "a switch kept");
+  const both = withPick(off, "leg press", { sides: 1 });
+  eq(both.picks, { "leg press": { on: false, sides: 1 } }, "its sides kept beside it");
+  eq(withPick(both, "hack squat", { on: true }).picks, { "leg press": { on: false, sides: 1 }, "hack squat": { on: true } }, "each lift its own");
+  eq([both.kg, both.lb], [DEFAULT_PLATE_SETUP.kg, DEFAULT_PLATE_SETUP.lb], "the plates and bars untouched");
+  eq(withoutSwitch(both, "leg press").picks, { "leg press": { sides: 1 } }, "its switch forgotten, its sides kept");
+  eq(withoutSwitch(off, "leg press").picks, {}, "with no sides picked, nothing left of it");
+  eq(withoutSwitch(both, "hack squat") === both, true, "nothing to forget: the same setup");
+  eq(DEFAULT_PLATE_SETUP.picks, {}, "the defaults never written to");
+}
+
 // ── Loading ──
 eq(loadFor(100, 20, KG.plates), { side: [25, 15], achieved: 100, exact: true }, "100 kg: 25 + 15 a side");
 eq(loadFor(142.5, 20, KG.plates).side, [25, 25, 10, 1.25], "142.5 kg: 25 · 25 · 10 · 1.25");
@@ -71,14 +133,32 @@ eq(loadFor(120, 20, KG.plates, [25, 25, 10]).side, [25, 25], "140 to 120: the 10
 eq(loadFor(110, 20, KG.plates).side, [25, 20], "no bar before: the fewest plates");
 eq(loadFor(90, 20, KG.plates, [25, 15, 5]).side, [25, 10], "a change that would leave the plates out of order: the plain load");
 
+// All of it on one side (user request, 2026-12-11: the hip thrust machine).
+eq(loadFor(60, 0, KG.plates, undefined, 1), { side: [25, 25, 10], achieved: 60, exact: true }, "60 kg on one side: 25 · 25 · 10, not 30 a side");
+eq(loadFor(60, 0, KG.plates, undefined, 2), { side: [25, 5], achieved: 60, exact: true }, "on both: 25 · 5 a side");
+eq(loadFor(1.25, 0, KG.plates, undefined, 1), { side: [1.25], achieved: 1.25, exact: true }, "one side: the lightest plate alone");
+eq(loadFor(1.25, 0, KG.plates), { side: [], achieved: 0, exact: false }, "both sides: no pair makes it");
+eq(loadFor(61, 0, KG.plates, undefined, 1), { side: [25, 25, 10], achieved: 60, exact: false }, "one side: the most under what the plates can't make");
+eq(loadFor(70, 0, KG.plates, [25, 25, 10], 1).side, [25, 25, 10, 10], "one side, 60 to 70: a 10 on, not the 10 swapped for a 20");
+eq(loadFor(40, 20, KG.plates, undefined, 1), { side: [20], achieved: 40, exact: true }, "a landmine's bar counted: 40 is a 20 on its end");
+eq(loadFor(15, 20, KG.plates, undefined, 1), { side: [], achieved: 20, exact: false }, "one side, under the bar: none, not exact");
+eq(loadFor(90, 0, LB.plates, undefined, 1).side, [45, 45], "90 lb on one side: two 45s");
+for (let w = 0; w <= 300; w += 1.25) {
+  const one = loadFor(w, 0, KG.plates, undefined, 1);
+  if (!one.exact || one.achieved !== w || one.side.reduce((a, p) => a + p, 0) !== w) failures.push(`✗ ${w} kg on one side: ${JSON.stringify(one)}`);
+}
+
 eq(plateChange([25, 15], [25, 20]), { off: [15], on: [20] }, "a swap");
 eq(changeLabel([25, 25, 10], [25, 25, 10, 2.5]), "+2.5 a side", "the change: added");
 eq(changeLabel([25, 25, 10], [25, 25]), "Take off 10 a side", "the change: taken off");
 eq(changeLabel([25, 15], [25, 20]), "15 off, 20 on", "the change: swapped");
 eq(changeLabel([25], [25]), null, "the change: none");
+eq([changeLabel([25], [25, 10], 1), changeLabel([25, 10], [25], 1), changeLabel([25, 15], [25, 20], 1), changeLabel([25], [25], 1)],
+  ["+10", "Take off 10", "15 off, 20 on", null], "the change on one side: no \"a side\"");
 eq(sideLabel([25, 25, 10, 1.25]), "25 · 25 · 10 · 1.25", "a side in words");
 eq(sideCounts([25, 25, 10]), [{ plate: 25, count: 2 }, { plate: 10, count: 1 }], "a side grouped");
 eq([plateStep(KG.plates), plateStep(LB.plates), plateStep([10, 5])], [2.5, 5, 10], "the − and + step: a pair of the lightest");
+eq([plateStep(KG.plates, 1), plateStep(LB.plates, 1), plateStep([10, 5], 1), plateStep([], 1)], [1.25, 2.5, 5, 1.25], "on one side: one of the lightest");
 eq([typedWeight("62.5"), typedWeight("62,5"), typedWeight(""), typedWeight("BW")], [62.5, 62.5, null, null], "a weight box read");
 
 // ── The line under the set the lift is up to ──
@@ -146,6 +226,18 @@ eq(plateRowUpNext([at("100", 1), at("100", 2)]), null, "every set ticked: none")
 eq(sideOnBar([at("100", 2), at("140", 1)], "barbell", KG, "x"), loadFor(100, 20, KG.plates, loadFor(140, 20, KG.plates).side).side,
   "the bar now: the sets in the order they were ticked, 140 then 100");
 
+// ── The line on one side (the Hip Thrust Machine) ──
+{
+  const sets = [row("60", true), row("70", false)];
+  const one = plateLineFor(sets, "machine", KG, "hip thrust machine", 1);
+  eq(one && [one.side, one.fromSide, one.change, one.sides, one.noBar], [[25, 25, 10, 10], [25, 25, 10], "+10", 1, true],
+    "one side: the whole weight on it, the change with no \"a side\"");
+  const two = plateLineFor(sets, "machine", KG, "hip thrust machine", 2);
+  eq(two && [two.side, two.change, two.sides], [[25, 5, 5], "+5 a side", 2], "both sides: half on each");
+  eq(plateLineFor(sets, "machine", KG, "leg press")?.sides, 2, "both unless told");
+  eq(sideOnBar([at("60", 1), at("70", 2)], "machine", KG, "hip thrust machine", 1), [25, 25, 10, 10], "what's on the one side, set by set");
+}
+
 // ── A lift's own bar (user request, 2026-12-02: a fixed barbell's press at 0 kg, the squat's 20) ──
 {
   const PRESS = "overhead press", SQUAT = "barbell back squat";
@@ -174,6 +266,14 @@ eq(plateSetupOf({ kg: { lifts: { "overhead press": 0, "squat": -1, "row": "x", "
 eq(plateSetupOf({ kg: { lifts: [5] } }).kg.lifts, {}, "lifts stored wrong: none");
 eq(plateSetupOf({ kg: { plates: [20], bars: { barbell: 20, ez: 10, smith: 15, trap: 25, machine: 0 } } }).kg.lifts, {},
   "a setup saved before lifts had their own bar: none");
+
+eq(plateSetupOf({ picks: { "leg press": { sides: 1 }, "hip thrust machine": { on: false, sides: 2 }, "leg extension": { on: true } } }).picks,
+  { "leg press": { sides: 1 }, "hip thrust machine": { on: false, sides: 2 }, "leg extension": { on: true } }, "what's been picked for a lift kept");
+eq(plateSetupOf({ picks: { a: { on: "yes", sides: 3 }, b: null, c: 5, "": { on: true }, d: { on: true, sides: "1", extra: 1 }, e: {} } }).picks, { d: { on: true } },
+  "a pick stored wrong dropped, the rest of it kept");
+eq([plateSetupOf({ picks: [{ on: true }] }).picks, plateSetupOf({ kg: { plates: [20] } }).picks, plateSetupOf("x").picks], [{}, {}, {}], "picks stored wrong, or before there were any: none");
+eq(plateSetupOf(JSON.parse(JSON.stringify(withPick(DEFAULT_PLATE_SETUP, "leg press", { on: false, sides: 1 })))),
+  withPick(DEFAULT_PLATE_SETUP, "leg press", { on: false, sides: 1 }), "a setup saved and read back is itself");
 
 // ── What the calculator opens on (plateStartWeight) ──
 {

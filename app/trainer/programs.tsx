@@ -47,7 +47,7 @@ import ArchiveButton from "../../components/ArchiveButton";
 import OfflineBanner from "../../components/OfflineBanner";
 import Avatar from "../../components/Avatar";
 import SendIcon from "../../components/icons/SendIcon";
-import NotebookIcon from "../../components/icons/NotebookIcon";
+import ProgramsIcon from "../../components/icons/ProgramsIcon";
 import GroupAvatar from "../../components/trainer/GroupAvatar";
 import ProgramRow, { AcceptButton, CycleStrip, RecipientList, RowActions, StatusPill, rowButtonStyles } from "../../components/trainer/ProgramRow";
 import ProgramPickerSheet from "../../components/trainer/ProgramPickerSheet";
@@ -987,7 +987,7 @@ export default function TrainerProgramsScreen() {
           <NeuCard dark={isDark} radius={20} style={{ marginTop: 24 }}>
             <View style={styles.emptyInner}>
               <View style={[styles.emptyIcon, { backgroundColor: `${ACCT}24` }]}>
-                <NotebookIcon size={26} color={ACCT} />
+                <ProgramsIcon size={30} color={ACCT} />
               </View>
               <Text style={[styles.emptyTitle, { color: t.tp }]}>No programs yet</Text>
               <Text style={[styles.emptyBody, { color: t.ts }]}>

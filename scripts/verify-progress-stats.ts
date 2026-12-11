@@ -1578,6 +1578,52 @@ eq([isExerciseMetric("strength"), isExerciseMetric("topWeight")], [true, false],
   eq(stack.blocks.map(b => b.lighter), [true, false], "assisted sets: the set with more help is the paler one");
 }
 
+// ── a session of warm-ups alone (user request, 2026-12-11) ──────────────────
+// Assisted pull-ups done as a warm-up alone had an empty Progress page; and
+// "week 1 warmup 35kg for 8 reps, then week 2 normal set 50 kg for 8 reps, i
+// want to see that progression".
+{
+  const warm = (weight: string, reps: string, opts: Partial<CompletedSet> = {}) => set(weight, reps, { type: "warmup", ...opts });
+  const at = (id: string, date: string, name: string, sets: CompletedSet[]) =>
+    workout({ id, date, programId: "p", dayId: "d0", exercises: [ex(name, sets)] });
+  const charted = (h: CompletedWorkout[], name: string) => collectExerciseHistory(h, name, undefined, { warmUps: true });
+
+  const eased = [
+    at("e1", "2026-05-01", "Row", [warm("20", "20"), warm("35", "8")]),
+    at("e2", "2026-05-08", "Row", [warm("60", "30"), set("50", "8")]),
+    at("e3", "2026-05-15", "Row", [warm("90", "1", { done: false }), warm("80", "")]),
+  ];
+  const points = charted(eased, "Row");
+  eq(points.map(p => [p.workoutId, p.topWeight, p.topReps, p.warmUps === true]), [["e1", 35, 8, true], ["e2", 50, 8, false]],
+    "warm-ups alone: the best one is that session's dot; a session with a working set goes by it, whatever its warm-ups");
+  eq(points.map(p => p.sets.length), [2, 1], "warm-ups alone: Sets draws each warm-up done, and no warm-up beside a working set");
+  approx(chartChange(points, "strength")?.pct ?? NaN, (15 / 35) * 100, "warm-ups alone: 35 kg warmed up with to 50 kg reads as up");
+  eq(collectExerciseHistory(eased, "Row").map(p => p.workoutId), ["e2"], "warm-ups alone: no session to PRs, Compare and the summary");
+  const prs = computePRs(points, eased, "Row");
+  eq([prs.heaviest?.workoutId, prs.mostReps?.value, prs.oneRepMax?.workoutId], ["e2", 8, "e2"],
+    "warm-ups alone: never a record over a working set (20 light reps aren't the most)");
+  const back = [...eased, at("e4", "2026-05-22", "Row", [warm("70", "12")])];
+  eq(computePRs(charted(back, "Row"), back, "Row").heaviest?.workoutId, "e2", "warm-ups alone: nor a heavier one after it");
+
+  const rows = exerciseHistoryRows(eased.slice(0, 2), [], { exerciseName: "Row", days: 3650, today: new Date(2026, 5, 20) });
+  eq(rows.map(r => [r.workoutId, r.top]), [["e2", 1], ["e1", 1]], "warm-ups alone: Exercise History's top set is the best of them");
+  eq(rows[0].change, { kind: "weight", kg: 15 }, "warm-ups alone: ...and the next session's working set compares with it");
+
+  // Only ever warmed up with: its records are its warm-ups'.
+  const help = [
+    at("u1", "2026-05-01", "Assisted Pull-Up", [warm("40", "8"), warm("35", "6")]),
+    at("u2", "2026-05-08", "Assisted Pull-Up", [warm("30", "8")]),
+  ];
+  const helped = charted(help, "Assisted Pull-Up");
+  eq(helped.map(p => [p.topWeight, p.topReps, p.warmUps]), [[35, 6, true], [30, 8, true]], "warm-ups alone: an assisted lift's best is its least help");
+  eq(computePRs(helped, help, "Assisted Pull-Up").heaviest?.workoutId, "u2", "warm-ups alone: with no working set anywhere, they hold the records");
+  const press = [at("r1", "2026-05-01", "Press", [warm("40", "10")])];
+  eq(computePRs(charted(press, "Press"), press, "Press").oneRepMax?.workoutId, "r1", "warm-ups alone: ...the estimated 1RM too");
+  // Done twice in a session, once as a warm-up: the working set is the session's.
+  const twice = [workout({ id: "t", exercises: [ex("Row", [warm("40", "8")]), ex("Row", [set("30", "8")])] })];
+  eq(charted(twice, "Row").map(p => [p.topWeight, p.warmUps]), [[30, undefined]], "warm-ups alone: a working set anywhere in the session is the session's");
+}
+
 // ── assisted with no help at all: a 0 typed (user request, 2026-11-25) ───────
 // "if we log 0kg for a pull up (assisted rep as well), I want to ensure that
 // actually logs correctly". A 0 typed is no help at all, the best an assisted

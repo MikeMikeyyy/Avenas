@@ -39,7 +39,7 @@ import { ReactionsList, type Reactor } from "../../../../components/trainer/Reac
 import { ProgramPickerList } from "../../../../components/trainer/ProgramPickerSheet";
 import { ProgramSendStep } from "../../../../components/trainer/ProgramSendStep";
 import type { AttachOption } from "../../../../components/trainer/AttachMenu";
-import DumbbellIcon from "../../../../components/DumbbellIcon";
+import ProgramsIcon from "../../../../components/icons/ProgramsIcon";
 import SendIcon from "../../../../components/icons/SendIcon";
 import GroupAvatar from "../../../../components/trainer/GroupAvatar";
 import SheetPill from "../../../../components/SheetPill";
@@ -327,7 +327,7 @@ export default function GroupThreadScreen() {
   const attach: AttachOption[] = [
     { key: "media", label: "Send a Photo or Video", icon: c => <Ionicons name="images-outline" size={21} color={c} />, onPress: () => { void pickMedia(); } },
     ...(iCoach
-      ? [{ key: "program", label: "Send a Program", icon: (c: string) => <DumbbellIcon size={20} color={c} />, onPress: openPrograms }]
+      ? [{ key: "program", label: "Send a Program", icon: (c: string) => <ProgramsIcon size={22} color={c} />, onPress: openPrograms }]
       : []),
   ];
 

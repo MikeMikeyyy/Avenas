@@ -5,7 +5,13 @@
 // between the two on a set (user request, 2026-11-27: "lets stop having that
 // toggle button ... just keep it clean"): a set's kind is how it was added,
 // shown by its badge (W, its number, D), and changing one is a − and a +. Then the exercise's own actions: Move, Change, Timed Hold,
-// Exercise History and Remove.
+// Plate Calculator, Exercise History and Remove.
+//
+// Plate Calculator switches the calculator on or off for this exercise
+// wherever it's done, and while it's on for a machine, One Side or Both Sides
+// shows under it (user request, 2026-12-11: "make it so people can select what
+// machines they want the plate calculator on and to be able to toggle between
+// one side and two sides"; utils/plates.ts plateLiftFor).
 //
 // It replaced the card's edit mode, which opened a panel of chips under the
 // sets and turned their numbers into toggles: a set changed type only by a tap
@@ -32,7 +38,7 @@
 // of where the exercise is kept: Log Workout and the Journal's workout page
 // can open it too.
 
-import { memo, useCallback, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import Reanimated, { FadeIn } from "react-native-reanimated";
@@ -41,10 +47,13 @@ import { Ionicons } from "@expo/vector-icons";
 import SimpleSheet from "./trainer/SimpleSheet";
 import CollapsibleCard from "./CollapsibleCard";
 import SheetPill, { SheetToggle } from "./SheetPill";
+import ExpandReveal, { useReveal } from "./ExpandReveal";
+import PlateSidesControl from "./PlateSidesControl";
 import SupersetPickStep, { namesList, type SupersetChoice } from "./SupersetPickStep";
 import DeleteCircleButton from "./DeleteCircleButton";
 import TrashIcon from "./TrashIcon";
 import HistoryIcon from "./HistoryIcon";
+import PlatesIcon from "./icons/PlatesIcon";
 import { accentTextColor, APP_DARK, APP_LIGHT, ACCT, DANGER, FontFamily, WARMUP_ORANGE, dangerTextColor, dropTextColor } from "../constants/theme";
 import FilterChip from "./FilterChip";
 import FailureTag from "./FailureTag";
@@ -56,6 +65,7 @@ import { useTheme } from "../contexts/ThemeContext";
 import { useUnit } from "../contexts/UnitContext";
 import { unitLabel, unitOf } from "../utils/units";
 import { firstRows, nextRows, rowsChanged, setRowKey, type SetType } from "../utils/setRows";
+import type { PlateLift, PlateSides } from "../utils/plates";
 
 /** What the sheet reads of a set: its row key, what's logged on it, and its
  *  marks (utils/setMarks.ts). */
@@ -74,6 +84,10 @@ export function loggedText(set: SheetSet, isHold: boolean, unit: string): string
   if (weight) return `${weight} ${unit}`;
   return null;
 }
+
+/** Room round One Side / Both Sides for its thumb's shadow, which the reveal
+ *  would clip. */
+const SIDES_BLEED = 6;
 
 interface Props {
   visible: boolean;
@@ -103,6 +117,11 @@ interface Props {
   /** The set by its row key (utils/setRows.ts setRowKey), once its row has closed. */
   onRemoveSet: (rowKey: string) => void;
   onToggleHold: () => void;
+  /** Its plate calculator (utils/plates.ts plateLiftFor), on or off. Absent:
+   *  no switch for it (Settings' is off, or the exercise is assisted). */
+  plates?: PlateLift | null;
+  onPlates?: (on: boolean) => void;
+  onPlateSides?: (sides: PlateSides) => void;
   /** What it can be put in a superset with (utils/supersets.ts): the others
    *  here, in order, but its own superset's members. */
   supersetChoices: readonly SupersetChoice[];
@@ -127,6 +146,7 @@ function ExerciseSheet({
   onAddSet, onRemoveSet, onToggleHold, onMove, onChange, onHistory, onRemove,
   supersetChoices, supersetWith, onSuperset, onLeaveSuperset,
   canAddDrop = false, effortOn = false, toFailure, effortScale = "rpe", onRateSet,
+  plates, onPlates, onPlateSides,
 }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -392,6 +412,7 @@ function ExerciseSheet({
               onChange={onToggleHold}
               outline={false}
             />
+            {plates ? <PlatesToggle plates={plates} onPlates={onPlates} onSides={onPlateSides} /> : null}
             <SheetPill
               label="Exercise History"
               icon={c => <HistoryIcon size={18} color={c} />}
@@ -413,6 +434,35 @@ function ExerciseSheet({
 }
 
 export default memo(ExerciseSheet);
+
+/** The Plate Calculator switch, and while it's on, One Side or Both Sides
+ *  under it for an exercise whose sides are its own to pick. Mounted as the
+ *  sheet comes up, so a switch already on has its sides there from the start. */
+function PlatesToggle({ plates, onPlates, onSides }: {
+  plates: PlateLift;
+  onPlates?: (on: boolean) => void;
+  onSides?: (sides: PlateSides) => void;
+}) {
+  const open = plates.on && plates.pickSides;
+  const reveal = useReveal(open);
+  useEffect(() => { reveal.setOpen(open); }, [open, reveal]);
+  return (
+    <View>
+      <SheetToggle
+        label="Plate Calculator"
+        icon={c => <PlatesIcon size={20} color={c} />}
+        value={plates.on}
+        onChange={on => onPlates?.(on)}
+        outline={false}
+      />
+      {plates.pickSides ? (
+        <ExpandReveal progress={reveal.progress} fade={reveal.fade} open={open} bleed={SIDES_BLEED} contentStyle={styles.sides}>
+          <PlateSidesControl sides={plates.sides} onSides={sides => onSides?.(sides)} />
+        </ExpandReveal>
+      ) : null}
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
   body:         { paddingHorizontal: 20, paddingTop: 4, gap: 12 },
@@ -437,4 +487,5 @@ const styles = StyleSheet.create({
   effortChips:  { flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center", paddingVertical: 4 },
   addRow:       { flexDirection: "row", gap: 12 },
   addPill:      { flex: 1 },
+  sides:        { paddingTop: 12 },
 });

@@ -588,11 +588,18 @@ export function bucketMetricByMonth(
  * The exercise is matched by identity (utils/exerciseNames.ts): a bare name is
  * a catalogue exercise or a custom one made before ids, and a custom exercise
  * with an id never takes in the sessions of another of its name.
+ *
+ * `warmUps` (the Progress page and Exercise History): a session with only
+ * warm-ups of it done is a point too, of those warm-ups (marked `warmUps`),
+ * so a week eased into shows beside the working sets of the next (user
+ * request, 2026-12-11). A session with a working set never counts its warm-ups.
+ * PRs, Compare and the summary leave it off: a warm-up is nothing there.
  */
 export function collectExerciseHistory(
   workouts: CompletedWorkout[],
   exercise: string | ExerciseRef,
   day?: ProgramDayRef,
+  { warmUps = false }: { warmUps?: boolean } = {},
 ): ExerciseDataPoint[] {
   const ref = typeof exercise === "string" ? { name: exercise } : exercise;
   const want = exerciseIdentity(ref);
@@ -618,11 +625,13 @@ export function collectExerciseHistory(
     // An assisted exercise's least help has been found: a 0 typed (no help at
     // all) is the least there is, where a topWeight of 0 is otherwise none.
     let helped = false;
-    for (const ex of w.exercises) {
-      if (exerciseIdentity(ex) !== want) continue;
+    const mine = w.exercises.filter(ex => exerciseIdentity(ex) === want);
+    const worked = mine.some(ex => ex.sets.some(s => s.type === "working" && s.done && parsePositive(s.reps) > 0));
+    const kind = warmUps && !worked ? "warmup" : "working";
+    for (const ex of mine) {
       if (ex.isIsometric) isHold = true;
       for (const s of ex.sets) {
-        if (s.type !== "working" || !s.done) continue;
+        if (s.type !== kind || !s.done) continue;
         const r = parsePositive(s.reps);
         if (r === 0) continue;
         did = true;
@@ -696,6 +705,7 @@ export function collectExerciseHistory(
       ...(isHold ? { isHold: true as const } : {}),
       ...(assisted ? { isAssisted: true as const } : {}),
       ...(assisted && helped && topWeight === 0 ? { noHelp: true as const } : {}),
+      ...(kind === "warmup" ? { warmUps: true as const } : {}),
     });
   }
   // Two finishing at the same moment (a log given another session's minute):
@@ -759,9 +769,17 @@ export function epley(weight: number, reps: number): number {
  * call it a first record. Most reps counts bodyweight sets (a pull-up's record
  * is its reps), and it's the session's set itself (`setIndex`), the block the
  * chart's Sets tab draws gold.
+ *
+ * A session of warm-ups alone (a point marked `warmUps`) holds a record only
+ * where that's all there is: a light warm-up's 20 reps never take Most reps
+ * from a working set, and an exercise only ever warmed up with still has some.
  */
-export function computePRs(history: ExerciseDataPoint[], workouts: CompletedWorkout[], exercise: string | ExerciseRef, day?: ProgramDayRef): PRs {
+export function computePRs(points: ExerciseDataPoint[], workouts: CompletedWorkout[], exercise: string | ExerciseRef, day?: ProgramDayRef): PRs {
   const ref = typeof exercise === "string" ? { name: exercise } : exercise;
+  const worked = points.filter(p => !p.warmUps);
+  const history = worked.length > 0 ? worked : points;
+  // What the raw walk for the 1RM reads, to match.
+  const kind = worked.length > 0 ? "working" : points.length > 0 ? "warmup" : "working";
   // An assisted exercise's record is its LEAST assistance (utils/assisted.ts):
   // `heaviest` holds it, the pages calling it Least Assistance. It has no
   // volume and no 1RM, so those come out null.
@@ -816,7 +834,7 @@ export function computePRs(history: ExerciseDataPoint[], workouts: CompletedWork
       // A hold's "reps" are seconds: no rep max to estimate.
       if (exerciseIdentity(ex) !== want || ex.isIsometric) continue;
       for (const s of ex.sets) {
-        if (s.type !== "working" || !s.done) continue;
+        if (s.type !== kind || !s.done) continue;
         const wt = parsePositive(s.weight);
         const r = parsePositive(s.reps);
         if (wt === 0 || r === 0) continue;

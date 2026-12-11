@@ -109,8 +109,8 @@ import PlateCalculatorSheet from "../../components/PlateCalculatorSheet";
 import { PlateLineReveal } from "../../components/PlateLine";
 import PlatesIcon from "../../components/icons/PlatesIcon";
 import {
-  DEFAULT_PLATE_SETUP, plateKindFor, plateLineFor, plateStartWeight, sideOnBar, typedWeight,
-  type PlateKind, type PlateLineInfo, type PlateRow, type PlateSetup,
+  DEFAULT_PLATE_SETUP, plateLiftFor, plateLineFor, plateStartWeight, sideOnBar, typedWeight, withPick,
+  type LiftPick, type PlateKind, type PlateLift, type PlateLineInfo, type PlateRow, type PlateSetup, type PlateSides,
 } from "../../utils/plates";
 import { loadPlateCalcOn, loadPlateSetup, savePlateSetup } from "../../utils/plateStore";
 import { scheduleCloudPush } from "../../lib/syncManager";
@@ -857,7 +857,7 @@ interface ExerciseCardProps {
   prMarks?: readonly PrMark[];
   /** A plate-loaded lift's plates line (utils/plates.ts plateLineFor): under
    *  the set up next once a set is ticked. Absent: not a plate-loaded lift, or
-   *  the calculator is off; null: no line just now. */
+   *  the calculator is off; null: no line just now, or just switched off. */
   plateLine?: PlateLineInfo | null;
   /** The line's tap: the Plate Calculator on that set. */
   onOpenPlates?: (exId: string, flatIdx: number) => void;
@@ -3321,21 +3321,23 @@ function WorkoutScreen() {
 
   // ── The plate calculator (utils/plates.ts; user request, 2026-11-26) ──────
   // A plate-loaded lift (a barbell, EZ bar, Smith machine or trap bar, a
-  // plate-loaded machine, a custom exercise switched on) gets the plates key on
-  // the keyboard tools while one of its weight boxes is typed in, and the
-  // plates line under the set it is up to. Both open the Plate
-  // Calculator on that set. Settings turns both off.
+  // plate-loaded machine, a custom exercise loaded with plates), and any other
+  // switched on in its sheet (··· on its card), gets the plates key on the
+  // keyboard tools while one of its weight boxes is typed in, and the plates
+  // line under the set it is up to. Both open the Plate Calculator on that
+  // set. Its sheet turns it off too, and Settings turns it off for all of them.
   const plateUnit = isKg ? "kg" as const : "lb" as const;
-  // Each plate-loaded lift's bar kind, and who it is (exerciseIdentity), which
-  // a bar picked for it alone is kept by (utils/plates.ts barFor).
+  // Each lift that has it: what it's loaded on, which sides, and who it is
+  // (exerciseIdentity), which its own bar and what's been picked for it are
+  // kept by (utils/plates.ts plateLiftFor).
   const plateLiftById = useMemo(() => {
-    const out: Record<string, { kind: PlateKind; lift: string }> = {};
+    const out: Record<string, PlateLift> = {};
     for (const ex of workoutInfo?.exercises ?? []) {
-      const kind = plateKindFor(ex, customExercises);
-      if (kind) out[ex.id] = { kind, lift: exerciseIdentity(ex) };
+      const plated = plateLiftFor(ex, customExercises, plateSetup.picks);
+      if (plated.on) out[ex.id] = plated;
     }
     return out;
-  }, [workoutInfo, customExercises]);
+  }, [workoutInfo, customExercises, plateSetup.picks]);
   // Each set as its plates are counted (utils/plates.ts PlateRow), warm-ups
   // first as the card draws them: ticked and when (where the lift is up to),
   // its weight as typed, else for one not yet ticked what its tick fills in
@@ -3368,17 +3370,25 @@ function WorkoutScreen() {
   const plateLineKey = useMemo(() => {
     if (!plateCalcOn) return "{}";
     const out: Record<string, PlateLineInfo | null> = {};
-    for (const [exId, { kind, lift }] of Object.entries(plateLiftById)) {
-      out[exId] = plateLineFor(plateRowsOf(exId, log), kind, plateSetup[plateUnit], lift);
+    for (const [exId, { kind, lift, sides }] of Object.entries(plateLiftById)) {
+      out[exId] = plateLineFor(plateRowsOf(exId, log), kind, plateSetup[plateUnit], lift, sides);
     }
     return JSON.stringify(out);
   }, [plateCalcOn, plateLiftById, plateRowsOf, log, plateSetup, plateUnit]);
   const plateLineById = useMemo(() => JSON.parse(plateLineKey) as Record<string, PlateLineInfo | null>, [plateLineKey]);
+  // A card's line: null with none to show just now, or with the calculator
+  // switched off in its sheet, so the line it had closes; absent on a lift
+  // that never had one.
+  const plateLineOf = (ex: Exercise): PlateLineInfo | null | undefined => {
+    if (!plateCalcOn) return undefined;
+    if (plateLiftById[ex.id]) return plateLineById[ex.id] ?? null;
+    return plateSetup.picks[exerciseIdentity(ex)]?.on === false ? null : undefined;
+  };
 
   // The sheet, on one set: what it opens on is kept apart from whether it's
   // open, so it keeps its content while it slides away.
   const [plateSheetOpen, setPlateSheetOpen] = useState(false);
-  const [plateSheetFor, setPlateSheetFor] = useState<(PlateTarget & { kind: PlateKind; lift: string; weight: number | null; fromSide: number[]; name: string; setLabel: string }) | null>(null);
+  const [plateSheetFor, setPlateSheetFor] = useState<(PlateTarget & { kind: PlateKind; lift: string; weight: number | null; name: string; setLabel: string }) | null>(null);
   const openPlates = useCallback((target: PlateTarget) => {
     const exercises = workoutInfo?.exercises ?? [];
     const ex = exercises.find(e => e.id === target.exId);
@@ -3396,10 +3406,19 @@ function WorkoutScreen() {
       // the bar to count up from when there's a weight to start on. The
       // plates line's weight too (plateLineFor), so the two agree.
       weight: plateStartWeight(rows, flatIdx, rows[flatIdx]?.planned ?? null),
-      fromSide: sideOnBar(rows, kind, plateSetup[plateUnit], lift),
     });
     setPlateSheetOpen(true);
-  }, [workoutInfo, plateLiftById, plateRowsOf, plateSetup, plateUnit, setPlateSheetFor, setPlateSheetOpen]);
+  }, [workoutInfo, plateLiftById, plateRowsOf, setPlateSheetFor, setPlateSheetOpen]);
+  // Its lift as it stands, so a pick of its sides there shows at once, and the
+  // plates already on it, counted on those sides.
+  const plateSheetLift = plateSheetFor ? plateLiftById[plateSheetFor.exId] : undefined;
+  const plateSheetSides = plateSheetLift?.sides ?? 2;
+  const plateSheetFrom = useMemo(
+    () => plateSheetOpen && plateSheetFor
+      ? sideOnBar(plateRowsOf(plateSheetFor.exId, log), plateSheetFor.kind, plateSetup[plateUnit], plateSheetFor.lift, plateSheetSides)
+      : undefined,
+    [plateSheetOpen, plateSheetFor, plateSheetSides, plateRowsOf, log, plateSetup, plateUnit],
+  );
   const openPlatesAt = useCallback((exId: string, flatIdx: number) => {
     const exLog = logRef.current[exId];
     if (!exLog) return;
@@ -3416,6 +3435,29 @@ function WorkoutScreen() {
     setPlateSetup(next);
     savePlateSetup(next).catch((e) => warnStorage("setItem", PLATE_SETUP_KEY, e));
   }, []);
+  // What's picked for one lift, in the calculator (its sides) or its exercise
+  // sheet (its switch and its sides): kept for it from here on.
+  const pickPlates = useCallback((lift: string, pick: LiftPick) => {
+    changePlateSetup(withPick(plateSetup, lift, pick));
+  }, [plateSetup, changePlateSetup]);
+  const plateSheetPickSides = useCallback((sides: PlateSides) => {
+    if (plateSheetFor) pickPlates(plateSheetFor.lift, { sides });
+  }, [plateSheetFor, pickPlates]);
+  // The exercise sheet's Plate Calculator switch, on any exercise but an
+  // assisted one: its weight is help, with no plates to load. One that already
+  // has it (a custom exercise made both) keeps its switch.
+  const sheetPlates = useMemo(() => {
+    if (!plateCalcOn || !sheetExercise) return null;
+    const plated = plateLiftFor(sheetExercise, customExercises, plateSetup.picks);
+    const has = plated.on || plateSetup.picks[plated.lift]?.on !== undefined;
+    return has || !isAssistedIdentity(plated.lift) ? plated : null;
+  }, [plateCalcOn, sheetExercise, customExercises, plateSetup.picks]);
+  const sheetTogglePlates = useCallback((on: boolean) => {
+    if (sheetPlates) pickPlates(sheetPlates.lift, { on });
+  }, [sheetPlates, pickPlates]);
+  const sheetPickSides = useCallback((sides: PlateSides) => {
+    if (sheetPlates) pickPlates(sheetPlates.lift, { sides });
+  }, [sheetPlates, pickPlates]);
   const showPlatesKey = plateCalcOn && !!plateFocus && !!plateLiftById[plateFocus.exId];
 
   // Add Drop Set in the sheet (utils/setMarks.ts dropSetFits): Settings' Drop
@@ -4415,7 +4457,7 @@ function WorkoutScreen() {
                   effortOn={effortOnFor(exercise.id)}
                   onRate={rateSet}
                   onCloseRating={closeRating}
-                  plateLine={plateCalcOn && plateLiftById[exercise.id] ? plateLineById[exercise.id] ?? null : undefined}
+                  plateLine={plateLineOf(exercise)}
                   onOpenPlates={openPlatesAt}
                   exNotes={log[exercise.id]?.notes ?? ""}
                   onUpdateNotes={updateExNotes}
@@ -4691,7 +4733,9 @@ function WorkoutScreen() {
         lift={plateSheetFor?.lift}
         unit={plateUnit}
         initialWeight={plateSheetFor?.weight}
-        fromSide={plateSheetFor?.fromSide}
+        fromSide={plateSheetFrom}
+        sides={plateSheetSides}
+        onSides={plateSheetLift?.pickSides ? plateSheetPickSides : undefined}
         setup={plateSetup}
         onSetupChange={changePlateSetup}
         onUse={weight => {
@@ -4720,6 +4764,9 @@ function WorkoutScreen() {
         onRateSet={sheetRateSet}
         onRemoveSet={sheetRemoveSet}
         onToggleHold={sheetToggleHold}
+        plates={sheetPlates}
+        onPlates={sheetTogglePlates}
+        onPlateSides={sheetPickSides}
         onMove={openReorder}
         onChange={sheetChange}
         onHistory={sheetHistory}

@@ -15,7 +15,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import BounceButton from "../BounceButton";
 import NeuCard from "../NeuCard";
-import NotebookIcon from "../icons/NotebookIcon";
+import ProgramsIcon from "../icons/ProgramsIcon";
 import SendIcon from "../icons/SendIcon";
 import {
   ACCT, APP_DARK, APP_LIGHT, AWAITING_ORANGE, DANGER, FontFamily, accentTextColor, compareBlue, compareBlueText, dangerTextColor,
@@ -55,7 +55,7 @@ export default function ProgramsCard({ newPrograms, notReviewed, toReview, sent,
       <NeuCard dark={isDark} radius={20}>
         <View style={styles.row}>
           <View style={[styles.icon, { backgroundColor: `${mark}24` }]}>
-            <NotebookIcon size={20} color={mark} />
+            <ProgramsIcon size={22} color={mark} />
           </View>
           <View style={styles.body}>
             <Text style={[styles.title, { color: t.tp }]}>Programs</Text>

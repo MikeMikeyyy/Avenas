@@ -7,7 +7,8 @@
 // Calculator" (the same day: it hid, so some warm-ups had it and some not). A
 // tap opens the Plate Calculator on that set
 // (components/PlateCalculatorSheet.tsx). The screen works out which set and
-// what's on it (utils/plates.ts plateLineFor); this only draws it.
+// what's on it (utils/plates.ts plateLineFor); this only draws it. A lift
+// loaded on one side has its plates with no "a side" (2026-12-11).
 
 import { memo, useEffect, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity } from "react-native";
@@ -30,9 +31,10 @@ function PlateLine({ info, unit, onPress }: { info: PlateLineInfo; unit: PlateUn
   // the line still shows, offering the calculator, which opens on the bar.
   const plates = info.weight === null ? "Plate Calculator"
     : info.side.length > 0 ? sideLabel(info.side) : info.noBar ? "No plates" : "Just the bar";
+  const oneSide = info.sides === 1;
   const spoken = info.weight === null
     ? "Opens the plate calculator for this set."
-    : `Plates for this set: ${info.side.length > 0 ? `${plates} a side` : plates}${info.change ? `, ${info.change}` : ""}. Opens the plate calculator.`;
+    : `Plates for this set: ${info.side.length > 0 ? `${plates} ${oneSide ? "on one side" : "a side"}` : plates}${info.change ? `, ${info.change}` : ""}. Opens the plate calculator.`;
   return (
     <TouchableOpacity
       onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onPress(); }}
@@ -44,7 +46,7 @@ function PlateLine({ info, unit, onPress }: { info: PlateLineInfo; unit: PlateUn
     >
       {info.side.length > 0 ? <PlateBar side={info.side} unit={unit} size="mini" /> : null}
       <Text style={[styles.plates, { color: t.tp }]} numberOfLines={1}>{plates}</Text>
-      {info.side.length > 0 ? <Text style={[styles.aSide, { color: t.ts }]}>a side</Text> : null}
+      {info.side.length > 0 && !oneSide ? <Text style={[styles.aSide, { color: t.ts }]}>a side</Text> : null}
       {info.change ? (
         <Text style={[styles.change, { color: accentTextColor(isDark) }]} numberOfLines={1}>{info.change}</Text>
       ) : null}

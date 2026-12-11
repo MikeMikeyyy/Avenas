@@ -503,6 +503,8 @@ function PlotBody({
       lines.push(`${counted(p.weightedSets, "set")} · ${counted(p.weightedReps, "rep")}`);
       change = changeFromPrevious(row, focus.slot, metric);
     }
+    // Warm-ups alone done that session (collectExerciseHistory's warmUps).
+    if (p?.warmUps) lines.push("Warm-up");
     // Which run, where the chart holds more than one: each counts from 1.
     if (s.run !== null) lines.push(`${ordinal(s.run)} run`);
     // Going by date, which workout it was, from whichever program.

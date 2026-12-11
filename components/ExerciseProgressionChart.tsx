@@ -92,9 +92,9 @@ function emptyTabText(metric: ExerciseMetricKey, hold: boolean): string {
   if (metric === "volume") {
     return hold
       ? "A hold moves no volume. Sets shows the seconds held."
-      : "Done at bodyweight so far, so there's no volume. Sets shows your reps.";
+      : "Done at bodyweight so far, so there's no volume. Sets shows the reps.";
   }
-  return hold ? "Held at bodyweight so far. Sets shows the seconds held." : "Done at bodyweight so far. Sets shows your reps.";
+  return hold ? "Held at bodyweight so far. Sets shows the seconds held." : "Done at bodyweight so far. Sets shows the reps.";
 }
 
 type RecordRow = {
@@ -146,6 +146,9 @@ export default function ExerciseProgressionChart({
     isExerciseMetric(rawMetric) && !(assisted && rawMetric === "volume") ? rawMetric : "strength";
   const fmtW = (w: number) => trimNumber(w, unit === "kg" ? 2 : 1);
   const hold = history.length > 0 && history.every(p => p.isHold);
+  // Warm-ups in every session listed: the header says so. Among working sets,
+  // a session of warm-ups says it in its pop-up.
+  const warmUps = history.length > 0 && history.every(p => p.warmUps);
 
   // How the tab's sessions moved across the chart, its last against its
   // first: the header's "▲ 18% since 12 Sep" (utils/exerciseChartLayout.ts).
@@ -244,12 +247,13 @@ export default function ExerciseProgressionChart({
               onPress={goToExercise}
               style={styles.titleBlock}
               accessibilityRole="button"
-              accessibilityLabel={`View ${exerciseName} summary`}
+              accessibilityLabel={`View ${exerciseName} summary${warmUps ? ", warm-up sets" : ""}`}
             >
               <Text style={[styles.title, { color: t.tp }]} numberOfLines={1}>{exerciseName}</Text>
               <Text style={[styles.headerValue, { color: t.ts }]} numberOfLines={1}>
                 {headerLabel}
               </Text>
+              {warmUps ? <Text style={[styles.warmUps, { color: t.ts }]}>Warm-up sets</Text> : null}
             </TouchableOpacity>
           </View>
           {change ? (() => {
@@ -383,6 +387,7 @@ const styles = StyleSheet.create({
   titleBlock: { alignSelf: "flex-start", maxWidth: "100%" },
   title: { fontFamily: FontFamily.bold, fontSize: 18 },
   headerValue: { fontFamily: FontFamily.semibold, fontSize: 13, marginTop: 2 },
+  warmUps: { fontFamily: FontFamily.regular, fontSize: 12, marginTop: 2 },
   changeBlock: { alignItems: "flex-end", marginLeft: 12 },
   changeValue: { fontFamily: FontFamily.bold, fontSize: 16 },
   changeSince: { fontFamily: FontFamily.regular, fontSize: 11, marginTop: 2 },

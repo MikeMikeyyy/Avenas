@@ -36,7 +36,7 @@ import CompareGlanceCard from "./CompareGlanceCard";
 import CompareWeeksChart from "./CompareWeeksChart";
 import CompareLiftList from "./CompareLiftList";
 import CompareExerciseCard from "./CompareExerciseCard";
-import { RevealOnScrollContext, type RevealWatcher } from "./revealOnScroll";
+import { createRevealTracker, RevealOnScrollContext, type RevealWatcher } from "./revealOnScroll";
 
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily, accentTextColor, compareBlue } from "../../constants/theme";
 import { PILL_H_XS } from "../../constants/buttons";
@@ -93,13 +93,8 @@ import {
   sharedStrength, spanCaption, spanDays, weekOfDay, weeklyTotals,
 } from "../../utils/programCompare";
 
-/** A view waiting to be scrolled into sight, and where it sits in the page's
- *  content once measured. */
-type Watched = { view: ViewInstance; onReveal: () => void; y?: number; h?: number };
 /** The buttons the filter dock draws, by where the page holds them. */
 type DockKey = "back" | "compare" | "scope" | "range" | "stop" | "green" | "blue";
-/** How far into the screen a view comes before it counts as seen. */
-const REVEAL_INSET = 24;
 
 /** A session's numbers in the unit shown (stats are kept in kg). */
 function displayPoints(points: ExerciseDataPoint[], isKg: boolean): ExerciseDataPoint[] {
@@ -489,7 +484,7 @@ function ProgressBody({
     // Day-scoped: only sessions of the selected day row feed the chart + PRs.
     // By identity, so a deleted custom exercise and a new one later given its
     // name chart apart.
-    const eh = collectExerciseHistory(scopedWorkouts, selectedExercise, selectedDay);
+    const eh = collectExerciseHistory(scopedWorkouts, selectedExercise, selectedDay, { warmUps: true });
     const p = computePRs(eh, scopedWorkouts, selectedExercise, selectedDay);
     return { exerciseHistory: eh, prs: p };
   }, [scopedWorkouts, selectedExercise, selectedDay]);
@@ -509,7 +504,7 @@ function ProgressBody({
   );
   const allChart = useMemo(() => {
     if (!allSelected) return null;
-    const kg = collectExerciseHistory(scopedWorkouts, allSelected);
+    const kg = collectExerciseHistory(scopedWorkouts, allSelected, undefined, { warmUps: true });
     const points = displayPoints(kg, isKg);
     return {
       points,
@@ -564,7 +559,9 @@ function ProgressBody({
       points: displayExerciseHistory,
       // The program's every session of it: done on the day in another of
       // them, it wasn't missed.
-      programPoints: program ? collectExerciseHistory(history.filter(w => workoutBelongsToProgram(w, program)), exercise) : [],
+      programPoints: program
+        ? collectExerciseHistory(history.filter(w => workoutBelongsToProgram(w, program)), exercise, undefined, { warmUps: true })
+        : [],
       history,
       tracks: sessionTracks,
       todayYMD,
@@ -804,47 +801,11 @@ function ProgressBody({
   }, []);
 
   // ── What comes in the first time it's scrolled into sight
-  // (revealOnScroll.ts): the comparison's little exercise charts. Each is
-  // measured in the page's content once, again when the content changes size,
-  // and checked where the page comes to rest (a drag let go, a fling's end),
-  // so it draws out where it can be watched rather than flying past. ─────
-  const watched = useRef(new Set<Watched>());
-  const scrollTop = useRef(0);
-  const checkReveals = useCallback(() => {
-    const top = scrollTop.current;
-    const bottom = top + viewportH.current;
-    if (bottom <= top) return;
-    for (const w of [...watched.current]) {
-      if (w.y === undefined || w.h === undefined) continue;
-      if (w.y < bottom - REVEAL_INSET && w.y + w.h > top) {
-        watched.current.delete(w);
-        w.onReveal();
-      }
-    }
-  }, []);
-  const measureWatched = useCallback((w: Watched) => {
-    const content = scrollRef.current?.getInnerViewRef?.();
-    if (!content || typeof w.view.measureLayout !== "function") return;
-    w.view.measureLayout(content, (_x, y, _w, h) => {
-      w.y = y;
-      w.h = h;
-      checkReveals();
-    }, () => {});
-  }, [checkReveals]);
+  // (revealOnScroll.ts): the comparison's little exercise charts. ─────────
+  const [reveals] = useState(createRevealTracker);
   const revealWatcher = useMemo<RevealWatcher>(() => ({
-    watch: (view, onReveal) => {
-      const w: Watched = { view, onReveal };
-      watched.current.add(w);
-      measureWatched(w);
-      return () => {
-        watched.current.delete(w);
-      };
-    },
-  }), [measureWatched]);
-  const onScrollStop = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    scrollTop.current = e.nativeEvent.contentOffset.y;
-    if (watched.current.size > 0) checkReveals();
-  }, [checkReveals]);
+    watch: (view, onReveal) => reveals.watch(view, onReveal, scrollRef.current?.getInnerViewRef?.()),
+  }), [reveals, scrollRef]);
   // Let go part way through the filter dock's merge, the page glides on to
   // the nearer end, so the buttons are never left half merged (the mockup's
   // "finish the merge when you let go"). The last to merge decides.
@@ -858,17 +819,19 @@ function ProgressBody({
   // back at its top brings it back (hooks/useTabBarCollapse.ts); pushed over
   // the tabs, these do nothing.
   const tabBarScroll = useTabBarScroll();
+  const onPageScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    tabBarScroll.onScroll(e);
+    reveals.scrolledTo(e.nativeEvent.contentOffset.y);
+  }, [reveals, tabBarScroll]);
   const onDragEnd = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     tabBarScroll.onScrollEndDrag(e);
-    onScrollStop(e);
     // A fling goes on: its end decides.
     if (Math.abs(e.nativeEvent.velocity?.y ?? 0) < 0.05) settleDock(e.nativeEvent.contentOffset.y);
-  }, [onScrollStop, settleDock, tabBarScroll]);
+  }, [settleDock, tabBarScroll]);
   const onFlingEnd = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     tabBarScroll.onMomentumScrollEnd(e);
-    onScrollStop(e);
     settleDock(e.nativeEvent.contentOffset.y);
-  }, [onScrollStop, settleDock, tabBarScroll]);
+  }, [settleDock, tabBarScroll]);
 
   /** Where the chart's section sits in the page's content, read from the
    *  layout as it stands NOW. Its last onLayout isn't enough: a section that
@@ -1062,13 +1025,13 @@ function ProgressBody({
         contentInsetAdjustmentBehavior="never"
         onLayout={e => {
           viewportH.current = e.nativeEvent.layout.height;
-          checkReveals();
+          reveals.sized(e.nativeEvent.layout.height);
         }}
-        onContentSizeChange={() => watched.current.forEach(measureWatched)}
+        onContentSizeChange={() => reveals.remeasure(scrollRef.current?.getInnerViewRef?.())}
         // Without it the keyboard takes the first tap on a search match.
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.scroll, { paddingTop: topPad, paddingBottom: botPad + searchPadding }]}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true, listener: tabBarScroll.onScroll })}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true, listener: onPageScroll })}
         onScrollBeginDrag={tabBarScroll.onScrollBeginDrag}
         onScrollToTop={tabBarScroll.onScrollToTop}
         onScrollEndDrag={onDragEnd}

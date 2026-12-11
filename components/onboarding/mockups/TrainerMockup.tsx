@@ -9,7 +9,7 @@ import NeuCard from "../../NeuCard";
 import Avatar from "../../Avatar";
 import HubTile from "../../trainer/HubTile";
 import ChatIcon from "../../icons/ChatIcon";
-import NotebookIcon from "../../icons/NotebookIcon";
+import ProgramsIcon from "../../icons/ProgramsIcon";
 import SendIcon from "../../icons/SendIcon";
 import {
   ACCT, APP_DARK, APP_LIGHT, AWAITING_ORANGE, FontFamily, ON_FILL,
@@ -83,7 +83,7 @@ export default function TrainerMockup({ dark, active }: MockupProps) {
       <View style={styles.tiles}>
         <Reanimated.View style={[styles.tile, programsStyle]}>
           <HubTile
-            icon={<NotebookIcon size={18} color={compareBlue(dark)} />}
+            icon={<ProgramsIcon size={20} color={compareBlue(dark)} />}
             mark={compareBlue(dark)}
             title="Programs"
             meta="1 new program"

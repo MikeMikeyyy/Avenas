@@ -28,6 +28,13 @@
 // exactly says so and loads the closest under it, which is what Use then
 // writes.
 //
+// A machine has LOADED ON there instead: One Side or Both Sides
+// (components/PlateSidesControl.tsx; user request, 2026-12-11, for the hip
+// thrust machine, stacked on one side at a lot of gyms), kept for that machine
+// alone. On one side all of the weight is there: the drawing has plates on one
+// end, the plates read "60 kg on one side", and − and + move by one plate, not
+// a pair.
+//
 // Your Plates, its second step (a sheet's interactions are steps of one
 // sheet): each bar's weight, and which plates the gym has, in the unit the app
 // is in (utils/plates.ts PlateSetup, kept on this phone). Its bar boxes
@@ -50,12 +57,13 @@ import SheetPill from "./SheetPill";
 import BounceButton from "./BounceButton";
 import FilterChip from "./FilterChip";
 import PlateBar, { plateColor } from "./PlateBar";
+import PlateSidesControl from "./PlateSidesControl";
 import { APP_DARK, APP_LIGHT, FontFamily } from "../constants/theme";
 import { PILL_SHADOW, setInputSurface } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import {
   ALL_PLATES, PLATE_KINDS, PLATE_KIND_LABEL, barFor, loadFor, plateStep, sideCounts, withLiftBar,
-  type PlateKind, type PlateSetup, type PlateUnit,
+  type PlateKind, type PlateSetup, type PlateSides, type PlateUnit,
 } from "../utils/plates";
 import { trimNumber, typedNumber } from "../utils/units";
 
@@ -89,6 +97,10 @@ interface Props {
   /** The side already on the bar (the set before's), so the plates shown are
    *  the fewest changes from it (utils/plates.ts loadFor). */
   fromSide?: readonly number[];
+  /** How many sides the lift's plates go on (utils/plates.ts plateLiftFor),
+   *  and a pick of it; absent where it isn't the lift's own to pick. */
+  sides?: PlateSides;
+  onSides?: (sides: PlateSides) => void;
   setup: PlateSetup;
   /** A bar's weight or the plates changed: kept for next time. */
   onSetupChange: (next: PlateSetup) => void;
@@ -97,7 +109,7 @@ interface Props {
 }
 
 function PlateCalculatorSheet({
-  visible, onClose, name, setLabel, kind, lift, unit, initialWeight, fromSide, setup, onSetupChange, onUse,
+  visible, onClose, name, setLabel, kind, lift, unit, initialWeight, fromSide, sides = 2, onSides, setup, onSetupChange, onUse,
 }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -122,8 +134,8 @@ function PlateCalculatorSheet({
     }
   }
 
-  const load = loadFor(weight, bar, mine.plates, fromSide);
-  const step1 = plateStep(mine.plates);
+  const load = loadFor(weight, bar, mine.plates, fromSide, sides);
+  const step1 = plateStep(mine.plates, sides);
   const unitWord = unit === "kg" ? "kg" : "lbs";
   const nudge = (by: number) => {
     const next = Math.min(MAX_WEIGHT[unit], Math.max(bar, Math.round((weight + by) * 100) / 100));
@@ -274,11 +286,11 @@ function PlateCalculatorSheet({
               </BounceButton>
             </View>
 
-            <PlateBar side={load.side} unit={unit} size="large" />
+            <PlateBar side={load.side} unit={unit} size="large" sides={sides} />
 
             <View style={styles.sideHead}>
-              <Text style={[styles.section, { color: t.ts }]}>EACH SIDE</Text>
-              <Text style={[styles.perSide, { color: t.ts }]}>{`${fmt(perSide)} ${unitWord} a side`}</Text>
+              <Text style={[styles.section, { color: t.ts }]}>{sides === 1 ? "PLATES" : "EACH SIDE"}</Text>
+              <Text style={[styles.perSide, { color: t.ts }]}>{`${fmt(perSide)} ${unitWord} ${sides === 1 ? "on one side" : "a side"}`}</Text>
             </View>
             <View style={styles.counts}>
               {counts.length === 0 ? (
@@ -318,6 +330,18 @@ function PlateCalculatorSheet({
                     />
                   ))}
                 </View>
+              </View>
+            ) : null}
+
+            {onSides ? (
+              <View style={styles.barRow}>
+                <View style={styles.barHead}>
+                  <Text style={[styles.section, { color: t.ts }]}>LOADED ON</Text>
+                  <Text style={[styles.barHint, { color: t.ts }]}>
+                    {name ? `Pick where the plates go for ${name}.` : "Pick where the plates go."}
+                  </Text>
+                </View>
+                <PlateSidesControl sides={sides} onSides={onSides} />
               </View>
             ) : null}
           </View>

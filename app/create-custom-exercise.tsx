@@ -65,8 +65,10 @@ import ExpandReveal, { useReveal } from "../components/ExpandReveal";
 import PlatesIcon from "../components/icons/PlatesIcon";
 import TrashIcon from "../components/TrashIcon";
 import { PLATE_KINDS, PLATE_KIND_LABEL, isPlateKind, type PlateKind } from "../utils/plates";
+import { dropPlateSwitch } from "../utils/plateStore";
 import { alertMessage } from "../utils/errors";
 import { exerciseByName } from "../utils/exerciseLookup";
+import { exerciseIdentity } from "../utils/exerciseNames";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 import KeyboardDismissButton from "../components/KeyboardDismissButton";
 import { ABOVE_KEYBOARD_TOOLS, scrollEndPadding } from "../constants/floatingBars";
@@ -184,6 +186,10 @@ export default function CreateCustomExerciseScreen() {
   // the switch is off, so turning it back on finds it.
   const [platesOn, setPlatesOn] = useState(false);
   const [plateKind, setPlateKind] = useState<PlateKind>("barbell");
+  // The switch changed here, so it's what the exercise goes by from now on,
+  // over its own in the Workout tab's exercise sheet (utils/plateStore.ts
+  // dropPlateSwitch), or one could say on and the other off.
+  const [platesChanged, setPlatesChanged] = useState(false);
   const platesReveal = useReveal();
   useEffect(() => { platesReveal.setOpen(platesOn); }, [platesOn, platesReveal]);
   const [steps, setSteps] = useState<Step[]>([]);
@@ -344,6 +350,7 @@ export default function CreateCustomExerciseScreen() {
         await AsyncStorage.setItem(CUSTOM_KEY, JSON.stringify(current));
         // A rename reaches every program, the builder's draft and the star.
         if (name !== before.name) await renameCustomExercise(before, name);
+        if (platesChanged) await dropPlateSwitch(exerciseIdentity({ name: before.name, customId: before.id }));
       } else {
         if (liveCustoms(current).length >= MAX_CUSTOM) {
           Alert.alert("Limit reached", `You have used all ${MAX_CUSTOM} custom exercise slots.`);
@@ -601,9 +608,13 @@ export default function CreateCustomExerciseScreen() {
             isDark={isDark}
             icon={<PlatesIcon size={20} color={t.icon} />}
             title="Loaded with Plates"
-            sub="Shows the plates for each side as you log it"
+            sub="Shows the plates to load as you log it"
           >
-            <AppSwitch value={platesOn} onValueChange={setPlatesOn} accessibilityLabel="Loaded with Plates" />
+            <AppSwitch
+              value={platesOn}
+              onValueChange={on => { setPlatesOn(on); setPlatesChanged(true); }}
+              accessibilityLabel="Loaded with Plates"
+            />
           </OptionRow>
           <ExpandReveal progress={platesReveal.progress} open={platesOn}>
             <View style={styles.plateKinds}>

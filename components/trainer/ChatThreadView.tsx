@@ -103,6 +103,7 @@ import MessageHoldMenu, { type HoldMenuItem } from "./MessageHoldMenu";
 import AttachMenu, { type AttachOption } from "./AttachMenu";
 import MediaViewer from "./MediaViewer";
 import { useChatMediaLinks } from "../../hooks/useChatMediaLinks";
+import { usePageStatusBar } from "../../hooks/usePageStatusBar";
 import { chatMediaLinks } from "../../lib/chatMedia";
 import type { BubbleFrame, BubbleQuote } from "./ChatBubble";
 import ArrivalFade from "./ArrivalFade";
@@ -342,6 +343,7 @@ export default function ChatThreadView<T extends ThreadMessage>({
   /** A photo or video opened full screen, by its link (or its file while
    *  it's still sending). */
   const [viewing, setViewing] = useState<{ media: MediaAttachment; uri: string } | null>(null);
+  usePageStatusBar(viewing !== null);
   /** Ticking messages to delete for me: the ids ticked, in the order ticked;
    *  null while not ticking. */
   const [picked, setPicked] = useState<string[] | null>(null);

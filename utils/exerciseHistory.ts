@@ -86,8 +86,8 @@ export type ExerciseHistoryRow = {
   repPrs: boolean[];
   /** The top set's place in `sets`: the heaviest working set with its reps
    *  in (an assisted exercise's least help), the most reps at that weight (the
-   *  chart's Strength dot). -1 when
-   *  there's none (only warmups done). */
+   *  chart's Strength dot), or of the warm-ups in a session with no working
+   *  set. -1 when none has its reps in. */
   top: number;
   /** The top set against the session before it on this page (in any time
    *  range, so the oldest one listed still has its own). Null for the first
@@ -123,12 +123,15 @@ function rankKg(s: CompletedSet, assisted: boolean): number | null {
 }
 
 function topSetOf(sets: CompletedSet[], assisted: boolean): number {
+  // A session of warm-ups alone goes by its best one, as the chart's dot does
+  // (user request, 2026-12-11).
+  const kind = sets.some(s => s.type === "working" && positive(s.reps) > 0) ? "working" : "warmup";
   let at = -1;
   let kg: number | null = null;
   let reps = 0;
   sets.forEach((s, i) => {
     const r = positive(s.reps);
-    if (s.type !== "working" || r === 0) return;
+    if (s.type !== kind || r === 0) return;
     const w = rankKg(s, assisted);
     // As the chart picks its Strength dot (collectExerciseHistory): the
     // heaviest, or an assisted exercise's least help; then the most reps.

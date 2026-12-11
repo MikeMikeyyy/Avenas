@@ -148,6 +148,11 @@ export type ExerciseDataPoint = {
    *  can hold Least Assistance; exerciseChartLayout.ts hasTopWeight), where a
    *  topWeight of 0 is otherwise none. */
   noHelp?: true;
+  /** No working set of it was done in the session, so these are its warm-ups
+   *  (utils/progressStats.ts collectExerciseHistory's `warmUps`): a week eased
+   *  into, beside the working sets of the weeks after. It holds a record only
+   *  when every session is one (computePRs). */
+  warmUps?: true;
 };
 
 // Which tab the per-exercise chart is showing.

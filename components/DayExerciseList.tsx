@@ -58,7 +58,7 @@ function dayQualifier(day: ProgramDayRef): string | null {
   }
   // Always shown for a historical day: it's the answer to "why are there two
   // Upper rows?", and it has to read even when the label happens to be unique.
-  if (day.isHistorical) return "No longer in your program";
+  if (day.isHistorical) return "No longer in the program";
   if (!day.duplicateLabel) return null;
   if (day.index < 0) return `${day.programName} · extra`;
   return `${day.programName} · day ${day.index + 1}`;

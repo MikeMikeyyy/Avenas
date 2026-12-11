@@ -28,14 +28,17 @@ export const REVEAL_FADE_MS = 200;
  *  The returned object is stable for the component's life, so a caller that
  *  drives it from an effect (`useEffect(() => reveal.setOpen(open), [open,
  *  reveal])`, where the open state lives in a parent) doesn't restart the
- *  animation on every unrelated re-render. */
-export function useReveal(): {
+ *  animation on every unrelated re-render.
+ *
+ *  `initiallyOpen`: it starts open, with nothing to animate (a sheet coming up
+ *  on a switch already on). */
+export function useReveal(initiallyOpen = false): {
   progress: SharedValue<number>;
   fade: SharedValue<number>;
   setOpen: (open: boolean) => void;
 } {
-  const progress = useSharedValue(0);
-  const fade = useSharedValue(0);
+  const progress = useSharedValue(initiallyOpen ? 1 : 0);
+  const fade = useSharedValue(initiallyOpen ? 1 : 0);
   return useMemo(
     () => ({
       progress,

@@ -27,6 +27,7 @@ import CommunityGate from "../components/CommunityGate";
 import { AppErrorBoundary, AppErrorScreen, ReportContext } from "../components/ErrorBoundary";
 import { flushPendingCrash, installCrashReporting } from "../lib/appReports";
 import { isReturnTrip } from "../utils/progressReturn";
+import { pageStatusBar } from "../hooks/usePageStatusBar";
 import { PhotoFramerHost } from "../components/PhotoFramer";
 import { catchUpWithBackup, flushCloudPush, pushOwedBackup } from "../lib/syncManager";
 import { accountTypeToAdopt, reconcileUnit } from "../lib/cloud";
@@ -239,6 +240,7 @@ function AppShell() {
   const screenOptions = ({ route }: { route: { params?: object } }) => ({
     headerShown: false,
     contentStyle: { backgroundColor: navBg },
+    ...pageStatusBar(isDark),
     ...(isReturnTrip(route.params) ? { animation: "slide_from_left" as const } : null),
   });
 

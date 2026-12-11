@@ -313,17 +313,31 @@ export function sinceText(firstDate: string, today: string): string {
   return `since ${d} ${MONTH_FULL[m - 1]}${y !== Number(today.slice(0, 4)) ? ` ${y}` : ""}`;
 }
 
+// Everything below that says whose training it is takes `name`: the person's
+// first name on a trainer's view of a client's, where "you" would be the
+// trainer (user request, 2026-12-11); left out on your own.
+
+/** "Your", or "Mikey's" on a trainer's view of a client's. */
+export function whose(name?: string): string {
+  return name ? `${name}'s` : "Your";
+}
+
 /** The line under the bars, the part in green apart. */
-export function stripSentence(t: Pick<TrainingTotals, "weeksTrained" | "weeksCounted" | "sinceStart">): { lead: string; strong: string; tail: string } {
-  if (t.sinceStart && t.weeksCounted <= 1) return { lead: "Your ", strong: "first week", tail: " of training." };
+export function stripSentence(
+  t: Pick<TrainingTotals, "weeksTrained" | "weeksCounted" | "sinceStart">,
+  name?: string,
+): { lead: string; strong: string; tail: string } {
+  const trained = `${name ?? "You"} trained `;
+  const since = name ? " since starting." : " since you started.";
+  if (t.sinceStart && t.weeksCounted <= 1) return { lead: `${whose(name)} `, strong: "first week", tail: " of training." };
   if (t.sinceStart) {
     return t.weeksTrained === t.weeksCounted
-      ? { lead: "You've trained ", strong: "every week", tail: " since you started." }
-      : { lead: "You trained ", strong: `${t.weeksTrained} of the ${t.weeksCounted} weeks`, tail: " since you started." };
+      ? { lead: name ? `${name} has trained ` : "You've trained ", strong: "every week", tail: since }
+      : { lead: trained, strong: `${t.weeksTrained} of the ${t.weeksCounted} weeks`, tail: since };
   }
   return t.weeksTrained === t.weeksCounted
-    ? { lead: "You trained ", strong: `every one of the last ${t.weeksCounted} weeks`, tail: "." }
-    : { lead: "You trained ", strong: `${t.weeksTrained} of the last ${t.weeksCounted} weeks`, tail: "." };
+    ? { lead: trained, strong: `every one of the last ${t.weeksCounted} weeks`, tail: "." }
+    : { lead: trained, strong: `${t.weeksTrained} of the last ${t.weeksCounted} weeks`, tail: "." };
 }
 
 /** One of the quiet facts under the sentence. */
@@ -360,10 +374,10 @@ export function stripMonths(weeks: readonly StripWeek[]): { col: number; label: 
 
 /** "3 months ago  ·  19 Aug" over then and now, or "Your first workout  ·
  *  26 Oct"; a date not this year with its year. */
-export function memoryWhen(m: Pick<ThenAndNow, "date" | "first">, today: string): string {
+export function memoryWhen(m: Pick<ThenAndNow, "date" | "first">, today: string, name?: string): string {
   const [y, mo, d] = m.date.split("-").map(Number);
   const day = `${d} ${MONTH_NAMES[mo - 1]}${y !== Number(today.slice(0, 4)) ? ` ${y}` : ""}`;
-  if (m.first) return `Your first workout  ·  ${day}`;
+  if (m.first) return `${whose(name)} first workout  ·  ${day}`;
   const months = monthsBetween(m.date, today);
   const ago = months >= 12
     ? (months < 24 ? "1 year ago" : `${Math.floor(months / 12)} years ago`)

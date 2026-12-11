@@ -622,6 +622,7 @@ export default function ClientDetailScreen() {
         )}
         {tab === "journal" && (
           <ClientJournalView
+            clientName={client.name}
             entries={data.journal}
             workoutHistory={data.workoutHistory}
             programs={data.programs}

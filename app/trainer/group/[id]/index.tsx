@@ -55,7 +55,7 @@ import HubTile from "../../../../components/trainer/HubTile";
 import GroupInviteSheet from "../../../../components/trainer/GroupInviteSheet";
 import KeyboardDismissButton from "../../../../components/KeyboardDismissButton";
 import GroupChatIcon from "../../../../components/icons/GroupChatIcon";
-import NotebookIcon from "../../../../components/icons/NotebookIcon";
+import ProgramsIcon from "../../../../components/icons/ProgramsIcon";
 import UserPlusIcon from "../../../../components/icons/UserPlusIcon";
 import PeopleIcon from "../../../../components/icons/PeopleIcon";
 import FavouriteStar, { useFavouriteGold } from "../../../../components/FavouriteStar";
@@ -781,7 +781,7 @@ export default function GroupPageScreen() {
               accessibilityLabel={`Group Chat, ${chatLine}`}
             />
             <HubTile
-              icon={<NotebookIcon size={18} color={programsMark} />}
+              icon={<ProgramsIcon size={20} color={programsMark} />}
               mark={programsMark}
               title="Programs"
               meta={programsTile.line}

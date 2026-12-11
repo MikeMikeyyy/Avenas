@@ -16,8 +16,11 @@
 // (utils/assisted.ts).
 // "plates" says what it is loaded on where its equipment says wrong, for the
 // plate calculator (utils/plates.ts catalogueKind): "machine" (a plate-loaded
-// machine: plates, no bar), "trap", or "none" (a bar it can't count: a
-// landmine, loaded at one end, an inverted row).
+// machine: plates, no bar), "trap", or "none" (a bar it leaves alone till it's
+// switched on: a landmine, an inverted row).
+// "oneSide": true marks one whose plates go on one side: where the calculator
+// starts on a machine (the Hip Thrust Machine, whose sides are its own to
+// pick), and all a landmine's bar has (utils/plates.ts plateLiftFor).
 //
 // Renaming an exercise: change its "name" and add the old name to its
 // "formerNames" (keep every earlier one too). Anything logged under the old
@@ -80,6 +83,7 @@ async function main() {
     if (!GROUPS.has(e.primaryMuscle)) fail(`"${e.name}": unknown primaryMuscle "${e.primaryMuscle}"`);
     if (/—/.test([e.name, e.equipment, ...(e.instructions || [])].join(" "))) fail(`"${e.name}": em dash in its text`);
     if (e.plates !== undefined && !PLATE_TAGS.has(e.plates)) fail(`"${e.name}": unknown plates "${e.plates}"`);
+    if (e.oneSide !== undefined && e.oneSide !== true) fail(`"${e.name}": oneSide is true or left out`);
     if (e.hidden) continue;
     if (!e.picture) fail(`"${e.name}": no picture`);
     if (!e.instructions || !e.instructions.length) fail(`"${e.name}": no steps`);
@@ -142,6 +146,7 @@ async function main() {
       ...(e.common ? { common: true } : {}),
       ...(e.assisted ? { assisted: true } : {}),
       ...(e.plates ? { plates: e.plates } : {}),
+      ...(e.oneSide ? { oneSide: true } : {}),
       secondaryMuscles: e.secondaryMuscles || [],
       instructions: e.instructions || [],
     });

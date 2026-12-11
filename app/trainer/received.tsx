@@ -32,7 +32,7 @@ import FadeScreen from "../../components/FadeScreen";
 import NeuCard from "../../components/NeuCard";
 import BackButton, { BACK_SIZE, BACK_TOP } from "../../components/BackButton";
 import OfflineBanner from "../../components/OfflineBanner";
-import NotebookIcon from "../../components/icons/NotebookIcon";
+import ProgramsIcon from "../../components/icons/ProgramsIcon";
 import ProgramRow, { AcceptButton, CycleStrip, RowActions } from "../../components/trainer/ProgramRow";
 import ReviewNote from "../../components/trainer/ReviewNote";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily, compareBlue } from "../../constants/theme";
@@ -405,7 +405,7 @@ export default function ReceivedProgramsScreen() {
             <View style={styles.emptyInner}>
               {/* The Programs tile's periwinkle, so the page is the tile's. */}
               <View style={[styles.emptyIcon, { backgroundColor: `${compareBlue(isDark)}29` }]}>
-                <NotebookIcon size={26} color={compareBlue(isDark)} />
+                <ProgramsIcon size={30} color={compareBlue(isDark)} />
               </View>
               <Text style={[styles.emptyTitle, { color: t.tp }]}>No programs yet</Text>
               <Text style={[styles.emptyBody, { color: t.ts }]}>
