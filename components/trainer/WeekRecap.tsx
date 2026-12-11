@@ -1,8 +1,8 @@
 // components/trainer/WeekRecap.tsx
 //
 // A group's week at the top of its Group Activity, three numbers: the
-// workouts it saw, the PRs, and the weight lifted (utils/groupWins.ts
-// weekTotals / weekRecapStats; user pick C, 2026-12-10, after asking for
+// workouts its members logged, the PRs, and the weight lifted (utils/groupWins.ts
+// GroupWeek / weekRecapStats, the server's sum: 0080; user pick C, 2026-12-10, after asking for
 // "less info and more of the key words", and Lifted of five tried beside the
 // first two). The latest few wins follow it, one line each.
 //

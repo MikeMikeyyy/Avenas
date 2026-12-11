@@ -12,8 +12,8 @@
 import type { Achievement } from "../constants/achievements";
 import type { Tombstone } from "../utils/syncMerge";
 import {
-  MAX_TAKEN_BACK, aOrAn, compactNumber, deletedSessionIds, foldedWins, headlineText, prsIn, sessionRowOf, sessionWin, sessionWinId,
-  shownWins, weekRecapStats, weekTotals, weekWins, winDays, winHeadline, winOf, winRowOf, winWhen, winnerName, winsOf, winsToShare,
+  MAX_TAKEN_BACK, aOrAn, compactNumber, deletedSessionIds, foldedWins, groupWeekOf, headlineText, prsIn, sessionRowOf, sessionWin,
+  sessionWinId, shownWins, weekPrs, weekRecapStats, weekWins, winDays, winHeadline, winOf, winRowOf, winWhen, winnerName, winsOf, winsToShare,
   type SharedWin,
 } from "../utils/groupWins";
 import { storyPayload, type WorkoutStory } from "../utils/workoutStory";
@@ -178,7 +178,9 @@ eq([sessionWin([sessionPr, back], "u1", back.id)?.id, sessionWin([sessionPr], "u
     eq(line(w).includes("—"), false, `no em dash in "${line(w)}"`);
   }
 
-  // The week (WeekRecap): its numbers, from what's shared to the group.
+  // The week (WeekRecap): its PRs from what's shown to the group, its workouts
+  // and weight the server's sum of every workout logged (get_group_week, 0080;
+  // verify-db section 23).
   const sharedBy = (userId: string, workoutId: string, completedAt: string, s: WorkoutStory) =>
     winOf({ user_id: userId, ...sessionRowOf({ id: workoutId, completedAt }, s, "g1") })!;
   const pull = story({ name: "Pull Day", volumeKg: 5220, prs: [] });
@@ -186,21 +188,17 @@ eq([sessionWin([sessionPr, back], "u1", back.id)?.id, sessionWin([sessionPr], "u
     asWin(pr, "u1"), asWin(reps, "u2"), asWin(workouts, "u1"), asWin(program, "u3"), asWin(streak, "u2"),
     sharedBy("u4", "w9", ago(0, 3), story()), sharedBy("u1", "w8", ago(1), pull),
   ];
-  const week = weekTotals(feedOf, NOW);
   eq(weekWins(feedOf, NOW).length, 6, "the week: the last seven days (the 30-day streak was 40 days ago)");
-  eq(week, { workouts: 5, prs: 3, volumeKg: 12000 },
-    "its numbers: the workouts seen (two shared, three a card came from), every PR (a card's, a shared workout's), the weight of the workouts shared");
-  eq(weekTotals([sharedBy("u1", "w8", ago(1), pull), asWin(pr, "u1"), asWin(reps, "u1")], NOW).workouts, 3,
-    "one workout shared and two more that set PRs: 3 workouts, never the shared one alone (user: \"call it workouts when we have more than 1 done\")");
-  eq(weekTotals([asWin(pr, "u1"), asWin({ ...reps, id: "reps:w1", workoutId: "w1" }, "u1"), sharedBy("u1", "w1", ago(0, 2), story())], NOW).workouts, 1,
-    "a workout once: its PR card, its rep PR card and it shared");
-  eq(weekTotals([asWin(pr, "u1"), asWin(pr, "u2")], NOW).workouts, 2, "...by whose it is: two people's sessions are two");
-  eq(weekTotals([asWin(program), asWin({ ...streak, earnedAt: ago(2) })], NOW).workouts, 0, "a program finished and a streak: no workout of their own");
-  eq(weekTotals([], NOW), { workouts: 0, prs: 0, volumeKg: 0 }, "...a quiet week: nothing");
-  eq(weekRecapStats(week, true), [{ value: "5", label: "Workouts" }, { value: "3", label: "PRs" }, { value: "12k", label: "kg lifted" }],
+  eq([weekPrs(feedOf, NOW), weekPrs([], NOW), weekPrs([asWin({ ...pr, earnedAt: ago(9) })], NOW)], [3, 0, 0],
+    "its PRs: a card's and a shared workout's, the last seven days'");
+  const week = groupWeekOf({ workouts: 5, volume_kg: 12000 })!;
+  eq(week, { workouts: 5, volumeKg: 12000 }, "its workouts and weight, as the server adds them up");
+  eq([groupWeekOf(undefined), groupWeekOf({}), groupWeekOf({ workouts: -1, volume_kg: 0 }), groupWeekOf({ workouts: 2, volume_kg: "lots" })],
+    [null, null, null, null], "...no row (not a member), or one that isn't it: no numbers, never 0");
+  eq(weekRecapStats(week, 3, true), [{ value: "5", label: "Workouts" }, { value: "3", label: "PRs" }, { value: "12k", label: "kg lifted" }],
     "as shown: workouts, PRs, kg lifted");
-  eq(weekRecapStats(week, false)[2], { value: "26.5k", label: "lbs lifted" }, "...in the viewer's unit");
-  eq(weekRecapStats({ workouts: 1, prs: 1, volumeKg: 0 }, true).map(s => `${s.value} ${s.label}`), ["1 Workout", "1 PR", "0 kg lifted"], "one of each: singular");
+  eq(weekRecapStats(week, 3, false)[2], { value: "26.5k", label: "lbs lifted" }, "...in the viewer's unit");
+  eq(weekRecapStats({ workouts: 1, volumeKg: 0 }, 1, true).map(x => `${x.value} ${x.label}`), ["1 Workout", "1 PR", "0 kg lifted"], "one of each: singular");
   eq([780, 6780, 9999.6, 12480, 999960, 1234567].map(compactNumber), ["780", "6,780", "10k", "12.5k", "1M", "1.2M"], "a big number, short");
   eq([prsIn(asWin(three)), prsIn(back), prsIn(asWin(streak))], [3, 1, 0], "the PRs in a win");
 }

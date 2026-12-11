@@ -1,7 +1,7 @@
 // lib/groupWins.ts
 //
 // Group Activity's server calls (Recent Wins until 2026-12-10; migrations
-// 0070 and 0079; utils/groupWins.ts has the rules and the words). A group's
+// 0070, 0079 and 0080; utils/groupWins.ts has the rules and the words). A group's
 // activity is read through get_group_activity (builds before 0079 read
 // get_group_wins, the cards alone); this account's own rows are written
 // straight to shared_wins, which RLS keeps to its owner. Reads fail soft
@@ -10,7 +10,7 @@
 // background sync (utils/winsStore.ts) to drop and Share to Group to say.
 
 import { supabase } from "./supabase";
-import { winOf, type SharedWin, type WinRow } from "../utils/groupWins";
+import { groupWeekOf, winOf, type GroupWeek, type SharedWin, type WinRow } from "../utils/groupWins";
 
 /** A group's activity, the last 30 days, newest first. Null when it couldn't
  *  be read (offline, or a database without 0079). */
@@ -22,6 +22,18 @@ export async function fetchGroupWins(groupId: string): Promise<SharedWin[] | nul
   }
   const rows = (data as { user_id: unknown; id: unknown; kind: unknown; payload: unknown; earned_at: unknown; workout_id?: unknown }[] | null) ?? [];
   return rows.map(winOf).filter((w): w is SharedWin => w !== null);
+}
+
+/** The group's last 7 days, every member's logged workouts added up by the
+ *  server. Null when they couldn't be read (offline, or a database without
+ *  0080): the page shows no numbers rather than ones it can't vouch for. */
+export async function fetchGroupWeek(groupId: string): Promise<GroupWeek | null> {
+  const { data, error } = await supabase.rpc("get_group_week", { p_group: groupId });
+  if (error) {
+    if (__DEV__) console.warn("[avenas] load group week", error.message);
+    return null;
+  }
+  return groupWeekOf((data as unknown[] | null)?.[0]);
 }
 
 /** This account's wins, shared (or shared again, which changes nothing). */

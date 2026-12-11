@@ -91,7 +91,7 @@ import { groupMark, unreadNow } from "../../../../utils/readMarks";
 import { useUnit } from "../../../../contexts/UnitContext";
 import WinRow from "../../../../components/trainer/WinRow";
 import WeekRecap from "../../../../components/trainer/WeekRecap";
-import { shownWins, weekRecapStats, weekTotals, type SharedWin } from "../../../../utils/groupWins";
+import { shownWins, weekPrs, weekRecapStats, type SharedWin } from "../../../../utils/groupWins";
 import {
   fetchGroupMemberStatus, fetchGroupMembers, isNotTrainerAccountError, leaveGroup, setGroupMemberRole, setGroupMembers, subscribeToGroup,
 } from "../../../../lib/groups";
@@ -179,6 +179,7 @@ export default function GroupPageScreen() {
     blockedMemberIds,
     memberStatus,
     wins,
+    week,
     myUid,
   } = page ?? EMPTY_GROUP_PAGE;
   const blockedMembers = useMemo(() => new Set(blockedMemberIds ?? []), [blockedMemberIds]);
@@ -680,10 +681,12 @@ export default function GroupPageScreen() {
     : programsTile.tone === "alert" ? dangerTextColor(isDark) : t.ts;
   const chatLine = unread > 0 ? plural(unread, "new message") : "Message everyone";
 
-  // Group Activity's card: the week's numbers, then the latest few wins.
+  // Group Activity's card: the week's numbers (every workout the members
+  // logged, the server's sum), then the latest few wins. A group that has
+  // trained but set nothing to show yet has its numbers all the same.
   const now = new Date();
-  const recapStats = recentWins && recentWins.length > 0
-    ? weekRecapStats(weekTotals(recentWins, now), isKg)
+  const recapStats = recentWins && week && (recentWins.length > 0 || week.workouts > 0)
+    ? weekRecapStats(week, weekPrs(recentWins, now), isKg)
     : null;
 
   return (
@@ -818,7 +821,7 @@ export default function GroupPageScreen() {
                 ) : null}
               </View>
               <NeuCard dark={isDark} radius={16}>
-                {recentWins.length === 0 || !recapStats ? (
+                {recentWins.length === 0 && !recapStats ? (
                   <View style={styles.winsEmpty}>
                     <Text style={[styles.rowTitle, { color: t.tp, textAlign: "center" }]}>Nothing yet</Text>
                     <Text style={[styles.rowMeta, { color: t.ts, textAlign: "center" }]}>
@@ -827,13 +830,13 @@ export default function GroupPageScreen() {
                   </View>
                 ) : (
                   <>
-                    <WeekRecap stats={recapStats} isDark={isDark} />
-                    {recentWins.slice(0, RECAP_ROWS).map(w => {
+                    {recapStats ? <WeekRecap stats={recapStats} isDark={isDark} /> : null}
+                    {recentWins.slice(0, RECAP_ROWS).map((w, i) => {
                       const member = membersById.get(w.userId);
                       return member ? (
                         <WinRow
                           key={`${w.userId}:${w.id}`}
-                          win={w} member={member} isMe={w.userId === myUid} isKg={isKg} isDark={isDark} now={now} first={false}
+                          win={w} member={member} isMe={w.userId === myUid} isKg={isKg} isDark={isDark} now={now} first={!recapStats && i === 0}
                           onOpen={openWorkout}
                         />
                       ) : null;

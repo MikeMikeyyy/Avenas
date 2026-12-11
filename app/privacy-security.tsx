@@ -71,8 +71,9 @@ export default function PrivacySecurityScreen() {
   }, []);
   // Share My Wins (profiles.share_wins, 0070; user decision 2026-11-26, on by
   // default): whether this account's PRs, milestones and finished programs
-  // are shared to its groups' Group Activity by themselves. A workout shared
-  // to a group by hand shows either way (0079; user decision 2026-12-10: the
+  // are shared to its groups' Group Activity by themselves, and its workouts
+  // count in their week's totals (0080). A workout shared to a group by hand
+  // shows, and counts, either way (0079; user decision 2026-12-10: the
   // switch is for what's shared without asking). As the switch above:
   // disabled till the server value loads, optimistic with a revert and an
   // alert.
@@ -158,7 +159,7 @@ export default function PrivacySecurityScreen() {
             <View style={{ flex: 1 }}>
               <Text style={[styles.toggleTitle, { color: t.tp }]}>Share My Wins</Text>
               <Text style={[styles.toggleBody, { color: t.ts }]}>
-                Your PRs, milestones and finished programs are shared to Group Activity in your groups automatically. When this is off, none of them show there, including ones already shared. A workout you share to a group yourself still shows.
+                Your PRs, milestones and finished programs are shared to Group Activity in your groups automatically, and your workouts count toward each group's weekly totals. When this is off, your workouts aren't counted and none of the rest shows, including what's already been shared. A workout you share to a group yourself still shows and counts.
               </Text>
             </View>
             <AppSwitch

@@ -80,6 +80,12 @@
 //      app shares fits the row; and nothing rings a phone for someone's win
 //      or workout (only messages, programs sent, connections and reactions
 //      do, and nothing that does reads anyone's training).
+//  23. A GROUP'S WEEK (0080, groupWeek below): get_group_week adds up every
+//      workout its joined members logged in the last 7 days, shared or not,
+//      by the app's own volume (computeWorkoutTonnage), as two totals alone;
+//      only for a joined member; never a workout of someone with Share My
+//      Wins off unless they shared it there, nor anyone's across a block; and
+//      a backup holding something that isn't a workout doesn't break it.
 //  16. SAVED WORKOUTS (0066, in twoPhones below): every field comes back from a
 //      backup, a backup that sends none of them (an app from before them)
 //      leaves them be, an empty list empties them, only the owner reads them
@@ -116,6 +122,9 @@ import { compareCandidates, greenRunFor } from "../utils/programCompare";
 import type { ProgramRunView } from "../utils/programRuns";
 import { sessionRowOf, winOf, type WinRow } from "../utils/groupWins";
 import { STORY_MAX, storyPayload, type WorkoutStory } from "../utils/workoutStory";
+import { EXERCISES } from "../constants/exerciseData";
+import { noteAssistedCustoms } from "../utils/assisted";
+import { computeWorkoutTonnage } from "../utils/progressStats";
 
 let passed = 0;
 const failures: string[] = [];
@@ -1901,6 +1910,7 @@ async function main() {
   await chatMedia(db, as);
   await deleteForYouUndo(db, as);
   await groupActivity(db, as);
+  await groupWeek(db, as);
 
   return finish(db);
 }
@@ -2962,6 +2972,160 @@ async function groupActivity(db: PGlite, as: (uid: string | null) => Promise<unk
   const TRAINING = /\b(?:from|join|into|update)\s+(?:public\.)?(?:shared_wins|workouts|programs|journal_entries|custom_exercises|saved_workouts)\b/i;
   eq(fns.filter(f => rings.has(f.name) && TRAINING.test(f.src)).map(f => f.name), [],
     "no notifications: nothing that rings a phone reads a win, a workout or anyone's training");
+  await as(null);
+}
+
+/**
+ * A group's week (0080): every workout its joined members logged in the last
+ * 7 days, shared to the group or not (user decision, 2026-12-11), as two
+ * totals. Its weight is the app's own volume, checked here against
+ * computeWorkoutTonnage on the same workouts. Share My Wins off counts only
+ * what was shared there by hand; a block either way counts nothing; nobody
+ * outside the group reads it; and whatever a phone put in its backup, the
+ * group's read still answers.
+ */
+async function groupWeek(db: PGlite, as: (uid: string | null) => Promise<unknown>) {
+  const id = (n: number) => `d7d7d7d7-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const OWNER = id(1);    // owns the group
+  const ME = id(2);       // a member, reading it
+  const HIDER = id(3);    // Share My Wins off
+  const BLOCKER = id(4);  // blocked ME
+  const INVITEE = id(5);  // invited, not in it yet
+  const OUTSIDER = id(6); // in no group
+  for (const uid of [OWNER, ME, HIDER, BLOCKER, INVITEE, OUTSIDER]) {
+    await db.query(`insert into auth.users (id, email) values ($1::uuid, $2)`, [uid, `${uid}@example.com`]);
+  }
+  await db.query(`update public.profiles set account_type = 'pt' where id = $1`, [OWNER]);
+  await db.query(`update public.profiles set share_wins = false where id = $1`, [HIDER]);
+  const G = (await db.query<{ id: string }>(`insert into public.groups (owner_id, name) values ($1, 'Week') returning id`, [OWNER])).rows[0].id;
+  for (const [uid, joined] of [[OWNER, true], [ME, true], [HIDER, true], [BLOCKER, true], [INVITEE, false]] as const) {
+    await db.query(`insert into public.group_members (group_id, user_id, accepted_at) values ($1, $2, ${joined ? "now()" : "null"})`, [G, uid]);
+  }
+
+  const week = async (uid: string | null, role: "authenticated" | "anon" = "authenticated") => {
+    await as(uid);
+    await db.exec(`set role ${role}`);
+    try {
+      return (await db.query<{ workouts: number; volume_kg: number }>(`select * from public.get_group_week($1)`, [G])).rows
+        .map(r => [r.workouts, Math.round(r.volume_kg * 100) / 100]);
+    } catch (e) {
+      return (e as Error).message;
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+  let n = 0;
+  const log = async (uid: string, exercises: unknown, daysAgo = 0) => {
+    const localId = `wk${++n}`;
+    await db.query(
+      `insert into public.workouts (user_id, local_id, date, completed_at, workout_name, exercises)
+       values ($1, $2, current_date, now() - make_interval(mins => $3), 'Push Day', $4::jsonb)`,
+      [uid, localId, Math.round(daysAgo * 1440) + 5, JSON.stringify(exercises)]);
+    return localId;
+  };
+  const clear = () => db.query(`delete from public.workouts where user_id = any($1::uuid[])`, [[OWNER, ME, HIDER, BLOCKER, INVITEE, OUTSIDER]]);
+  type Lift = CompletedWorkout["exercises"][number];
+  const set = (weight: string, reps: string, over: Partial<Lift["sets"][number]> = {}): Lift["sets"][number] => ({ type: "working", weight, reps, done: true, ...over });
+  const lift = (name: string, sets: Lift["sets"], over: Partial<Lift> = {}): Lift => ({ name, sets, notes: "", ...over });
+  const bench = [lift("Barbell Bench Press", [set("100", "5"), set("100", "5")])]; // 1000 kg
+
+  // Counted, shared or not.
+  eq(await week(ME), [[0, 0]], "group week: a quiet one reads nothing, not no answer");
+  await log(ME, bench);
+  eq([await week(ME), await week(OWNER)], [[[1, 1000]], [[1, 1000]]], "group week: a workout just logged counts, shared to nobody (user report: it read 0 kg)");
+  await log(OWNER, bench, 3);
+  await log(OWNER, bench, 6.9);
+  await log(ME, bench, 7.1);
+  eq(await week(ME), [[3, 3000]], "group week: everyone's, the last 7 days and no more");
+  eq((await db.query(`select 1 from public.shared_wins where group_id = $1`, [G])).rows.length, 0, "group week: ...with nothing shared to the group at all");
+
+  // Whose.
+  await log(INVITEE, bench);
+  await log(OUTSIDER, bench);
+  eq(await week(ME), [[3, 3000]], "group week: never someone only invited, or outside it");
+  eq([await week(OUTSIDER), await week(INVITEE)], [[], []], "group week: nor does either read it");
+  eq(/permission denied/.test(String(await week(null, "anon"))), true, "group week: nor anyone signed out");
+  const hidden = await log(HIDER, bench);
+  await log(HIDER, bench);
+  eq([await week(ME), await week(HIDER)], [[[3, 3000]], [[3, 3000]]], "group week: Share My Wins off counts none of theirs, to them or anyone");
+  await db.query(
+    `insert into public.shared_wins (user_id, id, kind, payload, workout_id, earned_at, group_id) values ($1, $2, 'session', '{}'::jsonb, $3, now(), $4)`,
+    [HIDER, `session:${hidden}:${G}`, hidden, G]);
+  eq(await week(ME), [[4, 4000]], "group week: ...but the one they shared there by hand does");
+  await log(BLOCKER, bench);
+  eq(await week(ME), [[5, 5000]], "group week: another member's");
+  await db.query(`insert into public.blocks (blocker_id, blocked_id, name) values ($1, $2, 'Them')`, [BLOCKER, ME]);
+  const blocked = [await week(ME), await week(OWNER)];
+  await db.query(`delete from public.blocks where blocker_id = $1`, [BLOCKER]);
+  await db.query(`insert into public.blocks (blocker_id, blocked_id, name) values ($1, $2, 'Them')`, [ME, BLOCKER]);
+  eq([...blocked, await week(ME)], [[[4, 4000]], [[5, 5000]], [[4, 4000]]], "group week: never across a block either way, the rest of the group's as it was");
+  await db.query(`delete from public.blocks where blocker_id = $1`, [ME]);
+  await clear();
+
+  // The app's own volume.
+  noteAssistedCustoms("own", [
+    { id: "cx_help", name: "Band Pull-Up", muscles: ["Back"], assisted: true },
+    { id: "cx_load", name: "Assisted Dip", muscles: ["Chest"] }, // given a catalogue name, loaded
+    { name: "Old Helper", muscles: ["Back"], assisted: true },   // made before ids
+  ]);
+  noteAssistedCustoms("carried", [{ id: "cx_trainers", name: "Machine Chin", muscles: ["Back"], assisted: true }]);
+  for (const [localId, name, assisted] of [["cx_help", "Band Pull-Up", true], ["cx_load", "Assisted Dip", false], [null, "Old Helper", true]] as const) {
+    await db.query(`insert into public.custom_exercises (user_id, local_id, name, muscles, assisted) values ($1, $2, $3, '{Back}', $4)`, [ME, localId, name, assisted]);
+  }
+  await db.query(
+    `insert into public.programs (user_id, name, total_weeks, status, start_date, training_days, cycle_days, cycle_pattern, workouts)
+     values ($1, 'From my trainer', 8, 'active', current_date, 1, 2, '{Pull,Rest}', $2::jsonb)`,
+    [ME, JSON.stringify({ "0:Pull": [{ id: "e1", name: "Machine Chin", customId: "cx_trainers", sets: [], customDetails: { id: "cx_trainers", name: "Machine Chin", muscles: ["Back"], assisted: true } }] })]);
+  const cases: [string, Lift[]][] = [
+    ["working sets done", [lift("Squat", [set("140", "5"), set("142.5", "3"), set("61.23496995", "8")])]],
+    ["a warm-up and a set not done", [lift("Squat", [set("60", "10", { type: "warmup" }), set("140", "5", { done: false }), set("140", "4")])]],
+    ["a drop set and one to failure", [lift("Curl", [set("20", "8", { failure: true }), set("12", "10", { drop: true })])]],
+    ["no weight, no reps, half reps, zero", [lift("Pull-Up", [set("", "12"), set("50", ""), set("40", "7.5"), set("0", "10"), set(".5", "10")])]],
+    ["what isn't a number", [lift("Squat", [set("heavy", "5"), set("-20", "5"), set("80kg", "5"), set(" 70 ", "5")])]],
+    ["a timed hold with a weight", [lift("Plank", [set("20", "60")], { isIsometric: true }), lift("Row", [set("60", "10")])]],
+    ["the catalogue's assisted lifts", [lift("Assisted Pull-Up", [set("30", "8")]), lift(" assisted dip ", [set("20", "8")]), lift("Dip", [set("20", "8")])]],
+    ["an assisted custom exercise", [lift("Band Pull-Up", [set("30", "8")], { customId: "cx_help" })]],
+    ["a loaded one given an assisted lift's name", [lift("Assisted Dip", [set("30", "8")], { customId: "cx_load" })]],
+    ["an assisted one from before ids", [lift("Old Helper", [set("30", "8")])]],
+    ["an assisted one a trainer's program carries", [lift("Machine Chin", [set("30", "8")], { customId: "cx_trainers" })]],
+    ["one nobody knows any more", [lift("Deleted Thing", [set("30", "8")], { customId: "cx_gone" })]],
+    ["no exercises", []],
+  ];
+  let total = 0;
+  for (const [label, exercises] of cases) {
+    const before = total;
+    total += computeWorkoutTonnage({ id: "x", date: "2026-12-11", completedAt: new Date().toISOString(), workoutName: "x", durationSeconds: 0, exercises });
+    await log(ME, exercises);
+    const got = await week(ME);
+    eq(typeof got === "string" ? got : Math.round((got[0][1] - before) * 100) / 100, Math.round((total - before) * 100) / 100, `group week: weighed as the app weighs it, ${label}`);
+    total = typeof got === "string" ? total : got[0][1];
+  }
+  await clear();
+  const assisted = EXERCISES.filter(e => e.assisted).flatMap(e => [e.name, ...(e.formerNames ?? [])]);
+  for (const name of assisted) await log(OWNER, [lift(name, [set("30", "8")])]);
+  eq([assisted.length > 0, await week(ME)], [true, [[assisted.length, 0]]],
+    "group week: every catalogue exercise marked assisted is in the migration's list, so its help counts no weight");
+  await clear();
+
+  // Whatever a phone put in its backup.
+  for (const junk of [null, 5, "x", {}, [null, 5, "x"], [{}], [{ name: "Squat" }], [{ name: "Squat", sets: {} }], [{ name: "Squat", sets: [null, 1, "x", {}] }],
+    [{ name: "Squat", sets: [{ type: "working", done: true, weight: "9".repeat(400), reps: "9".repeat(400) }] }],
+    [{ name: 5, customId: {}, sets: [{ type: "working", done: true, weight: {}, reps: [] }] }]]) {
+    await log(OWNER, junk);
+  }
+  const junked = await week(ME);
+  eq(Array.isArray(junked) && junked[0][0] === 11 && Number.isFinite(junked[0][1]), true, `group week: something that isn't a workout never breaks the group's read (${junked})`);
+  await clear();
+
+  // Anon's grant, which Supabase gives every new function, taken back.
+  const fn = "public.get_group_week(uuid)";
+  await db.exec(`grant execute on function ${fn} to anon`);
+  await db.exec(readMigration(migrationFiles().find(f => f.startsWith("0080"))!));
+  eq((await db.query(
+    `select has_function_privilege('anon', '${fn}', 'execute') as anon, has_function_privilege('authenticated', '${fn}', 'execute') as authed`)).rows[0],
+    { anon: false, authed: true }, "group week: the signed-in API's, never anon's (the migration run again)");
+  noteAssistedCustoms("own", []);
+  noteAssistedCustoms("carried", []);
   await as(null);
 }
 

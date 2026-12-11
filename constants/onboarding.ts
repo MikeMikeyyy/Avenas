@@ -35,7 +35,10 @@ export const TERMS_BY_ACCOUNT_KEY = "@avenas/terms_by_account";
 // group's members see a workout shared to it (migration 0079), whatever
 // Share My Wins says. Sign-ups from then on record 3; accounts from before
 // keep what they agreed to.
-export const TERMS_VERSION = 3;
+// 4 (2026-12-11): section 6 says every workout logged counts toward a group's
+// totals for the week (migration 0080), unless Share My Wins is off. As
+// before: sign-ups from then on record 4.
+export const TERMS_VERSION = 4;
 
 export const FEATURE_SLIDES: FeatureSlideCopy[] = [
   {

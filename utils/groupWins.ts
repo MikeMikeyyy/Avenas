@@ -10,9 +10,13 @@
 // Share to Group, to the groups picked there and only those, as its story
 // (utils/workoutStory.ts), which a member opens from its row. Share My Wins
 // doesn't hide one (user decision): that switch is for what's shared without
-// asking. A session's own PRs, rep PRs, milestone and finished program are in
-// its story, so in a group it's shared to they're folded into its row and
-// never shown again as rows of their own (user request: "if we set a pr on an
+// asking. The card's THIS WEEK is the one thing here that isn't from what's
+// shared: every workout its members logged, added up by the server
+// (GroupWeek, 0080).
+//
+// A session's own PRs, rep PRs, milestone and finished program are in its
+// story, so in a group it's shared to they're folded into its row and never
+// shown again as rows of their own (user request: "if we set a pr on an
 // exercise it doesnt show twice"; foldedWins).
 //
 // A win is one of Home's achievement cards (constants/achievements.ts), shared
@@ -289,30 +293,28 @@ export function prsIn(win: SharedWin): number {
   return win.kind === "session" ? win.story.prs.length : 0;
 }
 
-/** The group's week, from what's shared to it alone: the workouts it saw,
- *  the PRs, and the weight lifted (user pick, 2026-12-10, of Lifted, Time,
- *  Active, Top muscle and Milestones tried on the phone: the milestones
- *  weren't good info). A workout counts once whether it was shared or a PR,
- *  rep PR or milestone card came from it (user request: "call it workouts
- *  when we have more than 1 done", the count of the workouts shared alone
- *  saying 1 with more done), so it counts as the PRs do; one nobody shared
- *  that set nothing isn't seen. The weight is the workouts shared alone: a
- *  card doesn't carry its workout's. */
-export type WeekTotals = {
+/** The PRs of the last WEEK_DAYS, from what's shown to the group. */
+export const weekPrs = (wins: readonly SharedWin[], now: Date): number =>
+  weekWins(wins, now).reduce((n, w) => n + prsIn(w), 0);
+
+/** The group's last WEEK_DAYS as the server adds them up (get_group_week,
+ *  0080): every workout its members logged and the weight they moved, shared
+ *  to the group or not (user report and decision, 2026-12-11: worked out from
+ *  what was shared alone, a group that logged without sharing read 0 kg).
+ *  Totals alone, never whose. */
+export type GroupWeek = {
   workouts: number;
-  prs: number;
-  /** Weight moved in the workouts shared, kg. */
+  /** Weight moved, kg. */
   volumeKg: number;
 };
 
-export function weekTotals(wins: readonly SharedWin[], now: Date): WeekTotals {
-  const week = weekWins(wins, now);
-  const workouts = new Set(week.flatMap(w => (w.kind !== "program" && w.kind !== "streak" && w.workoutId ? [`${w.userId}|${w.workoutId}`] : [])));
-  return {
-    workouts: workouts.size,
-    prs: week.reduce((n, w) => n + prsIn(w), 0),
-    volumeKg: week.reduce((n, w) => n + (w.kind === "session" ? w.story.volumeKg : 0), 0),
-  };
+/** get_group_week's row, or null when it isn't one (no row: not a member). */
+export function groupWeekOf(row: unknown): GroupWeek | null {
+  const r = (row && typeof row === "object" ? row : {}) as Record<string, unknown>;
+  const total = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  const workouts = total(r.workouts);
+  const volumeKg = total(r.volume_kg);
+  return workouts === null || volumeKg === null ? null : { workouts: Math.round(workouts), volumeKg };
 }
 
 /** A big number short enough for a third of a card: "780", "6,780",
@@ -328,11 +330,11 @@ export type RecapStat = { value: string; label: string };
 
 /** The week's numbers as WeekRecap shows them, the weight in the viewer's
  *  unit. */
-export function weekRecapStats(totals: WeekTotals, isKg: boolean): RecapStat[] {
+export function weekRecapStats(week: GroupWeek, prs: number, isKg: boolean): RecapStat[] {
   return [
-    { value: String(totals.workouts), label: totals.workouts === 1 ? "Workout" : "Workouts" },
-    { value: String(totals.prs), label: totals.prs === 1 ? "PR" : "PRs" },
-    { value: compactNumber(toDisplayWeight(totals.volumeKg, isKg)), label: isKg ? "kg lifted" : "lbs lifted" },
+    { value: compactNumber(week.workouts), label: week.workouts === 1 ? "Workout" : "Workouts" },
+    { value: String(prs), label: prs === 1 ? "PR" : "PRs" },
+    { value: compactNumber(toDisplayWeight(week.volumeKg, isKg)), label: isKg ? "kg lifted" : "lbs lifted" },
   ];
 }
 

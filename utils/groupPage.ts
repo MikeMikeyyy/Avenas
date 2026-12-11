@@ -33,8 +33,8 @@ import {
   type SharedProgram,
 } from "./trainerStore";
 import { fetchGroup, fetchGroupMemberStatus, fetchGroupMembers, type GroupMemberStatus } from "../lib/groups";
-import { fetchGroupWins } from "../lib/groupWins";
-import type { SharedWin } from "./groupWins";
+import { fetchGroupWeek, fetchGroupWins } from "../lib/groupWins";
+import type { GroupWeek, SharedWin } from "./groupWins";
 import { getMyUid } from "../lib/chat";
 import type { Group, GroupMember } from "../constants/groups";
 
@@ -82,6 +82,9 @@ export type GroupPageData = {
    *  newest first. Absent when they couldn't be read, and on a copy saved
    *  before them: no card then, rather than an empty one. */
   wins?: SharedWin[];
+  /** Its THIS WEEK (0080): every workout its members logged, added up. Absent
+   *  as `wins` is: no numbers then, rather than wrong ones. */
+  week?: GroupWeek;
   myUid: string | null;
 };
 
@@ -148,7 +151,7 @@ export async function loadGroupPage(owner: string, groupId: string): Promise<Gro
     // one read that waits on another. Everything else runs alongside.
     const membersP = fetchGroupMembers(groupId);
     const activeP = membersP.then(ms => loadClientActivePrograms(ms.map(m => m.id)));
-    const [group, members, roster, unread, favGroups, favMembers, groupShares, groupReviews, activeProgramByClient, blocked, memberStatus, wins] =
+    const [group, members, roster, unread, favGroups, favMembers, groupShares, groupReviews, activeProgramByClient, blocked, memberStatus, wins, week] =
       await Promise.all([
         fetchGroup(uid, groupId),
         membersP,
@@ -162,6 +165,7 @@ export async function loadGroupPage(owner: string, groupId: string): Promise<Gro
         loadBlockedIds(),
         fetchGroupMemberStatus(groupId),
         fetchGroupWins(groupId),
+        fetchGroupWeek(groupId),
       ]);
 
     if (!group) {
@@ -184,6 +188,7 @@ export async function loadGroupPage(owner: string, groupId: string): Promise<Gro
       blockedMemberIds: members.filter(m => blocked.has(m.id)).map(m => m.id),
       memberStatus,
       ...(wins ? { wins } : {}),
+      ...(week ? { week } : {}),
       myUid: uid,
     };
     saveGroupPage(owner, groupId, data);
