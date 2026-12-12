@@ -31,6 +31,7 @@ import CompareButton, { COMPARE_HIT, COMPARE_SIZE, CompareMark } from "./Compare
 import CompareHeader, { COMPARE_ROW_FACE, CompareRowFace, compareRowA11y } from "./CompareHeader";
 import FilterDock, { type DockItem } from "./FilterDock";
 import BackButton from "../BackButton";
+import TourMark, { useTourScrollOf } from "../tour/TourMark";
 import CompareSheet, { type CompareSheetSide } from "./CompareSheet";
 import CompareGlanceCard from "./CompareGlanceCard";
 import CompareWeeksChart from "./CompareWeeksChart";
@@ -250,6 +251,9 @@ function ProgressBody({
   // with the page. Not a Reanimated.ScrollView: that one doesn't reflow its
   // content as heights animate (a day opening), see docs/ARCHITECTURE.md.
   const scrollRef = useAnimatedRef<any>();
+  // The app tour lights Compare (components/tour): the Progress tab's own,
+  // never a client's.
+  useTourScrollOf(clientId ? null : "progress", scrollRef);
   const dockScroll = useScrollOffset(scrollRef);
   const [scrollY] = useState(() => new Animated.Value(0));
   const exerciseSectionRef = useRef<ViewInstance>(null);
@@ -1039,6 +1043,7 @@ function ProgressBody({
         scrollEventThrottle={16}
         refreshControl={refreshControl}
       >
+        {clientId ? null : <TourMark id="progress.top" corner />}
         {title !== "" ? (
           <View style={[styles.titleRow, styles.titleRowSplit]}>
             <View style={styles.titleLead}>
@@ -1058,6 +1063,7 @@ function ProgressBody({
             {!comparing ? (
               <View ref={compareRef} onLayout={measureDock} style={styles.compareInTitle}>
                 <CompareButton ghost={dockLive} onPress={startComparing} />
+                {clientId ? null : <TourMark id="progress.compare" />}
               </View>
             ) : null}
           </View>

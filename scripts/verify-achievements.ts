@@ -264,14 +264,20 @@ const categories = (list: Achievement[]) => list.map(a => a.category);
   eq(pr(102.5, { type: "warmup" }), false, "trophy: never a warm-up");
   eq(isPrSet({ type: "working", done: true, reps: "5", weightKg: 60 }, undefined), false,
     "trophy: no best before (a first time, or bodyweight only) is no PR");
-  // One trophy per exercise a session (prTrophySets): the first set at the
-  // session's heaviest new weight.
+  // One trophy per exercise a session (prTrophySets): the most reps at the
+  // session's heaviest new weight, the first of them on a tie.
   const bp = exerciseIdentity({ name: "Bench Press" });
   const sq = exerciseIdentity({ name: "Squat" });
   const lift = (weightKg: number, extra: Partial<PrSetInput> = {}): PrSetInput => ({ type: "working", done: true, reps: "3", weightKg, ...extra });
   const worn = (...exercises: [string, PrSetInput[]][]) =>
     prTrophySets(exercises.map(([identity, sets]) => ({ identity, sets })), id => best.get(id));
   eq(worn([bp, [lift(102.5), lift(102.5)]]), [[true, false]], "trophy: the first to lift the new best wears it; the same again only matches it");
+  eq(worn([bp, [lift(102.5, { reps: "6" }), lift(102.5, { reps: "7" })]]), [[false, true]], "trophy: more reps at the new best take it (110 × 6 then 110 × 7)");
+  eq(worn([bp, [lift(102.5, { reps: "7" }), lift(102.5, { reps: "6" })]]), [[true, false]], "trophy: fewer reps at the new best don't take it");
+  eq(worn([bp, [lift(102.5, { reps: "9" }), lift(102.5, { reps: "10" })]]), [[false, true]], "trophy: reps compared as numbers");
+  eq(worn([bp, [lift(102.5, { reps: "6" }), lift(102.5, { reps: "7", done: false })]]), [[true, false]], "trophy: more reps take it only once ticked");
+  eq(worn([bp, [lift(102.5, { reps: "10" }), lift(105, { reps: "1" })]]), [[false, true]], "trophy: a heavier set takes it whatever its reps");
+  eq(worn([bp, [lift(102.5, { reps: "6" })]], [bp, [lift(102.5, { reps: "7" })]]), [[false], [true]], "trophy: across two cards at the same weight, the more reps");
   eq(worn([bp, [lift(102.5), lift(105)]]), [[false, true]], "trophy: a heavier set later takes it from the first");
   eq(worn([bp, [lift(105), lift(102.5)]]), [[true, false]], "trophy: a lighter PR after the record doesn't take it");
   eq(worn([bp, [lift(102.5), lift(110, { done: false }), lift(107.5, { reps: "" }), lift(120, { type: "warmup" })]]), [[true, false, false, false]],
@@ -279,7 +285,7 @@ const categories = (list: Achievement[]) => list.map(a => a.category);
   eq(worn([bp, [lift(102.5)]], [sq, [lift(145)]]), [[true], [true]], "trophy: one for each exercise");
   eq(worn([bp, [lift(102.5)]], [sq, [lift(145)]], [bp, [lift(105)]]), [[false], [true], [true]],
     "trophy: an exercise on two cards is one, and the heavier card's set wears it");
-  eq(worn([bp, [lift(102.5)]], [bp, [lift(102.5)]]), [[true], [false]], "trophy: across two cards at the same weight, the earlier one");
+  eq(worn([bp, [lift(102.5)]], [bp, [lift(102.5)]]), [[true], [false]], "trophy: across two cards at the same weight and reps, the earlier one");
   eq(worn([bp, [lift(100), lift(95)]]), [[false, false]], "trophy: none when nothing beat the best");
   eq(worn(["", [lift(500)]]), [[false]], "trophy: no exercise, no trophy");
 
@@ -312,7 +318,7 @@ const categories = (list: Achievement[]) => list.map(a => a.category);
   }
   const twice = on("s6", "2026-09-10T10:00:00.000Z", [set("102.5", "5"), set("102.5", "4")]);
   const climb = on("s7", "2026-09-10T10:00:00.000Z", [set("102.5", "5"), set("104", "3")]);
-  eq(prSetsOfWorkout(twice, [before, twice]), [[true, false]], "saved: the new best twice, the first one wears it");
+  eq(prSetsOfWorkout(twice, [before, twice]), [[true, false]], "saved: the new best twice, the one with more reps wears it");
   eq(prSetsOfWorkout(climb, [before, climb]), [[false, true]], "saved: a heavier set later wears it, not the first");
 
   // The Exercise History page works every session's best out in one pass
@@ -356,6 +362,7 @@ const categories = (list: Achievement[]) => list.map(a => a.category);
   eq(isPrSet(lift(0), 35, false), false, "trophy: 0 on a lift that isn't assisted is bodyweight, never a PR");
   const worn = (sets: PrSetInput[]) => prTrophySets([{ identity: ap, sets }], id => best.get(id));
   eq(worn([lift(30), lift(25)]), [[false, true]], "assisted trophy: the least help that session wears it");
+  eq(worn([lift(25, { reps: "6" }), lift(25, { reps: "7" })]), [[false, true]], "assisted trophy: more reps at the least help take it");
   eq(worn([lift(25), lift(30)]), [[true, false]], "assisted trophy: more help after the record doesn't take it");
   eq(worn([lift(45), lift(50)]), [[false, false]], "assisted trophy: none when every set needed more help");
 

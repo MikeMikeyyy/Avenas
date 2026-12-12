@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { BlurView } from "expo-blur";
 import MaskedView from "../../components/MaskedView";
@@ -23,6 +23,7 @@ import FadeScreen from "../../components/FadeScreen";
 import OfflineBanner from "../../components/OfflineBanner";
 import BounceButton from "../../components/BounceButton";
 import GlassButton, { GlassSurface } from "../../components/GlassButton";
+import FlowOutline from "../../components/FlowOutline";
 import GlassMenu, { type MenuOption } from "../../components/GlassMenu";
 import NotesSaveKey from "../../components/NotesSaveKey";
 import SheetPill, { SheetToggle } from "../../components/SheetPill";
@@ -43,8 +44,8 @@ import CustomWorkoutSheet, { type CustomStart } from "../../components/CustomWor
 import SavedWorkoutList from "../../components/SavedWorkoutList";
 import { useSavedWorkouts } from "../../hooks/useSavedWorkouts";
 import { stampSession } from "../../components/TimeWheelPicker";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, PAUSED_ORANGE, DANGER_BRIGHT, CARD_SHADE, CARD_SHADE_DARK, accentTextColor, dangerTextColor, dropTextColor } from "../../constants/theme";
-import { darkGlow, glowOpacity, pill, pillGlow, PILL_H, PILL_H_SM, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../../constants/buttons";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, ON_FILL, PAUSED_ORANGE, DANGER_BRIGHT, CARD_SHADE, CARD_SHADE_DARK, accentTextColor, dangerTextColor, dropTextColor } from "../../constants/theme";
+import { darkGlow, glowOpacity, pill, PILL_H, PILL_H_SM, PILL_SHADOW, setInputSurface } from "../../constants/buttons";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useUnit } from "../../contexts/UnitContext";
 import { PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_DRAFT_KEY, WORKOUT_VIEW_MODE_KEY, WORKOUT_AUTOFILL_KEY, LIVE_ACTIVITY_KEY, type SavedProgram, type SavedWorkout, type Exercise, type ProgramSet, type CompletedWorkout, type ProgramDayRef, type PlannedExercise, normaliseSets, getCurrentWeek } from "../../constants/programs";
@@ -118,6 +119,7 @@ import { noteDeleted } from "../../utils/syncLocal";
 import { useSyncedDataReload } from "../../hooks/useSyncedDataReload";
 import { useDayRollover } from "../../hooks/useDayRollover";
 import WorkoutTimerScreen from "../../components/WorkoutTimerScreen";
+import TourMark from "../../components/tour/TourMark";
 import { upNextFrom, type UpNext } from "../../utils/workoutTimer";
 import { publishUpNext } from "../../utils/workoutTimerStore";
 import { useWorkoutTimer } from "../../contexts/WorkoutTimerContext";
@@ -1345,6 +1347,14 @@ function AddExerciseHint() {
       <View style={styles.addHintTail} />
     </Reanimated.View>
   );
+}
+
+/** Complete Workout's outline, the app's green and blue flowing across it and
+ *  back (components/FlowOutline.tsx; user request, 2026-12-12), on the list's
+ *  and focus mode's. Held still while another page is open. Its own component,
+ *  so that coming and going draws it again and not the whole page. */
+function FinishOutline({ apart }: { apart?: boolean }) {
+  return <FlowOutline apart={apart} flowing={useIsFocused()} />;
 }
 
 // ─── Screen ────────────────────────────────────────────────────────────────────
@@ -3123,8 +3133,8 @@ function WorkoutScreen() {
   }, [workoutInfo]);
   // The heaviest each exercise has been lifted before this workout
   // (utils/achievements.ts), and the row on each card wearing the PR trophy
-  // by its number: one per exercise, the first set at the session's heaviest
-  // new weight (prTrophySets; user decision, 2026-11-05). Worked out across
+  // by its number: one per exercise, the most reps at the session's heaviest
+  // new weight (prTrophySets; user decision, 2026-12-12). Worked out across
   // every card at once, since an exercise can be on two, from the weights as
   // Finish will save them. One row index per card (warm-ups first, as it draws
   // them), so a card re-renders only when its own trophy moves.
@@ -3798,6 +3808,7 @@ function WorkoutScreen() {
     // A view of its own always (collapsable), so the button isn't moved to
     // another parent as the menu comes and goes.
     <View style={styles.menuAnchor} collapsable={false} accessibilityViewIsModal={menuOpen}>
+      <TourMark id="workout.plus" />
       {menuOpen && (
         <Pressable
           style={[styles.menuBackdrop, { top: -winH, bottom: -winH, left: -winW, right: -winW }]}
@@ -4496,13 +4507,12 @@ function WorkoutScreen() {
 
         {/* Complete Workout button — inline at bottom of scroll, only while running (hidden in focus mode) */}
         {isRunning && !todaysCompletedWorkout && !focusMode && workoutInfo && workoutInfo.exercises.length > 0 && (
-          <BounceButton onPress={handleFinish} style={{ marginHorizontal: 0, marginTop: 12, marginBottom: 16 }}>
-            <View style={[styles.finishWrap, styles.finishWrapActive, { backgroundColor: isDark ? BTN_SLATE_DARK : BTN_SLATE, shadowColor: isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.45)" }]}>
-              <View style={[styles.finishBtn, styles.finishBtnActive, { backgroundColor: isDark ? BTN_SLATE_DARK : BTN_SLATE }]}>
-                <Ionicons name="checkmark-circle" size={18} color={isDark ? APP_DARK.bg : "#fff"} />
-                <Text style={[styles.finishBtnText, { color: isDark ? APP_DARK.bg : "#fff" }]}>Complete Workout</Text>
-              </View>
+          <BounceButton onPress={handleFinish} style={styles.finishPlace}>
+            <View style={[styles.finishBtn, { backgroundColor: isDark ? BTN_SLATE_DARK : BTN_SLATE }]}>
+              <Ionicons name="checkmark-circle" size={18} color={isDark ? APP_DARK.bg : ON_FILL} />
+              <Text style={[styles.finishBtnText, { color: isDark ? APP_DARK.bg : ON_FILL }]}>Complete Workout</Text>
             </View>
+            <FinishOutline />
           </BounceButton>
         )}
 
@@ -4639,11 +4649,11 @@ function WorkoutScreen() {
                   onPress={handleFinish}
                   style={{ flex: 1 }}
                   contentStyle={styles.focusFinishContent}
-                  solidStyle={[styles.focusFinishGlow, darkGlow(styles.focusFinishGlow, isDark)]}
+                  badge={<FinishOutline apart />}
                   accessibilityLabel="Complete workout"
                 >
-                  <Ionicons name="checkmark-circle" size={18} color="#fff" />
-                  <Text style={[styles.finishBtnText, { color: "#fff" }]}>Complete Workout</Text>
+                  <Ionicons name="checkmark-circle" size={18} color={ON_FILL} />
+                  <Text style={[styles.finishBtnText, { color: ON_FILL }]}>Complete Workout</Text>
                 </GlassButton>
               ) : (
                 <GlassButton
@@ -5095,12 +5105,11 @@ const styles = StyleSheet.create({
   addHintText:        { color: "#fff", fontFamily: FontFamily.semibold, fontSize: 13 },
   addHintTail:        { width: 0, height: 0, marginTop: -0.5, marginRight: WORKOUT_PLUS_BTN / 2 - 6, borderLeftWidth: 6, borderRightWidth: 6, borderTopWidth: 7, borderLeftColor: "transparent", borderRightColor: "transparent", borderTopColor: ACCT },
 
-  // Finish button
-  finishWrap:       { borderRadius: PILL_RADIUS, backgroundColor: BTN_SLATE, ...pillGlow(BTN_SLATE, 0.3) },
-  finishWrapActive: { backgroundColor: ACCT, ...pillGlow(ACCT, 0.4) },
-  finishBtn:        { ...pill(), backgroundColor: BTN_SLATE, gap: 8 },
-  finishBtnActive:  { backgroundColor: ACCT },
-  finishBtnText:    { fontFamily: FontFamily.bold, fontSize: 16, color: "#fff", letterSpacing: 0.3 },
+  // Complete Workout: the slate, with no shadow of its own under its
+  // outline's glow (FinishOutline), which it turned grey.
+  finishPlace:      { marginTop: 12, marginBottom: 16 },
+  finishBtn:        { ...pill(), gap: 8 },
+  finishBtnText:    { fontFamily: FontFamily.bold, fontSize: 16, letterSpacing: 0.3 },
 
   // Completed-workout actions (Edit / Discard). Same control family as the top
   // bar's timer pill and round icon buttons: pill height, fully rounded ends,
@@ -5114,7 +5123,6 @@ const styles = StyleSheet.create({
   // Next: the accent circle with a faint white rim and its glow down-right.
   focusNextSolid:     { borderWidth: 1, borderColor: "rgba(255,255,255,0.3)", shadowColor: ACCT, shadowOffset: { width: 4, height: 4 }, shadowOpacity: 0.5, shadowRadius: 8 },
   focusFinishContent: { gap: 8 },
-  focusFinishGlow:    pillGlow(ACCT, 0.4),
 
   checkCircle:      { width: 24, height: 24, borderRadius: 13, alignItems: "center", justifyContent: "center" },
 

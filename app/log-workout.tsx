@@ -851,7 +851,7 @@ export default function LogWorkoutScreen() {
   );
   const bestLifts = useMemo(() => bestLiftsBefore(historyBefore), [historyBefore]);
   const repBests = useMemo(() => repBestsBefore(historyBefore), [historyBefore]);
-  // Which sets wear the trophy: one per exercise, the first at the session's
+  // Which sets wear the trophy: one per exercise, the most reps at the session's
   // heaviest new weight (prTrophySets), across every card at once since an
   // exercise can be on two, from the weights as they'll be saved.
   const prSetsByCard = useMemo(

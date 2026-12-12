@@ -250,9 +250,12 @@ struct SetDots: View {
 }
 
 /// The app's ticked checkbox, big: a white tick on green, glowing. On the
-/// always-on display just its outline, so it doesn't glare.
+/// always-on display just its outline, so it doesn't glare. Its glow is softer
+/// and tighter on dark (the dark card and the Dynamic Island; user request,
+/// 2026-12-12), where it blooms brighter: the app's DARK_GLOW_SCALE, 0.6.
 struct TickDisc: View {
   let size: CGFloat
+  @Environment(\.colorScheme) var scheme
   @Environment(\.isLuminanceReduced) var dim
 
   var body: some View {
@@ -264,7 +267,9 @@ struct TickDisc: View {
         if dim {
           Circle().strokeBorder(avenasAccent, lineWidth: 2)
         } else {
-          Circle().fill(avenasAccent).shadow(color: avenasAccent.opacity(0.5), radius: size * 0.16)
+          let dark = scheme == .dark
+          Circle().fill(avenasAccent)
+            .shadow(color: avenasAccent.opacity(dark ? 0.3 : 0.5), radius: size * (dark ? 0.11 : 0.16))
         }
       }
   }

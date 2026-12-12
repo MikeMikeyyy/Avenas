@@ -26,13 +26,14 @@ export const COMPARE_SIZE = 40;
  *  the circle itself up takes the spare off. */
 export const COMPARE_HIT = 44;
 
-/** The two circles, the button's face (the filter dock draws it too). */
-export function CompareMark() {
+/** The two circles, the button's face (the filter dock draws it too). `ink`:
+ *  both in one colour (the app tour's, components/tour/TourOrb.tsx). */
+export function CompareMark({ ink }: { ink?: string }) {
   const { isDark } = useTheme();
   return (
     <Svg width={24} height={24} viewBox="0 0 24 24">
-      <Circle cx={9.4} cy={14.6} r={6} fill={ACCT} />
-      <Circle cx={14.6} cy={9.4} r={6} fill="none" stroke={compareBlue(isDark)} strokeWidth={2.2} />
+      <Circle cx={9.4} cy={14.6} r={6} fill={ink ?? ACCT} />
+      <Circle cx={14.6} cy={9.4} r={6} fill="none" stroke={ink ?? compareBlue(isDark)} strokeWidth={2.2} />
     </Svg>
   );
 }

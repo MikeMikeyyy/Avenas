@@ -20,6 +20,7 @@ import WorkoutActiveBar from "../components/WorkoutActiveBar";
 import UnfinishedWorkoutWatcher from "../components/UnfinishedWorkoutWatcher";
 import HomeWidgetWatcher from "../components/HomeWidgetWatcher";
 import GroupWinsWatcher from "../components/GroupWinsWatcher";
+import AppTourHost from "../components/tour/AppTourHost";
 import NotificationTapWatcher from "../components/NotificationTapWatcher";
 import RestTimerBanner from "../components/RestTimerBanner";
 import ForceUpdateGate from "../components/ForceUpdateGate";
@@ -282,6 +283,10 @@ function AppShell() {
                   {/* This phone's wins kept in its groups' Group Activity
                       (utils/winsStore.ts). Draws nothing. */}
                   <AppErrorBoundary fallback="nothing" where="group wins"><GroupWinsWatcher /></AppErrorBoundary>
+                  {/* The app tour, over all of those and the tab bar: offered
+                      once, the first time on Home, and there to take again in
+                      Settings (components/tour/AppTour.tsx). */}
+                  <AppErrorBoundary fallback="nothing" where="app tour"><AppTourHost /></AppErrorBoundary>
                   {/* Move and Scale for a picked photo, over everything,
                       the bars included (lib/photoPicker.ts:pickSquarePhoto). */}
                   <AppErrorBoundary fallback="nothing" where="photo framer"><PhotoFramerHost /></AppErrorBoundary>

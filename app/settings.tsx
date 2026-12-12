@@ -10,6 +10,8 @@ import * as Haptics from "expo-haptics";
 import { useTheme } from "../contexts/ThemeContext";
 import { useUnit } from "../contexts/UnitContext";
 import { useUserProfile, initialsFromName } from "../contexts/UserProfileContext";
+import { useAccountType, type AccountType } from "../contexts/AccountTypeContext";
+import { useAuth } from "../contexts/AuthContext";
 import { removeKey } from "../utils/storage";
 import { isApplePrivateEmail, signOut } from "../lib/auth";
 import { deleteAccount } from "../lib/cloud";
@@ -38,6 +40,7 @@ import type { EffortScale } from "../utils/setMarks";
 import { DEFAULT_PLATE_SETUP, type PlateSetup } from "../utils/plates";
 import { loadPlateCalcOn, loadPlateSetup, savePlateCalcOn, savePlateSetup } from "../utils/plateStore";
 import { loadWidgetNudge, saveWidgetNudge } from "../utils/widgetStore";
+import { askForTour, forgetTourSeen } from "../utils/appTourStore";
 
 // ─── Settings item types ──────────────────────────────────────────────────────
 /** `icon` is an Ionicons name, or `renderIcon` draws one of the app's own in
@@ -62,8 +65,10 @@ type YourPlatesItem = BaseItem & { yourPlates: true };
 type EffortItem = BaseItem & { effortToggle: true };
 type EffortScaleItem = BaseItem & { effortScale: true };
 type DropsItem = BaseItem & { dropsToggle: true };
+/** App Tour: the tour of the app, taken again (components/tour). */
+type AppTourItem = BaseItem & { appTour: true };
 type SettingsItem = NavigateItem | AppearanceItem | UnitItem | ViewModeItem | AutofillItem | LiveActivityItem | WidgetNudgeItem | PlateCalcItem | YourPlatesItem
-  | EffortItem | EffortScaleItem | DropsItem;
+  | EffortItem | EffortScaleItem | DropsItem | AppTourItem;
 
 /** Effort As: RPE as kept, or RIR (utils/setMarks.ts). */
 const SCALE_OPTIONS: readonly SegmentOption<EffortScale>[] = [
@@ -167,6 +172,9 @@ const SECTIONS: { title: string; items: SettingsItem[] }[] = [
   {
     title: "Support",
     items: [
+      // The tour everyone's offered once, to take again any time (user
+      // request, 2026-12-11).
+      { icon: "compass",       tile: "lime",   label: "App Tour",          appTour: true             },
       { icon: "help-circle",   tile: "yellow", label: "Help & FAQ",        route: "/help-faq"         },
       { icon: "warning",       tile: "red",    label: "Report a Bug",      route: "/report-bug"       },
       { icon: "bulb",          tile: "green",  label: "Request a Feature", route: "/request-feature"  },
@@ -307,6 +315,19 @@ export default function SettingsScreen() {
   const changePlateSetup = (next: PlateSetup) => {
     setPlateSetup(next);
     savePlateSetup(next).catch(() => {});
+  };
+
+  // App Tour: back to Home, where it begins (components/tour/AppTourHost.tsx).
+  const { accountType } = useAccountType();
+  const { userId } = useAuth();
+  const startTour = (account?: AccountType) => {
+    askForTour("settings", account);
+    router.dismissTo("/(tabs)/home");
+  };
+  // Dev-only: the other account type's tour, and the first time's again.
+  const otherAccount: AccountType = accountType === "pt" ? "gym_user" : "pt";
+  const offerTourAgain = () => {
+    void forgetTourSeen(userId ?? "").then(() => router.dismissTo("/(tabs)/home"));
   };
 
   // Dev-only: wipe the local profile + onboarding/terms flags and replay the
@@ -615,6 +636,9 @@ export default function SettingsScreen() {
                         } else if ("yourPlates" in item) {
                           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                           setPlatesOpen(true);
+                        } else if ("appTour" in item) {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                          startTour();
                         }
                       }}
                     >
@@ -665,6 +689,31 @@ export default function SettingsScreen() {
                   <Ionicons name="refresh-outline" size={20} color={t.ts} />
                 </View>
                 <Text style={[styles.rowLabel, { color: t.ts }]}>Reset Onboarding (dev)</Text>
+              </View>
+            </TouchableOpacity>
+          </NeuCard>
+        )}
+
+        {/* Dev-only: the app tour's other half, and its first time again */}
+        {__DEV__ && (
+          <NeuCard dark={isDark} style={styles.signOutCard}>
+            <TouchableOpacity activeOpacity={0.7} style={styles.row} onPress={() => startTour(otherAccount)}>
+              <View style={styles.rowLeft}>
+                <View style={styles.tileRoom}>
+                  <Ionicons name="compass-outline" size={20} color={t.ts} />
+                </View>
+                <Text style={[styles.rowLabel, { color: t.ts }]}>
+                  {otherAccount === "pt" ? "A Trainer's App Tour (dev)" : "A Gym User's App Tour (dev)"}
+                </Text>
+              </View>
+            </TouchableOpacity>
+            <View style={[styles.divider, { backgroundColor: t.div }]} />
+            <TouchableOpacity activeOpacity={0.7} style={styles.row} onPress={offerTourAgain}>
+              <View style={styles.rowLeft}>
+                <View style={styles.tileRoom}>
+                  <Ionicons name="refresh-outline" size={20} color={t.ts} />
+                </View>
+                <Text style={[styles.rowLabel, { color: t.ts }]}>Offer App Tour Again (dev)</Text>
               </View>
             </TouchableOpacity>
           </NeuCard>

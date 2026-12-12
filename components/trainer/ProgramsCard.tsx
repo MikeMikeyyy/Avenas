@@ -17,6 +17,7 @@ import BounceButton from "../BounceButton";
 import NeuCard from "../NeuCard";
 import ProgramsIcon from "../icons/ProgramsIcon";
 import SendIcon from "../icons/SendIcon";
+import TourMark from "../tour/TourMark";
 import {
   ACCT, APP_DARK, APP_LIGHT, AWAITING_ORANGE, DANGER, FontFamily, accentTextColor, compareBlue, compareBlueText, dangerTextColor,
   replacedTextColor,
@@ -53,6 +54,7 @@ export default function ProgramsCard({ newPrograms, notReviewed, toReview, sent,
   return (
     <BounceButton style={styles.wrap} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
       <NeuCard dark={isDark} radius={20}>
+        <TourMark id="trainer.programs" />
         <View style={styles.row}>
           <View style={[styles.icon, { backgroundColor: `${mark}24` }]}>
             <ProgramsIcon size={22} color={mark} />

@@ -118,6 +118,20 @@ export function haloGlow(color: string, opacity = 0.5, radius = 6, isDark = fals
   };
 }
 
+/**
+ * A glow drawn by hand, where a shadow can't be one: a gradient's, or one
+ * round a line. Bands laid one over the other, each a point wider than the
+ * last and fainter, so together they fall away smoothly over `reach` points
+ * from `strength`. A higher `falloff` keeps more of it close in: strong at the
+ * line and gone sooner.
+ */
+export function glowBands(reach: number, strength: number, falloff = 2): { width: number; opacity: number }[] {
+  return Array.from({ length: reach }, (_, i) => ({
+    width: i + 1,
+    opacity: (strength * ((reach - i) ** falloff - (reach - i - 1) ** falloff)) / reach ** falloff,
+  }));
+}
+
 /** A coloured glow under a filled pill — the accent bleeding downward, which
  *  is what makes a primary button read as raised without a hard offset. Pass
  *  `isDark` where it's drawn inline, so dark mode lays it on softer. */

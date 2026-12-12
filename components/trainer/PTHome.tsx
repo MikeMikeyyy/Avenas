@@ -37,6 +37,7 @@ import MyTrainersPill from "./MyTrainersPill";
 import ProgramsCard from "./ProgramsCard";
 import ConnectionNotices from "./ConnectionNotices";
 import GroupInviteCard from "./GroupInviteCard";
+import TourMark, { useTourScroll } from "../tour/TourMark";
 import GroupAvatar from "./GroupAvatar";
 import MemberStack from "./MemberStack";
 import { useUnreadMessages } from "../../hooks/useUnreadMessages";
@@ -72,6 +73,7 @@ export default function PTHome() {
   // A scroll down tucks the tab bar away, and the page back at its top brings
   // it back.
   const tabBarScroll = useTabBarScroll();
+  const tourScroll = useTourScroll("trainer-hub");
   const router = useRouter();
   const { unread: unreadMessages, refresh: refreshUnread } = useUnreadMessages();
   // The account this page's data belongs to. Constant for the page's life: the
@@ -311,6 +313,7 @@ export default function PTHome() {
       </View>
 
       <ScrollView
+        ref={tourScroll}
         showsVerticalScrollIndicator={false}
         // +50 top: where every tab's title sits (Home's greeting). Keep in
         // sync with MyPTHome so both hub views open on the same title line.
@@ -326,18 +329,22 @@ export default function PTHome() {
           />
         }
       >
+        <TourMark id="trainer.top" corner />
         <HubTitle>
           {/* The trainers coaching you, and what they've sent you
               (app/trainer/coaches.tsx). */}
           <MyTrainersPill onPress={() => router.navigate("/trainer/coaches")} />
-          <GlassButton
-            onPress={() => router.navigate("/trainer/messages")}
-            solidStyle={PILL_SHADOW}
-            badge={<UnreadBadge count={unreadMessages} style={styles.badge} />}
-            accessibilityLabel="Open messages"
-          >
-            <ChatIcon size={18} color={t.tp} />
-          </GlassButton>
+          <View>
+            <GlassButton
+              onPress={() => router.navigate("/trainer/messages")}
+              solidStyle={PILL_SHADOW}
+              badge={<UnreadBadge count={unreadMessages} style={styles.badge} />}
+              accessibilityLabel="Open messages"
+            >
+              <ChatIcon size={18} color={t.tp} />
+            </GlassButton>
+            <TourMark id="trainer.messages" />
+          </View>
         </HubTitle>
         <OfflineBanner />
 
@@ -360,158 +367,165 @@ export default function PTHome() {
 
         {/* Groups above clients: there are only ever a few of them (you can
             make 3 and join 3), and clients are the list that grows. */}
-        <View style={styles.sectionRow}>
-          <View style={styles.sectionTitle}>
-            <Text style={[styles.sectionHeading, { color: t.tp }]}>Groups</Text>
-            {groups.length > 0 ? <Text style={[styles.sectionCount, { color: t.ts }]}>{groups.length}</Text> : null}
-          </View>
-          <GlassButton onPress={openNewGroup} size={SECTION_BTN} solidStyle={PILL_SHADOW} accessibilityLabel="Create a group">
-            <Ionicons name="add" size={20} color={t.tp} />
-          </GlassButton>
-        </View>
-        {/* Invites another trainer sent me, above my own groups: an unanswered
-            invite is the only thing in this section that needs a decision. */}
-        {groupInvites.map(inv => (
-          <GroupInviteCard
-            key={inv.groupId}
-            invite={inv}
-            onAccept={handleAcceptInvite}
-            onDecline={handleDeclineInvite}
-          />
-        ))}
-        {groups.length === 0 ? (
-          loaded && groupInvites.length === 0 ? (
-            <NeuCard dark={isDark} radius={16}>
-              <Text style={[styles.groupEmpty, { color: t.ts }]}>
-                Put clients in a group to message them together and send one program to all of them.
-              </Text>
-            </NeuCard>
-          ) : null
-        ) : (
-          <NeuCard dark={isDark} radius={16}>
-            {groups.map((g, i) => {
-              // Who's in it, as faces under the name: the group page's banner
-              // stack, smaller. A group whose faces haven't loaded yet (just
-              // joined, or an older saved copy) says how many instead.
-              const faces = groupFaces?.[g.id];
-              const count = faces?.length ?? g.memberCount;
-              return (
-                <TouchableOpacity
-                  key={g.id}
-                  onPress={() => openGroup(g)}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open group ${g.name}, ${count} member${count === 1 ? "" : "s"}`}
-                  style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.div }]}
-                >
-                  <GroupAvatar uri={g.photoUri} size={36} isDark={isDark} colorKey={g.id} />
-                  <View style={styles.rowText}>
-                    <Text style={[styles.rowTitle, { color: t.tp }]} numberOfLines={1}>{g.name}</Text>
-                    {faces && faces.length > 0 ? (
-                      <View style={styles.faces}>
-                        <MemberStack members={faces} size={20} overlap={8} isDark={isDark} ringColor={cardSurface} countColor={t.ts} />
-                      </View>
-                    ) : (
-                      <Text style={[styles.rowMeta, { color: t.ts }]}>{count} member{count === 1 ? "" : "s"}</Text>
-                    )}
-                  </View>
-                  {/* Everything in it waiting on me: unread messages, a program
-                      shared with me, a review to pick up. The same red count
-                      the Messages button wears. */}
-                  <UnreadBadge count={groupAlerts[g.id] ?? 0} />
-                  {/* Display only, and only once muted or starred: both are
-                      done inside the group, from its options menu. */}
-                  {mutes.groups.has(g.id) ? <MutedBell size={15} /> : null}
-                  {favourites.has(g.id) ? <FavouriteStar size={15} /> : null}
-                  <Ionicons name="chevron-forward" size={16} color={t.ts} />
-                </TouchableOpacity>
-              );
-            })}
-          </NeuCard>
-        )}
-
-        <View style={styles.sectionRow}>
-          <View style={styles.sectionTitle}>
-            <Text style={[styles.sectionHeading, { color: t.tp }]}>Clients</Text>
-            {clients.length > 0 ? <Text style={[styles.sectionCount, { color: t.ts }]}>{clients.length}</Text> : null}
-          </View>
-          {/* Connecting someone (by code or QR), with a count of the
-              requests waiting there to accept. */}
-          <GlassButton
-            onPress={() => router.navigate("/connect")}
-            size={SECTION_BTN}
-            solidStyle={PILL_SHADOW}
-            badge={<UnreadBadge count={pendingIncoming} style={styles.badge} />}
-            accessibilityLabel={pendingIncoming > 0 ? `Connect with someone, ${pendingIncoming} waiting` : "Connect with someone"}
-          >
-            <UserRoundPlusIcon size={18} color={t.tp} />
-          </GlassButton>
-        </View>
-        {/* No client search: the roster is small enough to scan (a 10-client
-            limit is planned). A search is meant to come back with the Pro
-            tier's larger roster, not before. */}
-        {!loaded ? null : sortedClients.length === 0 ? (
-          <NeuCard dark={isDark} radius={20}>
-            <View style={styles.emptyInner}>
-              <View style={[styles.emptyIcon, { backgroundColor: avatarTint }]}>
-                <PeopleIcon size={28} color={ACCT} />
-              </View>
-              <Text style={[styles.emptyTitle, { color: t.tp }]}>No clients yet</Text>
-              <Text style={[styles.emptyBody, { color: t.ts }]}>Tap the connect button above to add someone by their code or QR.</Text>
+        <View style={styles.section}>
+          <TourMark id="trainer.groups" />
+          <View style={styles.sectionRow}>
+            <View style={styles.sectionTitle}>
+              <Text style={[styles.sectionHeading, { color: t.tp }]}>Groups</Text>
+              {groups.length > 0 ? <Text style={[styles.sectionCount, { color: t.ts }]}>{groups.length}</Text> : null}
             </View>
-          </NeuCard>
-        ) : (
-          <NeuCard dark={isDark} radius={16}>
-            {sortedClients.map((c, i) => {
-              // Live presence over the load-time snapshot; local entries aren't
-              // in the map and keep their stored value.
-              const lastActive = presenceById.has(c.id) ? presenceById.get(c.id) ?? undefined : c.lastActiveISO;
-              const program = activeProgramByClient[c.id] ?? "No active program";
-              const meta = lastActive ? `${program} · ${presenceLabel(lastActive)}` : program;
-              return (
-                <TouchableOpacity
-                  key={c.id}
-                  onPress={() => openClient(c.id)}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open ${c.name}, ${meta}`}
-                  style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.div }]}
-                >
-                  <Avatar
-                    uri={c.photoUri}
-                    initials={c.initials}
-                    size={36}
-                    colorKey={c.id}
-                    textStyle={styles.avatarText}
-                  />
-                  <View style={styles.rowText}>
-                    <View style={styles.nameRow}>
-                      <Text style={[styles.rowTitle, styles.rowName, { color: t.tp }]} numberOfLines={1}>{c.name}</Text>
-                      {/* A fellow trainer you've taken on as a client. */}
-                      {c.isTrainer ? (
-                        <View style={[styles.tag, { backgroundColor: `${ACCT}22` }]}>
-                          <Text style={[styles.tagText, { color: ACCT }]}>TRAINER</Text>
+            <GlassButton onPress={openNewGroup} size={SECTION_BTN} solidStyle={PILL_SHADOW} accessibilityLabel="Create a group">
+              <Ionicons name="add" size={20} color={t.tp} />
+            </GlassButton>
+          </View>
+          {/* Invites another trainer sent me, above my own groups: an unanswered
+              invite is the only thing in this section that needs a decision. */}
+          {groupInvites.map(inv => (
+            <GroupInviteCard
+              key={inv.groupId}
+              invite={inv}
+              onAccept={handleAcceptInvite}
+              onDecline={handleDeclineInvite}
+            />
+          ))}
+          {groups.length === 0 ? (
+            loaded && groupInvites.length === 0 ? (
+              <NeuCard dark={isDark} radius={16}>
+                <Text style={[styles.groupEmpty, { color: t.ts }]}>
+                  Put clients in a group to message them together and send one program to all of them.
+                </Text>
+              </NeuCard>
+            ) : null
+          ) : (
+            <NeuCard dark={isDark} radius={16}>
+              {groups.map((g, i) => {
+                // Who's in it, as faces under the name: the group page's banner
+                // stack, smaller. A group whose faces haven't loaded yet (just
+                // joined, or an older saved copy) says how many instead.
+                const faces = groupFaces?.[g.id];
+                const count = faces?.length ?? g.memberCount;
+                return (
+                  <TouchableOpacity
+                    key={g.id}
+                    onPress={() => openGroup(g)}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open group ${g.name}, ${count} member${count === 1 ? "" : "s"}`}
+                    style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.div }]}
+                  >
+                    <GroupAvatar uri={g.photoUri} size={36} isDark={isDark} colorKey={g.id} />
+                    <View style={styles.rowText}>
+                      <Text style={[styles.rowTitle, { color: t.tp }]} numberOfLines={1}>{g.name}</Text>
+                      {faces && faces.length > 0 ? (
+                        <View style={styles.faces}>
+                          <MemberStack members={faces} size={20} overlap={8} isDark={isDark} ringColor={cardSurface} countColor={t.ts} />
                         </View>
-                      ) : null}
+                      ) : (
+                        <Text style={[styles.rowMeta, { color: t.ts }]}>{count} member{count === 1 ? "" : "s"}</Text>
+                      )}
                     </View>
-                    <View style={styles.metaRow}>
-                      {/* Green when they're active now, the grey of everyone else. */}
-                      {lastActive ? (
-                        <View style={[styles.dot, { backgroundColor: isActiveNow(lastActive) ? ACCT : t.ts }]} />
-                      ) : null}
-                      <Text style={[styles.rowMeta, styles.metaText, { color: t.ts }]} numberOfLines={1}>{meta}</Text>
+                    {/* Everything in it waiting on me: unread messages, a program
+                        shared with me, a review to pick up. The same red count
+                        the Messages button wears. */}
+                    <UnreadBadge count={groupAlerts[g.id] ?? 0} />
+                    {/* Display only, and only once muted or starred: both are
+                        done inside the group, from its options menu. */}
+                    {mutes.groups.has(g.id) ? <MutedBell size={15} /> : null}
+                    {favourites.has(g.id) ? <FavouriteStar size={15} /> : null}
+                    <Ionicons name="chevron-forward" size={16} color={t.ts} />
+                  </TouchableOpacity>
+                );
+              })}
+            </NeuCard>
+          )}
+        </View>
+
+        <View style={styles.section}>
+          <TourMark id="trainer.clients" />
+          <View style={styles.sectionRow}>
+            <View style={styles.sectionTitle}>
+              <Text style={[styles.sectionHeading, { color: t.tp }]}>Clients</Text>
+              {clients.length > 0 ? <Text style={[styles.sectionCount, { color: t.ts }]}>{clients.length}</Text> : null}
+            </View>
+            {/* Connecting someone (by code or QR), with a count of the
+                requests waiting there to accept. */}
+            <GlassButton
+              onPress={() => router.navigate("/connect")}
+              size={SECTION_BTN}
+              solidStyle={PILL_SHADOW}
+              badge={<UnreadBadge count={pendingIncoming} style={styles.badge} />}
+              accessibilityLabel={pendingIncoming > 0 ? `Connect with someone, ${pendingIncoming} waiting` : "Connect with someone"}
+            >
+              <UserRoundPlusIcon size={18} color={t.tp} />
+            </GlassButton>
+          </View>
+          {/* No client search: the roster is small enough to scan (a 10-client
+              limit is planned). A search is meant to come back with the Pro
+              tier's larger roster, not before. */}
+          {!loaded ? null : sortedClients.length === 0 ? (
+            <NeuCard dark={isDark} radius={20}>
+              <View style={styles.emptyInner}>
+                <View style={[styles.emptyIcon, { backgroundColor: avatarTint }]}>
+                  <PeopleIcon size={28} color={ACCT} />
+                </View>
+                <Text style={[styles.emptyTitle, { color: t.tp }]}>No clients yet</Text>
+                <Text style={[styles.emptyBody, { color: t.ts }]}>Tap the connect button above to add someone by their code or QR.</Text>
+              </View>
+            </NeuCard>
+          ) : (
+            <NeuCard dark={isDark} radius={16}>
+              {sortedClients.map((c, i) => {
+                // Live presence over the load-time snapshot; local entries aren't
+                // in the map and keep their stored value.
+                const lastActive = presenceById.has(c.id) ? presenceById.get(c.id) ?? undefined : c.lastActiveISO;
+                const program = activeProgramByClient[c.id] ?? "No active program";
+                const meta = lastActive ? `${program} · ${presenceLabel(lastActive)}` : program;
+                return (
+                  <TouchableOpacity
+                    key={c.id}
+                    onPress={() => openClient(c.id)}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${c.name}, ${meta}`}
+                    style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.div }]}
+                  >
+                    {i === 0 ? <TourMark id="trainer.client" /> : null}
+                    <Avatar
+                      uri={c.photoUri}
+                      initials={c.initials}
+                      size={36}
+                      colorKey={c.id}
+                      textStyle={styles.avatarText}
+                    />
+                    <View style={styles.rowText}>
+                      <View style={styles.nameRow}>
+                        <Text style={[styles.rowTitle, styles.rowName, { color: t.tp }]} numberOfLines={1}>{c.name}</Text>
+                        {/* A fellow trainer you've taken on as a client. */}
+                        {c.isTrainer ? (
+                          <View style={[styles.tag, { backgroundColor: `${ACCT}22` }]}>
+                            <Text style={[styles.tagText, { color: ACCT }]}>TRAINER</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <View style={styles.metaRow}>
+                        {/* Green when they're active now, the grey of everyone else. */}
+                        {lastActive ? (
+                          <View style={[styles.dot, { backgroundColor: isActiveNow(lastActive) ? ACCT : t.ts }]} />
+                        ) : null}
+                        <Text style={[styles.rowMeta, styles.metaText, { color: t.ts }]} numberOfLines={1}>{meta}</Text>
+                      </View>
                     </View>
-                  </View>
-                  {/* Display only, and only once muted or starred: both are done
-                      on the client's own page, from its ⋯ menu. */}
-                  {mutes.people.has(c.id) ? <MutedBell size={15} /> : null}
-                  {favouriteMembers.has(c.id) ? <FavouriteStar size={15} /> : null}
-                  <Ionicons name="chevron-forward" size={16} color={t.ts} />
-                </TouchableOpacity>
-              );
-            })}
-          </NeuCard>
-        )}
+                    {/* Display only, and only once muted or starred: both are done
+                        on the client's own page, from its ⋯ menu. */}
+                    {mutes.people.has(c.id) ? <MutedBell size={15} /> : null}
+                    {favouriteMembers.has(c.id) ? <FavouriteStar size={15} /> : null}
+                    <Ionicons name="chevron-forward" size={16} color={t.ts} />
+                  </TouchableOpacity>
+                );
+              })}
+            </NeuCard>
+          )}
+        </View>
       </ScrollView>
     </FadeScreen>
   );
@@ -520,7 +534,9 @@ export default function PTHome() {
 const styles = StyleSheet.create({
   topGradient: { position: "absolute", left: 0, right: 0, zIndex: 5 },
   badge: { position: "absolute", top: -5, right: -5 },
-  sectionRow: { flexDirection: "row", alignItems: "center", gap: 8, height: 44, marginTop: 16, marginBottom: 4 },
+  // Groups and Clients, each with what's in it: what the app tour lights.
+  section: { marginTop: 16 },
+  sectionRow: { flexDirection: "row", alignItems: "center", gap: 8, height: 44, marginBottom: 4 },
   // The count on the heading's baseline, with the row's button still centred
   // in the row. Centred by its box, the smaller number rode high beside the
   // word, like a power (user feedback, 2026-10-21).

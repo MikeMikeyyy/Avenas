@@ -140,9 +140,17 @@ export const ACCT = "#1deca0";
 // reads at 3.5:1 on white: lighter than ACCT_INK's 5.4:1, which was the
 // complaint, and enough for a page's name in semibold beside its mark. It is
 // not for small or plain-weight words: those stay accentTextColor.
+//
+// `line` is the gradient as a LINE round something, in both themes: the app
+// tour's round the open page's button in the tab bar (components/tour/
+// TourSpotlight.tsx) and the one that flows round Complete Workout
+// (components/FlowOutline.tsx). It's the pushed stops as they come, the most
+// saturated, since a thin line between a button and the page loses the paler
+// pairs.
 export const ICON_GRADIENT = {
   start: { x: 0, y: 0 },
   end: { x: 1, y: 1 },
+  line: ["#00E487", "#00AAE9"] as const,
   dark:  { colors: ["#5EE08F", "#3AA7E3"] as const, glow: "#4CC4B9", glowShare: 1, ink: ["#5EE08F", "#3AA7E3"] as const },
   light: { colors: ["#61EEB5", "#61CAF1"] as const, glow: "#61DCD3", glowShare: 0.75, ink: ["#009D5C", "#0093CA"] as const },
 } as const;
@@ -861,6 +869,68 @@ export const CELEBRATION = {
    *  of its colour, the last burst's crackle green. */
   fireworksOnLight: [[ACCT, ACCT_DEEP], [AURORA.aqua, "#1F8FC4"], [GOLD, "#E8A800"], [AURORA.orchid, "#C24BD6"], [ACCT, ACCT_DEEP]],
 } as const;
+
+// ─── The app tour ─────────────────────────────────────────────────────────────
+// Its pop-ups over the dimmed pages (components/tour; the draft canvas approved
+// 2026-12-11, "follow our current app design colours and have a glassy effect").
+// Each step's round orb is one of Home's pastel bubbles in the colour of the
+// part of the app it's about, and that colour glows softly behind the pop-up's
+// glass: green and aqua and lilac are Home's own three, the rest made as they
+// are, Progress in its compare blue, the Trainer tab in the chat orchid.
+export const TOUR_ORBS = {
+  green: ORB_PASTELS.green,
+  aqua:  ORB_PASTELS.aqua,
+  lilac: ORB_PASTELS.blush,
+  blue:  pastelOrb(["#E2E4FF", "#C0C4FF"], COMPARE_BLUE_INK, COMPARE_BLUE),
+  pink:  pastelOrb(["#FBE3FF", "#F3C2FF"], CHAT_ORCHID_INK, "#E682F5"),
+  gold:  pastelOrb(["#FFF1C4", "#FFDC7D"], "#8A5A00", "#FFC63C"),
+};
+
+// What else the tour is drawn in. The dim is deeper than a sheet's
+// (SHEET_DIM): it has to set off the one thing lit. `glow` is how strongly a
+// step's colour lies behind the glass; `card` a picture of the app inside a
+// pop-up; `tip` a tip, with the `bulb`; `segment` a step still to come;
+// `quiet`, `faint` and `rest` the greys in the pictures.
+export const TOUR = {
+  light: {
+    dim: "rgba(16,22,36,0.46)",
+    glow: 0.5,
+    body: "#4A566B",
+    card: "rgba(255,255,255,0.93)",
+    cardEdge: "rgba(255,255,255,0.85)",
+    cardShade: { shadowColor: "#6E7D98", shadowOpacity: 0.2 },
+    tip: "rgba(255,250,235,0.86)",
+    tipEdge: "rgba(255,255,255,0.95)",
+    bulb: "#D98A00",
+    segment: "rgba(30,39,56,0.13)",
+    quiet: "rgba(30,39,56,0.07)",
+    faint: "rgba(30,39,56,0.5)",
+    rest: "#BCC3D1",
+  },
+  dark: {
+    dim: "rgba(0,0,0,0.52)",
+    glow: 0.42,
+    body: "#C2C6CE",
+    card: "rgba(22,23,27,0.72)",
+    cardEdge: CARD_EDGE_DARK,
+    cardShade: { shadowColor: CARD_SHADE_DARK, shadowOpacity: 0.3 },
+    tip: "rgba(255,191,15,0.14)",
+    tipEdge: "rgba(255,205,80,0.2)",
+    bulb: GOLD,
+    segment: "rgba(255,255,255,0.16)",
+    quiet: "rgba(255,255,255,0.09)",
+    faint: "rgba(243,244,246,0.5)",
+    rest: "#44474F",
+  },
+} as const;
+
+export function tourInk(isDark: boolean) {
+  return isDark ? TOUR.dark : TOUR.light;
+}
+
+/** The round tick on the tour's last pop-up: the accent, lit from its top
+ *  left. */
+export const TOUR_TICK = ["#7DF7CF", ACCT] as const;
 
 // ─── Legacy colours (pre-design-token era) ────────────────────────────────────
 export const Colors = {

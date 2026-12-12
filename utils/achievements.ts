@@ -110,11 +110,13 @@ export function isPrSet(set: PrSetInput, bestKg: number | undefined, assisted = 
 
 /**
  * Which of a session's sets wear the PR trophy beside their number (user
- * decision, 2026-11-05): ONE per exercise, the first set, in the session's
- * order, at the heaviest weight that beat its best (isPrSet). A later set at
- * that weight only matches the record, and a heavier one takes the trophy
- * from it: 75 then 75 over a best of 70 is the first 75's, 75 then 78 the
- * 78's. So the trophies mark the records the session leaves, the PR card's.
+ * decision, 2026-11-05): ONE per exercise, the best set at the heaviest weight
+ * that beat its best (isPrSet): the most reps at it (a hold's seconds), the
+ * first of those in the session's order (user decision, 2026-12-12: 110 × 6
+ * then 110 × 7, a new weight, left the better set with no mark, since a rep PR
+ * needs a weight done in an earlier session). As many reps again only matches
+ * the record, and a heavier set takes the trophy whatever its reps: 75 × 5 then
+ * 75 × 5 over a best of 70 is the first 75's, 75 then 78 the 78's. So the trophies mark the records the session leaves, the PR card's.
  * An assisted exercise's is the set at the least assistance (utils/assisted.ts):
  * 25 then 20 over a best of 30 is the 20's.
  * By identity, so an exercise done on two cards is one. It was every set over
@@ -127,19 +129,18 @@ export function prTrophySets(
 ): boolean[][] {
   const bestOfEx = (identity: string) => (identity ? bestOf(identity) : undefined);
   const prOf = (identity: string, s: PrSetInput) => isPrSet(s, bestOfEx(identity), isAssistedIdentity(identity));
-  const top = new Map<string, number>();
+  const top = new Map<string, { set: PrSetInput; kg: number; reps: number }>();
   for (const ex of exercises) {
     const assisted = isAssistedIdentity(ex.identity);
-    for (const s of ex.sets) {
-      if (s.weightKg !== null && prOf(ex.identity, s)) top.set(ex.identity, betterOf(s.weightKg, top.get(ex.identity), assisted));
+    for (const set of ex.sets) {
+      const kg = set.weightKg;
+      if (kg === null || !prOf(ex.identity, set)) continue;
+      const reps = positive(set.reps);
+      const cur = top.get(ex.identity);
+      if (!cur || liftBeats(kg, cur.kg, assisted) || (kg === cur.kg && reps > cur.reps)) top.set(ex.identity, { set, kg, reps });
     }
   }
-  const worn = new Set<string>();
-  return exercises.map(ex => ex.sets.map(s => {
-    if (worn.has(ex.identity) || s.weightKg !== top.get(ex.identity) || !prOf(ex.identity, s)) return false;
-    worn.add(ex.identity);
-    return true;
-  }));
+  return exercises.map(ex => ex.sets.map(s => top.get(ex.identity)?.set === s));
 }
 
 /**

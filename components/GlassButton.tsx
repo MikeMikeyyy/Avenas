@@ -156,8 +156,9 @@ export default function GlassButton({
   contentStyle?: StyleProp<ViewStyle>;
   /** The solid button's extras: a shadow, a glow. */
   solidStyle?: StyleProp<ViewStyle>;
-  /** Drawn over the button's corner, outside the glass (Log Workout's notes
-   *  button's +, a count waiting). */
+  /** Drawn over the button, outside the glass: a mark on its corner (Log
+   *  Workout's notes button's +, a count waiting), a line round it (focus
+   *  mode's Complete Workout, components/FlowOutline.tsx). */
   badge?: ReactNode;
   children: ReactNode;
   accessibilityLabel?: string;

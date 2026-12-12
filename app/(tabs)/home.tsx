@@ -50,6 +50,8 @@ import ConnectCard from "../../components/ConnectCard";
 import { tabScreen } from "../../components/TabScreen";
 import StreakProfilePill, { STREAK_PROFILE_PILL_H } from "../../components/StreakProfilePill";
 import UndoToast from "../../components/UndoToast";
+import TourMark, { useTourScroll } from "../../components/tour/TourMark";
+import type { TourMarkId } from "../../constants/appTour";
 import { unshareWorkout } from "../../lib/groupWins";
 import { takeSharedWorkout, type SharedWorkoutNotice } from "../../utils/sharedWorkoutNotice";
 
@@ -181,13 +183,15 @@ type QuickAction = {
   label: string;
   route?: string;
   grad: keyof typeof ORB_PASTELS;
+  /** Its card, for the app tour to light (components/tour). */
+  mark: TourMarkId;
   renderIcon: (c: string) => React.ReactElement;
 };
 
 const QUICK_ACTIONS: QuickAction[] = [
-  { id: "log",      label: "New\nProgram",  route: "/new-program", grad: "green", renderIcon: (c: string) => <Ionicons name="add-outline" size={26} color={c} /> },
-  { id: "programs", label: "My\nPrograms",  route: "/programs", grad: "aqua", renderIcon: (c: string) => <ProgramsIcon size={22} color={c} /> },
-  { id: "journal",  label: "View\nJournal", route: "/journal",  grad: "blush", renderIcon: (c: string) => (
+  { id: "log",      label: "New\nProgram",  route: "/new-program", grad: "green", mark: "home.newProgram", renderIcon: (c: string) => <Ionicons name="add-outline" size={26} color={c} /> },
+  { id: "programs", label: "My\nPrograms",  route: "/programs", grad: "aqua", mark: "home.myPrograms", renderIcon: (c: string) => <ProgramsIcon size={22} color={c} /> },
+  { id: "journal",  label: "View\nJournal", route: "/journal",  grad: "blush", mark: "home.journal", renderIcon: (c: string) => (
     <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
       <Path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
       <Path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -279,6 +283,7 @@ function HomeScreen() {
   // A scroll down tucks the tab bar away, and the page back at its top brings
   // it back.
   const tabBarScroll = useTabBarScroll();
+  const tourScroll = useTourScroll("home");
   const router = useRouter();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -492,12 +497,14 @@ function HomeScreen() {
       </Animated.View>
 
       <Animated.ScrollView
+        ref={tourScroll}
         showsVerticalScrollIndicator={false}
         automaticallyAdjustContentInsets={false}
         contentInsetAdjustmentBehavior="never"
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 50, paddingBottom: scrollEndPadding(insets.bottom + 120, barsReach) }]}
         {...tabBarScroll}
       >
+        <TourMark id="home.top" corner />
         <View style={styles.header}>
           <Text style={[styles.name, { color: t.tp }]}>{greeting}</Text>
           <Text style={[styles.todayDate, { color: t.ts, marginTop: 4 }]}>{formatTodayDate()}</Text>
@@ -521,6 +528,7 @@ function HomeScreen() {
           const doneInk = isDark ? ACCT : ACCT_DEEP;
           return (
             <NeuCard dark={isDark} style={styles.workoutCard}>
+              <TourMark id="home.today" />
     <View style={styles.workoutCardInner}>
                 <View style={styles.sectionRow}>
                   <Text style={[styles.sectionLabel, { color: t.ts }]}>TODAY'S WORKOUT</Text>
@@ -671,6 +679,7 @@ function HomeScreen() {
                   <Text style={[styles.quickLabel, { color: t.ts }]}>{a.label}</Text>
                 </View>
               </NeuCard>
+              <TourMark id={a.mark} />
             </View>
           ))}
         </View>
