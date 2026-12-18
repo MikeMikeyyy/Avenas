@@ -28,6 +28,7 @@
 // unattributed. Same pattern as utils/weightMigration.ts.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { inTurn } from "./storage";
 import {
   PROGRAMS_KEY,
   WORKOUT_HISTORY_KEY,
@@ -109,25 +110,29 @@ export function backfillHistoryDayIds(
  */
 export async function runDayIdMigrationIfNeeded(): Promise<void> {
   try {
-    const done = await AsyncStorage.getItem(DAY_ID_MIGRATION_KEY);
-    if (done === "1") return;
+    // In its turn with every other change to the lists (utils/storage.ts
+    // inTurn): run before anything else is drawn, but never side by side.
+    await inTurn(async () => {
+      const done = await AsyncStorage.getItem(DAY_ID_MIGRATION_KEY);
+      if (done === "1") return;
 
-    const [progRaw, histRaw] = await Promise.all([
-      AsyncStorage.getItem(PROGRAMS_KEY),
-      AsyncStorage.getItem(WORKOUT_HISTORY_KEY),
-    ]);
+      const [progRaw, histRaw] = await Promise.all([
+        AsyncStorage.getItem(PROGRAMS_KEY),
+        AsyncStorage.getItem(WORKOUT_HISTORY_KEY),
+      ]);
 
-    const programs: SavedProgram[] = progRaw ? assignProgramDayIds(JSON.parse(progRaw)) : [];
-    const pairs: [string, string][] = [];
-    if (progRaw) pairs.push([PROGRAMS_KEY, JSON.stringify(programs)]);
-    if (histRaw) {
-      const history: CompletedWorkout[] = JSON.parse(histRaw);
-      pairs.push([WORKOUT_HISTORY_KEY, JSON.stringify(backfillHistoryDayIds(history, programs))]);
-    }
-    pairs.push([DAY_ID_MIGRATION_KEY, "1"]);
+      const programs: SavedProgram[] = progRaw ? assignProgramDayIds(JSON.parse(progRaw)) : [];
+      const pairs: [string, string][] = [];
+      if (progRaw) pairs.push([PROGRAMS_KEY, JSON.stringify(programs)]);
+      if (histRaw) {
+        const history: CompletedWorkout[] = JSON.parse(histRaw);
+        pairs.push([WORKOUT_HISTORY_KEY, JSON.stringify(backfillHistoryDayIds(history, programs))]);
+      }
+      pairs.push([DAY_ID_MIGRATION_KEY, "1"]);
 
-    // Single batched write: ids, attributions and the flag commit together.
-    await AsyncStorage.multiSet(pairs);
+      // Single batched write: ids, attributions and the flag commit together.
+      await AsyncStorage.multiSet(pairs);
+    });
   } catch (e) {
     if (__DEV__) console.warn("[avenas] day id migration", e);
   }

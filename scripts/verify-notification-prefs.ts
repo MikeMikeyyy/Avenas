@@ -1,7 +1,7 @@
 // Notification switches and mutes on the phone (user request, 2026-11-22;
 // migration 0068): a switch split out of another (group chats out of
-// messages, programs in groups out of programs shared) starts where that one
-// was, so nobody who'd turned messages off starts getting group chats with the
+// messages, programs in groups out of programs shared, a group's board out of
+// its chat: 0081) starts where that one was, so nobody who'd turned messages off starts getting group chats with the
 // update; the settings page lists every switch once; the server asks the same
 // parent of a phone that has never sent the new switch; and a mute is kept,
 // and read back, as it should be.
@@ -15,7 +15,7 @@ import type { NotificationCategory } from "../constants/notifications";
 import { isMuted, mutesFromSaved, NO_MUTES, sameMutes, savedMutes, withMute } from "../utils/mutes";
 
 /* eslint-disable @typescript-eslint/no-require-imports -- Node built-ins, no @types/node (see ./harness/db.ts) */
-const { readFileSync } = require("node:fs") as { readFileSync(file: string, enc: "utf8"): string };
+const { readFileSync, readdirSync } = require("node:fs") as { readFileSync(file: string, enc: "utf8"): string; readdirSync(dir: string): string[] };
 const path = require("node:path") as { resolve(...parts: string[]): string };
 // The settings page's icons are images, which Metro bundles and Node can't
 // read: here one is its file name. Set before the constants are loaded.
@@ -45,6 +45,13 @@ eq([fresh.categories.groupMessages, fresh.categories.groupPrograms], [true, true
 const mutedMessages = prefsWithDefaults({ categories: { coachMessages: false } as Record<NotificationCategory, boolean> });
 eq([mutedMessages.categories.coachMessages, mutedMessages.categories.groupMessages, mutedMessages.categories.groupPrograms], [false, false, true],
   "prefs: messages turned off before the split keeps group chats off too (and programs as they were)");
+eq([fresh.categories.groupBoard, mutedMessages.categories.groupBoard], [true, false],
+  "prefs: group boards start on, and off for someone with messages off, through group chats they've never set");
+const chatOff = prefsWithDefaults({ categories: { coachMessages: true, groupMessages: false } as Record<NotificationCategory, boolean> });
+eq([chatOff.categories.coachMessages, chatOff.categories.groupMessages, chatOff.categories.groupBoard], [true, false, false],
+  "prefs: group chats off keeps their boards off until that's set");
+const boardOn = prefsWithDefaults({ categories: { groupMessages: false, groupBoard: true } as Record<NotificationCategory, boolean> });
+eq([boardOn.categories.groupMessages, boardOn.categories.groupBoard], [false, true], "prefs: ...and once it is, it's its own");
 const mutedPrograms = prefsWithDefaults({ categories: { programShared: false } as Record<NotificationCategory, boolean> });
 eq([mutedPrograms.categories.programShared, mutedPrograms.categories.groupPrograms], [false, false],
   "prefs: programs shared turned off keeps programs in groups off");
@@ -61,7 +68,7 @@ eq(prefsWithDefaults({ workoutReminderTime: { hour: 6.7, minute: 30 } }).workout
 const listed = NOTIFICATION_SECTIONS.flatMap(s => s.items.map(i => i.key));
 eq([...listed].sort(), Object.keys(DEFAULT_NOTIFICATION_PREFS.categories).sort(), "settings: the page lists every switch...");
 eq(listed.length, new Set(listed).size, "settings: ...each once");
-eq(PUSH_CATEGORIES.includes("groupMessages") && PUSH_CATEGORIES.includes("groupPrograms"), true,
+eq(PUSH_CATEGORIES.includes("groupMessages") && PUSH_CATEGORIES.includes("groupPrograms") && PUSH_CATEGORIES.includes("groupBoard"), true,
   "push: the new switches are sent to the server with the rest");
 for (const [split, parent] of Object.entries(SPLIT_FROM) as [NotificationCategory, NotificationCategory][]) {
   eq([PUSH_CATEGORIES.includes(split as typeof PUSH_CATEGORIES[number]), PUSH_CATEGORIES.includes(parent as typeof PUSH_CATEGORIES[number])], [true, true],
@@ -69,8 +76,13 @@ for (const [split, parent] of Object.entries(SPLIT_FROM) as [NotificationCategor
 }
 
 // The server asks a phone that has never sent a split switch the same parent
-// (send_expo_push in 0068), and tells it that name.
-const migration = readFileSync(path.resolve(__dirname, "../supabase/migrations/0068_notification_mutes.sql"), "utf8");
+// (send_expo_push, as the newest migration to write it has it), and tells it
+// that name.
+const MIGRATIONS = path.resolve(__dirname, "../supabase/migrations");
+const migration = readdirSync(MIGRATIONS).filter(f => f.endsWith(".sql")).sort()
+  .map(f => readFileSync(path.resolve(MIGRATIONS, f), "utf8"))
+  .filter(sql => sql.includes("create or replace function public.send_expo_push("))
+  .pop() ?? "";
 for (const [split, parent] of Object.entries(SPLIT_FROM)) {
   eq(migration.includes(`when '${split}' then '${parent}'`), true, `push: the server falls back from ${split} to ${parent}, as the app does`);
 }

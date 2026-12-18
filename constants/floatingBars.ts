@@ -1,8 +1,10 @@
 // constants/floatingBars.ts
 //
 // The bars that float at the foot of the screen during a workout, and how they
-// stack. They're one family, the nav bar's: its surface, hairline edge and
-// shadow (BAR_SHADOW), its side insets (BAR_INSET_X), pills of one height.
+// stack. They're one family, the nav bar's: its surface (Liquid Glass on iOS
+// 26 and later, else its solid fill, hairline edge and shadow:
+// components/BarSurface.tsx), its side insets (BAR_INSET_X), pills of one
+// height.
 //
 //  - The in-progress workout bar (components/WorkoutActiveBar.tsx) sits above
 //    the tab bar on the other tabs (above the home indicator on a pushed
@@ -163,7 +165,7 @@ export function scrollEndPadding(own: number, barsReach: number): number {
   return barsReach > 0 ? Math.max(own, barsReach + SCROLL_CLEAR_GAP) : own;
 }
 
-/** The nav bar's shadow, which every bar shares. */
+/** The nav bar's shadow, which every solid bar shares. */
 export const BAR_SHADOW: ViewStyle = {
   shadowColor: "#000",
   shadowOffset: { width: 0, height: 6 },
@@ -171,8 +173,13 @@ export const BAR_SHADOW: ViewStyle = {
   shadowRadius: 16,
 };
 
-/** The quiet fill of a button on a bar (pause, discard, ±15s). */
-export function barButtonFill(isDark: boolean): string {
+/** A button on a bar: pause and discard across, −15s, +15s and Skip tall. */
+export const BAR_BTN = 36;
+
+/** The quiet fill of a button on a bar (pause, discard, ±15s): on a glass
+ *  one, the grey behind the button's own glass. */
+export function barButtonFill(isDark: boolean, glass = false): string {
+  if (glass) return (isDark ? APP_DARK : APP_LIGHT).glassCtrl;
   return isDark ? APP_DARK.ctrl : APP_LIGHT.bg;
 }
 

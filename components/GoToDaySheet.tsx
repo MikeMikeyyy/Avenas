@@ -38,7 +38,7 @@ import BounceButton from "./BounceButton";
 import GlassButton from "./GlassButton";
 import { ReorderExerciseList } from "./ReorderExercisesSheet";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL, accentTextColor } from "../constants/theme";
-import { pillGlow, PILL_H_CHIP, PILL_SHADOW } from "../constants/buttons";
+import { PILL_H_CHIP, PILL_SHADOW } from "../constants/buttons";
 import { CARD_META, CARD_TITLE } from "../constants/cards";
 import { useTheme } from "../contexts/ThemeContext";
 
@@ -87,6 +87,7 @@ export default function GoToDaySheet({ visible, days, purpose = "go", onPick, on
   return (
     <SimpleSheet
       visible={visible}
+      stepKey={reordering ? "reorder" : "days"}
       scrollEnabled={!dragging}
       onClose={() => {
         onClose();
@@ -106,16 +107,15 @@ export default function GoToDaySheet({ visible, days, purpose = "go", onPick, on
                 {adding ? "Add Exercises" : reordering ? "Reorder Days" : "Go to Day"}
               </Text>
               {days.length > 1 && !adding ? (
-                // Glass (components/GlassButton.tsx): clear for Reorder, the
-                // accent's tinted glass for Done, the sheet's main action then.
-                // Below iOS 26 the white pill and the green one they were.
+                // Glass (components/GlassButton.tsx): plain for Reorder, the
+                // green button for Done, the sheet's main action then.
                 <GlassButton
                   pill
                   size={PILL_H_CHIP}
-                  tint={reordering ? ACCT : undefined}
+                  brand={reordering}
                   onPress={() => setReordering(r => !r)}
                   contentStyle={styles.titleBtn}
-                  solidStyle={reordering ? pillGlow(ACCT, 0.4, isDark) : PILL_SHADOW}
+                  solidStyle={reordering ? undefined : PILL_SHADOW}
                   accessibilityLabel={reordering ? "Done reordering" : "Reorder days"}
                 >
                   {reordering ? null : <Ionicons name="swap-vertical" size={15} color={t.tp} />}

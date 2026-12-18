@@ -1,10 +1,10 @@
 // components/celebrations/Celebration.tsx
 //
 // The celebration the pages after Finish open with (components/summary; user
-// picks, 2026-12-10, the "Workout Complete Redesign" canvas's C1 to C6, all
-// six kept, drawn on its first row's page; which plays is
-// utils/celebration.ts's): confetti fired from the two bottom corners,
-// streamers falling, rings rippling out from the tick, sparkles twinkling
+// picks, 2026-12-10, the "Workout Complete Redesign" canvas's C1 to C6, drawn
+// on its first row's page; which plays is utils/celebration.ts's): confetti
+// falling (onboarding's own), confetti fired from the two bottom corners (the
+// app tour's end alone), streamers falling, rings rippling out from the tick, sparkles twinkling
 // round the page, Gold Rush (gold rays turning behind the trophy, gold glitter
 // falling) and Fireworks. It plays once, then the page lets it go.
 //
@@ -28,11 +28,12 @@ import Animated, {
 import Svg, { Circle, Defs, Line, LinearGradient, Path, RadialGradient, Stop } from "react-native-svg";
 
 import { CELEBRATION } from "../../constants/theme";
+import Confetti from "../onboarding/Confetti";
 import type { CelebrationKind } from "../../utils/celebration";
 
 /** How long each plays, ms. */
 export const CELEBRATION_MS: Record<CelebrationKind, number> = {
-  cannons: 3600, streamers: 4600, ripple: 3600, sparkles: 4200, gold: 4600, fireworks: 4800,
+  confetti: 5500, cannons: 3600, streamers: 4600, ripple: 3600, sparkles: 4200, gold: 4600, fireworks: 4800,
 };
 
 /** The clock a celebration runs on, from 0 to its length, and whether it's
@@ -98,6 +99,18 @@ function Star({ size, color }: { size: number; color: string }) {
       <Path d={STAR} fill={color} />
     </Svg>
   );
+}
+
+// ─── Confetti falling ────────────────────────────────────────────────────────
+
+const CONFETTI_OUT_MS = 500;
+
+/** Onboarding's confetti, which falls for as long as it's drawn: faded out as
+ *  the clock ends. */
+function FallingConfetti({ clock }: { clock: SharedValue<number> }) {
+  const ms = CELEBRATION_MS.confetti;
+  const style = useAnimatedStyle(() => ({ opacity: clamp01((ms - clock.get()) / CONFETTI_OUT_MS) }));
+  return <Animated.View style={[StyleSheet.absoluteFill, style]}><Confetti /></Animated.View>;
 }
 
 // ─── C1 Confetti cannons ─────────────────────────────────────────────────────
@@ -536,6 +549,7 @@ export default function Celebration({ kind, layer, clock, top, anchor, onLight =
   }
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {kind === "confetti" ? <FallingConfetti clock={clock} /> : null}
       {pieces.shots.map((p, i) => <ShotPiece key={i} p={p} clock={clock} height={height} />)}
       {pieces.falls.map((p, i) => <FallPiece key={i} p={p} clock={clock} height={height} />)}
       {pieces.twinkles.map((p, i) => <TwinklePiece key={i} p={p} clock={clock} />)}

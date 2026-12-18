@@ -70,19 +70,20 @@ function targetText(set: ProgramSet, isHold: boolean, isKg: boolean, scale: Effo
   return line === "to failure" ? "To failure" : line;
 }
 
+/** How many sets of each kind, the kinds there are: "2 warm-up", "3 working". */
+const setKinds = (warmups: number, working: number, drops: number) => [
+  { n: warmups, kind: "warm-up", dot: WARMUP_ORANGE },
+  { n: working, kind: "working", dot: ACCT },
+  { n: drops, kind: "drop", dot: DROP_VIOLET },
+].filter(p => p.n > 0);
+const setWord = (n: number) => (n === 1 ? "set" : "sets");
+
 /** "2 warm-up · 3 working sets" as one pill, each count after its own dot:
  *  warm-ups in their orange, working sets in the accent, the marks the
  *  timer's up-next card gives them. */
-function SetCountPill({ warmups, working, drops = 0, fill, ink }: { warmups: number; working: number; drops?: number; fill: string; ink: string }) {
-  const parts = [
-    { n: warmups, kind: "warm-up", dot: WARMUP_ORANGE },
-    { n: working, kind: "working", dot: ACCT },
-    { n: drops, kind: "drop", dot: DROP_VIOLET },
-  ].filter(p => p.n > 0);
-  const setWord = (n: number) => (n === 1 ? "set" : "sets");
-  const spoken = parts.map(p => `${p.n} ${p.kind} ${setWord(p.n)}`).join(", ");
+function SetCountPill({ parts, fill, ink }: { parts: ReturnType<typeof setKinds>; fill: string; ink: string }) {
   return (
-    <View style={[styles.metaPill, { backgroundColor: fill }]} accessible accessibilityLabel={spoken || "No sets"}>
+    <View style={[styles.metaPill, { backgroundColor: fill }]}>
       {parts.length === 0 ? (
         <Text style={[styles.metaPillText, { color: ink }]}>No sets</Text>
       ) : parts.map((p, i) => (
@@ -168,7 +169,7 @@ export default function ProgramSnapshotView({ snapshot, isDark, afterCycle }: {
         return (
           <View key={idx} style={styles.daySection}>
             <NeuCard dark={isDark} radius={16}>
-              <View style={styles.dayCard}>
+              <View style={[styles.dayCard, exercises.length > 0 && styles.dayCardFull]}>
                 <View style={styles.dayHeader}>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.dayLabel, { color: t.ts }]}>DAY {idx + 1}</Text>
@@ -217,93 +218,108 @@ export default function ProgramSnapshotView({ snapshot, isDark, afterCycle }: {
                       if (!isDrop && (isWarmup ? !listWarmups : !listWorking)) return [];
                       return [{ key: i, isWarmup, isDrop, toFailure: isFailureSet(set), label: labels[i], target: targets[i] }];
                     });
+                    const kinds = setKinds(warmupCount, sets.length - warmupCount - dropCount, dropCount);
+                    const rest = restShown && ex.restSeconds ? `${fmtRest(ex.restSeconds)} rest${place === "last" ? " after round" : ""}` : null;
+                    // The row reads as one button, so it says all that's on it.
+                    const spoken = [
+                      ex.name,
+                      ex.isIsometric ? "Hold" : null,
+                      place ? "Superset" : null,
+                      kinds.map(p => `${p.n} ${p.kind} ${setWord(p.n)}`).join(", ") || "No sets",
+                      rest,
+                      note ? `Note: ${note}` : null,
+                      ...rows.map(row => `${row.isWarmup ? "Warm-up" : row.isDrop ? "Drop set" : `Set ${row.label}`}, ${row.target ?? "no target"}`),
+                    ].filter(Boolean).join(". ");
                     return (
                       <Animated.View
                         key={ex.id ?? `${ei}-${ex.name}`}
                         layout={LinearTransition.duration(220)}
-                        style={[styles.exerciseRow, ei > 0 && place !== "middle" && place !== "last" && { borderTopWidth: 1, borderTopColor: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)" }]}
+                        style={[styles.exerciseRow, ei === 0 && styles.exerciseFirst]}
                       >
-                        <View style={styles.exerciseTop}>
-                          {/* The name opens the exercise's page, as on the
-                              Workout tab (user request, 2026-10-30), with its
-                              custom details carried, so a program you don't
-                              own still opens its author's exercise. */}
-                          <TouchableOpacity
-                            style={styles.exerciseNameBtn}
-                            onPress={() => {
-                              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                              router.navigate({ pathname: "/exercise-summary", params: exerciseSummaryParams(ex) });
-                            }}
-                            activeOpacity={0.7}
-                            accessibilityRole="button"
-                            accessibilityLabel={`View ${ex.name} summary`}
-                          >
+                        {ei > 0 && place !== "middle" && place !== "last" ? (
+                          <View style={[styles.exerciseLine, { backgroundColor: t.div }]} />
+                        ) : null}
+                        {/* All of it opens the exercise's page, out to the
+                            card's edges (user request, 2026-12-17: only its
+                            name did), with its custom details carried, so a
+                            program you don't own still opens its author's
+                            exercise. Its note is its own tap. */}
+                        <TouchableOpacity
+                          style={styles.exerciseTap}
+                          onPress={() => {
+                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                            router.navigate({ pathname: "/exercise-summary", params: exerciseSummaryParams(ex) });
+                          }}
+                          activeOpacity={0.6}
+                          accessibilityRole="button"
+                          accessibilityLabel={spoken}
+                          accessibilityHint="Opens the exercise"
+                        >
+                          <View style={styles.exerciseTop}>
                             <Text style={[styles.exerciseName, { color: t.tp }]} numberOfLines={2}>{ex.name}</Text>
-                          </TouchableOpacity>
-                          {ex.isIsometric && (
-                            <View style={[styles.tag, { backgroundColor: `${ACCT}22` }]}>
-                              <Text style={[styles.tagText, { color: ACCT }]}>HOLD</Text>
-                            </View>
-                          )}
-                          {place ? (
-                            <View style={[styles.tag, { backgroundColor: `${ACCT}22` }]}>
-                              <Text style={[styles.tagText, { color: accentTextColor(isDark) }]}>SUPERSET</Text>
-                            </View>
-                          ) : null}
-                        </View>
-                        <View style={styles.exerciseBody}>
-                          <View style={styles.metaPills}>
-                            <SetCountPill warmups={warmupCount} working={sets.length - warmupCount - dropCount} drops={dropCount} fill={t.field} ink={t.ts} />
-                            {restShown && ex.restSeconds ? (
-                              <View style={[styles.metaPill, { backgroundColor: t.field }]}>
-                                <Ionicons name="time-outline" size={11} color={t.ts} />
-                                <Text style={[styles.metaPillText, { color: t.ts }]}>
-                                  {fmtRest(ex.restSeconds)} rest{place === "last" ? " after round" : ""}
-                                </Text>
+                            {ex.isIsometric && (
+                              <View style={[styles.tag, { backgroundColor: `${ACCT}22` }]}>
+                                <Text style={[styles.tagText, { color: ACCT }]}>HOLD</Text>
+                              </View>
+                            )}
+                            {place ? (
+                              <View style={[styles.tag, { backgroundColor: `${ACCT}22` }]}>
+                                <Text style={[styles.tagText, { color: accentTextColor(isDark) }]}>SUPERSET</Text>
                               </View>
                             ) : null}
                           </View>
-                          {note ? (
-                            <Pressable
-                              onPress={() => toggleNote(noteKey)}
-                              style={({ pressed }) => [
-                                styles.exerciseNotesPress,
-                                { backgroundColor: pressed ? t.div : t.field },
-                              ]}
-                              accessibilityRole="button"
-                              accessibilityLabel={noteExpanded ? "Collapse note" : "Expand note"}
-                            >
-                              <Ionicons name="document-text-outline" size={12} color={t.ts} style={{ marginTop: 1 }} />
-                              <Text style={[styles.exerciseNotes, { color: t.ts }]} numberOfLines={noteExpanded ? undefined : 2}>
-                                {note}
-                              </Text>
-                              <Ionicons
-                                name={noteExpanded ? "chevron-up" : "chevron-down"}
-                                size={12}
-                                color={t.ts}
-                                style={{ marginTop: 2 }}
-                              />
-                            </Pressable>
-                          ) : null}
-                          {rows.length > 0 && (
-                            <View style={styles.setsList}>
-                              {rows.map(row => (
-                                <View key={row.key} style={styles.setRow}>
-                                  <View style={[styles.setBadge, { backgroundColor: row.isWarmup ? `${WARMUP_ORANGE}2E` : row.isDrop ? `${DROP_VIOLET}2E` : t.field }]}>
-                                    <Text style={[styles.setBadgeText, { color: row.isWarmup ? WARMUP_ORANGE : row.isDrop ? dropTextColor(isDark) : t.tp }]}>
-                                      {row.label}
-                                    </Text>
-                                    {/* A set to failure: its F, the line saying so too. */}
-                                    <FailureTag show={row.toFailure} on="badge" spoken={false} />
-                                  </View>
-                                  <Text style={[styles.setText, { color: row.target ? t.tp : t.ts }]} numberOfLines={1}>
-                                    {row.isDrop ? (row.target ? `Drop set · ${row.target}` : "Drop set") : (row.target ?? "No target")}
-                                  </Text>
+                          <View style={styles.exerciseBody}>
+                            <View style={styles.metaPills}>
+                              <SetCountPill parts={kinds} fill={t.field} ink={t.ts} />
+                              {rest ? (
+                                <View style={[styles.metaPill, { backgroundColor: t.field }]}>
+                                  <Ionicons name="time-outline" size={11} color={t.ts} />
+                                  <Text style={[styles.metaPillText, { color: t.ts }]}>{rest}</Text>
                                 </View>
-                              ))}
+                              ) : null}
                             </View>
-                          )}
-                        </View>
+                            {note ? (
+                              <Pressable
+                                onPress={() => toggleNote(noteKey)}
+                                style={({ pressed }) => [
+                                  styles.exerciseNotesPress,
+                                  { backgroundColor: pressed ? t.div : t.field },
+                                ]}
+                                accessibilityRole="button"
+                                accessibilityLabel={noteExpanded ? "Collapse note" : "Expand note"}
+                              >
+                                <Ionicons name="document-text-outline" size={12} color={t.ts} style={{ marginTop: 1 }} />
+                                <Text style={[styles.exerciseNotes, { color: t.ts }]} numberOfLines={noteExpanded ? undefined : 2}>
+                                  {note}
+                                </Text>
+                                <Ionicons
+                                  name={noteExpanded ? "chevron-up" : "chevron-down"}
+                                  size={12}
+                                  color={t.ts}
+                                  style={{ marginTop: 2 }}
+                                />
+                              </Pressable>
+                            ) : null}
+                            {rows.length > 0 && (
+                              <View style={styles.setsList}>
+                                {rows.map(row => (
+                                  <View key={row.key} style={styles.setRow}>
+                                    <View style={[styles.setBadge, { backgroundColor: row.isWarmup ? `${WARMUP_ORANGE}2E` : row.isDrop ? `${DROP_VIOLET}2E` : t.field }]}>
+                                      <Text style={[styles.setBadgeText, { color: row.isWarmup ? WARMUP_ORANGE : row.isDrop ? dropTextColor(isDark) : t.tp }]}>
+                                        {row.label}
+                                      </Text>
+                                      {/* A set to failure: its F, the line saying so too. */}
+                                      <FailureTag show={row.toFailure} on="badge" spoken={false} />
+                                    </View>
+                                    <Text style={[styles.setText, { color: row.target ? t.tp : t.ts }]} numberOfLines={1}>
+                                      {row.isDrop ? (row.target ? `Drop set · ${row.target}` : "Drop set") : (row.target ?? "No target")}
+                                    </Text>
+                                  </View>
+                                ))}
+                              </View>
+                            )}
+                          </View>
+                        </TouchableOpacity>
                       </Animated.View>
                     );
                   })
@@ -317,6 +333,10 @@ export default function ProgramSnapshotView({ snapshot, isDark, afterCycle }: {
   );
 }
 
+/** A day's card round what's in it, and the room under each exercise. */
+const DAY_PAD = 14;
+const ROW_FOOT = 8;
+
 const styles = StyleSheet.create({
   cycleGrid: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginBottom: 18 },
   cycleChip: { alignItems: "center", paddingVertical: 5, paddingHorizontal: 8, borderRadius: 8, minWidth: 56 },
@@ -324,17 +344,22 @@ const styles = StyleSheet.create({
 
   daySection: { marginBottom: 14 },
   dayLabel: { fontFamily: FontFamily.semibold, fontSize: 10, letterSpacing: 1, marginBottom: 2 },
-  dayCard: { padding: 14 },
+  dayCard: { padding: DAY_PAD },
+  // The last exercise has the rest of it under its sets.
+  dayCardFull: { paddingBottom: DAY_PAD - ROW_FOOT },
   dayHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 6, gap: 8 },
   dayName: { fontFamily: FontFamily.bold, fontSize: 16 },
   dayCount: { fontFamily: FontFamily.regular, fontSize: 12, marginTop: 2 },
   restCard: { padding: 14, flexDirection: "row", alignItems: "center", gap: 8 },
   restText: { fontFamily: FontFamily.semibold, fontSize: 14 },
 
-  exerciseRow: { paddingTop: 12, marginTop: 8 },
+  // Out over the card's own padding, so a tap at its edge counts too.
+  exerciseRow: { marginHorizontal: -DAY_PAD },
+  exerciseFirst: { marginTop: 8 },
+  exerciseLine: { height: 1, marginHorizontal: DAY_PAD },
+  exerciseTap: { paddingHorizontal: DAY_PAD, paddingTop: 12, paddingBottom: ROW_FOOT },
   exerciseTop: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 6 },
-  exerciseNameBtn: { flex: 1 },
-  exerciseName: { fontFamily: FontFamily.semibold, fontSize: 14 },
+  exerciseName: { flex: 1, fontFamily: FontFamily.semibold, fontSize: 14 },
   tag: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
   tagText: { fontFamily: FontFamily.bold, fontSize: 9, letterSpacing: 0.5 },
   exerciseBody: { gap: 8 },

@@ -60,8 +60,7 @@ import GroupMemberSheet from "../../components/trainer/GroupMemberSheet";
 import PersonRow, { Tick, type RowTag } from "../../components/trainer/PersonRow";
 import TrashIcon from "../../components/TrashIcon";
 import PeopleIcon from "../../components/icons/PeopleIcon";
-import { APP_DARK, APP_LIGHT, FontFamily, ACCT, DANGER_BRIGHT, ON_FILL, dangerTextColor, roleColor, roleTextColor } from "../../constants/theme";
-import { darkGlow, haloGlow } from "../../constants/buttons";
+import { APP_DARK, APP_LIGHT, FontFamily, ACCT, DANGER_BRIGHT, dangerTextColor, roleColor, roleTextColor } from "../../constants/theme";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useAccountType } from "../../contexts/AccountTypeContext";
 import { useAuth } from "../../contexts/AuthContext";
@@ -604,15 +603,14 @@ export default function GroupEditScreen() {
                 importantForAccessibility={saveShown ? "auto" : "no-hide-descendants"}
               >
                 <GlassButton
-                  tint={ACCT}
+                  brand
                   onPress={onSave}
                   size={BACK_SIZE}
                   disabled={loading || deleting}
                   needsConnection
-                  solidStyle={[styles.saveGlow, darkGlow(styles.saveGlow, isDark)]}
                   accessibilityLabel={isNew ? "Create group" : "Save changes"}
                 >
-                  {busy ? <ActivityIndicator color={ON_FILL} /> : <Ionicons name="checkmark" size={22} color={ON_FILL} />}
+                  {ink => (busy ? <ActivityIndicator color={ink} /> : <Ionicons name="checkmark" size={22} color={ink} />)}
                 </GlassButton>
               </Reanimated.View>
             </>
@@ -861,7 +859,6 @@ const styles = StyleSheet.create({
   headerEnd:    { justifyContent: "flex-end" },
   // The tick's glow below iOS 26, a logged workout's (the glass is lit by
   // the glass).
-  saveGlow:     haloGlow(ACCT),
   loading:      { flex: 1, alignItems: "center", justifyContent: "center" },
 
   label:        { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 1.2, marginBottom: 8, marginLeft: 4 },

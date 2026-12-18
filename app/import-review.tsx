@@ -40,8 +40,8 @@ import ExercisePicker from "../components/ExercisePicker";
 import SegmentedControl from "../components/SegmentedControl";
 import { useTheme } from "../contexts/ThemeContext";
 import { useUnit } from "../contexts/UnitContext";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ON_FILL, accentTextColor, replacedTextColor } from "../constants/theme";
-import { PILL_H, darkGlow, pillGlow } from "../constants/buttons";
+import { APP_LIGHT, APP_DARK, FontFamily, accentTextColor, replacedTextColor } from "../constants/theme";
+import { PILL_H } from "../constants/buttons";
 import { BAR_STACK_GAP, scrollEndPadding } from "../constants/floatingBars";
 import { useFloatingBarsReach } from "../hooks/useFloatingBars";
 import { CUSTOM_KEY, type CustomExercise } from "../constants/exercises";
@@ -599,21 +599,20 @@ export default function ImportReviewScreen() {
         <GlassButton
           pill
           size={PILL_H}
-          tint={ACCT}
+          brand
           onPress={onImport}
           disabled={!ready || saving || nothingNew}
           contentStyle={styles.importContent}
-          solidStyle={[styles.importGlow, darkGlow(styles.importGlow, isDark)]}
           accessibilityLabel={`Import ${summary.adding} workouts`}
         >
-          {saving
-            ? <ActivityIndicator color={ON_FILL} />
+          {ink => (saving
+            ? <ActivityIndicator color={ink} />
             : <>
-                <Ionicons name="download-outline" size={18} color={ON_FILL} />
-                <Text style={[styles.importText, { color: ON_FILL }]}>
+                <Ionicons name="download-outline" size={18} color={ink} />
+                <Text style={[styles.importText, { color: ink }]}>
                   {ready ? `Import ${summary.adding.toLocaleString()} ${summary.adding === 1 ? "Workout" : "Workouts"}` : "Import"}
                 </Text>
-              </>}
+              </>)}
         </GlassButton>
       </View>
 
@@ -672,6 +671,5 @@ const styles = StyleSheet.create({
   rowChoice:     { fontFamily: FontFamily.semibold, fontSize: 13 },
   importRow:     { position: "absolute", left: 20, right: 20, gap: 8 },
   importContent: { gap: 8 },
-  importGlow:    pillGlow(ACCT, 0.35),
   importText:    { fontFamily: FontFamily.bold, fontSize: 16, letterSpacing: 0.3 },
 });

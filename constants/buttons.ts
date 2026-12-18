@@ -14,7 +14,7 @@
 //   cancelBtn: { ...pill(PILL_H_SM) }
 
 import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
-import { SET_INPUT_DARK, SET_INPUT_RING_DARK } from "./theme";
+import { SET_INPUT_DARK, SET_INPUT_RING_DARK, offFill } from "./theme";
 
 /** Big enough that the ends stay fully round at any height React Native gives
  *  the view — it clamps to half the shorter side. Deliberately not `height / 2`:
@@ -116,6 +116,14 @@ export function haloGlow(color: string, opacity = 0.5, radius = 6, isDark = fals
     shadowOpacity: glowOpacity(opacity, isDark),
     shadowRadius: radius,
   };
+}
+
+/** A button's surface: its colour and what it casts (`haloGlow`,
+ *  PILL_SHADOW). Off, the colour faded and nothing cast, since a shadow shows
+ *  through a colour that can be seen through. Its words are `fillInk`'s
+ *  (theme.ts), never faded with it. */
+export function filledSurface(fill: string, cast: ViewStyle, off: boolean): ViewStyle {
+  return off ? { backgroundColor: offFill(fill) } : { backgroundColor: fill, ...cast };
 }
 
 /**

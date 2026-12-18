@@ -195,6 +195,12 @@ export type GroupMessage = {
  */
 export const GROUP_FAVOURITES_KEY = "@avenas/pt/group_favourites";
 
+/** Programs on a group's board whose copy I deleted, or switched from or back
+ *  to, with no signal: `{ origin, says }[]`, whose program each is
+ *  (SavedProgram.shareOrigin's form) and the last word on it, so the group hears
+ *  once the phone's back online (utils/boardPresence.ts). Local-only, never synced. */
+export const PENDING_BOARD_LEAVES_KEY = "@avenas/pt/pending_board_leaves";
+
 /** Starred PEOPLE, by account id — the group roster's counterpart to
  *  GROUP_FAVOURITES_KEY. Both are `string[]` in the order they were starred,
  *  OLDEST FIRST, which is the order they're pinned to the top of a list in.

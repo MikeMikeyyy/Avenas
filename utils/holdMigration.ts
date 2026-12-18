@@ -16,6 +16,7 @@
 // AsyncStorage.multiSet.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { inTurn } from "./storage";
 import {
   PROGRAMS_KEY,
   WORKOUT_HISTORY_KEY,
@@ -66,20 +67,24 @@ export function stampHolds(history: CompletedWorkout[], programs: SavedProgram[]
  *  startup, after the day id backfill, before any screen reads history. */
 export async function runHoldMigrationIfNeeded(): Promise<void> {
   try {
-    const done = await AsyncStorage.getItem(HOLD_MIGRATION_KEY);
-    if (done === "1") return;
-    const [progRaw, histRaw] = await Promise.all([
-      AsyncStorage.getItem(PROGRAMS_KEY),
-      AsyncStorage.getItem(WORKOUT_HISTORY_KEY),
-    ]);
-    const pairs: [string, string][] = [];
-    if (histRaw) {
-      const programs: SavedProgram[] = progRaw ? JSON.parse(progRaw) : [];
-      const history: CompletedWorkout[] = JSON.parse(histRaw);
-      pairs.push([WORKOUT_HISTORY_KEY, JSON.stringify(stampHolds(history, programs))]);
-    }
-    pairs.push([HOLD_MIGRATION_KEY, "1"]);
-    await AsyncStorage.multiSet(pairs);
+    // In its turn with every other change to the lists (utils/storage.ts
+    // inTurn): run before anything else is drawn, but never side by side.
+    await inTurn(async () => {
+      const done = await AsyncStorage.getItem(HOLD_MIGRATION_KEY);
+      if (done === "1") return;
+      const [progRaw, histRaw] = await Promise.all([
+        AsyncStorage.getItem(PROGRAMS_KEY),
+        AsyncStorage.getItem(WORKOUT_HISTORY_KEY),
+      ]);
+      const pairs: [string, string][] = [];
+      if (histRaw) {
+        const programs: SavedProgram[] = progRaw ? JSON.parse(progRaw) : [];
+        const history: CompletedWorkout[] = JSON.parse(histRaw);
+        pairs.push([WORKOUT_HISTORY_KEY, JSON.stringify(stampHolds(history, programs))]);
+      }
+      pairs.push([HOLD_MIGRATION_KEY, "1"]);
+      await AsyncStorage.multiSet(pairs);
+    });
   } catch (e) {
     if (__DEV__) console.warn("[avenas] hold migration", e);
   }

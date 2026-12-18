@@ -13,6 +13,7 @@
 
 import { Alert } from "react-native";
 import type { Exercise, SavedWorkout } from "../constants/programs";
+import { sayNotSaved } from "./saveFailed";
 import { freeName, isSavedAsIs, roomNeeded, savedNameOf, savedNamed } from "./savedWorkouts";
 import { addSavedWorkout, deleteSavedWorkout, loadSavedWorkouts, updateSavedWorkout } from "./savedWorkoutStore";
 
@@ -27,7 +28,15 @@ export type SaveOutcome =
   | { kind: "unchanged"; saved: SavedWorkout }
   /** Five kept: room to make first, then saveAfterRoom with these. */
   | { kind: "room"; name: string; exercises: Exercise[] }
-  | { kind: "cancelled" };
+  | { kind: "cancelled" }
+  /** It couldn't be saved, and that's been said (utils/saveFailed.ts). */
+  | { kind: "failed" };
+
+/** A save the phone couldn't make, said: the session's as it was, to try again. */
+function notSaved(e: unknown): void {
+  if (__DEV__) console.warn("[avenas]", "save a workout", e);
+  sayNotSaved("the workout");
+}
 
 type Choice<T> = { text: string; style?: "cancel" | "destructive" | "default"; value: T | null };
 
@@ -52,6 +61,15 @@ async function addOrRoom(list: SavedWorkout[], name: string, exercises: Exercise
 
 /** Save a custom workout, asking whatever has to be asked first. */
 export async function saveCustomWorkout(req: SaveRequest): Promise<SaveOutcome> {
+  try {
+    return await saveAsking(req);
+  } catch (e) {
+    notSaved(e);
+    return { kind: "failed" };
+  }
+}
+
+async function saveAsking(req: SaveRequest): Promise<SaveOutcome> {
   const list = await loadSavedWorkouts();
   const name = savedNameOf(req.name);
   const from = req.savedId ? list.find(s => s.id === req.savedId) : undefined;
@@ -100,11 +118,17 @@ export async function saveCustomWorkout(req: SaveRequest): Promise<SaveOutcome> 
   return addOrRoom(list, name, req.exercises);
 }
 
-/** Make Room's Save, once one has gone. Null while there's still no room. */
+/** Make Room's Save, once one has gone. Null while there's still no room, or
+ *  when it couldn't be saved (said here): Make Room stays up to try again. */
 export async function saveAfterRoom(name: string, exercises: Exercise[]): Promise<SavedWorkout | null> {
   const list = await loadSavedWorkouts();
   if (roomNeeded(list.length) > 0) return null;
-  return addSavedWorkout(freeName(list, name), exercises);
+  try {
+    return await addSavedWorkout(freeName(list, name), exercises);
+  } catch (e) {
+    notSaved(e);
+    return null;
+  }
 }
 
 export type SaveDone = Extract<SaveOutcome, { kind: "saved" | "unchanged" }>;
@@ -130,8 +154,9 @@ export function sayWorkoutSaved(outcome: SaveDone): void {
   Alert.alert(title, message);
 }
 
-/** Delete a saved workout, asked first: true once it's gone. Its logged
- *  sessions are the history's, and stay. */
+/** Delete a saved workout, asked first: true once it's gone, false when it
+ *  wasn't (backed out of, or it couldn't be: said here). Its logged sessions
+ *  are the history's, and stay. */
 export async function confirmDeleteSaved(saved: SavedWorkout): Promise<boolean> {
   const sure = await ask(
     `Delete ${saved.name}?`,
@@ -142,6 +167,12 @@ export async function confirmDeleteSaved(saved: SavedWorkout): Promise<boolean> 
     ],
   );
   if (!sure) return false;
-  await deleteSavedWorkout(saved.id);
+  try {
+    await deleteSavedWorkout(saved.id);
+  } catch (e) {
+    if (__DEV__) console.warn("[avenas]", "delete a saved workout", e);
+    sayNotSaved("that change");
+    return false;
+  }
   return true;
 }

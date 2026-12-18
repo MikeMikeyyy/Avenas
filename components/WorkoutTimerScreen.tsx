@@ -19,13 +19,14 @@
 //     shows it;
 //   * the stopwatch, its ring going round once a minute.
 // A rest that runs out with this open reads "Time's up", the ring full and
-// glowing. The card moves on to the next set only with a tick.
+// glowing. The card moves on to the next set only with a tick; its exercise
+// opens that exercise's page, the timer closing first.
 //
 // Your own countdown and the stopwatch live in utils/workoutTimerStore.ts, so
 // they keep going with this closed and across the tab's two layouts.
 
 import { useEffect, useRef, useState } from "react";
-import { AppState, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { AppState, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from "react-native";
 import Reanimated, {
   Easing, ReduceMotion, useAnimatedProps, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withSpring, withTiming,
 } from "react-native-reanimated";
@@ -35,8 +36,8 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
 import AuroraBackdrop from "./AuroraBackdrop";
-import BounceButton from "./BounceButton";
-import GlassButton, { GlassSurface } from "./GlassButton";
+import ExerciseImage from "./ExerciseImage";
+import GlassButton, { GlassSurface, GreenFill } from "./GlassButton";
 import NeuCard, { toBoxShadow } from "./NeuCard";
 import StopwatchIcon from "./StopwatchIcon";
 import { WheelPicker } from "./TimeWheelPicker";
@@ -76,9 +77,9 @@ import {
 } from "../utils/workoutTimer";
 import {
   ACCT, APP_DARK, APP_LIGHT, BTN_SLATE, BTN_SLATE_DARK, CARD_GLOW, CARD_SHADE, CUE_INK, CUE_INK_DARK, FontFamily, NEU_BG_DARK,
-  TIMER_GRADIENT, WARMUP_ORANGE, accentTextColor, replacedTextColor, timerDialInk,
+  TIMER_GRADIENT, WARMUP_ORANGE, accentTextColor, greenButton, replacedTextColor, timerDialInk, ON_FILL,
 } from "../constants/theme";
-import { darkGlow, PILL_RADIUS } from "../constants/buttons";
+import { haloGlow, PILL_RADIUS, PILL_SHADOW } from "../constants/buttons";
 
 const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
 
@@ -87,6 +88,11 @@ const MAIN_H = 56;
 const SIDE = 54;
 const RESET_H = 40;
 const TICK_DISC = 54;
+/** The card's picture of the exercise, smaller on a short phone (an iPhone SE),
+ *  where the dial, the buttons and the card only just fit. */
+const PICTURE = 72;
+const PICTURE_SHORT = 56;
+const SHORT_SCREEN = 700;
 /** The dial's size: as wide as the screen allows, and short enough on a small
  *  phone that the buttons and the card still fit under it. */
 const DIAL_MAX = 300;
@@ -103,6 +109,7 @@ const RING_LEAD_MS = 300;
 const SWITCH_W = 208;
 const SWITCH_PAD = 3;
 const SWITCH_HALF = (SWITCH_W - SWITCH_PAD * 2) / 2;
+const SWITCH_PILL_H = BACK_SIZE - SWITCH_PAD * 2;
 
 type Props = {
   visible: boolean;
@@ -115,11 +122,18 @@ type Props = {
   upNext: UpNext | null;
   /** A session with every set ticked: the card says so, with no tick. */
   allDone: boolean;
+  /** Its exercise's picture: the catalogue's id for it ("" for none), or a
+   *  custom one's photo. */
+  picture: ExercisePicture;
+  /** A tap on the card's exercise: its page. */
+  onOpenExercise: () => void;
   /** Ticks `upNext` as its own checkbox would, starting its rest. */
   onTick: () => void;
 };
 
-export default function WorkoutTimerScreen({ visible, onClose, onClosed, isDark, upNext, allDone, onTick }: Props) {
+type ExercisePicture = { exerciseId: string; photo?: string };
+
+export default function WorkoutTimerScreen({ visible, onClose, onClosed, isDark, upNext, allDone, picture, onOpenExercise, onTick }: Props) {
   const { restBannerActive } = useRestTimer();
   const { countdown } = useTimerState();
 
@@ -149,12 +163,12 @@ export default function WorkoutTimerScreen({ visible, onClose, onClosed, isDark,
   // and a Time's up or a half-typed time doesn't wait there for next time.
   return (
     <Modal visible={visible} transparent presentationStyle="overFullScreen" statusBarTranslucent animationType="slide" onRequestClose={onClose} onDismiss={onClosed}>
-      <TimerBody onClose={onClose} isDark={isDark} upNext={upNext} allDone={allDone} onTick={onTick} />
+      <TimerBody onClose={onClose} isDark={isDark} upNext={upNext} allDone={allDone} picture={picture} onOpenExercise={onOpenExercise} onTick={onTick} />
     </Modal>
   );
 }
 
-function TimerBody({ onClose, isDark, upNext, allDone, onTick }: Omit<Props, "visible" | "onClosed">) {
+function TimerBody({ onClose, isDark, upNext, allDone, picture, onOpenExercise, onTick }: Omit<Props, "visible" | "onClosed">) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -384,6 +398,9 @@ function TimerBody({ onClose, isDark, upNext, allDone, onTick }: Omit<Props, "vi
           resting={restBannerActive}
           isDark={isDark}
           bottomInset={insets.bottom}
+          pictureSize={height < SHORT_SCREEN ? PICTURE_SHORT : PICTURE}
+          picture={picture}
+          onOpenExercise={onOpenExercise}
           onTick={tick}
         />
       ) : null}
@@ -393,8 +410,10 @@ function TimerBody({ onClose, isDark, upNext, allDone, onTick }: Omit<Props, "vi
 
 // ─── Timer / Stopwatch ───────────────────────────────────────────────────────
 
-/** The two modes, its green pill sliding between them as it always has, on a
- *  glass track on iOS 26 (components/GlassButton.tsx) beside the glass ✕. */
+/** The two modes, a pill in the app's green button's look sliding between them
+ *  (user pick, 2026-12-17, on the phone, over a grey, a slate and a white one:
+ *  it was the plain green), on a glass track on iOS 26
+ *  (components/GlassButton.tsx) beside the glass ✕. */
 function ModeSwitch({ mode, onChange, isDark }: { mode: TimerMode; onChange: (m: TimerMode) => void; isDark: boolean }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   const at = useSharedValue(mode === "timer" ? 0 : 1);
@@ -404,7 +423,17 @@ function ModeSwitch({ mode, onChange, isDark }: { mode: TimerMode; onChange: (m:
   const pill = useAnimatedStyle(() => ({ transform: [{ translateX: at.value * SWITCH_HALF }] }));
   return (
     <GlassSurface style={styles.switchTrack} solidStyle={{ backgroundColor: t.div }}>
-      <Reanimated.View style={[styles.switchPill, darkGlow(styles.switchPill, isDark), pill]} />
+      <Reanimated.View
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={[styles.switchPill, pill]}
+      >
+        {/* A picture of the button: the taps are the two words' over it. */}
+        <GlassButton brand pill inert size={SWITCH_PILL_H} onPress={() => {}} contentStyle={styles.switchPillFace} solidStyle={styles.doneGlow}>
+          {null}
+        </GlassButton>
+      </Reanimated.View>
       {(["timer", "stopwatch"] as const).map(m => (
         <Pressable
           key={m}
@@ -413,7 +442,7 @@ function ModeSwitch({ mode, onChange, isDark }: { mode: TimerMode; onChange: (m:
           accessibilityRole="button"
           accessibilityState={{ selected: m === mode }}
         >
-          <Text style={[styles.switchText, { color: m === mode ? "#FFFFFF" : t.ts }]}>
+          <Text style={[styles.switchText, { color: m === mode ? ON_FILL : t.ts }]}>
             {m === "timer" ? "Timer" : "Stopwatch"}
           </Text>
         </Pressable>
@@ -610,11 +639,9 @@ function Dial({
                 band={false}
               />
             </View>
-            <BounceButton onPress={onDone} accessibilityRole="button" accessibilityLabel="Done setting the time">
-              <View style={[styles.doneChip, darkGlow(styles.doneChip, isDark)]}>
-                <Text style={styles.doneText}>Done</Text>
-              </View>
-            </BounceButton>
+            <GlassButton brand pill size={DONE_H} onPress={onDone} contentStyle={styles.doneContent} solidStyle={styles.doneGlow} accessibilityLabel="Done setting the time">
+              <Text style={styles.doneText}>Done</Text>
+            </GlassButton>
           </View>
         ) : (
           <View style={styles.dialCenter}>
@@ -642,34 +669,13 @@ function Dial({
 
 // ─── The buttons ─────────────────────────────────────────────────────────────
 
-/** A soft white button (the dark card's colour in dark mode), sized by what's
- *  inside it: a NeuCard told to `fill` takes flex: 1, which collapses to
- *  nothing inside a button that sizes to its content, and that's how the
- *  first build's ±15s and Reset came out invisible. Dimmed, and not a button,
- *  while it has nothing to do. */
-function SoftButton({
-  enabled, spoken, radius, isDark, onPress, children,
-}: {
-  enabled: boolean;
-  spoken: string;
-  radius: number;
-  isDark: boolean;
-  onPress: () => void;
-  children: React.ReactNode;
-}) {
-  const face = (
-    <NeuCard dark={isDark} radius={radius} bg={isDark ? NEU_BG_DARK : APP_LIGHT.ctrl} shadowSize="sm">
-      {children}
-    </NeuCard>
-  );
-  if (!enabled) {
-    return (
-      <View style={styles.idle} accessible accessibilityRole="button" accessibilityLabel={spoken} accessibilityState={{ disabled: true }}>
-        {face}
-      </View>
-    );
-  }
-  return <BounceButton onPress={onPress} accessibilityRole="button" accessibilityLabel={spoken}>{face}</BounceButton>;
+// All of them clear glass over their own colour (GlassButton's `under`; user
+// request, 2026-12-17: "keep them the colour they are but in glass"), as the
+// workout bar's are. One with nothing to do is dimmed, never gone.
+
+/** −15s, +15s and Reset: white, the dark card's colour in dark mode. */
+function softFill(isDark: boolean): string {
+  return isDark ? NEU_BG_DARK : APP_LIGHT.ctrl;
 }
 
 /** −15s or +15s either side of the main button; an empty place on the
@@ -678,17 +684,16 @@ function AdjustButtonView({ button, state, isDark, onPress }: { button: AdjustBu
   const t = isDark ? APP_DARK : APP_LIGHT;
   if (!state) return <View style={styles.sideSpace} />;
   return (
-    <SoftButton
-      enabled={state === "on"}
-      spoken={button === "less" ? "15 seconds less" : "15 seconds more"}
-      radius={SIDE / 2}
-      isDark={isDark}
+    <GlassButton
+      under={softFill(isDark)}
+      size={SIDE}
+      disabled={state === "off"}
       onPress={() => onPress(button)}
+      solidStyle={PILL_SHADOW}
+      accessibilityLabel={button === "less" ? "15 seconds less" : "15 seconds more"}
     >
-      <View style={styles.sideFace}>
-        <Text style={[styles.sideText, { color: t.tp }]}>{button === "less" ? "−15s" : "+15s"}</Text>
-      </View>
-    </SoftButton>
+      <Text style={[styles.sideText, { color: t.tp }]}>{button === "less" ? "−15s" : "+15s"}</Text>
+    </GlassButton>
   );
 }
 
@@ -696,12 +701,19 @@ function AdjustButtonView({ button, state, isDark, onPress }: { button: AdjustBu
 function ResetButton({ enabled, spoken, isDark, onPress }: { enabled: boolean; spoken: string; isDark: boolean; onPress: () => void }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   return (
-    <SoftButton enabled={enabled} spoken={spoken} radius={RESET_H / 2} isDark={isDark} onPress={onPress}>
-      <View style={styles.resetFace}>
-        <Ionicons name="refresh" size={16} color={t.tp} />
-        <Text style={[styles.resetText, { color: t.tp }]}>Reset</Text>
-      </View>
-    </SoftButton>
+    <GlassButton
+      under={softFill(isDark)}
+      pill
+      size={RESET_H}
+      disabled={!enabled}
+      onPress={onPress}
+      contentStyle={styles.resetFace}
+      solidStyle={PILL_SHADOW}
+      accessibilityLabel={spoken}
+    >
+      <Ionicons name="refresh" size={16} color={t.tp} />
+      <Text style={[styles.resetText, { color: t.tp }]}>Reset</Text>
+    </GlassButton>
   );
 }
 
@@ -718,27 +730,34 @@ function MainButton({ action, isDark, onPress }: { action: MainAction; isDark: b
   const ink = isDark ? APP_DARK.bg : "#FFFFFF";
   const { label, icon } = MAIN_COPY[action];
   return (
-    <BounceButton onPress={() => onPress(action)} accessibilityRole="button" accessibilityLabel={action === "skip" ? "Skip the rest" : label}>
-      {/* The fill on a view of its own: BounceButton puts a width and height
-          on its touch area, not on what it paints. */}
-      <View style={[styles.main, { backgroundColor: isDark ? BTN_SLATE_DARK : BTN_SLATE }, !isDark && styles.mainShadow]}>
-        <Ionicons name={icon} size={19} color={ink} />
-        <Text style={[styles.mainText, { color: ink }]}>{label}</Text>
-      </View>
-    </BounceButton>
+    <GlassButton
+      under={isDark ? BTN_SLATE_DARK : BTN_SLATE}
+      pill
+      size={MAIN_H}
+      onPress={() => onPress(action)}
+      contentStyle={styles.main}
+      solidStyle={!isDark && styles.mainShadow}
+      accessibilityLabel={action === "skip" ? "Skip the rest" : label}
+    >
+      <Ionicons name={icon} size={19} color={ink} />
+      <Text style={[styles.mainText, { color: ink }]}>{label}</Text>
+    </GlassButton>
   );
 }
 
 // ─── The set the session is up to ────────────────────────────────────────────
 
 function ExerciseCard({
-  upNext, allDone, resting, isDark, bottomInset, onTick,
+  upNext, allDone, resting, isDark, bottomInset, pictureSize, picture, onOpenExercise, onTick,
 }: {
   upNext: UpNext | null;
   allDone: boolean;
   resting: boolean;
   isDark: boolean;
   bottomInset: number;
+  pictureSize: number;
+  picture: ExercisePicture;
+  onOpenExercise: () => void;
   onTick: () => void;
 }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -747,15 +766,17 @@ function ExerciseCard({
     <View
       style={[
         styles.card,
-        { backgroundColor: isDark ? NEU_BG_DARK : APP_LIGHT.ctrl, paddingBottom: bottomInset + 20 },
+        { backgroundColor: isDark ? NEU_BG_DARK : APP_LIGHT.ctrl, paddingBottom: bottomInset + 24 },
         isDark ? styles.cardShadowDark : styles.cardShadowLight,
       ]}
     >
       {!upNext ? (
         allDone ? (
           <View style={styles.doneRow}>
-            <View style={[styles.tickDisc, darkGlow(styles.tickDisc, isDark)]}>
-              <Ionicons name="checkmark" size={26} color="#FFFFFF" />
+            {/* The tick button's colours with no glass: nothing to press. */}
+            <View style={[styles.tickDisc, { backgroundColor: greenButton(isDark).glow }, haloGlow(greenButton(isDark).glow, 0.5, 8, isDark)]}>
+              <GreenFill radius={TICK_DISC / 2} />
+              <Ionicons name="checkmark" size={26} color={ON_FILL} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.cardName, { color: t.tp }]}>All sets done</Text>
@@ -767,14 +788,46 @@ function ExerciseCard({
         <>
           <View style={styles.cardTop}>
             <View style={[styles.chip, { borderColor: ACCT }]}>
-              <Text style={[styles.chipText, { color: accentTextColor(isDark) }]}>Exercise {upNext.exerciseNumber}</Text>
+              <Text style={[styles.chipText, { color: t.tp }]}>Exercise {upNext.exerciseNumber}</Text>
               <Text style={[styles.chipOf, { color: quiet }]}>/ {upNext.exerciseCount}</Text>
             </View>
             {resting ? <Text style={[styles.eyebrow, { color: quiet }]}>UP NEXT</Text> : null}
           </View>
           <View style={styles.cardRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.cardName, { color: t.tp }]} numberOfLines={2}>{upNext.exerciseName}</Text>
+            {/* Its picture, its name and its sets are one tap, to its page, as
+                a name is everywhere (user request, 2026-12-17). The sets go
+                under the two, with the room a long name needs beside the
+                picture. */}
+            <TouchableOpacity
+              style={styles.cardOpen}
+              activeOpacity={0.7}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                onOpenExercise();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`View ${upNext.exerciseName} summary, ${[upNext.setLabel, upNext.numbers].filter(Boolean).join(", ")}`}
+            >
+              <View style={styles.cardTitle}>
+                <ExerciseImage
+                  exerciseId={picture.exerciseId}
+                  overrideUri={picture.photo}
+                  size={pictureSize}
+                  radius={16}
+                  backgroundColor={t.div}
+                  fallbackColor={t.ts}
+                />
+                {/* A name too long for two lines comes down a little in size
+                    before it's cut short. */}
+                <Text
+                  style={[styles.cardName, styles.cardExercise, { color: t.tp }]}
+                  numberOfLines={2}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                >
+                  {upNext.exerciseName}
+                </Text>
+              </View>
               <View style={styles.setRow}>
                 {(() => {
                   // As the lock screen card draws them: the warmups in orange,
@@ -812,18 +865,21 @@ function ExerciseCard({
                   </>
                 ) : null}
               </View>
-            </View>
-            <BounceButton onPress={onTick} accessibilityRole="button" accessibilityLabel={`Complete ${upNext.exerciseName}, ${upNext.setLabel}`}>
-              <View style={[styles.tickDisc, darkGlow(styles.tickDisc, isDark)]}>
-                <Ionicons name="checkmark" size={26} color="#FFFFFF" />
-              </View>
-            </BounceButton>
+            </TouchableOpacity>
+            {/* The app's green button, not a plain green tick: it's the one
+                thing to press here (user request, 2026-12-17). */}
+            <GlassButton brand size={TICK_DISC} onPress={onTick} accessibilityLabel={`Complete ${upNext.exerciseName}, ${upNext.setLabel}`}>
+              <Ionicons name="checkmark" size={26} color={ON_FILL} />
+            </GlassButton>
           </View>
         </>
       )}
     </View>
   );
 }
+
+/** Done, under the wheels on the dial. */
+const DONE_H = 28;
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
@@ -834,9 +890,8 @@ const styles = StyleSheet.create({
   switchTrack: { width: SWITCH_W, height: BACK_SIZE, borderRadius: BACK_SIZE / 2, padding: SWITCH_PAD, flexDirection: "row" },
   switchPill: {
     position: "absolute", top: SWITCH_PAD, left: SWITCH_PAD, bottom: SWITCH_PAD, width: SWITCH_HALF,
-    borderRadius: PILL_RADIUS, backgroundColor: ACCT,
-    shadowColor: ACCT, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.5, shadowRadius: 6,
   },
+  switchPillFace: { width: SWITCH_HALF },
   switchTab: { flex: 1, alignItems: "center", justifyContent: "center" },
   switchText: { fontFamily: FontFamily.bold, fontSize: 14 },
 
@@ -853,27 +908,23 @@ const styles = StyleSheet.create({
   wheelBand: { position: "absolute", left: 0, right: 0 },
   wheelText: { fontFamily: FontFamily.bold, fontVariant: ["tabular-nums"] },
   wheelColon: { fontFamily: FontFamily.bold, marginTop: -3 },
-  doneChip: {
-    height: 28, paddingHorizontal: 18, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: ACCT,
-    shadowColor: ACCT, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.45, shadowRadius: 6,
-  },
-  doneText: { fontFamily: FontFamily.bold, fontSize: 13, color: "#FFFFFF" },
+  doneContent: { paddingHorizontal: 18 },
+  // Closer in than a full-size button's glow: the mode switch's pill's too.
+  doneGlow: { shadowOffset: { width: 0, height: 2 }, shadowRadius: 6 },
+  doneText: { fontFamily: FontFamily.bold, fontSize: 13, color: ON_FILL },
 
   buttons: { alignItems: "center", gap: 16 },
   controls: { flexDirection: "row", alignItems: "center", gap: 18 },
-  // A NeuCard's clip layer draws a 1pt edge, so a face 2pt under the size.
   sideSpace: { width: SIDE, height: SIDE },
-  sideFace: { width: SIDE - 2, height: SIDE - 2, alignItems: "center", justifyContent: "center" },
   sideText: { fontFamily: FontFamily.bold, fontSize: 13 },
-  resetFace: { height: RESET_H - 2, paddingHorizontal: 18, flexDirection: "row", alignItems: "center", gap: 6 },
+  resetFace: { paddingHorizontal: 19, gap: 6 },
   resetText: { fontFamily: FontFamily.bold, fontSize: 14 },
-  idle: { opacity: 0.4 },
   timeTap: { alignItems: "center", gap: 2 },
-  main: { width: MAIN_W, height: MAIN_H, borderRadius: MAIN_H / 2, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  main: { width: MAIN_W, gap: 8 },
   mainShadow: { shadowColor: BTN_SLATE, shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.35, shadowRadius: 10 },
   mainText: { fontFamily: FontFamily.bold, fontSize: 17 },
 
-  card: { borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 22, paddingHorizontal: 24, gap: 12 },
+  card: { borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 24, paddingHorizontal: 24, gap: 16 },
   cardShadowLight: { shadowColor: CARD_SHADE, shadowOffset: { width: 0, height: -8 }, shadowOpacity: 0.3, shadowRadius: 16 },
   cardShadowDark: { shadowColor: "#000", shadowOffset: { width: 0, height: -8 }, shadowOpacity: 0.35, shadowRadius: 16 },
   cardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
@@ -882,9 +933,13 @@ const styles = StyleSheet.create({
   chipOf: { fontFamily: FontFamily.semibold, fontSize: 13 },
   eyebrow: { fontFamily: FontFamily.bold, fontSize: 12, letterSpacing: 1.2 },
   cardRow: { flexDirection: "row", alignItems: "center", gap: 16 },
+  cardOpen: { flex: 1, gap: 14 },
+  cardTitle: { flexDirection: "row", alignItems: "center", gap: 14 },
+  // Smaller than the card's other heading: it shares its line with the picture.
+  cardExercise: { flex: 1, fontSize: 21, lineHeight: 27 },
   cardName: { fontFamily: FontFamily.bold, fontSize: 24, lineHeight: 30 },
   cardSub: { fontFamily: FontFamily.semibold, fontSize: 14, marginTop: 4 },
-  setRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 9, marginTop: 8 },
+  setRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 9 },
   dots: { flexDirection: "row", gap: 5 },
   // A little more room between the warmups and the working sets.
   dotsGap: { width: 3 },
@@ -893,8 +948,7 @@ const styles = StyleSheet.create({
   setLabel: { fontFamily: FontFamily.semibold, fontSize: 14 },
   numbers: { fontFamily: FontFamily.bold, fontSize: 15 },
   tickDisc: {
-    width: TICK_DISC, height: TICK_DISC, borderRadius: TICK_DISC / 2, alignItems: "center", justifyContent: "center", backgroundColor: ACCT,
-    shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.5, shadowRadius: 8,
+    width: TICK_DISC, height: TICK_DISC, borderRadius: TICK_DISC / 2, alignItems: "center", justifyContent: "center",
   },
   doneRow: { flexDirection: "row", alignItems: "center", gap: 16 },
 });

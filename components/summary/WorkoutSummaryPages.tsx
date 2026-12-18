@@ -16,9 +16,14 @@
 // celebration Finish rolled plays over the overview (components/
 // celebrations): what's behind its words in the page, what falls over all of
 // it on top. A page taller than the phone scrolls, clear of the buttons.
+//
+// It fades in and out with the sheet, a layer at a time (`opacity`) and never
+// as a whole: the buttons are glass (SummaryButtons.tsx), which iOS draws
+// wrongly under any opacity above it, so their row is in none of the layers
+// that fade. The page's colour behind it all is the sheet's.
 
 import { useEffect, useState, type ReactNode } from "react";
-import { ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from "react-native";
+import { Animated, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from "react-native";
 import Reanimated, {
   Easing, FadeInDown, interpolate, interpolateColor, useAnimatedScrollHandler, useAnimatedStyle,
   useReducedMotion, useSharedValue, withSequence, withTiming, type SharedValue,
@@ -66,7 +71,7 @@ export type SummaryCelebration = { kind: CelebrationKind; clock: SharedValue<num
 /** Each block of a page rises into place in turn as it opens. */
 const rise = (i: number) => FadeInDown.duration(420).delay(90 * i);
 
-export default function WorkoutSummaryPages({ story, isKg, photos, week, contentTop, footer, celebration }: {
+export default function WorkoutSummaryPages({ story, isKg, photos, week, contentTop, opacity, footer, celebration }: {
   story: WorkoutStory;
   isKg: boolean;
   /** Your own custom exercises' photos, by name. */
@@ -74,16 +79,19 @@ export default function WorkoutSummaryPages({ story, isKg, photos, week, content
   /** This week's days, the session just finished among them (utils/
    *  summaryPages.ts weekOf). */
   week: { days: WeekDay[]; workouts: number };
-  /** Where each page's words start, under the status bar. */
+  /** The highest a page's words start, under the status bar: they come down
+   *  from it when there's room to spare. */
   contentTop: number;
-  /** The buttons at its foot. */
+  /** How much of it shows, as it opens and goes. */
+  opacity: Animated.Value;
+  /** The buttons at its foot, which see to their own fade. */
   footer: ReactNode;
   celebration: SummaryCelebration | null;
 }) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const ink = summaryInk(isDark);
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const pages: PageKey[] = [
     "overview",
@@ -100,9 +108,22 @@ export default function WorkoutSummaryPages({ story, isKg, photos, week, content
   const onFootLayout = (e: LayoutChangeEvent) => setFootH(e.nativeEvent.layout.height);
   const endPad = footH + 24;
 
+  // The first page stands in the middle of the room between the status bar and
+  // the dots, rather than at its top with a gap under it. The others come down
+  // as far, so their heads don't jump as they're swiped, but never so far that
+  // one that fits has to scroll.
+  const [bodyH, setBodyH] = useState<Partial<Record<PageKey, number>>>({});
+  const onBodyLayout = (key: PageKey, h: number) => setBodyH(was => (was[key] === h ? was : { ...was, [key]: h }));
+  const measured = footH > 0 && bodyH.overview !== undefined;
+  const spare = (key: PageKey) => Math.max(0, height - contentTop - endPad - (bodyH[key] ?? height));
+  const firstDrop = measured ? Math.floor(spare("overview") / 2) : 0;
+  const topOf = (key: PageKey) => contentTop + Math.min(firstDrop, Math.floor(spare(key)));
+
   // Where the ripple spreads from and Gold Rush's rays turn: the middle of
-  // what heads the first page.
-  const anchor = { x: width / 2, y: contentTop + HERO / 2 };
+  // what heads the first page. A celebration lays its pieces out once, as it
+  // mounts, so it waits for the page's place to be known.
+  const anchor = { x: width / 2, y: topOf("overview") + HERO / 2 };
+  const playing = measured ? celebration : null;
 
   const body = (key: PageKey) => {
     switch (key) {
@@ -114,46 +135,56 @@ export default function WorkoutSummaryPages({ story, isKg, photos, week, content
   };
 
   return (
-    <View style={[styles.root, { backgroundColor: t.bg }]}>
-      <Reanimated.ScrollView
-        horizontal
-        pagingEnabled
-        bounces={false}
-        showsHorizontalScrollIndicator={false}
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        style={StyleSheet.absoluteFill}
-      >
-        {pages.map((key, i) => (
-          <ScrollView
-            key={key}
-            style={{ width }}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingTop: contentTop, paddingBottom: endPad, flexGrow: 1 }}
-          >
-            {i === 0 && celebration ? (
-              <Celebration kind={celebration.kind} layer="back" clock={celebration.clock} top={contentTop} anchor={anchor} onLight={!isDark} />
-            ) : null}
-            {body(key)}
-          </ScrollView>
-        ))}
-      </Reanimated.ScrollView>
+    <View style={styles.root}>
+      <Animated.View style={[StyleSheet.absoluteFill, { opacity }]}>
+        <Reanimated.ScrollView
+          horizontal
+          pagingEnabled
+          bounces={false}
+          showsHorizontalScrollIndicator={false}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          style={StyleSheet.absoluteFill}
+        >
+          {pages.map((key, i) => (
+            <ScrollView
+              key={key}
+              style={{ width }}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingTop: topOf(key), paddingBottom: endPad, flexGrow: 1 }}
+            >
+              {i === 0 && playing ? (
+                <Celebration kind={playing.kind} layer="back" clock={playing.clock} top={contentTop} anchor={anchor} onLight={!isDark} />
+              ) : null}
+              <View onLayout={e => onBodyLayout(key, e.nativeEvent.layout.height)}>{body(key)}</View>
+            </ScrollView>
+          ))}
+        </Reanimated.ScrollView>
 
-      {/* Words scrolled down fade under the buttons rather than meeting them
-          head on. */}
-      <LinearGradient
-        pointerEvents="none"
-        colors={[ink.bgClear, t.bg]}
-        locations={[0, 0.55]}
-        style={[styles.footFade, { height: footH + 28 }]}
-      />
+        {/* Words scrolled down fade under the buttons rather than meeting them
+            head on. */}
+        <LinearGradient
+          pointerEvents="none"
+          colors={[ink.bgClear, t.bg]}
+          locations={[0, 0.55]}
+          style={[styles.footFade, { height: footH + 28 }]}
+        />
+      </Animated.View>
+
+      {/* Never faded: the buttons' glass is in it. */}
       <View onLayout={onFootLayout} style={[styles.foot, { paddingBottom: insets.bottom + 20 }]}>
-        {pages.length > 1 ? <Dots count={pages.length} width={width} scrollX={scrollX} on={ink.dotOn} idle={ink.dotIdle} /> : null}
+        {pages.length > 1 ? (
+          <Animated.View pointerEvents="none" style={{ opacity }}>
+            <Dots count={pages.length} width={width} scrollX={scrollX} on={ink.dotOn} idle={ink.dotIdle} />
+          </Animated.View>
+        ) : null}
         {footer}
       </View>
 
-      {celebration ? (
-        <Celebration kind={celebration.kind} layer="front" clock={celebration.clock} top={contentTop} anchor={anchor} onLight={!isDark} />
+      {playing ? (
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity }]}>
+          <Celebration kind={playing.kind} layer="front" clock={playing.clock} top={contentTop} anchor={anchor} onLight={!isDark} />
+        </Animated.View>
       ) : null}
     </View>
   );

@@ -1,8 +1,13 @@
 import React, { type ComponentType } from "react";
 import { View, StyleSheet } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { ICON_GRADIENT, ON_FILL, iconGradient } from "../constants/theme";
+import { ICON_GRADIENT, ON_FILL } from "../constants/theme";
 import { haloGlow } from "../constants/buttons";
+import { useBadgeLook } from "./AiBadgeTrial";
+
+/** TRIAL (components/AiBadgeTrial): a soft white shine from the top. */
+const SHEEN = ["rgba(255, 255, 255, 0.45)", "rgba(255, 255, 255, 0)"] as const;
+const SHEEN_ALONG = { start: { x: 0.5, y: 0 }, end: { x: 0.5, y: 0.65 } };
 
 // ─── The AI's badge ───────────────────────────────────────────────────────────
 // One of the AI's marks (Insights' logo A, the Program Builder's logo B) on a
@@ -31,7 +36,7 @@ interface Props {
 }
 
 export default function AiBadge({ Mark, size, radius, markSize, isDark, glow = 0.7, glowRadius = 6 }: Props) {
-  const gradient = iconGradient(isDark);
+  const gradient = useBadgeLook(isDark);
   return (
     <View
       style={[
@@ -45,6 +50,7 @@ export default function AiBadge({ Mark, size, radius, markSize, isDark, glow = 0
         end={ICON_GRADIENT.end}
         style={[styles.badge, { width: size, height: size, borderRadius: radius }]}
       >
+        {gradient.sheen ? <LinearGradient pointerEvents="none" colors={SHEEN} start={SHEEN_ALONG.start} end={SHEEN_ALONG.end} style={[StyleSheet.absoluteFill, { borderRadius: radius }]} /> : null}
         <Mark size={markSize} color={ON_FILL} />
       </LinearGradient>
     </View>

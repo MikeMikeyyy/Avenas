@@ -18,7 +18,6 @@ import Svg, { Path } from "react-native-svg";
 import * as Haptics from "expo-haptics";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import NeuCard, { NEU_BG, NEU_BG_DARK } from "../components/NeuCard";
-import BounceButton from "../components/BounceButton";
 import GlassButton from "../components/GlassButton";
 import NotesSaveKey from "../components/NotesSaveKey";
 import CollapsibleCard from "../components/CollapsibleCard";
@@ -33,12 +32,12 @@ import SupersetSheet from "../components/SupersetSheet";
 import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "../components/SheetChrome";
 import { TimeRow, computeDurationMins, fmtDurationMins, fmtTimeVal, stampSession, type WorkoutTime } from "../components/TimeWheelPicker";
 import SessionDurationLine from "../components/SessionDurationLine";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, DANGER_BRIGHT, CARD_SHADE, CARD_SHADE_DARK, accentTextColor, dropTextColor } from "../constants/theme";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, DANGER_BRIGHT, ON_FILL, CARD_SHADE, CARD_SHADE_DARK, accentTextColor, dropTextColor } from "../constants/theme";
 import { isDropSet, kindAfterTap, kindInWords, setLabels, withKind } from "../utils/setMarks";
 import { useSetLogging } from "../hooks/useSetLogging";
-import { cardButton, CARD_BUTTON_BORDER, darkGlow, glowOpacity, haloGlow, pillGlow, PILL_H, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../constants/buttons";
+import { cardButton, CARD_BUTTON_BORDER, darkGlow, glowOpacity, pillGlow, PILL_H, PILL_H_XS, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../constants/buttons";
 import {
-  PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, logDraftKey,
+  PROGRAMS_KEY, WORKOUT_HISTORY_KEY, logDraftKey,
   type SavedProgram, type CompletedWorkout, type PlannedExercise,
 } from "../constants/programs";
 import { logExercisesFor, loggedExercises, makeLogId, type LogExercise, type LogSet } from "../utils/logWorkout";
@@ -65,7 +64,9 @@ import { exercisePageParams } from "../utils/customExerciseDetails";
 import PrTrophy from "../components/PrTrophy";
 import { useUnit } from "../contexts/UnitContext";
 import { scheduleCloudPush } from "../lib/syncManager";
-import { awardWorkoutAchievements } from "../utils/achievementStore";
+import { saveSessionToHistory } from "../utils/unfinishedSessionStore";
+import { sayNotSaved } from "../utils/saveFailed";
+import { inTurn, readList, writeList } from "../utils/storage";
 import { useTheme } from "../contexts/ThemeContext";
 import BackButton, { BACK_LEFT, BACK_TOP, BACK_SIZE } from "../components/BackButton";
 import { ABOVE_KEYBOARD_TOOLS, scrollEndPadding } from "../constants/floatingBars";
@@ -197,13 +198,9 @@ function TimePickerSheet({ visible, isDark, initialTime, onConfirm, onClear, onC
 
         {/* Confirm */}
         <View style={{ alignItems: "center", paddingHorizontal: 20 }}>
-          <BounceButton onPress={() => { onConfirm(wt); dismiss(); }}>
-            <View style={[s.timeConfirmWrap, darkGlow(s.timeConfirmWrap, isDark)]}>
-              <View style={s.timeConfirmBtn}>
-                <Text style={s.timeConfirmText}>Save Session Time</Text>
-              </View>
-            </View>
-          </BounceButton>
+          <GlassButton brand pill grow size={PILL_H_XS} onPress={() => { onConfirm(wt); dismiss(); }} contentStyle={s.timeConfirmContent} accessibilityLabel="Save session time">
+            <Text style={s.timeConfirmText}>Save Session Time</Text>
+          </GlassButton>
         </View>
         <SheetCloseButton onPress={dismiss} />
       </Animated.View>
@@ -674,13 +671,14 @@ function ExerciseCard({
                       ]
                     );
                   },
-                  icon: <TrashIcon size={13} color={DANGER_BRIGHT} />,
+                  icon: <TrashIcon size={13} color={ON_FILL} />,
                   label: "Remove",
-                  color: DANGER_BRIGHT,
+                  color: ON_FILL,
+                  danger: true,
                 },
-              ].map(({ onPress, icon, label, color }) => (
+              ].map(({ onPress, icon, label, color, danger }) => (
                 <TouchableOpacity key={label} onPress={onPress} activeOpacity={0.8} style={{ flex: 1 }}>
-                  <View style={[s.editChip, cardButton(t)]}>
+                  <View style={[s.editChip, cardButton(t), danger && s.editChipDanger]}>
                     {icon}
                     <Text style={[s.editChipText, { color }]}>{label}</Text>
                   </View>
@@ -1279,20 +1277,29 @@ export default function LogWorkoutScreen() {
       exercises: loggedExercises(exercises, isKg),
     };
 
+    // The history first, by the road every session takes there (its day a
+    // workout day, a backup, and its records checked against every other
+    // workout, before or after its date: saveSessionToHistory). A write that
+    // fails leaves the page as it is, everything entered still in it and in
+    // its draft, to save again, and says so: it used to close as if it had
+    // saved.
     try {
-      const histRaw = await AsyncStorage.getItem(WORKOUT_HISTORY_KEY);
-      const history: CompletedWorkout[] = histRaw ? JSON.parse(histRaw) : [];
-      await AsyncStorage.setItem(WORKOUT_HISTORY_KEY, JSON.stringify([completed, ...history]));
-      // A session logged after the fact can still set a PR or reach a milestone:
-      // it's compared against every other workout, before or after its date.
-      void awardWorkoutAchievements(completed, history, isKg);
+      await saveSessionToHistory(completed, isKg);
+    } catch (e) {
+      if (__DEV__) console.warn("[avenas]", "doSave", WORKOUT_HISTORY_KEY, e);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setSaving(false);
+      sayNotSaved("this workout", { kept: true });
+      return;
+    }
+    // In the history: the draft goes now, so a failure below can't leave it
+    // there to be saved a second time.
+    if (draftKey) {
+      draftLockedRef.current = false;
+      await AsyncStorage.removeItem(draftKey).catch(e => { if (__DEV__) console.warn("[avenas]", "removeItem", draftKey, e); });
+    }
 
-      const datesRaw = await AsyncStorage.getItem(WORKOUT_DATES_KEY);
-      const dates: string[] = datesRaw ? JSON.parse(datesRaw) : [];
-      if (!dates.includes(date)) {
-        await AsyncStorage.setItem(WORKOUT_DATES_KEY, JSON.stringify([...dates, date]));
-      }
-
+    try {
       // Update the owning program: record a free workout's name as an extra, and
       // back-date the start of the run under way when this session predates it.
       // Logging a session you actually did earlier (e.g. you "started" today but
@@ -1301,30 +1308,26 @@ export default function LogWorkoutScreen() {
       // PROGRAM DAY, never of a run that's over or one set to start later, and
       // never into days an earlier run of it had (programsAfterPastLog).
       if (owningProgramId) {
-        const progsRaw = await AsyncStorage.getItem(PROGRAMS_KEY);
-        const progs: SavedProgram[] = progsRaw ? JSON.parse(progsRaw) : [];
-        const { programs: updated, changed } = programsAfterPastLog(progs, {
-          owningProgramId,
-          addToProgramId,
-          programId,
-          date: date ?? "",
-          workoutName: workoutName ?? "",
+        await inTurn(async () => {
+          const progs = await readList<SavedProgram>(PROGRAMS_KEY);
+          const { programs: updated, changed } = programsAfterPastLog(progs, {
+            owningProgramId,
+            addToProgramId,
+            programId,
+            date: date ?? "",
+            workoutName: workoutName ?? "",
+          });
+          if (changed) await writeList(PROGRAMS_KEY, updated);
         });
-        if (changed) await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
         // Its last session, logged after the fact, ends it as one done on the
         // day does (utils/programFinish.ts). After the write above: both
         // write the programs.
         await completeIfFinished();
       }
-
-      // Draft has been committed to history — clear it so reopening this date+workout
-      // starts fresh next time.
-      if (draftKey) {
-        draftLockedRef.current = false;
-        await AsyncStorage.removeItem(draftKey);
-      }
       scheduleCloudPush();
-    } catch {}
+    } catch (e) {
+      if (__DEV__) console.warn("[avenas]", "doSave", PROGRAMS_KEY, e);
+    }
 
     router.back();
   };
@@ -1502,13 +1505,12 @@ export default function LogWorkoutScreen() {
             <Ionicons name="document-text-outline" size={20} color={t.tp} />
           </GlassButton>
           <GlassButton
-            tint={ACCT}
-            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setAddExVisible(true); }}
+            brand
+            onPress={() => setAddExVisible(true)}
             size={ADD_SIZE}
             accessibilityLabel="Add exercise"
-            solidStyle={[s.addGlow, darkGlow(s.addGlow, isDark)]}
           >
-            <Ionicons name="add" size={24} color="#fff" />
+            <Ionicons name="add" size={24} color={ON_FILL} />
           </GlassButton>
         </View>
       </Reanimated.View>
@@ -1636,8 +1638,12 @@ export default function LogWorkoutScreen() {
           solidStyle={s.saveGlow}
           accessibilityLabel="Save workout"
         >
-          <Ionicons name="checkmark-circle" size={18} color={isDark ? APP_DARK.bg : "#fff"} />
-          <Text style={[s.saveBtnText, { color: isDark ? APP_DARK.bg : "#fff" }]}>Save Workout</Text>
+          {ink => (
+            <>
+              <Ionicons name="checkmark-circle" size={18} color={ink} />
+              <Text style={[s.saveBtnText, { color: ink }]}>Save Workout</Text>
+            </>
+          )}
         </GlassButton>
       </Reanimated.View>
 
@@ -1760,6 +1766,8 @@ const s = StyleSheet.create({
   // A button inside the exercise card (cardButton), a point less padding for
   // its hairline.
   editChip:     { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 10 - CARD_BUTTON_BORDER, paddingHorizontal: 8 - CARD_BUTTON_BORDER, borderRadius: PILL_RADIUS },
+  // Remove: red with white words, as every delete button.
+  editChipDanger: { backgroundColor: DANGER_BRIGHT, borderColor: DANGER_BRIGHT },
   editChipText: { fontFamily: FontFamily.semibold, fontSize: 12 },
 
   // Exercise notes
@@ -1772,7 +1780,6 @@ const s = StyleSheet.create({
   notesTogglePlus:    { position: "absolute", top: -4, right: -6, backgroundColor: ACCT, borderRadius: 7, width: 14, height: 14, alignItems: "center", justifyContent: "center" },
   notesTogglePlusText:{ color: "#fff", fontSize: 10, fontFamily: FontFamily.bold, lineHeight: 14 },
   // The solid + only: the glass one is lit by the glass.
-  addGlow:            haloGlow(ACCT, 0.6, 12),
 
   // Session notes — floating card + tick button
   notesInput:     { fontFamily: FontFamily.regular, fontSize: 14, minHeight: 72, lineHeight: 22 },
@@ -1809,7 +1816,6 @@ const s = StyleSheet.create({
   timeRowDivider:  { height: 1, marginVertical: 4 },
   wheelGroup:      { flexDirection: "row", alignItems: "center", gap: 2 },
   wheelColon:      { fontFamily: FontFamily.bold, fontSize: 22, paddingHorizontal: 2 },
-  timeConfirmWrap: { borderRadius: 50, backgroundColor: ACCT, shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.4, shadowRadius: 10 },
-  timeConfirmBtn:  { borderRadius: 50, backgroundColor: ACCT, paddingVertical: 11, paddingHorizontal: 32 },
-  timeConfirmText: { fontFamily: FontFamily.semibold, fontSize: 15, color: "#fff" },
+  timeConfirmContent: { paddingHorizontal: 32 },
+  timeConfirmText: { fontFamily: FontFamily.semibold, fontSize: 15, color: ON_FILL },
 });

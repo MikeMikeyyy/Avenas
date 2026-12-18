@@ -1,20 +1,23 @@
 // utils/celebration.ts
 //
 // Which celebration plays as a workout's story opens (user picks, 2026-12-10,
-// "Workout Complete Redesign" canvas, all six kept): a finished program or a
+// "Workout Complete Redesign" canvas): a finished program or a
 // workout milestone (10, 25, 50, 100, 250, 500) sets off Fireworks; a weight
 // PR, Gold Rush with the trophy, and a rep PR alone, Gold Rush with the medal
 // in the trophy's place; anything else one of the four everyday ones,
-// confetti cannons, streamers, ripple or sparkles, never the same twice in a
-// row (the last one kept, CELEBRATION_KEY). Reduce Motion plays none
+// confetti falling, streamers, ripple or sparkles, never the same twice in a
+// row (the last one kept, LAST_CELEBRATION_KEY). The canvas's confetti cannons
+// had the falling confetti's turn until 2026-12-13 (user request: they didn't
+// like them after a workout); they play only as the app tour ends
+// (components/tour/AppTour.tsx). Reduce Motion plays none
 // (components/celebrations/Celebration.tsx).
 //
 // Pure (scripts/verify-workout-story.ts).
 
-export type CelebrationKind = "cannons" | "streamers" | "ripple" | "sparkles" | "gold" | "fireworks";
+export type CelebrationKind = "confetti" | "cannons" | "streamers" | "ripple" | "sparkles" | "gold" | "fireworks";
 
 /** The everyday four, taken in turn at random. */
-export const EVERYDAY: readonly CelebrationKind[] = ["cannons", "streamers", "ripple", "sparkles"];
+export const EVERYDAY: readonly CelebrationKind[] = ["confetti", "streamers", "ripple", "sparkles"];
 
 export type Celebration = { kind: CelebrationKind; /** Gold Rush's mark. */ mark?: "trophy" | "medal" };
 

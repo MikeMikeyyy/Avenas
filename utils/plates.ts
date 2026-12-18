@@ -326,10 +326,14 @@ export function loadFor(
   return { side, achieved, exact: left === 0 && target % sides === 0 };
 }
 
-/** A side as words: "25 · 25 · 10". */
+/** A side as words, plates the same counted together as the calculator counts
+ *  them: "25×2 · 10". */
 export function sideLabel(side: readonly number[]): string {
-  return side.map(p => trimNumber(p, 2)).join(" · ");
+  return sideCounts(side).map(plateWords).join(" · ");
 }
+
+const plateWords = ({ plate, count }: { plate: number; count: number }) =>
+  count > 1 ? `${trimNumber(plate, 2)}×${count}` : trimNumber(plate, 2);
 
 /** A side grouped: [25, 25, 10] → [{ plate: 25, count: 2 }, { plate: 10, count: 1 }]. */
 export function sideCounts(side: readonly number[]): { plate: number; count: number }[] {
@@ -341,17 +345,17 @@ export function sideCounts(side: readonly number[]): { plate: number; count: num
   return out;
 }
 
-/** What changes on each side between two sets, in words: "+2.5 a side",
- *  "Take off 10 a side", "15 off, 20 on", or null when nothing does. On one
- *  side, without the "a side". */
-export function changeLabel(from: readonly number[], to: readonly number[], sides: PlateSides = 2): string | null {
+/** What comes off each side and what goes on between two sets, in as few words
+ *  as say it: "−15" and "+20", "" for a half with none. */
+export type PlateChange = { off: string; on: string };
+
+/** The change between two sets, or null when there's none: `off` "−25×2 −10",
+ *  `on` "+20". A minus sign, never a hyphen. */
+export function changeLabel(from: readonly number[], to: readonly number[]): PlateChange | null {
   const { off, on } = plateChange(from, to);
-  const words = (ps: number[]) => ps.map(p => trimNumber(p, 2)).join(" + ");
-  const aSide = sides === 2 ? " a side" : "";
   if (off.length === 0 && on.length === 0) return null;
-  if (off.length === 0) return `+${words(on)}${aSide}`;
-  if (on.length === 0) return `Take off ${words(off)}${aSide}`;
-  return `${words(off)} off, ${words(on)} on`;
+  const words = (sign: string, ps: number[]) => sideCounts(ps).map(c => sign + plateWords(c)).join(" ");
+  return { off: words("−", off), on: words("+", on) };
 }
 
 /** The weight a weight box holds, as a number, or null for none. */
@@ -409,7 +413,28 @@ export type PlateRow = TickableSet & { weight: string; kind: string; planned?: n
  *  bar now, and the change between. `noBar`: a machine's plates alone or a
  *  lift's 0 bar, so no plates reads "No plates", never "Just the bar".
  *  `sides`: how many sides have those plates. */
-export type PlateLineInfo = { flatIdx: number; weight: number | null; side: number[]; fromSide: number[]; change: string | null; noBar: boolean; sides: PlateSides };
+export type PlateLineInfo = { flatIdx: number; weight: number | null; side: number[]; fromSide: number[]; change: PlateChange | null; noBar: boolean; sides: PlateSides };
+
+/** The line's words: a lead and what follows it, each "" when it has none, and
+ *  whether they're a side's ("a side" after them). */
+export type PlateLineWords = { off: string; on: string; plates: string; aSide: boolean };
+
+/**
+ * What the line says, one thing alone (user report, 2026-12-16: a heavy side
+ * and its change together were too much for a line, and both were cut short
+ * with "…"): what to change when there's a change, else the side's plates (the
+ * lift's first set, and a set at the weight the bar is at). The side whole is
+ * still there either way, drawn beside it, and a tap has it in full. With no
+ * plates on at all that's what it says, whatever came off; with no weight to
+ * go on, it offers the calculator.
+ */
+export function plateLineWords(info: Pick<PlateLineInfo, "weight" | "side" | "change" | "noBar" | "sides">): PlateLineWords {
+  const plain = (plates: string): PlateLineWords => ({ off: "", on: "", plates, aSide: false });
+  if (info.weight === null) return plain("Plate Calculator");
+  if (info.side.length === 0) return plain(info.noBar ? "No plates" : "Just the bar");
+  const aSide = info.sides === 2;
+  return info.change ? { ...info.change, plates: "", aSide } : { off: "", on: "", plates: sideLabel(info.side), aSide };
+}
 
 /**
  * The row a lift is up to, by the session's own rule (utils/nextSet.ts) on the
@@ -436,7 +461,7 @@ export function plateRowUpNext(rows: readonly PlateRow[]): number | null {
  * when we are up to it"; a set with no weight had no line, so a warm-up new
  * since last time went without while the one above had it). The change is
  * from the plates on the bar now (sideOnBar), so it's what a lifter would do:
- * 140 kg then 145, "+2.5 a side"; none before a set is ticked, which would
+ * 140 kg then 145, a 2.5 on each side; none before a set is ticked, which would
  * only say its plates again. Null: every set ticked.
  */
 export function plateLineFor(
@@ -453,7 +478,7 @@ export function plateLineFor(
   const onBar = sideOnBar(rows, kind, mine, lift, sides);
   const side = weight === null ? [] : loadFor(weight, bar, mine.plates, onBar, sides).side;
   const ticked = rows.some(r => r.done);
-  return { flatIdx: next, weight, side, fromSide: onBar, change: ticked && weight !== null ? changeLabel(onBar, side, sides) : null, noBar: bar === 0, sides };
+  return { flatIdx: next, weight, side, fromSide: onBar, change: ticked && weight !== null ? changeLabel(onBar, side) : null, noBar: bar === 0, sides };
 }
 
 /** What's on each side of the bar (or its one side) now: the ticked sets in the order they were

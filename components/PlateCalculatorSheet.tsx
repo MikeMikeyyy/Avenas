@@ -174,6 +174,7 @@ function PlateCalculatorSheet({
     <SimpleSheet
       visible={visible}
       onClose={onClose}
+      stepKey={step}
       keyboardKey={false}
       footer={close => (step === "plates" ? (
         <View style={styles.footRow}>

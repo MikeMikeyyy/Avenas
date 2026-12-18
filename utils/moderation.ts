@@ -16,6 +16,7 @@ import { getJSON, setJSON, removeKey } from "./storage";
 import { insertReportRow } from "../lib/reports";
 import { getMyUid, isCloudContactId } from "../lib/chat";
 import { deleteForMeOnServer, fetchMessageHides, hideMessagesOnServer, undoDeleteForMeOnServer } from "../lib/hiddenMessages";
+import { wordsOf, type BoardPost } from "./groupBoard";
 import { hidesToSend, listChanged, mergeHides, type MessageHides, type ServerHide } from "./messageHides";
 import { deleteBlock, fetchMyBlocks, insertBlock, type ServerBlock } from "../lib/blocks";
 import {
@@ -280,6 +281,22 @@ export async function reportMessage(
     createdAtISO: new Date().toISOString(),
   });
   await hideMessage(message.id);
+}
+
+/** Report a post or a poll on a group's board (0081), with what it said, so a
+ *  delete doesn't take the words with it. It stays on the board: it's the
+ *  group's, and blocking whoever wrote it takes their posts off mine (0040). */
+export async function reportPost(post: BoardPost, reason: ReportReason): Promise<void> {
+  await appendReport({
+    id: newId("report"),
+    kind: "post",
+    contactId: post.author.id,
+    contactName: post.author.name,
+    reason,
+    messageId: post.id,
+    messageText: wordsOf(post),
+    createdAtISO: new Date().toISOString(),
+  });
 }
 
 async function appendReport(report: Report): Promise<void> {

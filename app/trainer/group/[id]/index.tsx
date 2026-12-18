@@ -6,10 +6,11 @@
 // and member count as the page's title (the owner taps them to manage the
 // group); two tiles, Group Chat in orchid (its unread count as "3 new
 // messages") and Programs (orange while reviews wait on a coach, periwinkle
-// with something to accept); Group Activity, the week's numbers over the
-// latest wins; then Members, one line each in one card, with search and an
-// add: the owner's
-// opens Manage Group, a trainer of the group's opens Invite People
+// with something to accept); the Board, what the owner and the trainers have
+// put up for everyone (components/trainer/BoardSection.tsx; 0081, user
+// request, 2026-12-13); Group Activity, the week's numbers over the latest
+// wins; then Members, one line each in one card, with search and an add: the
+// owner's opens Manage Group, a trainer of the group's opens Invite People
 // (components/trainer/GroupInviteSheet.tsx; 0071, user request, 2026-11-30).
 // A member's row opens their sheet (components/trainer/GroupMemberSheet.tsx,
 // which the member list in group-edit.tsx shares), Report included, and the
@@ -52,6 +53,7 @@ import GroupAvatar from "../../../../components/trainer/GroupAvatar";
 import SimpleSheet from "../../../../components/trainer/SimpleSheet";
 import GroupMemberSheet from "../../../../components/trainer/GroupMemberSheet";
 import HubTile from "../../../../components/trainer/HubTile";
+import BoardSection from "../../../../components/trainer/BoardSection";
 import GroupInviteSheet from "../../../../components/trainer/GroupInviteSheet";
 import KeyboardDismissButton from "../../../../components/KeyboardDismissButton";
 import GroupChatIcon from "../../../../components/icons/GroupChatIcon";
@@ -92,6 +94,7 @@ import { useUnit } from "../../../../contexts/UnitContext";
 import WinRow from "../../../../components/trainer/WinRow";
 import WeekRecap from "../../../../components/trainer/WeekRecap";
 import { shownWins, weekPrs, weekRecapStats, type SharedWin } from "../../../../utils/groupWins";
+import type { GroupBoard } from "../../../../utils/groupBoard";
 import {
   fetchGroupMemberStatus, fetchGroupMembers, isNotTrainerAccountError, leaveGroup, setGroupMemberRole, setGroupMembers, subscribeToGroup,
 } from "../../../../lib/groups";
@@ -180,6 +183,7 @@ export default function GroupPageScreen() {
     memberStatus,
     wins,
     week,
+    board,
     myUid,
   } = page ?? EMPTY_GROUP_PAGE;
   const blockedMembers = useMemo(() => new Set(blockedMemberIds ?? []), [blockedMemberIds]);
@@ -373,6 +377,11 @@ export default function GroupPageScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     router.navigate({ pathname: "/trainer/group/[id]/wins", params: { id: groupId, name: displayName } });
   }, [router, groupId, displayName]);
+
+  /** Something on the board changed here: a vote, a join, a post. */
+  const onBoard = useCallback((change: (b: GroupBoard) => GroupBoard) => {
+    setPage(p => (p?.board ? { ...p, board: change(p.board) } : p));
+  }, []);
 
   // A shared workout's story (app/trainer/group/[id]/workout.tsx).
   const openWorkout = useCallback((w: SharedWin) => {
@@ -793,6 +802,20 @@ export default function GroupPageScreen() {
               accessibilityLabel={`Programs, ${programsTile.line}`}
             />
           </View>
+
+          {/* None till it's been read (a database without 0081, or a first
+              visit offline), as Group Activity's card. */}
+          {board ? (
+            <BoardSection
+              groupId={groupId}
+              groupName={displayName}
+              me={{ uid: myUid, owns: !!group?.isOwner, coaches: iCoachGroup }}
+              board={board}
+              members={members}
+              blocked={blockedMembers}
+              onBoard={onBoard}
+            />
+          ) : null}
 
           {/* Group Activity (Recent Wins until 2026-12-10; utils/groupWins.ts;
               user request and canvas pick A, 2026-11-26): the group's PRs,

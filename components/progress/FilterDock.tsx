@@ -76,11 +76,13 @@ function DockButton({ item, rest, slot, own, leads, scroll }: {
   const smallStyle = useAnimatedStyle(() => ({ opacity: smallFaceOpacity(mergeProgress(scroll.value, own.from, own.to)) }));
 
   // A row's glass, once it starts to leave its card (iOS dissolves it in).
+  // Read out of the item first: a worklet copies everything it names to the UI
+  // thread, and the whole item is its faces' React elements too.
   const [glassOn, setGlassOn] = useState(false);
+  const glassOnLeave = item.glassOnLeave === true;
   useAnimatedReaction(
-    () => item.glassOnLeave === true && mergeProgress(scroll.value, own.from, own.to) > 0.04,
+    () => glassOnLeave && mergeProgress(scroll.value, own.from, own.to) > 0.04,
     (on, was) => { if (on !== was) runOnJS(setGlassOn)(on); },
-    [item.glassOnLeave, own.from, own.to],
   );
 
   return (

@@ -38,6 +38,7 @@ export const APP_LIGHT = {
   field: "rgba(0,0,0,0.04)",  // a search field on the page — see the note on APP_DARK.field
   sheetLine: "rgba(30,39,56,0.2)",  // a line between rows on a sheet — see the note on APP_DARK.sheetLine
   quietCtrl: "rgba(30,39,56,0.1)",  // a grey button on the page — see the note on APP_DARK.quietCtrl
+  glassCtrl: "rgba(30,39,56,0.24)",  // a grey glass button on a glass bar — see the note on APP_DARK.glassCtrl
 } as const;
 
 // Graphite (dark): a near-black page under charcoal cards, neutral rather than
@@ -102,6 +103,11 @@ export const APP_DARK = {
   // it's ctrl's, which is already a grey. No shadow: through a see-through
   // fill it reads as a smudge.
   quietCtrl: "rgba(255,255,255,0.12)",
+  // The grey behind a glass button that stands on glass (the workout bar's
+  // −15s, +15s, pause and discard): over twice quietCtrl, which under clear
+  // glass was the bar's own colour (user report, 2026-12-17: "hard to see them
+  // when they are the same colour as the background").
+  glassCtrl: "rgba(255,255,255,0.26)",
 } as const;
 
 // ─── Brand accent ─────────────────────────────────────────────────────────────
@@ -123,14 +129,16 @@ export const ACCT = "#1deca0";
 // murky ring. So light has its own: each stop pushed out to the most saturated
 // version of itself the phone draws, as ORB_GRADS's are (the same numbers read
 // as Display P3, clipped to sRGB, which is what a wide-colour monitor shows
-// them as: #00E487 into #00AAE9), then taken 38% of the way to white (user
+// them as: #00E487 into #00AAE9), then taken 50% of the way to white (user
 // requests, the same day: still "too dark" on light, "a little more faded and
-// vibrant", so 30%; then "a tiny bit paler so it seems nicer and smoother"),
-// which leaves its green end a little lighter than the flat green was. The
-// glow is at `glowShare` of its strength, so the white round it is no darker
-// than the green's glow left it. The white mark reads on it much as it did on
-// the flat green's 1.5:1 (1.5:1 at the green end, 1.9:1 at the blue): paler than
-// this and it starts to go.
+// vibrant", so 30%; then "a tiny bit paler so it seems nicer and smoother",
+// so 38%; then, beside the green glass buttons, "really dark mainly in light
+// mode", so 50%, picked on the phone from paler, more vivid and a white shine,
+// 2026-12-18), which leaves its green end lighter than the flat green was. The
+// glow is at `glowShare` of its strength, lighter than at 38% (0.75), so the
+// white round it is no darker than the badge. The white mark is fainter on it
+// than on the flat green's 1.5:1 (about 1.3:1 at the green end, 1.5:1 at the
+// blue): it was picked seeing that.
 //
 // `ink` is the gradient as WORDS: the name beside the badge at the top of the
 // AI's chats (components/GradientText.tsx; user request, the same day: the
@@ -143,8 +151,7 @@ export const ACCT = "#1deca0";
 //
 // `line` is the gradient as a LINE round something, in both themes: the app
 // tour's round the open page's button in the tab bar (components/tour/
-// TourSpotlight.tsx) and the one that flows round Complete Workout
-// (components/FlowOutline.tsx). It's the pushed stops as they come, the most
+// TourSpotlight.tsx). It's the pushed stops as they come, the most
 // saturated, since a thin line between a button and the page loses the paler
 // pairs.
 export const ICON_GRADIENT = {
@@ -152,12 +159,35 @@ export const ICON_GRADIENT = {
   end: { x: 1, y: 1 },
   line: ["#00E487", "#00AAE9"] as const,
   dark:  { colors: ["#5EE08F", "#3AA7E3"] as const, glow: "#4CC4B9", glowShare: 1, ink: ["#5EE08F", "#3AA7E3"] as const },
-  light: { colors: ["#61EEB5", "#61CAF1"] as const, glow: "#61DCD3", glowShare: 0.75, ink: ["#009D5C", "#0093CA"] as const },
+  light: { colors: ["#80F2C3", "#80D5F4"] as const, glow: "#80E3DC", glowShare: 0.6, ink: ["#009D5C", "#0093CA"] as const },
 } as const;
 
 /** The app icon's gradient for the theme: its colours, what glows round it, and it as words. */
 export function iconGradient(isDark: boolean) {
   return isDark ? ICON_GRADIENT.dark : ICON_GRADIENT.light;
+}
+
+// The app's green BUTTON: the one a page or a pop-up is for (Accept, Send, Save,
+// an add), in the app icon's green going to light blue, corner to corner like
+// the AI's badges (user request, 2026-12-17: every green button glassy, with
+// "some nice light blue to match our app icon design"). GlassButton's `brand`
+// draws it behind clear glass (components/GlassButton.tsx), SheetPill's
+// `primary` through that. Picked on the phone from several: dark is the badge's
+// own pair ("perfect"). On light the badge's was liked, its white words a
+// little hard to read, so each end is taken a fifth of the way to the gradient's
+// ink (from the badge's light colours as they were then, 38% to white; the badge
+// went paler on 2026-12-18 and the buttons stayed), where white reads at 1.7:1 and 2.1:1 from the badge's 1.5:1 and 1.9:1.
+// `glow` is what glows round it where there's no glass.
+//
+// A button only. A tick, a dot, a chart, a switch, a picked chip stays ACCT.
+export const GREEN_BUTTON = {
+  dark:  { colors: ["#5EE08F", "#3AA7E3"] as const, glow: "#4CC4B9" },
+  light: { colors: ["#4EDEA3", "#4EBFE9"] as const, glow: "#4ECFC6" },
+} as const;
+
+/** The green button's two colours for the theme, and its glow. */
+export function greenButton(isDark: boolean) {
+  return isDark ? GREEN_BUTTON.dark : GREEN_BUTTON.light;
 }
 
 // The exercise illustrations' own studio backdrop, top to bottom (sampled from
@@ -314,6 +344,22 @@ export function chatOrchid(isDark: boolean): string {
 /** A group chat's words. */
 export function chatOrchidText(isDark: boolean): string {
   return isDark ? CHAT_ORCHID_INK_DARK : CHAT_ORCHID_INK;
+}
+
+// ─── Group board ──────────────────────────────────────────────────────────────
+// A group's board on its page: what a post is (PROGRAM, POLL), when a program
+// starts, and the weeks of it gone, the poll's answer that's mine and how far
+// each one has got. The aurora's sky, as it's drawn on the canvas its layout
+// was picked from (2026-12-13), so it reads apart from the page's green Join
+// and its chat's orchid. Marks are BOARD_SKY (AVATAR_HUES' sky tint); words are
+// BOARD_SKY_INK on a light card (6.1:1), lifted on dark.
+export const BOARD_SKY          = "#38C8F2";
+export const BOARD_SKY_INK      = "#0A6A8A";
+export const BOARD_SKY_INK_DARK = "#6FDCFF";
+
+/** The board's words, and the small icons beside them. */
+export function boardSkyText(isDark: boolean): string {
+  return isDark ? BOARD_SKY_INK_DARK : BOARD_SKY_INK;
 }
 
 // ─── A person's or group's own colour ─────────────────────────────────────────
@@ -590,7 +636,8 @@ export const ORB_PASTEL_GLOW = { light: 0.4, dark: 0.24 } as const;
 export const TIMER_GRADIENT = [AURORA.sky, ACCT] as const;
 
 /** The timer dial's quiet marks: the ring's track and the ticks not yet lit.
- *  Lit ticks are the accent, deepened on light as small marks need. */
+ *  Lit ticks are the accent on dark, and on light the page's dark text colour
+ *  (user request, 2026-12-17: they were ACCT_DEEP, "not dark green"). */
 // `face` is the dial's face, top left to bottom right: lit from the top left
 // as a raised card is, so it reads as a smooth raised circle (user request,
 // 2026-11-21: the inset face cast a dark shadow up-left and a white glow
@@ -621,7 +668,7 @@ export function timerDialInk(isDark: boolean): {
         ],
       }
     : {
-        track: "rgba(136,150,175,0.28)", tickOff: "rgba(94,107,130,0.45)", tickOn: ACCT_DEEP,
+        track: "rgba(136,150,175,0.28)", tickOff: "rgba(94,107,130,0.45)", tickOn: APP_LIGHT.tp,
         face: ["#FFFFFF", "#E2E8F0"],
         rim: 1,
         faceShadows: [
@@ -758,6 +805,31 @@ export const BTN_SLATE_SHADE = "rgba(0,0,0,0.45)";
 // Words and icons on a filled button (ACCT, DANGER_BRIGHT, BTN_SLATE), in
 // both themes. On the off-white BTN_SLATE_DARK they're APP_DARK.bg instead.
 export const ON_FILL = "#ffffff";
+
+// ─── A button that's off ─────────────────────────────────────────────────────
+// One with nothing to do yet, or that can't work offline (Filter sessions' "No
+// sessions to show", the builder's Next before the program has a name). Its
+// colour fades to this share and its words stay whole, or they can't be read
+// (user report, 2026-12-18: "that greyed out white text is so hard to read").
+// They faded with it: white at 40% on the pale colour left was 1.1 to 1 on
+// light. Whole, white is only 1.2 there, the colour being near white itself,
+// so on light they go to the app's dark ink (7 to 11 to 1), and on dark, where
+// it fades to something dark, they're white (5 to 10). On a plain white or grey
+// button they're the app's grey (`ts`), which says off there.
+export const OFF_FILL = 0.4;
+
+/** What a button's filled with (#rrggbb, or an rgba() of the theme's) once it's off. */
+export function offFill(fill: string): string {
+  const rgba = /^rgba\((.+),\s*([\d.]+)\)$/.exec(fill);
+  if (rgba) return `rgba(${rgba[1]},${+(Number(rgba[2]) * OFF_FILL).toFixed(3)})`;
+  return `${fill}${Math.round(OFF_FILL * 255).toString(16).padStart(2, "0")}`;
+}
+
+/** Words and icons on a filled button, on or off. */
+export function fillInk(fill: string, isDark: boolean, off = false): string {
+  if (off) return isDark ? ON_FILL : APP_LIGHT.tp;
+  return fill === BTN_SLATE_DARK ? APP_DARK.bg : ON_FILL;
+}
 
 // Behind a chat's photo or video opened full screen (components/trainer/
 // MediaViewer.tsx), in both themes: black, as every photo viewer's, so the

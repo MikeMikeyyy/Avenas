@@ -16,13 +16,13 @@ import { useCallback, useEffect, useState } from "react";
 import { Animated, Easing, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import SheetPill from "../SheetPill";
 import GroupAvatar from "../trainer/GroupAvatar";
 import PersonRow, { PERSON_AVATAR, Tick } from "../trainer/PersonRow";
 import { SHEET_DIM, SHEET_TOP_GAP, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "../SheetChrome";
-import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../../constants/theme";
-import { darkGlow, pill, pillGlow, PILL_H_SM } from "../../constants/buttons";
+import { APP_DARK, APP_LIGHT, FontFamily } from "../../constants/theme";
+import { PILL_H_SM } from "../../constants/buttons";
 import { CARD_META } from "../../constants/cards";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useSheetDrag } from "../../hooks/useSheetDrag";
@@ -46,16 +46,19 @@ export default function ShareToGroupSheet({ visible, groups, sharing, onShare, o
   const [slideY] = useState(() => new Animated.Value(screenH));
   const [dim] = useState(() => new Animated.Value(0));
 
-  // Drawn while open and while it slides away; ticks start afresh each time.
+  // Drawn while open and while it slides away, read off `visible` on every
+  // render, never only as it opens: set just then, a setDrawn(false) React still
+  // had waiting was played after it and took the sheet away with the summary
+  // still holding it open, so Share to Group did nothing from then on (user
+  // report, 2026-12-16).
   const [drawn, setDrawn] = useState(visible);
+  if (visible && !drawn) setDrawn(true);
+  // Ticks start afresh each time.
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [wasVisible, setWasVisible] = useState(visible);
   if (visible !== wasVisible) {
     setWasVisible(visible);
-    if (visible) {
-      setDrawn(true);
-      setPicked(new Set(groups.length === 1 ? [groups[0].id] : []));
-    }
+    if (visible) setPicked(new Set(groups.length === 1 ? [groups[0].id] : []));
   }
 
   useEffect(() => {
@@ -64,13 +67,17 @@ export default function ShareToGroupSheet({ visible, groups, sharing, onShare, o
         Animated.timing(slideY, { toValue: 0, duration: 340, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
         Animated.timing(dim, { toValue: 1, duration: 280, useNativeDriver: true }),
       ]).start();
-    } else {
+    } else if (drawn) {
+      // Never as it mounts shut: there's nothing to slide away.
       Animated.parallel([
         Animated.timing(slideY, { toValue: screenH, duration: SHARE_SHEET_OUT_MS, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
         Animated.timing(dim, { toValue: 0, duration: 200, useNativeDriver: true }),
-      ]).start(() => setDrawn(false));
+      ]).start(({ finished }) => {
+        // Opened again on its way out, it stays.
+        if (finished) setDrawn(false);
+      });
     }
-  }, [visible, screenH, slideY, dim]);
+  }, [visible, drawn, screenH, slideY, dim]);
 
   const close = useCallback(() => onClose(), [onClose]);
   const drag = useSheetDrag({ slideY, backdrop: dim, onClose: close });
@@ -121,17 +128,19 @@ export default function ShareToGroupSheet({ visible, groups, sharing, onShare, o
             </View>
           </ScrollView>
           <View style={styles.actions}>
-            <BounceButton
-              onPress={canShare ? () => onShare(chosen) : undefined}
+            <GlassButton
+              brand
+              pill
+              grow
+              size={PILL_H_SM}
+              contentStyle={styles.shareContent}
+              onPress={() => onShare(chosen)}
+              disabled={!canShare}
               needsConnection
-              accessibilityRole="button"
               accessibilityLabel={label}
-              accessibilityState={{ disabled: !canShare }}
             >
-              <View style={[styles.share, darkGlow(styles.share, isDark), !canShare && styles.off]}>
-                <Text style={styles.shareText}>{label}</Text>
-              </View>
-            </BounceButton>
+              {ink => <Text style={[styles.shareText, { color: ink }]}>{label}</Text>}
+            </GlassButton>
             <SheetPill label="Cancel" variant="cancel" onPress={close} style={{ marginTop: 8 }} />
           </View>
           <SheetCloseButton onPress={close} />
@@ -153,7 +162,6 @@ const styles = StyleSheet.create({
   meta: { ...CARD_META },
   actions: { paddingHorizontal: 20, paddingTop: 12 },
   // A group's name wraps on it rather than being cut short.
-  share: { ...pill(PILL_H_SM), paddingVertical: 10, backgroundColor: ACCT, ...pillGlow(ACCT, 0.4) },
-  shareText: { fontFamily: FontFamily.bold, fontSize: 15, color: ON_FILL, textAlign: "center", flexShrink: 1 },
-  off: { opacity: 0.4 },
+  shareContent: { paddingVertical: 10 },
+  shareText: { fontFamily: FontFamily.bold, fontSize: 15, textAlign: "center", flexShrink: 1 },
 });

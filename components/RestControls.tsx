@@ -13,18 +13,17 @@
 // green line round the pill's edge, through the rounded ends, which the user
 // went off once the timer had its ring.
 
-import { useEffect } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { Animated, StyleSheet, Text, View } from "react-native";
 import Reanimated, { Easing, useAnimatedProps, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import Svg, { Circle, Defs, LinearGradient as SvgGradient, Stop } from "react-native-svg";
 import { LinearGradient } from "expo-linear-gradient";
 
-import BounceButton from "./BounceButton";
+import GlassButton, { GLASS } from "./GlassButton";
 import DumbbellIcon from "./DumbbellIcon";
 import { useRestTimer } from "../contexts/RestTimerContext";
-import { ACCT, APP_DARK, APP_LIGHT, FontFamily, TIMER_GRADIENT } from "../constants/theme";
-import { darkGlow, PILL_RADIUS } from "../constants/buttons";
-import { barButtonFill } from "../constants/floatingBars";
+import { ACCT, APP_DARK, APP_LIGHT, FontFamily, TIMER_GRADIENT, ON_FILL } from "../constants/theme";
+import { BAR_BTN, barButtonFill } from "../constants/floatingBars";
 
 const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
 
@@ -57,7 +56,7 @@ export function useRestProgress(): SharedValue<number> {
 
 /** The pill's countdown: a gradient ring round a small dumbbell, draining
  *  anticlockwise back to the top, the timer's dial in miniature. */
-export function RestRing({ progress, isDark }: { progress: SharedValue<number>; isDark: boolean }) {
+export function RestRing({ progress, isDark, glass = false }: { progress: SharedValue<number>; isDark: boolean; /** On a glass bar: its track is see-through. */ glass?: boolean }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   const c = REST_RING / 2;
   const circ = 2 * Math.PI * RING_R;
@@ -65,7 +64,7 @@ export function RestRing({ progress, isDark }: { progress: SharedValue<number>; 
   return (
     <View style={styles.ring} pointerEvents="none">
       <Svg width={REST_RING} height={REST_RING} style={StyleSheet.absoluteFill}>
-        <Circle cx={c} cy={c} r={RING_R} stroke={barButtonFill(isDark)} strokeWidth={RING_W} fill="none" />
+        <Circle cx={c} cy={c} r={RING_R} stroke={glass ? t.quietCtrl : barButtonFill(isDark)} strokeWidth={RING_W} fill="none" />
       </Svg>
       {/* Its own layer for the glow: a shadow on a view with no fill follows
           what it draws, so only the gradient glows, not the track. */}
@@ -133,30 +132,78 @@ export function RestTime({ seconds, size, isDark }: { seconds: number; size: num
   );
 }
 
-/** −15s, +15s and Skip. Plain touchables outside any scroll view, so they work
- *  with the keyboard up and leave it there. BounceButton gives the haptic. */
-export function RestActions({ isDark }: { isDark: boolean }) {
-  const { adjustRestTimer, dismissRestTimer } = useRestTimer();
+/** One of them: the app's green button, or a grey one, its glass and all (user
+ *  requests, 2026-12-17: Skip with its colours alone read "very dark", then
+ *  −15s and +15s "glassy too like the skip button but still grey"). Glass is
+ *  drawn wrongly in anything fading, so nothing round it may fade: it comes and
+ *  goes by itself, its word and its colour fading while iOS dissolves its glass
+ *  in the same time. `open` left out, it's always there. */
+function RestButton({ label, green = false, open, fade, isDark, onPress, accessibilityLabel }: {
+  label: string;
+  green?: boolean;
+  open?: boolean;
+  fade: Animated.Value;
+  isDark: boolean;
+  onPress: () => void;
+  accessibilityLabel: string;
+}) {
   const ink = isDark ? APP_DARK.tp : APP_LIGHT.tp;
-  const fill = { backgroundColor: barButtonFill(isDark) };
+  // Below iOS 26 it's solid, and fades whole.
+  return (
+    <Animated.View style={!GLASS && { opacity: fade }}>
+      <GlassButton
+        brand={green}
+        under={green ? undefined : barButtonFill(isDark, GLASS)}
+        pill
+        size={BAR_BTN}
+        onPress={onPress}
+        shown={GLASS ? open : undefined}
+        dissolve={open ? ACTIONS_WAIT_MS + ACTIONS_IN_MS : ACTIONS_OUT_MS}
+        fade={GLASS ? fade : undefined}
+        contentStyle={green ? styles.skipContent : styles.chipContent}
+        solidStyle={green && styles.skipGlow}
+        accessibilityLabel={accessibilityLabel}
+      >
+        <Animated.Text style={[green ? styles.skipText : styles.chipText, !green && { color: ink }, GLASS && { opacity: fade }]}>{label}</Animated.Text>
+      </GlassButton>
+    </Animated.View>
+  );
+}
+
+/** −15s, +15s and Skip. Plain touchables outside any scroll view, so they work
+ *  with the keyboard up and leave it there. GlassButton gives the haptic.
+ *  `open` is the workout bar's, which opens and shuts round a rest; left out,
+ *  they're always there (the pill, which slides). */
+export function RestActions({ isDark, open }: { isDark: boolean; open?: boolean }) {
+  const { adjustRestTimer, dismissRestTimer } = useRestTimer();
+  const [fade] = useState(() => new Animated.Value(open === false ? 0 : 1));
+  useEffect(() => {
+    if (open === undefined) return;
+    const going = Animated.timing(fade, {
+      toValue: open ? 1 : 0,
+      delay: open ? ACTIONS_WAIT_MS : 0,
+      duration: open ? ACTIONS_IN_MS : ACTIONS_OUT_MS,
+      useNativeDriver: true,
+    });
+    going.start();
+    return () => going.stop();
+  }, [open, fade]);
+  const shared = { open, fade, isDark };
   return (
     <View style={styles.actions}>
-      <BounceButton onPress={() => adjustRestTimer(-15)} style={[styles.chip, fill]} accessibilityRole="button" accessibilityLabel="15 seconds less rest">
-        <Text style={[styles.chipText, { color: ink }]}>−15s</Text>
-      </BounceButton>
-      <BounceButton onPress={() => adjustRestTimer(15)} style={[styles.chip, fill]} accessibilityRole="button" accessibilityLabel="15 seconds more rest">
-        <Text style={[styles.chipText, { color: ink }]}>+15s</Text>
-      </BounceButton>
-      <BounceButton onPress={dismissRestTimer} style={[styles.skip, darkGlow(styles.skip, isDark)]} accessibilityRole="button" accessibilityLabel="Skip the rest">
-        <Text style={styles.skipText}>Skip</Text>
-      </BounceButton>
+      <RestButton {...shared} label="−15s" onPress={() => adjustRestTimer(-15)} accessibilityLabel="15 seconds less rest" />
+      <RestButton {...shared} label="+15s" onPress={() => adjustRestTimer(15)} accessibilityLabel="15 seconds more rest" />
+      <RestButton {...shared} green label="Skip" onPress={dismissRestTimer} accessibilityLabel="Skip the rest" />
     </View>
   );
 }
 
-// The buttons are 36pt tall, the workout bar's own: 18pt lines and 9pt above
-// and below (a BounceButton takes a set height onto its touch area, not its
-// fill, so the height comes from padding).
+// How the buttons come and go on the workout bar, in step with the rest of the
+// countdown (its restFade): in once the bar has grown enough to hold them, out
+// before its edge is back down to them (BAR_SETTLE_MS for the whole way).
+const ACTIONS_WAIT_MS = 80;
+const ACTIONS_IN_MS = 200;
+const ACTIONS_OUT_MS = 130;
 const styles = StyleSheet.create({
   ring:      { width: REST_RING, height: REST_RING, alignItems: "center", justifyContent: "center" },
   glow:      { shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowRadius: 3 },
@@ -169,11 +216,10 @@ const styles = StyleSheet.create({
   timeText:  { fontFamily: FontFamily.bold, letterSpacing: 0.5, fontVariant: ["tabular-nums"] },
   timeLabel: { fontFamily: FontFamily.bold, fontSize: 11, letterSpacing: 1.2 },
   actions:   { flexDirection: "row", alignItems: "center", gap: 6 },
-  chip:      { borderRadius: PILL_RADIUS, paddingHorizontal: 11, paddingVertical: 9 },
+  chipContent: { paddingHorizontal: 11 },
   chipText:  { fontFamily: FontFamily.semibold, fontSize: 13, lineHeight: 18 },
-  skip:      {
-    borderRadius: PILL_RADIUS, paddingHorizontal: 15, paddingVertical: 9, backgroundColor: ACCT,
-    shadowColor: ACCT, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 6,
-  },
-  skipText:  { fontFamily: FontFamily.bold, fontSize: 13, lineHeight: 18, color: "#fff" },
+  skipContent: { paddingHorizontal: 15 },
+  // Closer in than a full-size button's glow, beside two small ones.
+  skipGlow:  { shadowOffset: { width: 0, height: 2 }, shadowRadius: 6 },
+  skipText:  { fontFamily: FontFamily.bold, fontSize: 13, lineHeight: 18, color: ON_FILL },
 });

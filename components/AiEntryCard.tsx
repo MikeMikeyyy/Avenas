@@ -6,6 +6,7 @@ import { APP_LIGHT, APP_DARK, FontFamily } from "../constants/theme";
 import NeuCard from "./NeuCard";
 import AiBadge from "./AiBadge";
 import BounceButton from "./BounceButton";
+import { BadgeLookPicker } from "./AiBadgeTrial";
 
 // ─── An AI assistant's card ──────────────────────────────────────────────────
 // The way in to one of the AI's chats (components/ai/AiChatScreen.tsx): its
@@ -28,6 +29,7 @@ export default function AiEntryCard({ isDark, Mark, title, subtitle, route, acce
   const router = useRouter();
 
   return (
+    <>
     <BounceButton
       style={style}
       onPress={() => router.navigate(route)}
@@ -45,6 +47,9 @@ export default function AiEntryCard({ isDark, Mark, title, subtitle, route, acce
         </View>
       </NeuCard>
     </BounceButton>
+    {/* TRIAL (components/AiBadgeTrial): the badge's looks on dark, in a development build (light's picked). */}
+    {__DEV__ && isDark ? <BadgeLookPicker isDark={isDark} /> : null}
+    </>
   );
 }
 

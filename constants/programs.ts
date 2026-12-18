@@ -522,20 +522,22 @@ export type SavedProgram = {
    */
   archivedAt?: string;
   /**
-   * On a copy accepted from someone's send: whose program it is, as
-   * "<sender uid>|<sender's program id>" (the share row's sender and
-   * sender_program_id). An update or a re-send of that program lands on this
-   * copy by it (utils/trainerStore.ts copyToUpdate), restored from a backup or
-   * not: the phone's own record of which send made which copy is cleared by a
-   * restore, and without this the next accept added a second copy (user
-   * report, 2026-10-13). Each load of the shares also links the accepted sends
-   * back to it from this (relinkAcceptedShares). On a copy a trainer's review
-   * made because the original was gone, it's the review's: the user's own uid
-   * and the original's id, so the next accept of that review lands here too.
-   * Absent on the user's own programs, on a duplicate, and on copies accepted
-   * before it that the launch backfill couldn't link (linkAcceptedCopies).
-   * Never sent on: a snapshot leaving the phone drops it. Synced (migration
-   * 0044).
+   * On a copy accepted from someone's send, or joined on a group's Board:
+   * whose program it is, as "<sender uid>|<sender's program id>" (the share
+   * row's sender and sender_program_id). An update or a re-send of that program
+   * lands on this copy by it while it's still to be done (utils/trainerStore.ts
+   * copyToUpdate), restored from a backup or not: the phone's own record of
+   * which send made which copy is cleared by a restore, and without this the
+   * next accept added a second copy (user report, 2026-10-13). One finished,
+   * then joined or accepted again, is two with the same origin: which is which
+   * is utils/programCopies.ts, never the first that matches. Each load of the
+   * shares also links the accepted sends back to it from this
+   * (relinkAcceptedShares). On a copy a trainer's review made because the
+   * original was gone, it's the review's: the user's own uid and the original's
+   * id, so the next accept of that review lands here too. Absent on the user's
+   * own programs, on a duplicate, and on copies accepted before it that the
+   * launch backfill couldn't link (linkAcceptedCopies). Never sent on: a
+   * snapshot leaving the phone drops it. Synced (migration 0044).
    */
   shareOrigin?: string;
   /**

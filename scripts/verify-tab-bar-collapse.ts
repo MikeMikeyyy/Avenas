@@ -553,8 +553,28 @@ declare const __dirname: string;
   const button = standIn.slice(from, standIn.indexOf("accessibilityLabel=", from));
   ok(from >= 0 && /^\s*still\s*$/m.test(button), "the copy's button is `still`: no press effect as it changes size");
   const glassButton = read("components/GlassButton.tsx");
-  ok(glassButton.includes("interactive={!disabled && !still}"), "a `still` button's glass isn't interactive, so iOS never swells it");
-  ok(glassButton.includes("if (!GLASS && !fill && !still)"), "a `still` or filling button isn't a BounceButton below iOS 26: no bounce, and its own size");
+  // The green button's surface and every other's, on glass and off it.
+  const presses = [...glassButton.matchAll(/\sinteractive=\{([^}]*)\}/g)].map(m => m[1]).filter(when => when !== "false" && when !== "interactive");
+  ok(presses.length === 2 && presses.every(when => when.endsWith("&& !still")), "a `still` button's glass isn't interactive, so iOS never swells it");
+  ok(glassButton.includes("const glass = GLASS && !(brand && flat);") && glassButton.includes("if (!glass && !fill && !still)"), "a `still` or filling button isn't a BounceButton below iOS 26: no bounce, and its own size");
+}
+
+// ─── The rest day's + is a view of its own ───────────────────────────────────
+// (user report, 2026-12-17: a workout turned into a rest day had no +. It has
+// the place in its page the keyboard's tools have in the workout's, so React
+// handed it their view, and Reanimated leaves on a view what its last animated
+// style set: see-through, with the keyboard down. A key on each keeps them
+// two views.)
+{
+  const workout = readFileSync(nodePath.join(__dirname, "..", "app/(tabs)/workout.tsx"), "utf8");
+  /** The key on the animated view that takes `style` last, for each there is. */
+  const keysOn = (style: string) => workout.split("<Reanimated.View").slice(1)
+    .filter(view => view.slice(0, view.indexOf("]}")).endsWith(`, ${style}`))
+    .map(view => /^\s*key="([^"]+)"/.exec(view)?.[1] ?? null);
+  const tools = keysOn("kbToolsStyle");
+  const pluses = keysOn("clusterStyle");
+  ok(tools.length === 1 && tools[0] !== null, "the keyboard's tools have a key, so their view is never handed on");
+  ok(pluses.length === 2 && pluses.filter(key => key !== null).length === 1 && !pluses.includes(tools[0] ?? ""), "the rest day's + has a key of its own, so it's never drawn in their view");
 }
 
 if (failures.length > 0) {

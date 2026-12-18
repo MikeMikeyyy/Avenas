@@ -7,8 +7,8 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, GOLD, GOLD_DARK, NEU_BG, NEU_BG_DARK } from "../constants/theme";
-import { darkGlow, pill, pillGlow, PILL_H_SM, PILL_RADIUS, PILL_SHADOW } from "../constants/buttons";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, GOLD, GOLD_DARK, NEU_BG, NEU_BG_DARK, ON_FILL } from "../constants/theme";
+import { PILL_H_SM, PILL_RADIUS, PILL_SHADOW } from "../constants/buttons";
 import { DEFAULT_SET_COUNT_KEY } from "../constants/programs";
 import { getJSON, setJSON } from "../utils/storage";
 import {
@@ -26,6 +26,7 @@ import ExerciseImage from "./ExerciseImage";
 import FavouriteStar from "./FavouriteStar";
 import SquarePenIcon from "./SquarePenIcon";
 import BounceButton from "./BounceButton";
+import GlassButton from "./GlassButton";
 import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "./SheetChrome";
 import FilterChip from "./FilterChip";
 import { useSheetDrag } from "../hooks/useSheetDrag";
@@ -747,31 +748,27 @@ export default function ExercisePicker({
                     </TouchableOpacity>
                   </View>
                 )}
-                <BounceButton
+                <GlassButton
+                  brand
+                  pill
+                  grow
+                  size={PILL_H_SM}
                   style={{ flex: 1 }}
+                  contentStyle={styles.footContent}
                   onPress={confirmPicks}
                   accessibilityLabel={`Add ${pickedOrder.length} exercise${pickedOrder.length > 1 ? "s" : ""}`}
-                  accessibilityRole="button"
                 >
-                  <View style={[styles.createCustomBtnWrap, darkGlow(styles.createCustomBtnWrap, isDark)]}>
-                    <View style={styles.createCustomBtn}>
-                      <Ionicons name="checkmark" size={18} color="#fff" />
-                      <Text style={styles.createCustomBtnText}>
-                        {`Add ${pickedOrder.length} Exercise${pickedOrder.length > 1 ? "s" : ""}`}
-                      </Text>
-                    </View>
-                  </View>
-                </BounceButton>
+                  <Ionicons name="checkmark" size={18} color={ON_FILL} />
+                  <Text style={styles.footText}>
+                    {`Add ${pickedOrder.length} Exercise${pickedOrder.length > 1 ? "s" : ""}`}
+                  </Text>
+                </GlassButton>
               </View>
             ) : canAddCustom ? (
-              <BounceButton onPress={() => onCreateCustom(search.trim())} accessibilityLabel="Create custom exercise" accessibilityRole="button">
-                <View style={[styles.createCustomBtnWrap, darkGlow(styles.createCustomBtnWrap, isDark)]}>
-                  <View style={styles.createCustomBtn}>
-                    <Ionicons name="add-circle-outline" size={18} color="#fff" />
-                    <Text style={styles.createCustomBtnText}>Create Custom Exercise</Text>
-                  </View>
-                </View>
-              </BounceButton>
+              <GlassButton brand pill grow size={PILL_H_SM} contentStyle={styles.footContent} onPress={() => onCreateCustom(search.trim())} accessibilityLabel="Create custom exercise">
+                <Ionicons name="add-circle-outline" size={18} color={ON_FILL} />
+                <Text style={styles.footText}>Create Custom Exercise</Text>
+              </GlassButton>
             ) : (
               <Text style={[styles.customSlots, { color: t.ts, textAlign: "center" }]}>
                 Custom exercise limit reached ({MAX_CUSTOM}/{MAX_CUSTOM}). Delete one to add more.
@@ -838,7 +835,7 @@ const styles = StyleSheet.create({
   setCountMid:         { alignItems: "center", minWidth: 32 },
   setCountNum:         { fontFamily: FontFamily.bold, fontSize: 16, lineHeight: 19 },
   setCountLabel:       { fontFamily: FontFamily.semibold, fontSize: 9, letterSpacing: 0.6, textTransform: "uppercase" },
-  createCustomBtnWrap: { borderRadius: PILL_RADIUS, backgroundColor: ACCT, ...pillGlow(ACCT, 0.4) },
-  createCustomBtn:     { ...pill(PILL_H_SM), backgroundColor: ACCT, gap: 8 },
-  createCustomBtnText: { fontFamily: FontFamily.bold, fontSize: 15, color: "#fff" },
+  // The sheet's one green button at its foot: Add, or Create Custom Exercise.
+  footContent:         { gap: 8 },
+  footText:            { fontFamily: FontFamily.bold, fontSize: 15, color: ON_FILL },
 });

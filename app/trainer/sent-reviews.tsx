@@ -34,7 +34,7 @@ import * as Haptics from "expo-haptics";
 
 import FadeScreen from "../../components/FadeScreen";
 import NeuCard from "../../components/NeuCard";
-import BounceButton from "../../components/BounceButton";
+import GlassButton from "../../components/GlassButton";
 import BackButton, { BACK_SIZE, BACK_TOP } from "../../components/BackButton";
 import OfflineBanner from "../../components/OfflineBanner";
 import SendIcon from "../../components/icons/SendIcon";
@@ -43,7 +43,7 @@ import ReviewStatusPill, { reviewStatusLabel } from "../../components/trainer/Re
 import ReviewNote from "../../components/trainer/ReviewNote";
 import SendForReviewSheet from "../../components/trainer/SendForReviewSheet";
 import { ACCT, APP_DARK, APP_LIGHT, AWAITING_ORANGE, FontFamily } from "../../constants/theme";
-import { darkGlow, pill, pillGlow, PILL_H_SM } from "../../constants/buttons";
+import { PILL_H_SM } from "../../constants/buttons";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useAuth } from "../../contexts/AuthContext";
 import { EMPTY_GYM_HUB, fetchGymHub, peekGymHub, saveGymHub, type GymHubData } from "../../utils/trainerHub";
@@ -183,16 +183,23 @@ export default function SentForReviewScreen() {
         {/* Only with someone to send to: with no trainer the Trainer tab's own
             card has the one green action, Connect a Trainer. */}
         {pt ? (
-          <BounceButton
+          <GlassButton
+            brand
+            pill
+            grow
+            size={PILL_H_SM}
+            contentStyle={styles.sendContent}
             onPress={() => setSendOpen(true)}
             needsConnection
             accessibilityLabel={`Send a program to ${pt.name} for review`}
           >
-            <View style={[styles.sendBtn, { backgroundColor: ACCT }, darkGlow(styles.sendBtn, isDark)]}>
-              <SendIcon size={18} color="#fff" />
-              <Text style={styles.sendText}>Send a Program for Review</Text>
-            </View>
-          </BounceButton>
+            {ink => (
+              <>
+                <SendIcon size={18} color={ink} />
+                <Text style={[styles.sendText, { color: ink }]}>Send a Program for Review</Text>
+              </>
+            )}
+          </GlassButton>
         ) : null}
 
         {list.length > 0 ? (
@@ -269,8 +276,8 @@ const styles = StyleSheet.create({
   topGradient: { position: "absolute", left: 0, right: 0, zIndex: 5 },
   header: { flexDirection: "row", alignItems: "center", height: BACK_SIZE, marginBottom: 18 },
   screenTitle: { fontFamily: FontFamily.bold, fontSize: 22, textAlign: "center", flex: 1 },
-  sendBtn: { ...pill(PILL_H_SM), gap: 10, ...pillGlow(ACCT, 0.4) },
-  sendText: { fontFamily: FontFamily.bold, fontSize: 15, color: "#fff", letterSpacing: 0.2 },
+  sendContent: { gap: 10 },
+  sendText: { fontFamily: FontFamily.bold, fontSize: 15, letterSpacing: 0.2 },
   emptyInner: { padding: 28, alignItems: "center", gap: 10 },
   emptyIcon: { width: 64, height: 64, borderRadius: 20, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   emptyTitle: { fontFamily: FontFamily.bold, fontSize: 17 },

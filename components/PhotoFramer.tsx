@@ -29,8 +29,8 @@ import Svg, { Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import GlassButton from "./GlassButton";
-import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../constants/theme";
-import { darkGlow, pillGlow, PILL_H_SM } from "../constants/buttons";
+import { APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../constants/theme";
+import { PILL_H_SM } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import {
   getFrameRequest, renderSquarePhoto, subscribeFrameRequest,
@@ -263,10 +263,9 @@ function PhotoFramer({ request }: { request: FrameRequest }) {
         <GlassButton
           pill
           size={PILL_H_SM}
-          tint={ACCT}
+          brand
           onPress={() => void choose()}
           contentStyle={styles.actionContent}
-          solidStyle={[styles.chooseGlow, darkGlow(styles.chooseGlow, isDark)]}
           accessibilityLabel="Choose"
           accessibilityState={{ busy }}
         >
@@ -291,5 +290,4 @@ const styles = StyleSheet.create({
   },
   actionContent: { minWidth: 116, paddingHorizontal: 22 },
   actionText: { fontFamily: FontFamily.bold, fontSize: 16, letterSpacing: 0.2 },
-  chooseGlow: pillGlow(ACCT, 0.35),
 });

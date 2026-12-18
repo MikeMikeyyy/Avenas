@@ -16,14 +16,14 @@ import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import NeuCard from "../components/NeuCard";
-import BounceButton from "../components/BounceButton";
+import GlassButton from "../components/GlassButton";
 import FadeScreen from "../components/FadeScreen";
 import ExerciseImage from "../components/ExerciseImage";
 import NumberBadge from "../components/NumberBadge";
 import VideoDemo from "../components/VideoDemo";
 import FavouriteExerciseButton from "../components/FavouriteExerciseButton";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT } from "../constants/theme";
-import { darkGlow, pill, pillGlow } from "../constants/buttons";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ON_FILL } from "../constants/theme";
+import { PILL_H } from "../constants/buttons";
 import { CUSTOM_KEY, type CarriedExercise, type CustomExercise } from "../constants/exercises";
 import { PROGRAMS_KEY, type SavedProgram } from "../constants/programs";
 import { useTheme } from "../contexts/ThemeContext";
@@ -188,12 +188,17 @@ export default function ExerciseSummaryScreen() {
           </View>
         )}
 
-        {/* History CTA — same primary ACCT button as the Progress page chart.
+        {/* History CTA — same green button as the Progress page chart.
             Its id goes with it: without it a custom exercise's history read
             by name and listed nothing. Opened from that history, it goes back
             to it rather than stacking the two pages again on top. */}
-        <BounceButton
+        <GlassButton
+          brand
+          pill
+          grow
+          size={PILL_H}
           style={styles.historyBtnWrap}
+          contentStyle={styles.historyBtnContent}
           onPress={() => {
             if (fromHistory) {
               router.back();
@@ -204,15 +209,12 @@ export default function ExerciseSummaryScreen() {
               params: { ...exercisePageParams({ name, customId }, clientId), fromSummary: "1" },
             });
           }}
-          accessibilityRole="button"
           accessibilityLabel={`See full history for ${name}`}
         >
-          <View style={[styles.historyBtn, darkGlow(styles.historyBtn, isDark)]}>
-            <Ionicons name="time-outline" size={18} color="#fff" />
-            <Text style={styles.historyBtnLabel} numberOfLines={1}>See Exercise History</Text>
-            <Ionicons name="chevron-forward" size={16} color="#fff" />
-          </View>
-        </BounceButton>
+          <Ionicons name="time-outline" size={18} color={ON_FILL} />
+          <Text style={styles.historyBtnLabel} numberOfLines={1}>See Exercise History</Text>
+          <Ionicons name="chevron-forward" size={16} color={ON_FILL} />
+        </GlassButton>
 
         {/* Video demo — custom exercises only. Tap the play button to watch. */}
         {custom?.videoUri ? (
@@ -313,11 +315,11 @@ const styles = StyleSheet.create({
   chipText: { fontFamily: FontFamily.semibold, fontSize: 13 },
 
   historyBtnWrap: { alignSelf: "stretch", marginTop: 20 },
-  historyBtn: { ...pill(), paddingHorizontal: 18, gap: 10, backgroundColor: ACCT, ...pillGlow(ACCT, 0.4), elevation: 8 },
+  historyBtnContent: { paddingHorizontal: 18, gap: 10 },
   historyBtnLabel: {
     fontFamily: FontFamily.bold,
     fontSize: 15,
-    color: "#fff",
+    color: ON_FILL,
     flex: 1,
     textAlign: "center",
   },

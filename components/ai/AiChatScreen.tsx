@@ -51,7 +51,6 @@ import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 
 import BounceButton from "../BounceButton";
@@ -68,8 +67,8 @@ import BuilderMark from "../icons/BuilderMark";
 import ChatHistoryIcon from "../icons/ChatHistoryIcon";
 import NewChatIcon from "../icons/NewChatIcon";
 import SendIcon from "../icons/SendIcon";
-import { APP_DARK, APP_LIGHT, FontFamily, ACCT, ICON_GRADIENT, ON_FILL, accentTextColor, iconGradient, washOver } from "../../constants/theme";
-import { darkGlow, glowOpacity, pill, PILL_H_SM, PILL_RADIUS } from "../../constants/buttons";
+import { APP_DARK, APP_LIGHT, FontFamily, ACCT, ON_FILL, accentTextColor, iconGradient, washOver } from "../../constants/theme";
+import { pill, PILL_H_SM, PILL_H } from "../../constants/buttons";
 import type { ChatMessage } from "../../constants/chat";
 import { CUSTOM_KEY, type CustomExercise } from "../../constants/exercises";
 import {
@@ -179,13 +178,6 @@ export default function AiChatScreen({ config, openChatId }: {
 }) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
-  // The build buttons' fill and what glows under them: the app icon's gradient, as the theme takes it.
-  const gradient = iconGradient(isDark);
-  const buildGlow = {
-    backgroundColor: gradient.glow,
-    shadowColor: gradient.glow,
-    shadowOpacity: glowOpacity(0.4 * gradient.glowShare, isDark),
-  };
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { userId } = useAuth();
@@ -546,7 +538,7 @@ export default function AiChatScreen({ config, openChatId }: {
       <View style={[styles.brand, { backgroundColor: t.ctrl }]}>
         <AiBadge Mark={Mark} size={24} radius={8} markSize={13} isDark={isDark} glow={0.6} glowRadius={5} />
         {/* Its name in the badge's own green into blue. */}
-        <GradientText colors={gradient.ink} style={styles.brandText}>{config.name}</GradientText>
+        <GradientText colors={iconGradient(isDark).ink} style={styles.brandText}>{config.name}</GradientText>
       </View>
       {/* Not while a reply is coming: it belongs to the chat that's open. */}
       {agreed && !pending ? (
@@ -660,11 +652,9 @@ export default function AiChatScreen({ config, openChatId }: {
           </Text>
         </ScrollView>
         <View style={[styles.agreeActions, { paddingBottom: insets.bottom + 12 }]}>
-          <BounceButton onPress={agree} accessibilityLabel="Agree to sharing your training with the AI">
-            <View style={[styles.primaryBtn, { shadowColor: ACCT }, darkGlow(styles.primaryBtn, isDark)]}>
-              <Text style={[styles.primaryText, { color: ON_FILL }]}>I agree</Text>
-            </View>
-          </BounceButton>
+          <GlassButton brand pill grow size={PILL_H} onPress={agree} accessibilityLabel="Agree to sharing your training with the AI">
+            <Text style={[styles.primaryText, { color: ON_FILL }]}>I agree</Text>
+          </GlassButton>
           <BounceButton style={styles.secondaryWrap} onPress={() => router.back()} accessibilityLabel="Not now">
             <View style={[styles.secondaryBtn, { backgroundColor: t.quietCtrl }]}>
               <Text style={[styles.secondaryText, { color: t.tp }]}>Not now</Text>
@@ -743,29 +733,34 @@ export default function AiChatScreen({ config, openChatId }: {
             </View>
           ) : null}
           {canBuild ? (
-            <BounceButton style={styles.buildWrap} needsConnection onPress={() => { void build(); }} accessibilityLabel="Build my program">
-              <View style={[styles.buildGlow, buildGlow]}>
-                <LinearGradient colors={gradient.colors} start={ICON_GRADIENT.start} end={ICON_GRADIENT.end} style={styles.buildBtn}>
-                  <Mark size={18} color={ON_FILL} />
-                  <Text style={[styles.primaryText, { color: ON_FILL }]}>Build my program</Text>
-                </LinearGradient>
-              </View>
-            </BounceButton>
+            <GlassButton brand pill grow size={PILL_H} style={styles.buildWrap} contentStyle={styles.buildContent} needsConnection onPress={() => { void build(); }} accessibilityLabel="Build my program">
+              {ink => (
+                <>
+                  <Mark size={18} color={ink} />
+                  <Text style={[styles.primaryText, { color: ink }]}>Build my program</Text>
+                </>
+              )}
+            </GlassButton>
           ) : null}
           {canHandOver ? (
-            <BounceButton
+            <GlassButton
+              brand
+              pill
+              grow
+              size={PILL_H}
               style={styles.buildWrap}
+              contentStyle={styles.buildContent}
               needsConnection
               onPress={() => { void continueInBuilder(); }}
               accessibilityLabel="Continue in Program Builder"
             >
-              <View style={[styles.buildGlow, buildGlow]}>
-                <LinearGradient colors={gradient.colors} start={ICON_GRADIENT.start} end={ICON_GRADIENT.end} style={styles.buildBtn}>
-                  <BuilderMark size={18} color={ON_FILL} />
-                  <Text style={[styles.primaryText, { color: ON_FILL }]}>Continue in Program Builder</Text>
-                </LinearGradient>
-              </View>
-            </BounceButton>
+              {ink => (
+                <>
+                  <BuilderMark size={18} color={ink} />
+                  <Text style={[styles.primaryText, { color: ink }]}>Continue in Program Builder</Text>
+                </>
+              )}
+            </GlassButton>
           ) : null}
           {!pending && (failure || lastIsMine) ? (
             <View style={styles.failure} accessibilityLiveRegion="polite">
@@ -824,24 +819,19 @@ export default function AiChatScreen({ config, openChatId }: {
               multiline
             />
           </View>
-          <MicButton dictation={dictation} size={44} gap={styles.inputBar.gap} />
-          <BounceButton
-            needsConnection
-            onPress={canSend ? () => send(input) : undefined}
-            accessibilityLabel="Send message"
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !canSend }}
-          >
-            <View style={[styles.sendBtn, { opacity: canSend ? 1 : 0.4 }, darkGlow(styles.sendBtn, isDark)]}>
-              <SendIcon size={18} color={ON_FILL} />
-            </View>
-          </BounceButton>
+          <MicButton dictation={dictation} size={SEND_SIZE} gap={styles.inputBar.gap} />
+          <GlassButton brand size={SEND_SIZE} needsConnection disabled={!canSend} onPress={() => send(input)} accessibilityLabel="Send message">
+            {ink => <SendIcon size={18} color={ink} />}
+          </GlassButton>
         </Animated.View>
       </Animated.View>
       {historySheet}
     </View>
   );
 }
+
+/** The mic's and the send's circles, beside the box. */
+const SEND_SIZE = 44;
 
 const styles = StyleSheet.create({
   root:        { flex: 1 },
@@ -867,17 +857,12 @@ const styles = StyleSheet.create({
   body:         { fontFamily: FontFamily.regular, fontSize: 15, lineHeight: 22, textAlign: "center" },
   link:         { fontFamily: FontFamily.semibold, fontSize: 14, textAlign: "center", paddingVertical: 6 },
   agreeActions: { paddingHorizontal: 24, paddingTop: 12 },
-  primaryBtn:   { ...pill(), backgroundColor: ACCT, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 10 },
   primaryText:  { fontFamily: FontFamily.bold, fontSize: 15 },
   secondaryWrap: { marginTop: 10 },
   secondaryBtn: { ...pill(PILL_H_SM) },
   secondaryText: { fontFamily: FontFamily.bold, fontSize: 14 },
   buildWrap:    { marginTop: 6, marginBottom: 10 },
-  // The build buttons are filled with the app icon's gradient, as the AI's badge
-  // is (AiBadge): the gradient is the pill, the view round it only what glows,
-  // its colour and strength the theme's (`buildGlow` in the component).
-  buildGlow:    { borderRadius: PILL_RADIUS, shadowOffset: { width: 0, height: 4 }, shadowRadius: 10 },
-  buildBtn:     { ...pill(), gap: 8 },
+  buildContent: { gap: 8 },
 
   scrollContent: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 16 },
   aiBlock:       { width: "100%", marginVertical: 8 },
@@ -899,5 +884,4 @@ const styles = StyleSheet.create({
   inputBar:   { flexDirection: "row", alignItems: "flex-end", gap: 10, paddingHorizontal: 16, paddingTop: 10, borderTopWidth: 1 },
   inputBox:   { flex: 1, borderRadius: 22, borderWidth: 1, paddingHorizontal: 16, paddingVertical: Platform.OS === "ios" ? 10 : 4, maxHeight: 120, justifyContent: "center" },
   input:      { fontFamily: FontFamily.regular, fontSize: 15, maxHeight: 100 },
-  sendBtn:    { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: ACCT, shadowColor: ACCT, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 6 },
 });

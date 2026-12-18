@@ -12,9 +12,9 @@
 // Pure apart from keepDeletedProgramName, so scripts/verify-custom-workouts.ts
 // covers it.
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
 import { workoutBelongsToProgram } from "./progressStats";
+import { inTurn, readList, writeList } from "./storage";
 
 /** `history` with `program`'s name on each session of it, or null when none
  *  needed it. */
@@ -30,17 +30,17 @@ export function withDeletedProgramName(history: readonly CompletedWorkout[], pro
 
 /**
  * Before `program` is deleted: its name onto its sessions. The history is read
- * and written in one go, and one that can't be read is left alone. A failure
- * doesn't stop the delete: the sessions just say "From a deleted program".
+ * and written in its turn with every other change to it (utils/storage.ts
+ * inTurn: a workout saved between the two was otherwise written away), and one
+ * that can't be read is left alone. A failure doesn't stop the delete: the
+ * sessions just say "From a deleted program".
  */
 export async function keepDeletedProgramName(program: SavedProgram): Promise<void> {
   try {
-    const raw = await AsyncStorage.getItem(WORKOUT_HISTORY_KEY);
-    if (!raw) return;
-    const history: unknown = JSON.parse(raw);
-    if (!Array.isArray(history)) return;
-    const next = withDeletedProgramName(history as CompletedWorkout[], program);
-    if (next) await AsyncStorage.setItem(WORKOUT_HISTORY_KEY, JSON.stringify(next));
+    await inTurn(async () => {
+      const next = withDeletedProgramName(await readList<CompletedWorkout>(WORKOUT_HISTORY_KEY), program);
+      if (next) await writeList(WORKOUT_HISTORY_KEY, next);
+    });
   } catch (e) {
     if (__DEV__) console.warn("[avenas]", "keepDeletedProgramName", WORKOUT_HISTORY_KEY, e);
   }

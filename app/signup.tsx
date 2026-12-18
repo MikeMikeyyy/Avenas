@@ -10,10 +10,11 @@ import { useTheme } from "../contexts/ThemeContext";
 import NeuCard from "../components/NeuCard";
 import AuroraBackdrop from "../components/AuroraBackdrop";
 import BounceButton from "../components/BounceButton";
+import PrimaryButton from "../components/PrimaryButton";
 import GoogleIcon from "../components/icons/GoogleIcon";
 import KeyboardDismissButton from "../components/KeyboardDismissButton";
 import { ABOVE_KEYBOARD_TOOLS } from "../constants/floatingBars";
-import { APP_DARK, APP_LIGHT, ACCT, BTN_SLATE, BTN_SLATE_DARK, FontFamily, ON_FILL, accentTextColor } from "../constants/theme";
+import { APP_DARK, APP_LIGHT, ACCT, FontFamily, accentTextColor } from "../constants/theme";
 import { pill, PILL_H, PILL_SHADOW } from "../constants/buttons";
 import { AppleSignInCancelled, isAppleSignInAvailable, oauthOnlyProvidersForEmail, signInWithApple, signInWithEmail, signInWithProvider, signUpWithEmail } from "../lib/auth";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
@@ -41,10 +42,6 @@ export default function SignupScreen() {
   const router = useRouter();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
-
-  const btnBg = isDark ? BTN_SLATE_DARK : BTN_SLATE;
-  const btnContent = isDark ? APP_DARK.bg : ON_FILL;
-  const btnShadow = isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.45)";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -237,13 +234,7 @@ export default function SignupScreen() {
         </NeuCard>
 
         <View style={styles.ctaSection}>
-          <BounceButton onPress={onSubmit} accessibilityRole="button" accessibilityLabel="Create account">
-            <View style={[styles.ctaWrap, { backgroundColor: btnBg, shadowColor: btnShadow }, (!canSubmit || busy) && styles.ctaDisabled]}>
-              <View style={[styles.cta, { backgroundColor: btnBg }]}>
-                <Text style={[styles.ctaText, { color: btnContent }]}>{busy ? "Please wait…" : "Continue with email"}</Text>
-              </View>
-            </View>
-          </BounceButton>
+          <PrimaryButton short label={busy ? "Please wait…" : "Continue with email"} dark={isDark} disabled={!canSubmit || busy} onPress={onSubmit} accessibilityLabel="Create account" />
 
           <TouchableOpacity onPress={() => router.navigate("/login")} style={styles.switchRow} accessibilityRole="button">
             <Text style={[styles.switchText, { color: t.ts }]}>
@@ -274,10 +265,6 @@ const styles = StyleSheet.create({
   passwordInput: { flex: 1, paddingRight: 8 },
   eyeBtn:        { paddingHorizontal: 16, paddingVertical: 16, alignItems: "center", justifyContent: "center" },
   ctaSection:    { marginTop: 22, gap: 16 },
-  ctaWrap:       { borderRadius: 28, shadowOffset: { width: 4, height: 4 }, shadowOpacity: 0.5, shadowRadius: 8 },
-  ctaDisabled:   { opacity: 0.4 },
-  cta:           { ...pill(PILL_H) },
-  ctaText:       { fontFamily: FontFamily.bold, fontSize: 17, letterSpacing: 0.3 },
   orRow:         { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 22 },
   orLine:        { flex: 1, height: 1 },
   orText:        { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 0.3 },

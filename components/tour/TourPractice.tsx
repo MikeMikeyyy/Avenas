@@ -13,8 +13,8 @@ import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 
 import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import DumbbellIcon from "../DumbbellIcon";
-import FlowOutline from "../FlowOutline";
 import NumberBadge from "../NumberBadge";
 import PrTrophy from "../PrTrophy";
 import SupersetLink from "../SupersetLink";
@@ -22,7 +22,7 @@ import SendIcon from "../icons/SendIcon";
 import PersonRow, { Tick } from "../trainer/PersonRow";
 import { DemoCard, ExercisePhoto, ProgramLine, Say, SetBadge, TOUR_PEOPLE } from "./TourDemos";
 import { TOUR_EXERCISES, TOUR_SET_KINDS } from "../../constants/appTour";
-import { haloGlow, pill, pillGlow, setInputSurface } from "../../constants/buttons";
+import { haloGlow, setInputSurface, PILL_H } from "../../constants/buttons";
 import { TROPHY_ICON } from "../../constants/icons";
 import type { ProgramSet } from "../../constants/programs";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL, accentTextColor, tourInk } from "../../constants/theme";
@@ -33,30 +33,33 @@ import { nextTick, practiceSets, practiceWorkout, sendNames, type TourPractice }
 const COME_IN = FadeIn.duration(240);
 
 /** The green button under something to try. */
-export function TourPill({ label, icon, faded = false, outlined = false, onPress }: {
+export function TourPill({ label, icon, faded = false, onPress }: {
   label: string;
-  icon?: ReactNode;
+  icon?: (color: string) => ReactNode;
   /** Nothing picked for it to act on. */
   faded?: boolean;
-  /** With the outline the app's own Complete Workout has, which glows in
-   *  place of the button. */
-  outlined?: boolean;
   onPress: () => void;
 }) {
-  const { isDark } = useTheme();
   return (
-    <BounceButton
-      onPress={() => { if (!faded) onPress(); }}
-      accessibilityRole="button"
+    // No glass on it: a step of the tour fades in and out.
+    <GlassButton
+      brand
+      flat
+      pill
+      grow
+      size={PILL_H}
+      onPress={onPress}
+      disabled={faded}
+      contentStyle={styles.pillContent}
       accessibilityLabel={label}
-      accessibilityState={{ disabled: faded }}
     >
-      <View style={[styles.pill, !outlined && pillGlow(ACCT, 0.4, isDark), faded && styles.faded]}>
-        {icon}
-        <Text style={styles.pillText} maxFontSizeMultiplier={1.2} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{label}</Text>
-      </View>
-      {outlined ? <FlowOutline apart /> : null}
-    </BounceButton>
+      {ink => (
+        <>
+          {icon?.(ink)}
+          <Text style={[styles.pillText, { color: ink }]} maxFontSizeMultiplier={1.2} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{label}</Text>
+        </>
+      )}
+    </GlassButton>
   );
 }
 
@@ -193,7 +196,7 @@ export function ExercisePractice({ picked, onPick, onAdd }: {
       </DemoCard>
       <TourPill
         label={n === 0 ? "Add Exercises" : `Add ${n} ${n === 1 ? "Exercise" : "Exercises"}`}
-        icon={<Ionicons name="checkmark" size={18} color={ON_FILL} />}
+        icon={c => <Ionicons name="checkmark" size={18} color={c} />}
         faded={n === 0}
         onPress={onAdd}
       />
@@ -318,7 +321,7 @@ export function SupersetPractice({ pair: [first, second], pairing, onAsk, onPair
           {pairing === "asked" ? (
             <TourPill
               label={`Superset With ${TOUR_EXERCISES[second].name}`}
-              icon={<Ionicons name="link-outline" size={19} color={ON_FILL} />}
+              icon={c => <Ionicons name="link-outline" size={19} color={c} />}
               onPress={onPair}
             />
           ) : <TourPill label="Create Program" onPress={onCreate} />}
@@ -471,7 +474,7 @@ export function WorkoutPractice({ isKg, ticks, onTick, onFinish }: {
       </DemoCard>
       {next < 0 ? (
         <Reanimated.View entering={COME_IN}>
-          <TourPill label="Complete Workout" outlined onPress={onFinish} />
+          <TourPill label="Complete Workout" onPress={onFinish} />
         </Reanimated.View>
       ) : null}
     </>
@@ -545,7 +548,7 @@ export function SendPractice({ picks, onFlip, onSend }: {
       </DemoCard>
       <TourPill
         label={names ? `Send to ${names}` : "Send"}
-        icon={<SendIcon size={17} color={ON_FILL} />}
+        icon={c => <SendIcon size={17} color={c} />}
         faded={!names}
         onPress={onSend}
       />
@@ -575,9 +578,8 @@ const styles = StyleSheet.create({
   fills: { flex: 1, minWidth: 0 },
   lined: { borderTopWidth: 1 },
 
-  pill: { ...pill(), gap: 8, backgroundColor: ACCT },
-  pillText: { fontFamily: FontFamily.bold, fontSize: 16, color: ON_FILL },
-  faded: { opacity: 0.45 },
+  pillContent: { gap: 8 },
+  pillText: { fontFamily: FontFamily.bold, fontSize: 16 },
   ring: { position: "absolute", borderWidth: 2, borderColor: ACCT },
 
   line: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, paddingHorizontal: LINE_PAD },

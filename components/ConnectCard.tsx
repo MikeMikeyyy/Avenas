@@ -23,11 +23,11 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
 import NeuCard from "./NeuCard";
-import BounceButton from "./BounceButton";
+import GlassButton from "./GlassButton";
 import UnreadBadge from "./UnreadBadge";
 import UserRoundPlusIcon from "./icons/UserRoundPlusIcon";
-import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../constants/theme";
-import { pill, pillGlow, PILL_H_SM } from "../constants/buttons";
+import { ACCT, APP_DARK, APP_LIGHT, FontFamily } from "../constants/theme";
+import { PILL_H_SM } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 import { useAccountType } from "../contexts/AccountTypeContext";
@@ -103,21 +103,21 @@ export default function ConnectCard() {
           </TouchableOpacity>
         </View>
         {/* Connecting is the server's, so offline it dims and says so. */}
-        <BounceButton
+        <GlassButton
+          brand
+          pill
+          grow
+          size={PILL_H_SM}
+          contentStyle={styles.buttonContent}
           onPress={onConnect}
           needsConnection
-          accessibilityRole="button"
+          // Requests waiting on me, the count the Trainer tab's connect button
+          // wears.
+          badge={<UnreadBadge count={prompt.waiting} style={styles.badge} />}
           accessibilityLabel={prompt.waiting > 0 ? `${prompt.button}, ${prompt.waiting} waiting` : prompt.button}
         >
-          <View>
-            <View style={[styles.button, { backgroundColor: ACCT, ...pillGlow(ACCT, 0.4, isDark) }]}>
-              <Text style={[styles.buttonText, { color: ON_FILL }]}>{prompt.button}</Text>
-            </View>
-            {/* Requests waiting on me, the count the Trainer tab's connect
-                button wears. */}
-            <UnreadBadge count={prompt.waiting} style={styles.badge} />
-          </View>
-        </BounceButton>
+          {ink => <Text style={[styles.buttonText, { color: ink }]}>{prompt.button}</Text>}
+        </GlassButton>
       </View>
     </NeuCard>
   );
@@ -135,7 +135,7 @@ const styles = StyleSheet.create({
   body: { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 19 },
   // In the corner: the glyph's own box tucked into the card's padding.
   hide: { marginTop: -2, marginRight: -4 },
-  button: { ...pill(PILL_H_SM), paddingHorizontal: 24 },
+  buttonContent: { paddingHorizontal: 24 },
   buttonText: { fontFamily: FontFamily.bold, fontSize: 15 },
   badge: { position: "absolute", top: -5, right: -3 },
 });

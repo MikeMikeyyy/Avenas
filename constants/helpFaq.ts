@@ -110,7 +110,11 @@ export const HELP_FAQ_SECTIONS: { title: string; items: { q: string; a: string }
       },
       {
         q: "What are groups?",
-        a: "Trainers can put clients into a group to message everyone at once and send one program to the whole group. If you're invited to a group, the invite appears on your Trainer tab. Once you join, you can use Ask for Review to have a trainer in the group look over one of your programs.",
+        a: "Trainers can put clients into a group to message everyone at once and send one program to the whole group. If you're invited to a group, the invite appears on your Trainer tab. Once you join, you can open the group's Programs and tap Send a Program for Review to have a trainer in the group look over one of yours.",
+      },
+      {
+        q: "What is a group's Board?",
+        a: "It's on the group's page, where its owner and trainers post messages, programs and polls for everyone in the group. Tap Join on a program to get your own copy in My Programs and choose when to start it, or tap View to look through it first. If you've finished that program before, you get a new copy to start again and the finished one stays as it is. Tap an answer to vote in a poll, or View on one that's a program to look through it before you vote. If the group stops a program you're doing, your copy stays yours, and when the next one is posted you can tap Keep Going or Switch. The group can see who's doing a program (tap the faces for the list) and who picked each answer in a poll. Make another program active and you come off that list; make the group's active again and you're back on it. Owners and trainers tap + next to Board to post something, and ··· on a program to cancel it for the group. Up to 3 polls can run at a time.",
       },
       {
         q: "Can I delete a message I sent?",

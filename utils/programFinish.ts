@@ -24,18 +24,13 @@ import { clearAutoPause, noteAutoPause, readAutoPause } from "./syncLocal";
 import { scheduleCloudPush } from "../lib/syncManager";
 import { awardProgramAchievement } from "./achievementStore";
 import { completeFinishedRun, programsAfterDeletedSession } from "./programLifecycle";
-import { getJSON, removeKey, setJSON } from "./storage";
+import { getJSON, inTurn, readList, removeKey, writeList } from "./storage";
 import { getEffectiveToday, type DayOverride } from "./workout";
 
-async function readPrograms(): Promise<SavedProgram[]> {
-  const list = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
-  return Array.isArray(list) ? list : [];
-}
-
-async function readHistory(): Promise<CompletedWorkout[]> {
-  const list = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
-  return Array.isArray(list) ? list : [];
-}
+// Read to decide a change and write it: a read that fails throws, so nothing
+// is decided on, or written over, an empty list in its place (readList).
+const readPrograms = () => readList<SavedProgram>(PROGRAMS_KEY);
+const readHistory = () => readList<CompletedWorkout>(WORKOUT_HISTORY_KEY);
 
 /**
  * Complete the active program when its run has finished, on the day it did,
@@ -57,21 +52,25 @@ async function readHistory(): Promise<CompletedWorkout[]> {
  */
 export async function completeIfFinished(now: Date = new Date()): Promise<SavedProgram | null> {
   try {
-    const programs = await readPrograms();
-    const active = programs.find(p => p.status === "active") ?? null;
-    if (!active) return null;
-    const history = await readHistory();
-    // The day the app is on: before 3am, a last workout from last night can
-    // still be done.
-    const today = getEffectiveToday(active, history, now);
-    const { programs: updated, finished } = completeFinishedRun(programs, history, today);
-    if (!finished) return null;
-    await setJSON(PROGRAMS_KEY, updated);
-    const pick = await getJSON<DayOverride | null>(WORKOUT_DAY_OVERRIDE_KEY, null);
-    if (pick?.date === today && !pick.custom && !history.some(w => w.date === today)) await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+    const done = await inTurn(async () => {
+      const programs = await readPrograms();
+      const active = programs.find(p => p.status === "active") ?? null;
+      if (!active) return null;
+      const history = await readHistory();
+      // The day the app is on: before 3am, a last workout from last night can
+      // still be done.
+      const today = getEffectiveToday(active, history, now);
+      const { programs: updated, finished } = completeFinishedRun(programs, history, today);
+      if (!finished) return null;
+      await writeList(PROGRAMS_KEY, updated);
+      const pick = await getJSON<DayOverride | null>(WORKOUT_DAY_OVERRIDE_KEY, null);
+      if (pick?.date === today && !pick.custom && !history.some(w => w.date === today)) await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+      return { finished, program: updated.find(p => p.id === finished.program.id) ?? null };
+    });
+    if (!done) return null;
     scheduleCloudPush();
-    void awardProgramAchievement(finished.program, finished.week);
-    return updated.find(p => p.id === finished.program.id) ?? null;
+    void awardProgramAchievement(done.finished.program, done.finished.week);
+    return done.program;
   } catch (e) {
     if (__DEV__) console.warn("[avenas]", "completeIfFinished", PROGRAMS_KEY, e);
     return null;
@@ -95,30 +94,35 @@ export function reopenIfUnfinished(deleted: CompletedWorkout): Promise<boolean> 
 export async function reopenIfUnfinishedAfter(deleted: readonly CompletedWorkout[]): Promise<boolean> {
   if (deleted.length === 0) return false;
   try {
-    const programs = await readPrograms();
-    const history = await readHistory();
-    const updated = deleted.reduce((ps, w) => programsAfterDeletedSession(ps, w, history), programs);
-    const reopened = updated !== programs;
-    if (reopened) {
-      await setJSON(PROGRAMS_KEY, updated);
-      scheduleCloudPush();
-    }
-    // Not picked back up, with no program running and nothing left done today:
-    // today's pick went with the run that ended (completeIfFinished keeps a
-    // done one only for a redo the program comes back for). Left, Home offered
-    // it while the Workout tab said No Active Program (found by the solo flows,
-    // 2026-11-16: a run that ended when a Journal log moved its start back,
-    // then its day's workout deleted).
-    if (!updated.some(p => p.status === "active")) {
-      const today = getEffectiveToday(null, history);
-      const pick = await getJSON<DayOverride | null>(WORKOUT_DAY_OVERRIDE_KEY, null);
-      if (pick?.date === today && !pick.custom && !history.some(w => w.date === today)) await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
-    }
-    return reopened;
+    return await inTurn(() => reopenInTurn(deleted));
   } catch (e) {
     if (__DEV__) console.warn("[avenas]", "reopenIfUnfinished", PROGRAMS_KEY, e);
     return false;
   }
+}
+
+/** reopenIfUnfinishedAfter's change, in its turn. Throws if storage does. */
+async function reopenInTurn(deleted: readonly CompletedWorkout[]): Promise<boolean> {
+  const programs = await readPrograms();
+  const history = await readHistory();
+  const updated = deleted.reduce((ps, w) => programsAfterDeletedSession(ps, w, history), programs);
+  const reopened = updated !== programs;
+  if (reopened) {
+    await writeList(PROGRAMS_KEY, updated);
+    scheduleCloudPush();
+  }
+  // Not picked back up, with no program running and nothing left done today:
+  // today's pick went with the run that ended (completeIfFinished keeps a
+  // done one only for a redo the program comes back for). Left, Home offered
+  // it while the Workout tab said No Active Program (found by the solo flows,
+  // 2026-11-16: a run that ended when a Journal log moved its start back,
+  // then its day's workout deleted).
+  if (!updated.some(p => p.status === "active")) {
+    const today = getEffectiveToday(null, history);
+    const pick = await getJSON<DayOverride | null>(WORKOUT_DAY_OVERRIDE_KEY, null);
+    if (pick?.date === today && !pick.custom && !history.some(w => w.date === today)) await removeKey(WORKOUT_DAY_OVERRIDE_KEY);
+  }
+  return reopened;
 }
 
 /**
@@ -169,9 +173,11 @@ const withoutHold = (held: SavedProgram): SavedProgram => {
 
 /** Take that hold off (`held`: the program as staleAutoHold found it). */
 export async function liftAutoHold(held: SavedProgram): Promise<void> {
-  const programs = await readPrograms();
-  await setJSON(PROGRAMS_KEY, programs.map(p => (p.id === held.id && p.pausedAt === held.pausedAt ? withoutHold(p) : p)));
-  await clearAutoPause();
+  await inTurn(async () => {
+    const programs = await readPrograms();
+    await writeList(PROGRAMS_KEY, programs.map(p => (p.id === held.id && p.pausedAt === held.pausedAt ? withoutHold(p) : p)));
+    await clearAutoPause();
+  });
   scheduleCloudPush();
 }
 
@@ -186,13 +192,16 @@ export async function liftAutoHold(held: SavedProgram): Promise<void> {
 export async function putBackAutoHold(held: SavedProgram, wasThere: (w: CompletedWorkout) => boolean): Promise<boolean> {
   const from = held.pausedAt;
   if (!from) return false;
-  const programs = await readPrograms();
-  const now = programs.find(p => p.id === held.id);
-  if (!now || JSON.stringify(now) !== JSON.stringify(withoutHold(held))) return false;
-  const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
-  if ((Array.isArray(history) ? history : []).some(w => w.date >= from && !wasThere(w))) return false;
-  await setJSON(PROGRAMS_KEY, programs.map(p => (p.id === held.id ? held : p)));
-  await noteAutoPause({ programId: held.id, pausedAt: from });
-  scheduleCloudPush();
-  return true;
+  const putBack = await inTurn(async () => {
+    const programs = await readPrograms();
+    const now = programs.find(p => p.id === held.id);
+    if (!now || JSON.stringify(now) !== JSON.stringify(withoutHold(held))) return false;
+    const history = await readHistory();
+    if (history.some(w => w.date >= from && !wasThere(w))) return false;
+    await writeList(PROGRAMS_KEY, programs.map(p => (p.id === held.id ? held : p)));
+    await noteAutoPause({ programId: held.id, pausedAt: from });
+    return true;
+  });
+  if (putBack) scheduleCloudPush();
+  return putBack;
 }

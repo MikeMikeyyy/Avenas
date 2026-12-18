@@ -5,14 +5,15 @@
 // CameraView emits while a code stays in frame.
 
 import { useRef } from "react";
-import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+import { View, Text, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { Ionicons } from "@expo/vector-icons";
 import GlassButton, { GLASS } from "../GlassButton";
 import { BACK_LEFT, BACK_TOP } from "../BackButton";
-import { ACCT, APP_DARK, APP_LIGHT, FontFamily } from "../../constants/theme";
+import { APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../../constants/theme";
 import { useTheme } from "../../contexts/ThemeContext";
+import { PILL_H_SM } from "../../constants/buttons";
 
 /** The close button: a size up from the page's round buttons, over a camera. */
 const CLOSE_SIZE = 44;
@@ -52,9 +53,9 @@ export default function Scanner({
               : "Allow camera access to scan a connect code."}
           </Text>
           {(!permission || permission.canAskAgain) && (
-            <TouchableOpacity style={styles.permBtn} onPress={() => void requestPermission()} activeOpacity={0.85}>
+            <GlassButton brand pill grow size={PILL_H_SM} contentStyle={styles.permContent} onPress={() => void requestPermission()}>
               <Text style={styles.permBtnText}>Allow Camera</Text>
-            </TouchableOpacity>
+            </GlassButton>
           )}
         </View>
       )}
@@ -85,8 +86,8 @@ const styles = StyleSheet.create({
   root:        { ...StyleSheet.absoluteFill, backgroundColor: "#000", zIndex: 50 },
   permWrap:    { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 40, gap: 16 },
   permText:    { fontFamily: FontFamily.regular, fontSize: 15, color: "#fff", textAlign: "center", lineHeight: 21 },
-  permBtn:     { backgroundColor: ACCT, borderRadius: 50, paddingVertical: 13, paddingHorizontal: 28 },
-  permBtnText: { fontFamily: FontFamily.bold, fontSize: 15, color: "#fff" },
+  permContent: { paddingHorizontal: 28 },
+  permBtnText: { fontFamily: FontFamily.bold, fontSize: 15, color: ON_FILL },
   overlay:     { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", gap: 20 },
   frame:       { width: 230, height: 230, borderRadius: 28, borderWidth: 3, borderColor: "rgba(255,255,255,0.9)" },
   hint:        { fontFamily: FontFamily.semibold, fontSize: 15, color: "#fff" },

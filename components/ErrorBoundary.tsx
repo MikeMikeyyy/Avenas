@@ -24,10 +24,11 @@ import { View, Text, StyleSheet, useColorScheme } from "react-native";
 import { useRouter, useSegments, type ErrorBoundaryProps } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import BounceButton from "./BounceButton";
+import GlassButton from "./GlassButton";
 import { useAuth } from "../contexts/AuthContext";
 import { useTheme } from "../contexts/ThemeContext";
-import { ACCT, APP_DARK, APP_LIGHT, DANGER, FontFamily, ON_FILL, washOver } from "../constants/theme";
-import { darkGlow, pill, PILL_SHADOW } from "../constants/buttons";
+import { APP_DARK, APP_LIGHT, DANGER, FontFamily, ON_FILL, washOver } from "../constants/theme";
+import { pill, PILL_SHADOW, PILL_H } from "../constants/buttons";
 import { reportCrash, setReportScreen, setReportUser } from "../lib/appReports";
 import { screenOf } from "../utils/appReports";
 
@@ -108,11 +109,9 @@ function ErrorScreen({ isDark, body, onRetry, onBack }: {
       </View>
       <Text style={[styles.title, { color: t.tp }]}>Something went wrong</Text>
       <Text style={[styles.body, { color: t.ts }]}>{body}</Text>
-      <BounceButton onPress={onRetry} accessibilityLabel="Try again" accessibilityRole="button">
-        <View style={[styles.retry, { backgroundColor: ACCT, shadowColor: ACCT }, darkGlow(styles.retry, isDark)]}>
-          <Text style={[styles.retryText, { color: ON_FILL }]}>Try Again</Text>
-        </View>
-      </BounceButton>
+      <GlassButton brand pill grow size={PILL_H} contentStyle={styles.retry} onPress={onRetry} accessibilityLabel="Try again">
+        <Text style={[styles.retryText, { color: ON_FILL }]}>Try Again</Text>
+      </GlassButton>
       {onBack ? (
         <BounceButton onPress={onBack} accessibilityLabel="Go back" accessibilityRole="button">
           <View style={[pill(), styles.back, { backgroundColor: t.ctrl }, PILL_SHADOW]}>
@@ -147,7 +146,7 @@ const styles = StyleSheet.create({
   icon:      { width: 76, height: 76, borderRadius: 24, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   title:     { fontFamily: FontFamily.bold, fontSize: 22, textAlign: "center" },
   body:      { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 20, textAlign: "center", marginBottom: 10 },
-  retry:     { borderRadius: 50, paddingVertical: 15, paddingHorizontal: 40, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 10 },
+  retry:     { paddingHorizontal: 40 },
   retryText: { fontFamily: FontFamily.bold, fontSize: 16 },
   back:      { paddingHorizontal: 32 },
   backText:  { fontFamily: FontFamily.semibold, fontSize: 15 },

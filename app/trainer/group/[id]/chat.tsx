@@ -623,6 +623,7 @@ export default function GroupThreadScreen() {
       <SimpleSheet
         visible={sheet !== null}
         onClose={closeSheet}
+        stepKey={sheet?.step}
         // Back to the programs from the one picked: the glass chevron, top
         // left, never a pill under Send (user request, 2026-12-03).
         onStepBack={sheet?.step === "sendProgram" ? () => setSheet({ step: "programs" }) : undefined}

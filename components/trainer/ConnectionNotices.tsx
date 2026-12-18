@@ -19,8 +19,9 @@ import { Ionicons } from "@expo/vector-icons";
 
 import NeuCard from "../NeuCard";
 import BounceButton from "../BounceButton";
-import { ACCT, APP_DARK, APP_LIGHT, DANGER_BRIGHT, FontFamily } from "../../constants/theme";
-import { cardButton, glowOpacity, pill, PILL_H_XS, PILL_SHADOW } from "../../constants/buttons";
+import GlassButton from "../GlassButton";
+import { ACCT, APP_DARK, APP_LIGHT, DANGER_BRIGHT, FontFamily, fillInk } from "../../constants/theme";
+import { cardButton, filledSurface, haloGlow, pill, PILL_H_XS } from "../../constants/buttons";
 import { useTheme } from "../../contexts/ThemeContext";
 import type { AccountType } from "../../contexts/AccountTypeContext";
 import {
@@ -135,7 +136,22 @@ function NoticeCard({ notice, accountType, onResolved, onChanged }: {
         </View>
         <Text style={[styles.body, { color: t.ts }]}>{body}</Text>
         <View style={styles.buttons}>
-          {buttons.map(b => (
+          {buttons.map(b => b.tone === "primary" ? (
+            <GlassButton
+              key={b.action}
+              brand
+              pill
+              grow
+              size={PILL_H_XS}
+              style={{ flex: 1 }}
+              onPress={() => void run(b.action)}
+              disabled={busy}
+              needsConnection
+              accessibilityLabel={b.label}
+            >
+              {ink => <Text style={[styles.btnText, { color: ink }]} numberOfLines={1}>{b.label}</Text>}
+            </GlassButton>
+          ) : (
             <BounceButton
               key={b.action}
               style={{ flex: 1 }}
@@ -144,25 +160,15 @@ function NoticeCard({ notice, accountType, onResolved, onChanged }: {
               accessibilityRole="button"
               accessibilityLabel={b.label}
             >
-              <View
-                style={[
-                  styles.btn,
-                  b.tone === "primary"
-                    ? { backgroundColor: ACCT, ...PILL_SHADOW, shadowColor: ACCT, shadowOpacity: glowOpacity(0.35, isDark) }
-                    : cardButton(t),
-                  busy && styles.busy,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.btnText,
-                    { color: b.tone === "primary" ? "#fff" : b.tone === "danger" ? DANGER_BRIGHT : t.tp },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {b.label}
-                </Text>
-              </View>
+              {b.tone === "danger" ? offline => (
+                <View style={[styles.btn, filledSurface(DANGER_BRIGHT, haloGlow(DANGER_BRIGHT, 0.5, 6, isDark), offline || busy)]}>
+                  <Text style={[styles.btnText, { color: fillInk(DANGER_BRIGHT, isDark, offline || busy) }]} numberOfLines={1}>{b.label}</Text>
+                </View>
+              ) : (
+                <View style={[styles.btn, cardButton(t), busy && styles.busy]}>
+                  <Text style={[styles.btnText, { color: t.tp }]} numberOfLines={1}>{b.label}</Text>
+                </View>
+              )}
             </BounceButton>
           ))}
         </View>
@@ -195,7 +201,8 @@ const styles = StyleSheet.create({
   title:    { fontFamily: FontFamily.bold, fontSize: 15, flexShrink: 1 },
   body:     { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 19 },
   buttons:  { flexDirection: "row", gap: 10, marginTop: 6 },
-  // The green one glows; the rest are the card's buttons (cardButton).
+  // The green one and the red Remove glow; the rest are the card's buttons
+  // (cardButton).
   btn:      { ...pill(PILL_H_XS) },
   btnText:  { fontFamily: FontFamily.bold, fontSize: 14 },
   busy:     { opacity: 0.5 },

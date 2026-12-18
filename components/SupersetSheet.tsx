@@ -51,7 +51,7 @@ export default function SupersetSheet({ visible, onClose, name, choices, partner
   }, [onClose]);
 
   return (
-    <SimpleSheet visible={visible} onClose={handleClose}>
+    <SimpleSheet visible={visible} onClose={handleClose} stepKey={step}>
       {close => {
         const leave = (then: () => void) => { after.current = then; close(); };
         if (step === "pick") {

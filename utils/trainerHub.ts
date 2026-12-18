@@ -537,6 +537,15 @@ export const hydrateTrainerHub = async (kind: HubKind, owner: string) => {
   await Promise.all([hydrateSnapshot(HUB_KEYS[kind], owner), hydrateReadMarks()]);
 };
 
+/** The groups this account was in when its hub was last loaded, off the phone
+ *  alone, for something that can't wait on the server to say (the pages after
+ *  Finish: components/WorkoutSummarySheet.tsx). Null with no copy to say. */
+export async function keptGroups(kind: HubKind, owner: string): Promise<Group[] | null> {
+  await hydrateSnapshot(HUB_KEYS[kind], owner);
+  if (kind === "pt") return peekPTHub(owner)?.groups ?? null;
+  return peekGymHub(owner)?.groups.map(r => r.group) ?? null;
+}
+
 /**
  * Put `trainer` on a gym user's Trainer tab: they become the primary trainer
  * (utils/roster.ts setPrimaryTrainer), and the tab's saved copy shows them

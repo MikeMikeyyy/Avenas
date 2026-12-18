@@ -17,11 +17,11 @@ import { useUserProfile, initialsFromName } from "../contexts/UserProfileContext
 import { useAuth } from "../contexts/AuthContext";
 import { useAccountType, type AccountType } from "../contexts/AccountTypeContext";
 import NeuCard from "../components/NeuCard";
-import BounceButton from "../components/BounceButton";
+import PrimaryButton from "../components/PrimaryButton";
 import SegmentedControl from "../components/SegmentedControl";
 import KeyboardDismissButton from "../components/KeyboardDismissButton";
 import { ABOVE_KEYBOARD_TOOLS, scrollEndPadding } from "../constants/floatingBars";
-import { ACCT, APP_DARK, APP_LIGHT, BTN_SLATE, BTN_SLATE_DARK, DANGER, FontFamily } from "../constants/theme";
+import { ACCT, APP_DARK, APP_LIGHT, DANGER, FontFamily } from "../constants/theme";
 import { clearCoachingData, updateContactEmail, updateEmail, updateProfileName, uploadAvatar, updateAvatarUrl } from "../lib/cloud";
 import { changeAccountType } from "../lib/connectionRoles";
 import { isApplePrivateEmail } from "../lib/auth";
@@ -38,9 +38,6 @@ export default function ProfileScreen() {
   const router = useRouter();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
-  const btnBg = isDark ? BTN_SLATE_DARK : BTN_SLATE;
-  const btnContent = isDark ? APP_DARK.bg : "#fff";
-  const btnShadow = isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.45)";
 
   const { session } = useAuth();
   const { profile, setProfile } = useUserProfile();
@@ -363,13 +360,10 @@ export default function ProfileScreen() {
               : "Trainers get a coaching hub with clients, program sharing, and messaging."}
         </Text>
 
-        <BounceButton style={{ marginTop: 32 }} onPress={onSave} accessibilityRole="button" accessibilityLabel="Save changes">
-          <View style={[styles.ctaWrap, { backgroundColor: btnBg, shadowColor: btnShadow }, (!canSave || busy) && styles.ctaDisabled]}>
-            <View style={[styles.cta, { backgroundColor: btnBg }]}>
-              <Text style={[styles.ctaText, { color: btnContent }]}>{busy ? "Saving…" : "Save changes"}</Text>
-            </View>
-          </View>
-        </BounceButton>
+        <PrimaryButton
+          label={busy ? "Saving…" : "Save changes"} dark={isDark} disabled={!canSave || busy} onPress={onSave}
+          style={{ marginTop: 32 }} accessibilityLabel="Save changes"
+        />
       </KeyboardAwareScrollView>
 
       <KeyboardDismissButton />
@@ -395,8 +389,4 @@ const styles = StyleSheet.create({
   hint:          { fontFamily: FontFamily.regular, fontSize: 12, marginTop: 8, marginLeft: 4, lineHeight: 17 },
   lockedRow:     { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 16, paddingHorizontal: 18 },
   lockedText:    { flex: 1, fontFamily: FontFamily.regular, fontSize: 16 },
-  ctaWrap:       { borderRadius: 28, shadowOffset: { width: 4, height: 4 }, shadowOpacity: 0.5, shadowRadius: 8 },
-  ctaDisabled:   { opacity: 0.4 },
-  cta:           { borderRadius: 28, paddingVertical: 17, alignItems: "center", justifyContent: "center" },
-  ctaText:       { fontFamily: FontFamily.bold, fontSize: 17, letterSpacing: 0.3 },
 });

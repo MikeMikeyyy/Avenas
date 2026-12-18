@@ -10,11 +10,11 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import NeuCard from "../components/NeuCard";
-import BounceButton from "../components/BounceButton";
+import GlassButton from "../components/GlassButton";
 import KeyboardDismissButton from "../components/KeyboardDismissButton";
 import { useTheme } from "../contexts/ThemeContext";
 import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ON_FILL } from "../constants/theme";
-import { darkGlow, PILL_RADIUS } from "../constants/buttons";
+import { PILL_H } from "../constants/buttons";
 import { ABOVE_KEYBOARD_TOOLS, scrollEndPadding } from "../constants/floatingBars";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 import { isReportLimitError, sendAppReport } from "../lib/appReports";
@@ -107,14 +107,9 @@ export default function RequestFeatureScreen() {
               <Text style={[styles.successBody, { color: t.ts }]}>
                 We've got your idea. Great suggestions help shape future updates.
               </Text>
-              <BounceButton
-                onPress={() => router.back()}
-                style={[styles.primaryBtn, { backgroundColor: ACCT, shadowColor: ACCT }, darkGlow(styles.primaryBtn, isDark)]}
-                accessibilityLabel="Back to settings"
-                accessibilityRole="button"
-              >
+              <GlassButton brand pill grow size={PILL_H} style={styles.primaryBtn} onPress={() => router.back()} accessibilityLabel="Back to settings">
                 <Text style={styles.primaryBtnText}>Back to Settings</Text>
-              </BounceButton>
+              </GlassButton>
             </View>
           ) : (
             <>
@@ -150,21 +145,19 @@ export default function RequestFeatureScreen() {
                 />
               </NeuCard>
 
-              <BounceButton
+              <GlassButton
+                brand
+                pill
+                grow
+                size={PILL_H}
+                style={styles.primaryBtn}
                 onPress={() => void onSend()}
+                disabled={!ready}
                 needsConnection
-                style={[
-                  styles.primaryBtn,
-                  {
-                    backgroundColor: ready ? ACCT : t.quietCtrl,
-                    shadowColor: ready ? ACCT : "transparent",
-                  },
-                ]}
                 accessibilityLabel="Send request"
-                accessibilityRole="button"
               >
-                <Text style={[styles.primaryBtnText, !ready && { color: t.ts }]}>{sending ? "Sending…" : "Send Request"}</Text>
-              </BounceButton>
+                {ink => <Text style={[styles.primaryBtnText, { color: ink }]}>{sending ? "Sending…" : "Send Request"}</Text>}
+              </GlassButton>
             </>
           )}
         </KeyboardAwareScrollView>
@@ -189,7 +182,7 @@ const styles = StyleSheet.create({
   fieldCard:            { borderRadius: 18, marginBottom: 20 },
   multilineInput:       { fontFamily: FontFamily.regular, fontSize: 15, paddingHorizontal: 16, paddingVertical: 14, minHeight: 140, lineHeight: 21 },
   multilineInputShort:  { fontFamily: FontFamily.regular, fontSize: 15, paddingHorizontal: 16, paddingVertical: 14, minHeight: 80, lineHeight: 21 },
-  primaryBtn:           { borderRadius: PILL_RADIUS, paddingVertical: 16, alignItems: "center", justifyContent: "center", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 10, marginTop: 8 },
+  primaryBtn:           { marginTop: 8 },
   primaryBtnText:       { fontFamily: FontFamily.bold, fontSize: 16, color: ON_FILL },
   successWrap:          { alignItems: "center", paddingTop: 24, paddingHorizontal: 8 },
   successIconCard:      { width: 80, height: 80, borderRadius: 40, marginBottom: 16 },

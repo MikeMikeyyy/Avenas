@@ -1,5 +1,10 @@
-// Second step of the "Send a Program" flow. Lists clients with checkboxes
-// + a "Send to all" toggle. Confirm sends to the chosen recipients.
+// Who a program goes to: clients with checkboxes + a "Send to all" toggle.
+// Confirm sends to the chosen recipients.
+//
+// Send a Program picks the program first, as this sheet's first step (`pick`),
+// and the one sheet glides on to who gets it (components/SheetSteps.tsx). It
+// was a pop-up of its own that went as this one came up (user request,
+// 2026-12-17). Send on a program someone sent me has no step before this.
 //
 // People look as they do on the Trainer tab (user request, 2026-10-23: the
 // sheet drew initials where the tab shows photos): each client's photo, and
@@ -43,10 +48,13 @@ import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import Reanimated from "react-native-reanimated";
 
 import SimpleSheet from "./SimpleSheet";
-import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import SheetPill from "../SheetPill";
+import { STEP_FADE } from "../SheetSteps";
+import { ProgramPickerList } from "./ProgramPickerSheet";
 import GroupAvatar from "./GroupAvatar";
 import MemberStack from "./MemberStack";
 import PersonRow, { PERSON_AVATAR, Tick, type RowTag } from "./PersonRow";
@@ -54,7 +62,7 @@ import {
   APP_DARK, APP_LIGHT, FontFamily, ACCT, PAUSED_ORANGE,
   replacedTextColor, roleColor, roleTextColor,
 } from "../../constants/theme";
-import { darkGlow, pill, pillGlow, PILL_H_SM } from "../../constants/buttons";
+import { PILL_H_SM } from "../../constants/buttons";
 import { CARD_META } from "../../constants/cards";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useUnit } from "../../contexts/UnitContext";
@@ -64,6 +72,7 @@ import { unitLabel, unitOf, type WeightUnit } from "../../utils/units";
 import type { Client } from "../../utils/trainerStore";
 import type { RecipientChoice } from "../../utils/trainerLists";
 import type { MemberFace } from "../../constants/groups";
+import type { SavedProgram } from "../../constants/programs";
 
 /** A group a program can be sent to. */
 export type RecipientGroup = {
@@ -82,19 +91,22 @@ const NO_GROUPS: RecipientGroup[] = [];
 
 interface Props {
   visible: boolean;
-  programName: string;
+  /** What's going; null while `pick` has yet to say. */
+  programName: string | null;
   clients: Client[];
   /** The groups I may send to. Omit (or pass []) to hide the section. */
   groups?: RecipientGroup[];
   /** Every client, or the groups and the clients picked. */
   onConfirm: (choice: RecipientChoice) => void;
   onClose: () => void;
-  /** Back to pick another program, when the program was picked in the sheet
-   *  before this one (user request, 2026-10-30): a glass chevron top left. */
-  onBack?: () => void;
+  /** Send a Program: which of these to send is the sheet's first step, with
+   *  what slides the sheet away for a pick that goes no further. `onBack` is
+   *  back from who gets it, to pick another (user request, 2026-10-30): a
+   *  glass chevron top left. */
+  pick?: { programs: SavedProgram[]; onPick: (program: SavedProgram, close: () => void) => void; onBack: () => void };
 }
 
-export default function RecipientPickerSheet({ visible, programName, clients, groups = NO_GROUPS, onConfirm, onClose, onBack }: Props) {
+export default function RecipientPickerSheet({ visible, programName, clients, groups = NO_GROUPS, onConfirm, onClose, pick }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
 
@@ -102,12 +114,15 @@ export default function RecipientPickerSheet({ visible, programName, clients, gr
   const [pickedGroups, setPickedGroups] = useState<Set<string>>(new Set());
   const [sendToAll, setSendToAll] = useState(false);
 
-  // Each opening starts with no one picked, set as it opens rather than in
-  // an effect after.
-  const [wasVisible, setWasVisible] = useState(visible);
-  if (visible !== wasVisible) {
-    setWasVisible(visible);
-    if (visible) {
+  // Which step, and whether it came after another (it fades in then). Who gets
+  // it starts with no one picked each time it comes up, set as it does rather
+  // than in an effect after.
+  const step = pick && programName === null ? "program" : "people";
+  const [was, setWas] = useState<{ step: typeof step | null; moved: boolean }>({ step: null, moved: false });
+  const now = visible ? step : null;
+  if (now !== was.step) {
+    setWas({ step: now, moved: was.step !== null && now !== null });
+    if (now === "people") {
       setSelected(new Set());
       setPickedGroups(new Set());
       setSendToAll(false);
@@ -209,123 +224,139 @@ export default function RecipientPickerSheet({ visible, programName, clients, gr
     <SimpleSheet
       visible={visible}
       onClose={onClose}
-      onBack={onBack}
-      footer={
+      stepKey={step}
+      onStepBack={step === "people" ? pick?.onBack : undefined}
+      footer={close => (
         <View style={styles.actions}>
-          <BounceButton onPress={canSend ? handleConfirm : undefined}>
-            <View style={[styles.send, darkGlow(styles.send, isDark), { opacity: canSend ? 1 : 0.4 }]}>
-              <Text style={styles.sendText}>{ctaLabel}</Text>
-            </View>
-          </BounceButton>
-          <SheetPill label="Cancel" variant="cancel" onPress={onClose} style={{ marginTop: 8 }} />
+          {step === "people" ? (
+            <GlassButton brand pill grow size={PILL_H_SM} onPress={handleConfirm} disabled={!canSend}>
+              {ink => <Text style={[styles.sendText, { color: ink }]}>{ctaLabel}</Text>}
+            </GlassButton>
+          ) : null}
+          <SheetPill label="Cancel" variant="cancel" onPress={close} />
         </View>
-      }
+      )}
     >
-      <View style={styles.header}>
-        <Text style={[styles.title, { color: t.tp }]}>Send "{programName}"</Text>
-        <Text style={[styles.subtitle, { color: t.ts }]}>
-          {groups.length > 0 ? "Pick a group, or clients one by one." : "Pick which clients should receive this program."}
-        </Text>
-      </View>
+      {close => (
+        <Reanimated.View key={step} entering={was.moved ? STEP_FADE : undefined}>
+          {step === "program" && pick ? (
+            <ProgramPickerList
+              title="Send a Program"
+              subtitle="Pick a program, then choose who receives it."
+              programs={pick.programs}
+              onPick={p => pick.onPick(p, close)}
+            />
+          ) : (
+            <>
+              <View style={styles.header}>
+                <Text style={[styles.title, { color: t.tp }]}>Send "{programName ?? ""}"</Text>
+                <Text style={[styles.subtitle, { color: t.ts }]}>
+                  {groups.length > 0 ? "Pick a group, or clients one by one." : "Pick which clients should receive this program."}
+                </Text>
+              </View>
 
-      <View style={[styles.list, styles.firstList]}>
-        <PersonRow
-          person={{ id: "all", name: "Send to all clients" }}
-          leading={(
-            <View style={[styles.allIcon, { backgroundColor: isDark ? `${ACCT}1F` : `${ACCT}2E` }]}>
-              <Ionicons name="people-outline" size={18} color={ACCT} />
-            </View>
-          )}
-          first
-          onSheet
-          tags={[]}
-          below={<Text style={[styles.rowMeta, { color: t.ts }]}>{clients.length} {clients.length === 1 ? "client" : "clients"}</Text>}
-          end={<Tick on={sendToAll} tone="add" />}
-          onPress={toggleAll}
-          accessibilityLabel={`Send to all ${clients.length} clients`}
-          accessibilityState={{ checked: sendToAll }}
-        />
-      </View>
-
-      {groups.length > 0 && (
-        <>
-          <Text style={[styles.section, { color: t.ts }]}>OR PICK A GROUP</Text>
-          <Text style={[styles.sectionHint, { color: t.ts }]}>{"Everyone in it receives it, and it shows on the group's page."}</Text>
-          <View style={styles.list}>
-            {groups.map((g, i) => {
-              const checked = !sendToAll && pickedGroups.has(g.id);
-              const count = `${g.memberIds.length} ${g.memberIds.length === 1 ? "person" : "people"}`;
-              // Who a send to it reaches, as faces: the roster's, less me. Only
-              // when they cover everyone it reaches, so the row never shows
-              // fewer people than it sends to; otherwise the count.
-              const reaches = new Set(g.memberIds);
-              const faces = g.faces?.filter(f => reaches.has(f.id)) ?? [];
-              const showFaces = faces.length > 0 && faces.length === g.memberIds.length;
-              return (
+              <View style={[styles.list, styles.firstList]}>
                 <PersonRow
-                  key={g.id}
-                  person={{ id: g.id, name: g.name }}
-                  leading={<GroupAvatar uri={g.photoUri} size={PERSON_AVATAR} isDark={isDark} colorKey={g.id} />}
-                  first={i === 0}
+                  person={{ id: "all", name: "Send to all clients" }}
+                  leading={(
+                    <View style={[styles.allIcon, { backgroundColor: isDark ? `${ACCT}1F` : `${ACCT}2E` }]}>
+                      <Ionicons name="people-outline" size={18} color={ACCT} />
+                    </View>
+                  )}
+                  first
                   onSheet
                   tags={[]}
-                  dimmed={sendToAll || g.memberIds.length === 0}
-                  below={showFaces ? (
-                    <View style={styles.faces}>
-                      <MemberStack members={faces} size={20} overlap={8} isDark={isDark} ringColor={t.bg} countColor={t.ts} />
-                    </View>
-                  ) : (
-                    <Text style={[styles.rowMeta, { color: t.ts }]}>{count}</Text>
-                  )}
-                  end={<Tick on={checked} tone="add" />}
-                  onPress={() => toggleGroup(g)}
-                  accessibilityLabel={`${checked ? "Deselect" : "Select"} ${g.name}, ${count}`}
-                  accessibilityState={{ checked }}
+                  below={<Text style={[styles.rowMeta, { color: t.ts }]}>{clients.length} {clients.length === 1 ? "client" : "clients"}</Text>}
+                  end={<Tick on={sendToAll} tone="add" />}
+                  onPress={toggleAll}
+                  accessibilityLabel={`Send to all ${clients.length} clients`}
+                  accessibilityState={{ checked: sendToAll }}
                 />
-              );
-            })}
-          </View>
-        </>
-      )}
+              </View>
 
-      <Text style={[styles.section, { color: t.ts }]}>OR PICK INDIVIDUALLY</Text>
-      {groups.length > 0 ? (
-        <Text style={[styles.sectionHint, { color: t.ts }]}>{"Straight to them, on their own Trainer tab, not through a group."}</Text>
-      ) : null}
+              {groups.length > 0 && (
+                <>
+                  <Text style={[styles.section, { color: t.ts }]}>OR PICK A GROUP</Text>
+                  <Text style={[styles.sectionHint, { color: t.ts }]}>{"Everyone in it receives it, and it shows on the group's page."}</Text>
+                  <View style={styles.list}>
+                    {groups.map((g, i) => {
+                      const checked = !sendToAll && pickedGroups.has(g.id);
+                      const count = `${g.memberIds.length} ${g.memberIds.length === 1 ? "person" : "people"}`;
+                      // Who a send to it reaches, as faces: the roster's, less me. Only
+                      // when they cover everyone it reaches, so the row never shows
+                      // fewer people than it sends to; otherwise the count.
+                      const reaches = new Set(g.memberIds);
+                      const faces = g.faces?.filter(f => reaches.has(f.id)) ?? [];
+                      const showFaces = faces.length > 0 && faces.length === g.memberIds.length;
+                      return (
+                        <PersonRow
+                          key={g.id}
+                          person={{ id: g.id, name: g.name }}
+                          leading={<GroupAvatar uri={g.photoUri} size={PERSON_AVATAR} isDark={isDark} colorKey={g.id} />}
+                          first={i === 0}
+                          onSheet
+                          tags={[]}
+                          dimmed={sendToAll || g.memberIds.length === 0}
+                          below={showFaces ? (
+                            <View style={styles.faces}>
+                              <MemberStack members={faces} size={20} overlap={8} isDark={isDark} ringColor={t.bg} countColor={t.ts} />
+                            </View>
+                          ) : (
+                            <Text style={[styles.rowMeta, { color: t.ts }]}>{count}</Text>
+                          )}
+                          end={<Tick on={checked} tone="add" />}
+                          onPress={() => toggleGroup(g)}
+                          accessibilityLabel={`${checked ? "Deselect" : "Select"} ${g.name}, ${count}`}
+                          accessibilityState={{ checked }}
+                        />
+                      );
+                    })}
+                  </View>
+                </>
+              )}
 
-      <View style={styles.list}>
-        {clients.length === 0 ? (
-          <Text style={[styles.empty, { color: t.ts }]}>{"You don't have any clients yet."}</Text>
-        ) : (
-          clients.map((c, i) => {
-            const checked = !sendToAll && selected.has(c.id);
-            const tags: RowTag[] = [];
-            if (c.isTrainer) tags.push(trainerTag);
-            if (otherUnitIds.has(c.id)) tags.push(unitTag);
-            return (
-              <PersonRow
-                key={c.id}
-                person={c}
-                first={i === 0}
-                onSheet
-                tags={tags}
-                dimmed={sendToAll}
-                end={<Tick on={checked} tone="add" />}
-                onPress={() => toggleClient(c.id)}
-                accessibilityLabel={`${checked ? "Deselect" : "Select"} ${c.name}`}
-                accessibilityState={{ checked }}
-              />
-            );
-          })
-        )}
-      </View>
+              <Text style={[styles.section, { color: t.ts }]}>OR PICK INDIVIDUALLY</Text>
+              {groups.length > 0 ? (
+                <Text style={[styles.sectionHint, { color: t.ts }]}>{"Straight to them, on their own Trainer tab, not through a group."}</Text>
+              ) : null}
 
-      {/* Under the list: it arrives after the sheet opens, and up top it moved
-          every row down as a finger reached for one. */}
-      {otherUnitIds.size > 0 && (
-        <Text style={[styles.subtitle, styles.unitNote, { color: t.ts }]}>
-          Anyone marked <Text style={{ color: replacedTextColor(isDark), fontFamily: FontFamily.semibold }}>{`logs in ${unitLabel(otherUnit)}`}</Text> will see your weights in the unit you entered them in.
-        </Text>
+              <View style={styles.list}>
+                {clients.length === 0 ? (
+                  <Text style={[styles.empty, { color: t.ts }]}>{"You don't have any clients yet."}</Text>
+                ) : (
+                  clients.map((c, i) => {
+                    const checked = !sendToAll && selected.has(c.id);
+                    const tags: RowTag[] = [];
+                    if (c.isTrainer) tags.push(trainerTag);
+                    if (otherUnitIds.has(c.id)) tags.push(unitTag);
+                    return (
+                      <PersonRow
+                        key={c.id}
+                        person={c}
+                        first={i === 0}
+                        onSheet
+                        tags={tags}
+                        dimmed={sendToAll}
+                        end={<Tick on={checked} tone="add" />}
+                        onPress={() => toggleClient(c.id)}
+                        accessibilityLabel={`${checked ? "Deselect" : "Select"} ${c.name}`}
+                        accessibilityState={{ checked }}
+                      />
+                    );
+                  })
+                )}
+              </View>
+
+              {/* Under the list: it arrives after the sheet opens, and up top it moved
+                  every row down as a finger reached for one. */}
+              {otherUnitIds.size > 0 && (
+                <Text style={[styles.subtitle, styles.unitNote, { color: t.ts }]}>
+                  Anyone marked <Text style={{ color: replacedTextColor(isDark), fontFamily: FontFamily.semibold }}>{`logs in ${unitLabel(otherUnit)}`}</Text> will see your weights in the unit you entered them in.
+                </Text>
+              )}
+            </>
+          )}
+        </Reanimated.View>
       )}
     </SimpleSheet>
   );
@@ -347,7 +378,6 @@ const styles = StyleSheet.create({
   rowMeta:     { ...CARD_META },
   faces:       { marginTop: 4 },
   allIcon:     { width: PERSON_AVATAR, height: PERSON_AVATAR, borderRadius: PERSON_AVATAR / 2, alignItems: "center", justifyContent: "center" },
-  actions:     { paddingHorizontal: 20, paddingTop: 12 },
-  send:        { ...pill(PILL_H_SM), backgroundColor: ACCT, ...pillGlow(ACCT, 0.4) },
-  sendText:    { fontFamily: FontFamily.bold, fontSize: 15, color: "#fff" },
+  actions:     { paddingHorizontal: 20, paddingTop: 12, gap: 8 },
+  sendText:    { fontFamily: FontFamily.bold, fontSize: 15 },
 });

@@ -46,11 +46,13 @@ import {
   removeReceivedShare,
   ReviewChangedError,
   ShareUnavailableError,
+  type Accepted,
   type SentProgram,
   type SharedProgram,
 } from "../../utils/trainerStore";
 import { takeFailedTitle, takeReturnedReview, type TakenReview } from "../../utils/reviewAccept";
 import { firstName, fromTrainerLists, shareRejected, type FromTrainerItem } from "../../utils/trainerLists";
+import { acceptedWords } from "../../utils/programCopies";
 import { removeReceivedWords } from "../../utils/removeShare";
 import { askRemoveReturned } from "../../utils/reviewRemoval";
 import { alertMessage } from "../../utils/errors";
@@ -150,9 +152,9 @@ export default function ReceivedProgramsScreen() {
     const key = batchKeyOf(share);
     if (share.acceptedAtISO || accepting.current.has(key)) return;
     accepting.current.add(key);
-    let importedId: string | null;
+    let accepted: Accepted;
     try {
-      importedId = await acceptSharedProgramBatch(key);
+      accepted = await acceptSharedProgramBatch(key);
     } catch (e) {
       Alert.alert("Couldn't add program", alertMessage(e, "Check your connection and try again."));
       // Deleted or archived since this row was drawn: it's gone, so is its row.
@@ -172,10 +174,11 @@ export default function ReceivedProgramsScreen() {
     setHub(h => h && {
       ...h,
       received: h.received.map(r => batchKeyOf(r) === key
-        ? { ...r, acceptedAtISO: acceptedAt, acceptedProgramId: importedId ?? undefined, deletedByRecipientAtISO: undefined }
+        ? { ...r, acceptedAtISO: acceptedAt, acceptedProgramId: accepted.programId ?? undefined, deletedByRecipientAtISO: undefined }
         : r),
     });
-    Alert.alert("Program Added", `"${share.programName}" was added to your programs.`);
+    const words = acceptedWords(share.programName, accepted.again);
+    Alert.alert(words.title, words.body);
   }, []);
 
   const handleApplyReturned = useCallback(async (entry: SentProgram) => {

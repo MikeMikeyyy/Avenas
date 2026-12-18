@@ -1,21 +1,17 @@
-// The floating pair at the bottom of a program view: the builder on the left,
-// Summary on the right.
+// The floating buttons at the foot of a program's pages: Open in Builder, bottom
+// left, on a program someone sent or asked to have reviewed that's mine to edit
+// (not drawn otherwise), and the builder's own Summary, bottom right. Slate is
+// the primary; Summary is clear (user request, 2026-11-12: it was green, which
+// read as the thing to press). On iOS 26 both are glass
+// (components/GlassButton.tsx), the slate one tinted.
 //
-// Same geometry, colours and positions as the program builder's own pair (the
-// slate Create pill and the Summary pill, which is this file's SummaryPill),
-// because they do the same two jobs — take me to the editor, show me the whole
-// thing at a glance — and a person moving between "my programs" and a program
-// someone sent shouldn't have to look for them twice. The builder button is
-// slate, the primary; Summary is clear (user request, 2026-11-12: it was
-// green everywhere, review included, which read as the thing to press). On
-// iOS 26 both are glass (components/GlassButton.tsx), the builder's tinted.
+// Those read-only pages had a Summary of their own beside it, and it went (user
+// request, 2026-12-17): they show the program day by day, and it said the same
+// again. A program's summary is My Programs' and its archive's.
 //
-// Left side is omitted when there's nothing to edit: a program someone sent you
-// isn't yours to open in the builder until you've accepted it.
-//
-// The builder's own Summary goes small while its page is scrolled down
-// (ShrinkingSummaryPill, below): the same pill at rest, a round button with
-// the icon alone on the way down a long Step 2.
+// The builder's Summary goes small while its page is scrolled down
+// (ShrinkingSummaryPill, below): a pill at rest, a round button with the icon
+// alone on the way down a long Step 2.
 
 import { useEffect, useState } from "react";
 import { StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
@@ -43,31 +39,11 @@ function shrunkBy(n: number): number {
   return n < 0 ? 0 : n > 1 ? 1 : n;
 }
 
-/** The floating Summary pill: clear glass with the page's ink (below iOS 26,
- *  the white control with its soft shadow, as the New pill on My Programs),
- *  never a colour (user request, 2026-11-12). The program views' pair draws
- *  this one; the builder's Step 2 draws the one that shrinks, below. */
-export function SummaryPill({ isDark, onPress }: { isDark: boolean; onPress: () => void }) {
-  const ink = (isDark ? APP_DARK : APP_LIGHT).tp;
-  return (
-    <GlassButton
-      pill
-      size={PILL_H_SM}
-      onPress={onPress}
-      contentStyle={styles.fab}
-      solidStyle={PILL_SHADOW}
-      accessibilityLabel="Workout summary"
-    >
-      <Ionicons name="list" size={FAB_ICON} color={ink} />
-      <Text style={[styles.fabText, { color: ink }]}>Summary</Text>
-    </GlassButton>
-  );
-}
-
 /**
- * The builder's Summary (Step 2, where the page runs long): the pill above
- * with the page at rest, and a round button with its icon alone while the page
- * is scrolled down (`small`), so it's out of the way of the sets being read;
+ * The builder's Summary (Step 2, where the page runs long): clear glass with the
+ * page's ink (below iOS 26, the white control with its soft shadow), a pill with
+ * the page at rest, and a round button with its icon alone while the page is
+ * scrolled down (`small`), so it's out of the way of the sets being read;
  * the word is back on a scroll up (user request, 2026-12-08, after the tab bar
  * going into its button the same way: the same spring, and the word fading as
  * the bar's labels do).
@@ -169,35 +145,25 @@ export function OpenInBuilderPill({ isDark, onPress }: { isDark: boolean; onPres
   );
 }
 
-export default function ProgramActionFabs({ bottom, isDark, onOpenBuilder, onOpenSummary, liftStyle }: {
+/** Open in Builder pinned at a page's foot, bottom left. */
+export default function OpenInBuilderFab({ bottom, isDark, onPress, liftStyle }: {
   /** Distance from the bottom of the screen, safe-area already included. */
   bottom: number;
   isDark: boolean;
-  /** Omit for a program the viewer can't edit — the left pill isn't rendered. */
-  onOpenBuilder?: () => void;
-  onOpenSummary: () => void;
-  /** Stands the pair on the workout bar while it shows, with the page's other
-   *  pinned buttons (usePinnedLift, hooks/useFloatingBars.ts). */
+  onPress: () => void;
+  /** Stands it on the workout bar while it shows (usePinnedLift,
+   *  hooks/useFloatingBars.ts). */
   liftStyle?: StyleProp<AnimatedStyle<ViewStyle>>;
 }) {
   return (
-    <>
-      {onOpenBuilder && (
-        <Reanimated.View style={[styles.left, { bottom }, liftStyle]}>
-          <OpenInBuilderPill isDark={isDark} onPress={onOpenBuilder} />
-        </Reanimated.View>
-      )}
-
-      <Reanimated.View style={[styles.right, { bottom }, liftStyle]}>
-        <SummaryPill isDark={isDark} onPress={onOpenSummary} />
-      </Reanimated.View>
-    </>
+    <Reanimated.View style={[styles.left, { bottom }, liftStyle]}>
+      <OpenInBuilderPill isDark={isDark} onPress={onPress} />
+    </Reanimated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  left:  { position: "absolute", left: 20, zIndex: 8 },
-  right: { position: "absolute", right: 20, zIndex: 8 },
+  left: { position: "absolute", left: 20, zIndex: 8 },
   fab:        { paddingHorizontal: FAB_PAD, gap: 6 },
   fabText:    { fontFamily: FontFamily.semibold, fontSize: 14 },
   // The shrinking Summary. Over its unseen copy, the pill's width shared

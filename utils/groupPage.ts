@@ -35,6 +35,8 @@ import {
 import { fetchGroup, fetchGroupMemberStatus, fetchGroupMembers, type GroupMemberStatus } from "../lib/groups";
 import { fetchGroupWeek, fetchGroupWins } from "../lib/groupWins";
 import type { GroupWeek, SharedWin } from "./groupWins";
+import { fetchGroupBoard } from "../lib/groupBoard";
+import type { GroupBoard } from "./groupBoard";
 import { getMyUid } from "../lib/chat";
 import type { Group, GroupMember } from "../constants/groups";
 
@@ -85,6 +87,10 @@ export type GroupPageData = {
   /** Its THIS WEEK (0080): every workout its members logged, added up. Absent
    *  as `wins` is: no numbers then, rather than wrong ones. */
   week?: GroupWeek;
+  /** Its board (0081, utils/groupBoard.ts): the newest posts, what's pinned
+   *  and every open poll. Absent as `wins` is: no Board then, rather than an
+   *  empty one. */
+  board?: GroupBoard;
   myUid: string | null;
 };
 
@@ -151,7 +157,7 @@ export async function loadGroupPage(owner: string, groupId: string): Promise<Gro
     // one read that waits on another. Everything else runs alongside.
     const membersP = fetchGroupMembers(groupId);
     const activeP = membersP.then(ms => loadClientActivePrograms(ms.map(m => m.id)));
-    const [group, members, roster, unread, favGroups, favMembers, groupShares, groupReviews, activeProgramByClient, blocked, memberStatus, wins, week] =
+    const [group, members, roster, unread, favGroups, favMembers, groupShares, groupReviews, activeProgramByClient, blocked, memberStatus, wins, week, board] =
       await Promise.all([
         fetchGroup(uid, groupId),
         membersP,
@@ -166,6 +172,7 @@ export async function loadGroupPage(owner: string, groupId: string): Promise<Gro
         fetchGroupMemberStatus(groupId),
         fetchGroupWins(groupId),
         fetchGroupWeek(groupId),
+        fetchGroupBoard(groupId),
       ]);
 
     if (!group) {
@@ -189,6 +196,7 @@ export async function loadGroupPage(owner: string, groupId: string): Promise<Gro
       memberStatus,
       ...(wins ? { wins } : {}),
       ...(week ? { week } : {}),
+      ...(board ? { board } : {}),
       myUid: uid,
     };
     saveGroupPage(owner, groupId, data);

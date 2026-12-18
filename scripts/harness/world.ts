@@ -72,10 +72,12 @@ export async function setupWorld() {
 }
 
 /** Every phone back to a fresh install of its account holding its own
- *  `programs`, nothing sent between anyone, and nothing backed up. */
+ *  `programs`, nothing sent between anyone or on the group's board, and
+ *  nothing backed up. */
 export async function resetWorld() {
   await db.exec(`
     delete from public.shared_programs;
+    delete from public.group_posts;
     delete from public.workouts;
     delete from public.programs;
     delete from public.journal_entries;

@@ -32,9 +32,9 @@ import { Alert, AppState, Linking, Platform, StyleSheet, Text, View } from "reac
 import Constants from "expo-constants";
 import { Ionicons } from "@expo/vector-icons";
 
-import BounceButton from "./BounceButton";
-import { APP_DARK, APP_LIGHT, ACCT, FontFamily } from "../constants/theme";
-import { darkGlow } from "../constants/buttons";
+import GlassButton from "./GlassButton";
+import { APP_DARK, APP_LIGHT, ACCT, FontFamily, ON_FILL } from "../constants/theme";
+import { PILL_H } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import {
   APP_STORE_ID, appStoreUrl, appStoreWebUrl,
@@ -136,11 +136,9 @@ export default function ForceUpdateGate({ children }: { children: React.ReactNod
       <Text style={[styles.body, { color: t.ts }]}>{BODY}</Text>
       {/* The persistent affordance. The native alert closes on tap; this stays,
           so the screen is never a dead end. */}
-      <BounceButton onPress={() => void openAppStore()} accessibilityLabel="Update now" accessibilityRole="button">
-        <View style={[styles.cta, { backgroundColor: ACCT, shadowColor: ACCT }, darkGlow(styles.cta, isDark)]}>
-          <Text style={styles.ctaText}>Update Now</Text>
-        </View>
-      </BounceButton>
+      <GlassButton brand pill grow size={PILL_H} contentStyle={styles.cta} onPress={() => void openAppStore()} accessibilityLabel="Update now">
+        <Text style={styles.ctaText}>Update Now</Text>
+      </GlassButton>
     </View>
   );
 }
@@ -151,6 +149,6 @@ const styles = StyleSheet.create({
   icon:    { width: 76, height: 76, borderRadius: 24, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   title:   { fontFamily: FontFamily.bold, fontSize: 22, textAlign: "center" },
   body:    { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 20, textAlign: "center", marginBottom: 10 },
-  cta:     { borderRadius: 50, paddingVertical: 15, paddingHorizontal: 40, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 10 },
-  ctaText: { fontFamily: FontFamily.bold, fontSize: 16, color: "#fff" },
+  cta:     { paddingHorizontal: 40 },
+  ctaText: { fontFamily: FontFamily.bold, fontSize: 16, color: ON_FILL },
 });

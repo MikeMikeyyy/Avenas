@@ -6,19 +6,21 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
 import BounceButton from "./BounceButton";
+import GlassButton from "./GlassButton";
 import SavedWorkoutList from "./SavedWorkoutList";
 import PeopleIcon from "./icons/PeopleIcon";
 import WorkoutSummaryPages from "./summary/WorkoutSummaryPages";
 import ShareToGroupSheet, { SHARE_SHEET_OUT_MS } from "./story/ShareToGroupSheet";
-import { SummaryButtonRow, SummaryPill } from "./summary/SummaryButtons";
+import { SummaryButtonRow, SummaryPill, type SummaryFade } from "./summary/SummaryButtons";
 import { useCelebrationClock } from "./celebrations/Celebration";
-import { APP_DARK, APP_LIGHT, ACCT, FontFamily, ON_FILL, accentTextColor } from "../constants/theme";
-import { darkGlow, PILL_H, PILL_SHADOW, pill } from "../constants/buttons";
+import { APP_DARK, APP_LIGHT, FontFamily, accentTextColor } from "../constants/theme";
+import { PILL_H, PILL_SHADOW, pill } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import { useUnit } from "../contexts/UnitContext";
 import { useOffline } from "../contexts/ConnectivityContext";
+import { useAccountType } from "../contexts/AccountTypeContext";
+import { useAuth } from "../contexts/AuthContext";
 import { useSavedWorkouts } from "../hooks/useSavedWorkouts";
-import { supabase } from "../lib/supabase";
 import { fetchMyGroups } from "../lib/groups";
 import { shareWorkout } from "../lib/groupWins";
 import { getJSON, setJSON } from "../utils/storage";
@@ -36,6 +38,7 @@ import { celebrationFor, isEveryday, type CelebrationKind } from "../utils/celeb
 import { sessionRowOf } from "../utils/groupWins";
 import { sharedWorkoutLine, type SharedWorkoutNotice } from "../utils/sharedWorkoutNotice";
 import { weekOf } from "../utils/summaryPages";
+import { hubKindFor, keptGroups } from "../utils/trainerHub";
 
 // ─── WorkoutSummarySheet ─────────────────────────────────────────────────────
 // What opens over the Workout tab once a workout's finished: its pages (the
@@ -64,7 +67,9 @@ import { weekOf } from "../utils/summaryPages";
 // room), and what the save did is said over the buttons.
 
 /** The longest the story waits on Finish's writes to say whether the program
- *  just ended, before going on as if it didn't. They're local and quick. */
+ *  just ended, before going on as if it didn't. They're local and quick. Also
+ *  the longest the pages wait on the server for the groups to share to, on a
+ *  phone with no copy of them yet. */
 const FINISH_WAIT_MS = 1500;
 
 /** What the story is told from, read as the summary opens. */
@@ -78,6 +83,8 @@ type Loaded = {
   last: CelebrationKind | null;
   /** Your own custom exercises' photos, by name. */
   photos: Record<string, string>;
+  /** The groups you're in, as this phone last had them. Null with no copy. */
+  groups: Group[] | null;
 };
 
 export default function WorkoutSummarySheet({
@@ -104,6 +111,8 @@ export default function WorkoutSummarySheet({
   const { isKg } = useUnit();
   const insets = useSafeAreaInsets();
   const offline = useOffline();
+  const { accountType } = useAccountType();
+  const me = useAuth().userId;
 
   // Finish's writes, or as good as: past FINISH_WAIT_MS it goes on without.
   // What they said is kept as it first stood, so the story and its
@@ -134,7 +143,7 @@ export default function WorkoutSummarySheet({
     if (outcome.kind === "room") {
       await reload();
       setRoom({ name: outcome.name, exercises: outcome.exercises });
-    } else if (outcome.kind !== "cancelled") {
+    } else if (outcome.kind === "saved" || outcome.kind === "unchanged") {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setSaveDone(outcome);
       onSaved?.(outcome.saved);
@@ -162,11 +171,12 @@ export default function WorkoutSummarySheet({
   useEffect(() => {
     let alive = true;
     (async () => {
-      const [history, programs, customs, last] = await Promise.all([
+      const [history, programs, customs, last, groups] = await Promise.all([
         getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []),
         getJSON<SavedProgram[]>(PROGRAMS_KEY, []),
         loadKnownCustomExercises(),
         getJSON<CelebrationKind | null>(LAST_CELEBRATION_KEY, null),
+        me ? keptGroups(hubKindFor(accountType), me) : null,
       ]);
       if (!alive) return;
       const photos: Record<string, string> = {};
@@ -177,15 +187,36 @@ export default function WorkoutSummarySheet({
       setLoaded({
         prior: history.filter(w => w.id !== workout.id),
         program: workout.programId ? programs.find(p => p.id === workout.programId) ?? null : null,
-        customs, last, photos,
+        customs, last, photos, groups,
       });
     })();
     return () => { alive = false; };
-  }, [workout]);
+  }, [workout, me, accountType]);
+
+  // The groups to share to: as this phone last had them, so Share to Group is
+  // beside Done from the first frame (user report, 2026-12-17: read off the
+  // server alone, Done stood the row's width for a second, then shrank as
+  // Share came in beside it), and as the server has them once it says (again
+  // once back online). A phone with no copy yet waits on the server before the
+  // pages come, and never past FINISH_WAIT_MS.
+  const [fetched, setFetched] = useState<Group[] | null>(null);
+  useEffect(() => {
+    if (!me || fetched || offline) return;
+    let alive = true;
+    fetchMyGroups(me).then(
+      mine => { if (alive) setFetched(mine); },
+      e => { if (__DEV__) console.warn("[avenas]", "summary groups", e); },
+    );
+    return () => { alive = false; };
+  }, [me, fetched, offline]);
+  const groups = fetched ?? loaded?.groups ?? null;
+  // Once settled it stays so: the pages never go again for the signal changing.
+  const [groupsSettled, setGroupsSettled] = useState(false);
+  if (!groupsSettled && (groups || !me || offline || waitedOut)) setGroupsSettled(true);
 
   const story = useMemo(
-    () => (loaded && ended ? buildStory(workout, loaded.prior, { customs: loaded.customs, program: loaded.program, finished: ended.program }) : null),
-    [loaded, ended, workout],
+    () => (loaded && ended && groupsSettled ? buildStory(workout, loaded.prior, { customs: loaded.customs, program: loaded.program, finished: ended.program }) : null),
+    [loaded, ended, groupsSettled, workout],
   );
   // The overview's This Week: the week the session's in, this one included.
   const week = useMemo(
@@ -207,6 +238,10 @@ export default function WorkoutSummarySheet({
   const { clock, done: celebrated } = useCelebrationClock(kind);
 
   // Enter: fade + slight rise. Exit: fade, then hand control back to the parent.
+  // The rise moves the whole page; the fade never goes on the whole of it, as
+  // its buttons are glass, which iOS draws wrongly under any opacity above it.
+  // The page's colour, the pages (WorkoutSummaryPages) and each button
+  // (SummaryPill) take it one by one.
   const [enterOpacity] = useState(() => new Animated.Value(0));
   const [enterY] = useState(() => new Animated.Value(24));
   useEffect(() => {
@@ -220,37 +255,22 @@ export default function WorkoutSummarySheet({
    *  handed on for Home to say. */
   const sharedNow = useRef<SharedWorkoutNotice | null>(null);
   const closing = useRef(false);
+  /** How long the way out takes, once it's going: the buttons' glass dissolves
+   *  in the same time. */
+  const [leaving, setLeaving] = useState<number | null>(null);
+  const fade: SummaryFade = { opacity: enterOpacity, out: leaving };
   /** Away (a fade, as long as the share sheet takes to slide away when it's
    *  going too), then back to the Workout tab, which lands on Home. */
   const close = (duration = 180) => {
     if (closing.current) return;
     closing.current = true;
+    setLeaving(duration);
     Animated.timing(enterOpacity, { toValue: 0, duration, useNativeDriver: true })
       .start(() => onDone(sharedNow.current ?? undefined));
   };
   const handleDone = () => close();
 
   // ── Share to Group ─────────────────────────────────────────────────────────
-  // The groups to share to, read as it opens (again once back online): no
-  // button till there's one.
-  const [me, setMe] = useState<string | null>(null);
-  const [groups, setGroups] = useState<Group[] | null>(null);
-  useEffect(() => {
-    if (groups || offline) return;
-    let alive = true;
-    (async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      const uid = session?.user?.id;
-      if (!uid) return;
-      const mine = await fetchMyGroups(uid).catch(e => {
-        if (__DEV__) console.warn("[avenas]", "summary groups", e);
-        return null;
-      });
-      if (alive && mine) { setMe(uid); setGroups(mine); }
-    })();
-    return () => { alive = false; };
-  }, [groups, offline]);
-
   const [sharing, setSharing] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
 
@@ -300,17 +320,19 @@ export default function WorkoutSummarySheet({
             <Text style={[styles.pairText, { color: t.tp }]}>Back</Text>
           </View>
         </BounceButton>
-        <BounceButton
-          onPress={need > 0 || saving ? undefined : () => void saveIntoRoom()}
+        <GlassButton
+          brand
+          pill
+          grow
+          size={PILL_H}
           style={styles.half}
-          accessibilityRole="button"
+          contentStyle={styles.saveContent}
+          onPress={() => void saveIntoRoom()}
+          disabled={need > 0 || saving}
           accessibilityLabel={`Save ${room.name}`}
-          accessibilityState={{ disabled: need > 0 || saving }}
         >
-          <View style={[styles.pairBtn, styles.fillBtn, darkGlow(styles.fillBtn, isDark), (need > 0 || saving) && styles.off]}>
-            <Text style={[styles.pairText, { color: ON_FILL }]}>{`Save ${room.name}`}</Text>
-          </View>
-        </BounceButton>
+          {ink => <Text style={[styles.pairText, { color: ink }]}>{`Save ${room.name}`}</Text>}
+        </GlassButton>
       </View>
     </View>
   ) : null;
@@ -319,8 +341,9 @@ export default function WorkoutSummarySheet({
   const shareButton = canShare ? (
     <SummaryPill
       label="Share to Group"
-      icon={<PeopleIcon size={19} color={t.tp} />}
+      icon={c => <PeopleIcon size={19} color={c} />}
       onPress={() => setSheetOpen(true)}
+      fade={fade}
       needsConnection
     />
   ) : null;
@@ -329,19 +352,20 @@ export default function WorkoutSummarySheet({
   const lastRow = (
     <SummaryButtonRow>
       {shareButton}
-      <SummaryPill label="Done" done fit={!!shareButton} onPress={handleDone} />
+      <SummaryPill label="Done" done fit={!!shareButton} onPress={handleDone} fade={fade} />
     </SummaryButtonRow>
   );
 
   // A custom workout's Save Workout on a row of its own, over them.
   const footer = save && offersSave ? (
     <>
-      {saveDone ? <Text style={[styles.saveLine, { color: t.ts }]}>{savedMessage(saveDone).message}</Text> : null}
+      {saveDone ? <Animated.Text style={[styles.saveLine, { color: t.ts, opacity: enterOpacity }]}>{savedMessage(saveDone).message}</Animated.Text> : null}
       <SummaryButtonRow>
         <SummaryPill
           label={saveDone ? "Saved" : "Save Workout"}
-          icon={<Ionicons name={saveDone ? "checkmark" : "bookmark-outline"} size={18} color={saveDone ? accentTextColor(isDark) : t.tp} />}
+          icon={c => <Ionicons name={saveDone ? "checkmark" : "bookmark-outline"} size={18} color={saveDone ? accentTextColor(isDark) : c} />}
           onPress={() => void saveWorkout()}
+          fade={fade}
           disabled={!!saveDone || saving}
         />
       </SummaryButtonRow>
@@ -358,7 +382,8 @@ export default function WorkoutSummarySheet({
   return (
     <Modal visible={visible} transparent presentationStyle="overFullScreen" statusBarTranslucent animationType="none" onRequestClose={closeTopmost}>
       <StatusBar style={isDark ? "light" : "dark"} />
-      <Animated.View style={[styles.root, { backgroundColor: t.bg, opacity: enterOpacity, transform: [{ translateY: enterY }] }]}>
+      <Animated.View style={[styles.root, { transform: [{ translateY: enterY }] }]}>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: t.bg, opacity: enterOpacity }]} />
         {roomPage ?? (story && loaded && week ? (
           <WorkoutSummaryPages
             story={story}
@@ -366,6 +391,7 @@ export default function WorkoutSummarySheet({
             photos={loaded.photos}
             week={week}
             contentTop={insets.top + 14}
+            opacity={enterOpacity}
             footer={footer}
             celebration={celebrated || !celebration ? null : { kind: celebration.kind, clock }}
           />
@@ -400,11 +426,7 @@ const styles = StyleSheet.create({
   // A workout's name wraps in its Save rather than being cut short.
   pairBtn: { ...pill(PILL_H), paddingVertical: 10, gap: 8 },
   pairText: { fontFamily: FontFamily.bold, fontSize: 16, textAlign: "center", flexShrink: 1 },
-  fillBtn: {
-    backgroundColor: ACCT,
-    shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.55, shadowRadius: 8, elevation: 8,
-  },
-  off: { opacity: 0.45 },
+  saveContent: { paddingVertical: 10 },
   roomSub: { fontFamily: FontFamily.semibold, fontSize: 15, lineHeight: 21, textAlign: "center", marginTop: 2 },
   roomList: { paddingHorizontal: 24, paddingTop: 16, paddingBottom: 16 },
 });

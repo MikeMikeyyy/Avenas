@@ -10,10 +10,9 @@ import {
   Easing,
   TouchableWithoutFeedback,
   TextInput,
-  KeyboardAvoidingView,
-  Platform,
   type TextInputInstance,
 } from "react-native";
+import Reanimated from "react-native-reanimated";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
 import { LinearGradient } from "expo-linear-gradient";
@@ -37,6 +36,8 @@ import JournalProgramsBlock from "../components/journal/JournalProgramsBlock";
 import JournalTrainingCard from "../components/journal/JournalTrainingCard";
 import SessionFilter, { RecentActivityHeading, SessionGroupHeading, useSessionFilter } from "../components/journal/SessionFilter";
 import SheetPill from "../components/SheetPill";
+import SimpleSheet from "../components/trainer/SimpleSheet";
+import { AFTER_GLIDE_MS, useSheetStep } from "../components/SheetSteps";
 import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "../components/SheetChrome";
 import SquarePenIcon from "../components/SquarePenIcon";
 import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ORB_GRADS, dangerTextColor } from "../constants/theme";
@@ -54,7 +55,9 @@ import { applyRestDay, clearRestDay, isDatePushed, isDateSkipped } from "../util
 import { JOURNAL_KEY, type JournalEntry } from "../constants/journal";
 import { buildJournalFeed, RECENT_ACTIVITY_DAYS, type JournalFeedItem } from "../utils/journalFeed";
 import { scheduleCloudPush } from "../lib/syncManager";
-import { noteDeleted } from "../utils/syncLocal";
+import { forgetDeleted, noteDeleted } from "../utils/syncLocal";
+import { inTurn, readList, writeList } from "../utils/storage";
+import { sayNotSaved } from "../utils/saveFailed";
 import { useSyncedDataReload } from "../hooks/useSyncedDataReload";
 import { useTheme } from "../contexts/ThemeContext";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
@@ -164,7 +167,13 @@ function DeleteSheet({ visible, isDark, entryTitle, onConfirm, onClose, title = 
 
 // ─── Workout picker sheet (multi-step) ────────────────────────────────────────
 
-type PickerStep = "menu" | "active" | "others" | "program" | "custom";
+/** Its steps, which it glides between (components/SheetSteps.tsx): what to log,
+ *  the active program's days, the other programs, one of those's days, or a
+ *  custom workout's name. */
+type PickerStep =
+  | { kind: "menu" | "active" | "others" | "custom" }
+  | { kind: "program"; program: SavedProgram };
+const PICKER_MENU: PickerStep = { kind: "menu" };
 type RestAction = "rest" | "undo" | null;
 
 /**
@@ -199,54 +208,28 @@ function WorkoutPickerSheet({ visible, isDark, date, activeProgram: active, prog
   onClose: () => void;
 }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
-  const insets = useSafeAreaInsets();
-  // In state, not a ref's `.current`: read during render, a ref keeps the
-  // React Compiler off the whole sheet (hooks/useSheetDrag.ts).
-  const [slideY] = useState(() => new Animated.Value(600));
-  const [backdropOpacity] = useState(() => new Animated.Value(0));
   const customInputRef = useRef<TextInputInstance>(null);
 
-  const [step, setStep] = useState<PickerStep>("menu");
-  const [focusedProgram, setFocusedProgram] = useState<SavedProgram | null>(null);
+  const { step, goTo, entering } = useSheetStep<PickerStep>(visible, PICKER_MENU);
   const [customName, setCustomName] = useState("");
   const [assocProgramId, setAssocProgramId] = useState<string | null>(null);
-
-  // Each opening starts afresh on the menu, set as it opens rather than in
-  // an effect after (which drew the last step for a frame first).
+  // Each opening starts with no name typed, set as it opens rather than in an
+  // effect after.
   const [wasVisible, setWasVisible] = useState(visible);
   if (visible !== wasVisible) {
     setWasVisible(visible);
     if (visible) {
-      setStep("menu");
       setCustomName("");
       setAssocProgramId(null);
     }
   }
 
-  // Focus + select all when custom step opens
+  // The name takes the keyboard once its step is there.
   useEffect(() => {
-    if (step === "custom") {
-      setTimeout(() => customInputRef.current?.focus(), 80);
-    }
-  }, [step]);
-
-  const dismiss = useCallback(() => {
-    Animated.parallel([
-      Animated.timing(slideY, { toValue: 600, duration: 220, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-    ]).start(() => { slideY.setValue(600); backdropOpacity.setValue(0); onClose(); });
-  }, [onClose, slideY, backdropOpacity]);
-  // Held by its handle and dragged down, it closes (hooks/useSheetDrag.ts).
-  const drag = useSheetDrag({ slideY, backdrop: backdropOpacity, onClose: dismiss });
-
-  useEffect(() => {
-    if (visible) {
-      Animated.parallel([
-        Animated.timing(slideY, { toValue: 0, duration: 340, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(backdropOpacity, { toValue: 1, duration: 280, useNativeDriver: true }),
-      ]).start();
-    }
-  }, [visible, slideY, backdropOpacity]);
+    if (step.kind !== "custom") return;
+    const timer = setTimeout(() => customInputRef.current?.focus(), AFTER_GLIDE_MS);
+    return () => clearTimeout(timer);
+  }, [step.kind]);
 
   // Only programs that take a session on this date (utils/programRuns.ts
   // takesSessionOn): one logged before a program began read as a finished run
@@ -259,184 +242,153 @@ function WorkoutPickerSheet({ visible, isDark, date, activeProgram: active, prog
   // twice offers both, and each logs against its own day.
   const activeWorkouts = activeProgram ? programDays(activeProgram) : [];
 
-  const pick = (day: ProgramDayRef) => { dismiss(); onSelect(day.label, undefined, day.programId, day.dayId); };
   // "Tuesday 20 October", as the Log Workout page it leads to says it.
   const dateLabel = fmtDayDate(date);
+  const addToActive = assocProgramId === activeProgram?.id && activeProgram != null;
+  // No workout may be called Rest: the word marks a rest day
+  // (utils/programDays.ts readsAsRest).
+  const namedRest = readsAsRest(customName);
 
-  // ── Step header with back button ──
-  function StepHeader({ title, onBack }: { title: string; onBack: () => void }) {
-    return (
-      <View style={styles.pickerStepHeader}>
-        <TouchableOpacity onPress={onBack} style={styles.pickerBackBtn} activeOpacity={0.7}>
-          <Ionicons name="chevron-back" size={20} color={t.tp} />
-        </TouchableOpacity>
-        <Text style={[styles.pickerStepTitle, { color: t.tp }]}>{title}</Text>
-        <View style={styles.pickerBackBtn} />
-      </View>
-    );
-  }
+  const stepTitle =
+    step.kind === "active" ? "Active Program"
+    : step.kind === "others" ? "Other Programs"
+    : step.kind === "program" ? step.program.name
+    : "Name Your Workout";
 
-  // ── Workout row ──
-  function WorkoutRow({ day }: { day: ProgramDayRef }) {
-    return (
-      <SheetPill
-        icon={c => <WorkoutIcon size={18} color={c} />}
-        // Only qualified when the name repeats in this program.
-        label={day.duplicateLabel ? `${day.label} · day ${day.index + 1}` : day.label}
-        onPress={() => pick(day)}
-      />
-    );
-  }
+  return (
+    <SimpleSheet
+      visible={visible}
+      onClose={onClose}
+      stepKey={step.kind}
+      header={step.kind === "menu" ? null : (
+        <Reanimated.View key={step.kind} entering={entering} style={styles.pickerStepHeader}>
+          <TouchableOpacity
+            onPress={() => goTo(step.kind === "program" ? { kind: "others" } : PICKER_MENU)}
+            style={styles.pickerBackBtn}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+          >
+            <Ionicons name="chevron-back" size={20} color={t.tp} />
+          </TouchableOpacity>
+          <Text style={[styles.pickerStepTitle, { color: t.tp }]}>{stepTitle}</Text>
+          <View style={styles.pickerBackBtn} />
+        </Reanimated.View>
+      )}
+    >
+      {close => {
+        const pick = (day: ProgramDayRef) => { close(); onSelect(day.label, undefined, day.programId, day.dayId); };
+        const dayRow = (day: ProgramDayRef) => (
+          <SheetPill
+            key={day.key}
+            icon={c => <WorkoutIcon size={18} color={c} />}
+            // Only qualified when the name repeats in this program.
+            label={day.duplicateLabel ? `${day.label} · day ${day.index + 1}` : day.label}
+            onPress={() => pick(day)}
+          />
+        );
 
-  // ── Step content ──
-  const renderStep = () => {
-    if (step === "menu") {
-      return (
-        <View style={styles.pickerMenuContent}>
-          <View style={styles.pickerHead}>
-            <Text style={[styles.pickerTitle, { color: t.tp }]}>Log a Workout</Text>
-            {dateLabel ? <Text style={[styles.pickerDate, { color: t.ts }]}>{dateLabel}</Text> : null}
-          </View>
-          <View style={styles.pickerList}>
-            {activeProgram && (
-              <SheetPill icon={c => <WorkoutIcon size={18} color={c} />} label="Active Program" onPress={() => setStep("active")} />
-            )}
-            {otherPrograms.length > 0 && (
-              <SheetPill icon={c => <Ionicons name="albums-outline" size={18} color={c} />} label="Other Programs" onPress={() => setStep("others")} />
-            )}
-            <SheetPill icon={c => <SquarePenIcon size={18} color={c} />} label="Custom Workout" onPress={() => setStep("custom")} />
-            {restAction && (
-              // Acts straight away: the calendar redraws the day grey, or back
-              // to a missed workout for an undo.
-              <SheetPill
-                icon={c => <Ionicons name={restAction === "undo" ? "arrow-undo-outline" : "moon-outline"} size={18} color={c} />}
-                label={restAction === "undo" ? "Undo Rest Day" : "Rest Day"}
-                onPress={() => { dismiss(); onRestDay(); }}
+        if (step.kind === "menu") {
+          return (
+            <Reanimated.View key="menu" entering={entering} style={styles.pickerMenuContent}>
+              <View style={styles.pickerHead}>
+                <Text style={[styles.pickerTitle, { color: t.tp }]}>Log a Workout</Text>
+                {dateLabel ? <Text style={[styles.pickerDate, { color: t.ts }]}>{dateLabel}</Text> : null}
+              </View>
+              <View style={styles.pickerList}>
+                {activeProgram && (
+                  <SheetPill icon={c => <WorkoutIcon size={18} color={c} />} label="Active Program" onPress={() => goTo({ kind: "active" })} />
+                )}
+                {otherPrograms.length > 0 && (
+                  <SheetPill icon={c => <Ionicons name="albums-outline" size={18} color={c} />} label="Other Programs" onPress={() => goTo({ kind: "others" })} />
+                )}
+                <SheetPill icon={c => <SquarePenIcon size={18} color={c} />} label="Custom Workout" onPress={() => goTo({ kind: "custom" })} />
+                {restAction && (
+                  // Acts straight away: the calendar redraws the day grey, or back
+                  // to a missed workout for an undo.
+                  <SheetPill
+                    icon={c => <Ionicons name={restAction === "undo" ? "arrow-undo-outline" : "moon-outline"} size={18} color={c} />}
+                    label={restAction === "undo" ? "Undo Rest Day" : "Rest Day"}
+                    onPress={() => { close(); onRestDay(); }}
+                  />
+                )}
+                <SheetPill label="Cancel" variant="cancel" onPress={close} />
+              </View>
+            </Reanimated.View>
+          );
+        }
+
+        if (step.kind === "custom") {
+          return (
+            <Reanimated.View key="custom" entering={entering} style={styles.pickerContent}>
+              <TextInput
+                ref={customInputRef}
+                style={[styles.customInput, { backgroundColor: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)", color: t.tp, borderColor: isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }]}
+                // Empty, a blank one is a "Custom Workout" (the Workout tab's
+                // naming, and why: it opened holding the words, and typing could
+                // add to them).
+                placeholder="Custom Workout"
+                placeholderTextColor={t.ts}
+                value={customName}
+                onChangeText={setCustomName}
+                autoCapitalize="words"
               />
-            )}
-            <SheetPill label="Cancel" variant="cancel" onPress={dismiss} />
-          </View>
-        </View>
-      );
-    }
+              {namedRest ? (
+                <Text style={[styles.restNameNote, { color: dangerTextColor(isDark) }]}>{REST_NAME_TAKEN}</Text>
+              ) : null}
+              {activeProgram && (
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPress={() => setAssocProgramId(addToActive ? null : activeProgram.id)}
+                  style={[styles.cnToggleRow, { borderTopColor: t.sheetLine, borderBottomColor: t.sheetLine }]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.cnToggleTitle, { color: t.tp }]}>Add to {activeProgram.name}</Text>
+                    <Text style={[styles.cnToggleSub, { color: t.ts }]}>Saves stats under this program in your journal</Text>
+                  </View>
+                  <View style={[styles.cnToggle, addToActive
+                    ? { backgroundColor: ACCT, borderColor: ACCT, shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: glowOpacity(0.5, isDark), shadowRadius: 6 }
+                    : { backgroundColor: "transparent", borderColor: isDark ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.15)" }
+                  ]}>
+                    {addToActive && <Ionicons name="checkmark" size={14} color="#fff" />}
+                  </View>
+                </TouchableOpacity>
+              )}
+              {/* Under the name, not pinned at the sheet's foot: with the
+                  keyboard up on a short screen, the name is what stays in view. */}
+              <View style={styles.confirmRow}>
+                <SheetPill
+                  label="Custom Workout"
+                  variant="primary"
+                  disabled={namedRest}
+                  onPress={() => { close(); onSelect(customName.trim() || "Custom Workout", assocProgramId ?? undefined, undefined); }}
+                />
+              </View>
+            </Reanimated.View>
+          );
+        }
 
-    if (step === "active") {
-      return (
-        <>
-          <StepHeader title="Active Program" onBack={() => setStep("menu")} />
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.pickerContent, styles.pickerList]}>
-            <Text style={[styles.pickerSection, { color: t.tp }]}>{activeProgram?.name.toUpperCase()}</Text>
-            {activeWorkouts.map(day => <WorkoutRow key={day.key} day={day} />)}
-          </ScrollView>
-        </>
-      );
-    }
-
-    if (step === "others") {
-      return (
-        <>
-          <StepHeader title="Other Programs" onBack={() => setStep("menu")} />
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.pickerContent, styles.pickerList]}>
-            {otherPrograms.map(prog => (
+        return (
+          <Reanimated.View key={step.kind} entering={entering} style={[styles.pickerContent, styles.pickerList]}>
+            {step.kind === "active" ? (
+              <>
+                <Text style={[styles.pickerSection, { color: t.tp }]}>{activeProgram?.name.toUpperCase()}</Text>
+                {activeWorkouts.map(dayRow)}
+              </>
+            ) : null}
+            {step.kind === "others" ? otherPrograms.map(prog => (
               <SheetPill
                 key={prog.id}
                 label={prog.name}
                 sub={[...new Set(prog.cyclePattern.filter(n => n && n !== "Rest"))].join(" · ")}
-                onPress={() => { setFocusedProgram(prog); setStep("program"); }}
+                onPress={() => goTo({ kind: "program", program: prog })}
               />
-            ))}
-          </ScrollView>
-        </>
-      );
-    }
-
-    if (step === "program" && focusedProgram) {
-      return (
-        <>
-          <StepHeader title={focusedProgram.name} onBack={() => setStep("others")} />
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.pickerContent, styles.pickerList]}>
-            {programDays(focusedProgram).map(day => <WorkoutRow key={day.key} day={day} />)}
-          </ScrollView>
-        </>
-      );
-    }
-
-    if (step === "custom") {
-      const addToActive = assocProgramId === activeProgram?.id && activeProgram != null;
-      // No workout may be called Rest: the word marks a rest day
-      // (utils/programDays.ts readsAsRest).
-      const namedRest = readsAsRest(customName);
-      return (
-        <>
-          <StepHeader title="Name Your Workout" onBack={() => setStep("menu")} />
-          <View style={[styles.pickerContent, { paddingBottom: 0 }]}>
-            <TextInput
-              ref={customInputRef}
-              style={[styles.customInput, { backgroundColor: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)", color: t.tp, borderColor: isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }]}
-              // Empty, a blank one is a "Custom Workout" (the Workout tab's
-              // naming, and why: it opened holding the words, and typing could
-              // add to them).
-              placeholder="Custom Workout"
-              placeholderTextColor={t.ts}
-              value={customName}
-              onChangeText={setCustomName}
-              autoCapitalize="words"
-            />
-            {namedRest ? (
-              <Text style={[styles.restNameNote, { color: dangerTextColor(isDark) }]}>{REST_NAME_TAKEN}</Text>
-            ) : null}
-            {activeProgram && (
-              <TouchableOpacity
-                activeOpacity={0.75}
-                onPress={() => setAssocProgramId(addToActive ? null : activeProgram.id)}
-                style={[styles.cnToggleRow, { borderTopColor: t.div, borderBottomColor: t.div }]}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.cnToggleTitle, { color: t.tp }]}>Add to {activeProgram.name}</Text>
-                  <Text style={[styles.cnToggleSub, { color: t.ts }]}>Saves stats under this program in your journal</Text>
-                </View>
-                <View style={[styles.cnToggle, addToActive
-                  ? { backgroundColor: ACCT, borderColor: ACCT, shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: glowOpacity(0.5, isDark), shadowRadius: 6 }
-                  : { backgroundColor: "transparent", borderColor: isDark ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.15)" }
-                ]}>
-                  {addToActive && <Ionicons name="checkmark" size={14} color="#fff" />}
-                </View>
-              </TouchableOpacity>
-            )}
-          </View>
-          <View style={styles.confirmRow}>
-            <SheetPill
-              label="Custom Workout"
-              variant="primary"
-              disabled={namedRest}
-              onPress={() => { dismiss(); onSelect(customName.trim() || "Custom Workout", assocProgramId ?? undefined, undefined); }}
-            />
-          </View>
-        </>
-      );
-    }
-
-    return null;
-  };
-
-  return (
-    <Modal visible={visible} animationType="none" transparent onRequestClose={dismiss}>
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
-        <View style={{ flex: 1, justifyContent: "flex-end" }}>
-          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: backdropOpacity }]} />
-          <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={dismiss} />
-          <Animated.View style={[styles.pickerSheet, sheetSurface(t.bg), { paddingBottom: sheetFootGap(insets.bottom) + 8, transform: [{ translateY: slideY }] }]}>
-            <SheetGlass />
-            <View {...drag}>
-              <View style={styles.handleArea}><View style={styles.handle} /></View>
-            </View>
-            {renderStep()}
-            <View style={{ height: 8 }} />
-            <SheetCloseButton onPress={dismiss} />
-          </Animated.View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+            )) : null}
+            {step.kind === "program" ? programDays(step.program).map(dayRow) : null}
+          </Reanimated.View>
+        );
+      }}
+    </SimpleSheet>
   );
 }
 
@@ -493,19 +445,29 @@ export default function JournalScreen() {
     loadPrograms();
   }, [loadPrograms]);
   useFocusEffect(loadAll);
-  // The entries are saved from the list held here: read again when the
-  // account's other phone's changes merge in while the Journal is open, or the
-  // next save would write them away.
+  // What's shown, read again when the account's other phone's changes merge
+  // in while the Journal is open (a delete is made to the entries as stored:
+  // deleteEntry).
   useSyncedDataReload(loadAll);
 
-  // Optimistic UI update with rollback on storage failure — keeps the list
-  // responsive while ensuring AsyncStorage stays in sync. Previously the
-  // setItem was uncaught, so a failed write would leave UI and disk diverging.
-  const saveEntries = async (updated: JournalEntry[]) => {
+  // An entry deleted: off the page at once, then out of the entries as
+  // they're stored now, in its turn with every other change to the lists
+  // (utils/storage.ts inTurn): the list held here, written back, took away
+  // whatever changed since it was read. Its tombstone first, so the delete
+  // reaches the account's other phone and no merge brings it back
+  // (utils/syncLocal.ts). Put back, its tombstone taken back with it, and said,
+  // when it can't be saved.
+  const deleteEntry = async (target: JournalEntry) => {
     const previous = entries;
-    setEntries(updated);
+    setEntries(previous.filter(e => e.id !== target.id));
+    await noteDeleted("journal", [target]);
     try {
-      await AsyncStorage.setItem(JOURNAL_KEY, JSON.stringify(updated));
+      const kept = await inTurn(async () => {
+        const next = (await readList<JournalEntry>(JOURNAL_KEY)).filter(e => e.id !== target.id);
+        await writeList(JOURNAL_KEY, next);
+        return next;
+      });
+      setEntries(kept);
       // Back up promptly. Journal was the one user-data write that didn't
       // schedule a push, so a new/edited/deleted entry only reached the cloud
       // incidentally (a later workout/program write, or the background flush) —
@@ -514,7 +476,9 @@ export default function JournalScreen() {
       scheduleCloudPush();
     } catch (e) {
       warnStorage("setItem", JOURNAL_KEY, e);
+      await forgetDeleted("journal", [target]);
       setEntries(previous);
+      sayNotSaved("that change");
     }
   };
 
@@ -774,9 +738,7 @@ export default function JournalScreen() {
         onConfirm={() => {
           const target = deleteTarget;
           if (!target) return;
-          // Recorded before it goes, so the delete reaches the account's other
-          // phone and no merge brings it back (utils/syncLocal.ts).
-          void noteDeleted("journal", [target]).then(() => saveEntries(entries.filter(e => e.id !== target.id)));
+          void deleteEntry(target);
         }}
         onClose={() => setDeleteTarget(null)}
       />
@@ -834,22 +796,21 @@ const styles = StyleSheet.create({
   deleteSubtitle: { fontFamily: FontFamily.regular, fontSize: 14, color: TS, lineHeight: 20 },
 
   // Workout picker sheet
-  pickerSheet:       { borderTopLeftRadius: 28, borderTopRightRadius: 28 },
   // The title and the day under it, in the Log Workout page's sizes for its
   // own date line (regular 15, 4 under).
   pickerHead:        { paddingHorizontal: 24, paddingBottom: 14 },
   pickerTitle:       { fontFamily: FontFamily.bold, fontSize: 20, color: TP, textAlign: "center" },
   pickerDate:        { fontFamily: FontFamily.regular, fontSize: 15, color: TS, textAlign: "center", marginTop: 4 },
-  pickerContent:     { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 20 },
+  pickerContent:     { paddingHorizontal: 20, paddingTop: 14 },
   pickerSection:     { fontFamily: FontFamily.bold, fontSize: 13, letterSpacing: 0.8, color: TS, marginTop: 8, marginBottom: 4 },
   pickerList:        { gap: 12 },
-  pickerMenuContent: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 20 },
+  pickerMenuContent: { paddingHorizontal: 20, paddingTop: 4 },
   pickerStepHeader:  { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 10 },
   pickerBackBtn:     { width: 36, height: 36, alignItems: "center", justifyContent: "center", borderRadius: 18 },
   pickerStepTitle:   { fontFamily: FontFamily.bold, fontSize: 17, color: TP, textAlign: "center", flex: 1 },
   customInput:       { fontFamily: FontFamily.regular, fontSize: 16, borderWidth: 1, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 13, marginBottom: 4 },
   restNameNote:      { fontFamily: FontFamily.semibold, fontSize: 13, lineHeight: 18, marginTop: 6, marginBottom: 4, paddingHorizontal: 4 },
-  confirmRow:        { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 4 },
+  confirmRow:        { paddingTop: 16, paddingBottom: 4 },
   cnToggleRow:       { flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 4, paddingVertical: 16, marginTop: 12, borderTopWidth: 1, borderBottomWidth: 1 },
   cnToggleTitle:     { fontFamily: FontFamily.semibold, fontSize: 15 },
   cnToggleSub:       { fontFamily: FontFamily.regular, fontSize: 13, marginTop: 2 },

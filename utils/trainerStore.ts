@@ -12,18 +12,19 @@
 // Cloud loads fail soft to local-only when offline.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { getJSON, removeKey, setJSON } from "./storage";
+import { getJSON, inTurn, readList, removeKey, setJSON, writeList } from "./storage";
 import { forgetSnapshots, isPageSnapshotKey } from "./pageSnapshot";
 import { formatStoredDate } from "./dates";
 import { forkChangedDayIds, normalizeDayIds } from "./programDays";
 import { marksAfterEdit } from "./skippedDates";
+import { copiesOf, copyFor, copyInUse, gaveUp, isFinished } from "./programCopies";
 import { sentTotalWeeks } from "./programLifecycle";
 import { PROGRAMS_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
 import { getEffectiveToday } from "./workout";
 import type { JournalEntry } from "../constants/journal";
 import type { CustomExercise } from "../constants/exercises";
 import { UNIT_KEY, stampWeightUnits, type WeightUnit } from "./units";
-import { GROUP_FAVOURITES_KEY } from "../constants/groups";
+import { GROUP_FAVOURITES_KEY, PENDING_BOARD_LEAVES_KEY } from "../constants/groups";
 import { BLOCKED_USERS_KEY, type BlockedUser } from "../constants/chat";
 import { ACCOUNT_TYPE_KEY } from "../contexts/AccountTypeContext";
 import { isCloudContactId } from "../lib/chat";
@@ -227,7 +228,7 @@ export type SharedProgram = {
   lastEditedAtISO?: string;
   /** The person it was sent to turned it down: removed it without accepting
    *  it (removeReceivedShare), or accepted it and deleted their copy since
-   *  (removeSharedProgramByLocalId). The sender reads either as Rejected
+   *  (tellSendersDeleted). The sender reads either as Rejected
    *  (utils/trainerLists.ts shareRejected; user decision, 2026-11-06). The
    *  entry survives so they can still accept it; accepting clears it, and so
    *  does the sender's Send Update, which re-offers it (migration 0055). */
@@ -364,8 +365,8 @@ type CloudShareMeta = Record<string, {
   /** A review I asked for: the local program accepting what came back wrote
    *  to, when my original was gone and it made a new one. Separate from
    *  acceptedProgramId on purpose: deleting that program must not stamp the
-   *  review "removed" (removeSharedProgramByLocalId), which would take it off
-   *  the trainer's inbox. */
+   *  review "removed" (tellSendersDeleted), which would take it off the
+   *  trainer's inbox. */
   appliedProgramId?: string;
   /** A review I asked for (a local one's too): the program my last accept
    *  saved its changes as, kept apart from mine (TakeChanges "new"), so the
@@ -398,15 +399,18 @@ export function linkAcceptedCopies(): Promise<void> {
         if (m.from && m.acceptedProgramId) origins.set(m.acceptedProgramId, m.from);
       }
       if (origins.size === 0) return;
-      const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
-      let linked = false;
-      const next = programs.map(p => {
-        const from = origins.get(p.id);
-        if (!from || p.shareOrigin) return p;
-        linked = true;
-        return { ...p, shareOrigin: from };
+      // In its turn with every other change to the programs (utils/storage.ts).
+      await inTurn(async () => {
+        const programs = await readList<SavedProgram>(PROGRAMS_KEY);
+        let linked = false;
+        const next = programs.map(p => {
+          const from = origins.get(p.id);
+          if (!from || p.shareOrigin) return p;
+          linked = true;
+          return { ...p, shareOrigin: from };
+        });
+        if (linked) await writeList(PROGRAMS_KEY, next);
       });
-      if (linked) await setJSON(PROGRAMS_KEY, next);
     } catch (e) {
       if (__DEV__) console.warn("[avenas] linkAcceptedCopies", e);
     }
@@ -419,7 +423,9 @@ async function saveShareMeta(meta: CloudShareMeta): Promise<void> {
 /**
  * The other way round, on every load of my shares: an accepted send this phone
  * has no link for (a restore cleared the meta, or it was accepted on another
- * phone) is linked to the copy of its program here, when there's exactly one.
+ * phone) is linked to the copy of its program here: the one still to be done,
+ * else the one finished last (utils/programCopies.ts). Not with two still to
+ * do, which are from before there was only ever one: which it made isn't known.
  * Without it, after a restore the card's View couldn't open the copy, Pass Down
  * found nothing, and deleting the copy never told the trainer. A send accepted
  * and since updated reads like one never accepted, so it stays unlinked until
@@ -435,8 +441,9 @@ function relinkAcceptedShares(rows: SharedProgramRow[], uid: string): Promise<Cl
     let linked = false;
     for (const r of unlinked) {
       const copies = programs.filter(p => p.shareOrigin === shareOrigin(r));
-      if (copies.length !== 1) continue;
-      meta[r.id] = { ...meta[r.id], acceptedProgramId: copies[0].id, from: shareOrigin(r) };
+      const copy = copyFor(copies);
+      if (!copy || copies.filter(p => !isFinished(p)).length > 1) continue;
+      meta[r.id] = { ...meta[r.id], acceptedProgramId: copy.id, from: shareOrigin(r) };
       linked = true;
     }
     if (linked) await saveShareMeta(meta);
@@ -459,7 +466,8 @@ export async function relinkSharesAfterRestore(): Promise<void> {
   }
 }
 
-async function viewerIsPT(): Promise<boolean> {
+/** Whether this phone's account is a trainer's. */
+export async function viewerIsPT(): Promise<boolean> {
   try {
     return (await AsyncStorage.getItem(ACCOUNT_TYPE_KEY)) === "pt";
   } catch {
@@ -587,77 +595,112 @@ function mergedDayIds(local: SavedProgram, snap: SavedProgram): string[] {
 
 /**
  * Write a sent program into My Programs: over the copy `priorId` (an update, or
- * a re-send of the same program), or as a new copy. `origin` is whose program it
- * is (shareOrigin of the row; none for a mock-roster share), recorded on the
- * copy so the next update or re-send finds it even after a restore.
+ * a re-send of the same program), or as a new copy. `priorId` can be found
+ * from the programs as they're written, in the same turn (takeBoardProgram).
+ * `origin` is whose program it is (shareOrigin of the row; none for a
+ * mock-roster share), recorded on the copy so the next update or re-send finds
+ * it even after a restore. Throws NOT_SAVED_TO_PROGRAMS when it can't be saved.
  */
-async function materialiseSnapshot(snap: SavedProgram, priorId?: string, origin?: string): Promise<string> {
-  const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
-  const existing = priorId ? programs.find(p => p.id === priorId) : undefined;
-  if (existing) {
-    // The copy keeps its own run (start, rest days, moves), kept legal for the
-    // cycle as sent (marksAfterEdit), as the builder's own edit is, the cycle
-    // it ran with kept for the days gone by when the days changed.
-    const today = await appToday(programs);
-    const updated = programs.map(p => p.id === existing.id ? marksAfterEdit(p, {
-      ...p,
-      // A copy from before origins were kept learns its own here.
-      shareOrigin: p.shareOrigin ?? origin,
-      name: snap.name,
-      // The sender's length, never shorter than the copy's run has reached;
-      // a finished copy keeps the length it ran (sentTotalWeeks).
-      totalWeeks: sentTotalWeeks(p, snap.totalWeeks),
-      trainingDays: snap.trainingDays,
-      cycleDays: snap.cycleDays,
-      cyclePattern: snap.cyclePattern,
-      // Keep the LOCAL day ids — the recipient's logged sessions point at these,
-      // so adopting the sender's would cut this program's own history loose.
-      // They're then run through the same fork rule a local edit uses, so a day
-      // the sender renamed AND re-stocked splits from its old sessions exactly
-      // as it would if the recipient had made that edit themselves.
-      dayIds: mergedDayIds(p, snap),
-      workouts: snap.workouts,
-      // Accepting a trainer's new version is asking for the program, so an
-      // archived copy comes back to My Programs rather than updating unseen.
+async function materialiseSnapshot(
+  snap: SavedProgram,
+  priorId?: string | ((programs: readonly SavedProgram[]) => string | undefined),
+  origin?: string,
+): Promise<string> {
+  const id = await savedToPrograms(async programs => {
+    const prior = typeof priorId === "function" ? priorId(programs) : priorId;
+    const existing = prior ? programs.find(p => p.id === prior) : undefined;
+    if (existing) {
+      // The copy keeps its own run (start, rest days, moves), kept legal for the
+      // cycle as sent (marksAfterEdit), as the builder's own edit is, the cycle
+      // it ran with kept for the days gone by when the days changed.
+      const today = await appToday(programs);
+      const updated = programs.map(p => p.id === existing.id ? marksAfterEdit(p, {
+        ...p,
+        // A copy from before origins were kept learns its own here.
+        shareOrigin: p.shareOrigin ?? origin,
+        name: snap.name,
+        // The sender's length, never shorter than the copy's run has reached;
+        // a finished copy keeps the length it ran (sentTotalWeeks).
+        totalWeeks: sentTotalWeeks(p, snap.totalWeeks),
+        trainingDays: snap.trainingDays,
+        cycleDays: snap.cycleDays,
+        cyclePattern: snap.cyclePattern,
+        // Keep the LOCAL day ids — the recipient's logged sessions point at these,
+        // so adopting the sender's would cut this program's own history loose.
+        // They're then run through the same fork rule a local edit uses, so a day
+        // the sender renamed AND re-stocked splits from its old sessions exactly
+        // as it would if the recipient had made that edit themselves.
+        dayIds: mergedDayIds(p, snap),
+        workouts: snap.workouts,
+        // Accepting a trainer's new version is asking for the program, so an
+        // archived copy comes back to My Programs rather than updating unseen.
+        archivedAt: undefined,
+      }, today) : p);
+      return { id: existing.id, next: updated };
+    }
+    const importedId = newLocalProgramId();
+    const imported: SavedProgram = {
+      ...snap,
+      id: importedId,
+      status: "created",
+      currentWeek: 0,
+      startDate: formatStoredDate(new Date()),
+      cycleOffset: undefined,
+      completedDate: undefined,
+      // The sender's run-state never comes with the programming. Their hold
+      // would start this copy already paused, and their rest/push/pull days are
+      // all dated before this copy's startDate — so every one of them would count
+      // as drift against day 1, landing the recipient several cycle slots in and
+      // moving their finish date out by the same amount. Same reasoning as
+      // re-activating a program in app/programs.tsx.
+      pausedAt: undefined,
+      holds: undefined,
+      skippedDates: undefined,
+      pushedDates: undefined,
+      pulledDates: undefined,
       archivedAt: undefined,
-    }, today) : p);
-    await setJSON(PROGRAMS_KEY, updated);
-    // The exercises it carries, assisted or not (utils/assisted.ts).
-    await refreshAssisted();
-    return existing.id;
-  }
-  const importedId = newLocalProgramId();
-  const imported: SavedProgram = {
-    ...snap,
-    id: importedId,
-    status: "created",
-    currentWeek: 0,
-    startDate: formatStoredDate(new Date()),
-    cycleOffset: undefined,
-    completedDate: undefined,
-    // The sender's run-state never comes with the programming. Their hold
-    // would start this copy already paused, and their rest/push/pull days are
-    // all dated before this copy's startDate — so every one of them would count
-    // as drift against day 1, landing the recipient several cycle slots in and
-    // moving their finish date out by the same amount. Same reasoning as
-    // re-activating a program in app/programs.tsx.
-    pausedAt: undefined,
-    holds: undefined,
-    skippedDates: undefined,
-    pushedDates: undefined,
-    pulledDates: undefined,
-    archivedAt: undefined,
-    // A new copy has run nothing yet.
-    runs: undefined,
-    cycles: undefined,
-    // Whose program this copy is, so an update or re-send of it lands here
-    // (copyToUpdate), restored from a backup or not.
-    shareOrigin: origin,
-  };
-  await setJSON(PROGRAMS_KEY, [...programs, imported]);
+      // A new copy has run nothing yet.
+      runs: undefined,
+      cycles: undefined,
+      // Whose program this copy is, so an update or re-send of it lands here
+      // (copyToUpdate), restored from a backup or not.
+      shareOrigin: origin,
+    };
+    return { id: importedId, next: [...programs, imported] };
+  });
+  // The exercises it carries, assisted or not (utils/assisted.ts).
   await refreshAssisted();
-  return importedId;
+  return id;
 }
+
+/** What's said when a program sent, joined or reviewed couldn't be written
+ *  into My Programs. */
+export const NOT_SAVED_TO_PROGRAMS = "Your phone couldn't save it to My Programs. Try again, or free up some space if your phone is full.";
+
+/**
+ * A program sent, joined or reviewed, written into My Programs as they're
+ * stored now, in its turn with every other change to them (utils/storage.ts
+ * inTurn): a workout finishing the program as it was accepted was otherwise
+ * written away. Throws NOT_SAVED_TO_PROGRAMS when they can't be read or
+ * written: setJSON's silence had an accept that never reached My Programs
+ * look done. Answers the program's id.
+ */
+async function savedToPrograms(write: (programs: SavedProgram[]) => Promise<{ id: string; next: SavedProgram[] }>): Promise<string> {
+  try {
+    return await inTurn(async () => {
+      const { id, next } = await write(await readList<SavedProgram>(PROGRAMS_KEY));
+      await writeList(PROGRAMS_KEY, next);
+      return id;
+    });
+  } catch (e) {
+    if (__DEV__) console.warn("[avenas]", "write a program into My Programs", PROGRAMS_KEY, e);
+    throw new Error(NOT_SAVED_TO_PROGRAMS);
+  }
+}
+
+/** Where an accept goes: `into`, the copy it updates, or a new one; `again`
+ *  when that new one is beside one I've finished. */
+type Landing = { into: string | undefined; again: boolean };
 
 /** Which program of whose a share row is: the same for every send of it. */
 const shareOrigin = (r: SharedProgramRow) => `${r.sender_id}|${r.sender_program_id}`;
@@ -668,7 +711,12 @@ const shareOrigin = (r: SharedProgramRow) => `${r.sender_id}|${r.sender_program_
  * send of the same program, from the same person, made here, so a program sent
  * again updates the one the client has, as a Send Update would, and their
  * logged sessions stay on it (user decision, 2026-10-01). It used to add a
- * second copy of the same name beside the first. Undefined makes a new copy.
+ * second copy of the same name beside the first. With none, it's a new copy.
+ *
+ * One I've finished is never the one (user decision, 2026-12-17): it stays as
+ * it is, and the accept is a new copy to start again, or goes into the one I'm
+ * doing it again on already (another send's, or a group's board's). It used to
+ * go into the finished one, changing it and leaving nothing new to start.
  *
  * The copy knows its own origin (SavedProgram.shareOrigin), which a restore
  * keeps; the share meta, a restore clears. Found by the meta alone, every
@@ -683,10 +731,9 @@ async function copyToUpdate(
   meta: CloudShareMeta,
   rows: SharedProgramRow[],
   peers: SharedProgram[],
-): Promise<string | undefined> {
+): Promise<Landing> {
   const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
-  if (own && programs.some(p => p.id === own)) return own;
-  const linked = new Set<string>();
+  const linked = new Set<string>(own ? [own] : []);
   if (origin) {
     for (const p of programs) if (p.shareOrigin === origin) linked.add(p.id);
     for (const m of Object.values(meta)) if (m.from === origin && m.acceptedProgramId) linked.add(m.acceptedProgramId);
@@ -698,10 +745,20 @@ async function copyToUpdate(
     }
   }
   for (const s of peers) if (s.acceptedProgramId) linked.add(s.acceptedProgramId);
-  // More than one only from before this rule: the one being run, else the newest.
   const copies = programs.filter(p => linked.has(p.id));
-  return (copies.find(p => p.status === "active") ?? copies[copies.length - 1])?.id;
+  const into = copyInUse(copies, own)?.id;
+  return { into, again: !into && copies.length > 0 };
 }
+
+/**
+ * What's here in place of a program of mine that's gone, by its own record of
+ * which it is (`origin`: my uid and my original's id), which a restore keeps:
+ * the copy accepting a review made, or one I joined on a group's board, having
+ * posted it. The one still to be done before any I've finished
+ * (utils/programCopies.ts).
+ */
+const inPlaceOf = (origin: string | undefined, programs: readonly SavedProgram[]): SavedProgram | null =>
+  origin ? copyFor(programs.filter(p => p.shareOrigin === origin)) : null;
 
 export async function loadClients(): Promise<Client[]> {
   return getJSON<Client[]>(CLIENTS_KEY, []);
@@ -1080,6 +1137,48 @@ function outgoing(snapshot: SavedProgram): SavedProgram {
 }
 
 /**
+ * A program as it goes on a group's board (lib/groupBoard.ts createBoardPost):
+ * ready to leave this phone as a send's is (prepareSnapshot), and its
+ * programming alone. Everyone in the group can look through it, so where its
+ * author is with it (its start, week, rest days, holds, the workouts they added
+ * of their own) stays on this phone. A copy starts without any of that anyway
+ * (materialiseSnapshot).
+ */
+export async function programToPost(program: SavedProgram): Promise<SavedProgram> {
+  return {
+    ...await prepareSnapshot(program, await senderUnit()),
+    status: "created",
+    currentWeek: 0,
+    startDate: "",
+    cycleOffset: undefined,
+    completedDate: undefined,
+    pausedAt: undefined,
+    holds: undefined,
+    skippedDates: undefined,
+    pushedDates: undefined,
+    pulledDates: undefined,
+    archivedAt: undefined,
+    extraWorkouts: undefined,
+  };
+}
+
+/**
+ * A program joined from a group's board (utils/groupBoardStore.ts), into My
+ * Programs as an accepted send's is: over my copy of it (`over`, as an update
+ * is), or as a new one that knows whose it is (`origin`). With no copy known,
+ * one that's turned up since it was looked for (a second tap, an accept of the
+ * same program) is that copy: never two of it to do. One I've finished isn't
+ * one to do: it stays as it is, beside the new one. Returns its id here.
+ */
+export function takeBoardProgram(snap: SavedProgram, origin: string, over: string | null): Promise<string> {
+  return exclusive(() => materialiseSnapshot(
+    snap,
+    programs => over ?? copyInUse(programs.filter(p => p.shareOrigin === origin))?.id,
+    origin,
+  ));
+}
+
+/**
  * The rows a send to real accounts writes, every snapshot ready to leave this
  * phone (prepareSnapshot). appendSharedPrograms' own, and a send made in a
  * chat's (lib/chatPrograms.ts, which writes them with their message, 0073),
@@ -1184,11 +1283,16 @@ export async function migrateBroadcastShares(clients: Client[]): Promise<void> {
   await setJSON(SHARED_PROGRAMS_KEY, next);
 }
 
+/** What accepting a program did: which of mine it is now (null for a send with
+ *  no program to it), and whether that's a new copy beside one I'd finished
+ *  (what's said: utils/programCopies.ts acceptedWords). */
+export type Accepted = { programId: string | null; again: boolean };
+
 /** Accept every share entry in a batch as a single unit — LOCAL entries and my
  *  incoming CLOUD rows alike. Materialises the snapshot to @avenas/programs
  *  exactly once (re-using an existing acceptedProgramId from either side) so
  *  all entries in the batch land on the same local program. */
-export function acceptSharedProgramBatch(batchKey: string): Promise<string | null> {
+export function acceptSharedProgramBatch(batchKey: string): Promise<Accepted> {
   return exclusive(async () => {
     const acceptedAt = new Date().toISOString();
     const list = await loadLocalSharedPrograms();
@@ -1212,10 +1316,10 @@ export function acceptSharedProgramBatch(batchKey: string): Promise<string | nul
     if (!snap) {
       const next = list.map(s => batchKeyOf(s) === batchKey ? { ...s, acceptedAtISO: acceptedAt } : s);
       await setJSON(SHARED_PROGRAMS_KEY, next);
-      return null;
+      return { programId: null, again: false };
     }
 
-    const priorId = await copyToUpdate(
+    const { into, again } = await copyToUpdate(
       localTargets.find(t => t.acceptedProgramId)?.acceptedProgramId ??
         cloudTargets.map(r => meta[r.id]?.acceptedProgramId).find(Boolean),
       cloudTargets[0] && shareOrigin(cloudTargets[0]),
@@ -1223,7 +1327,7 @@ export function acceptSharedProgramBatch(batchKey: string): Promise<string | nul
       cloud?.rows ?? [],
       localTargets[0] ? list.filter(s => s.programId === localTargets[0].programId) : [],
     );
-    let importedId = await materialiseSnapshot(snap, priorId, cloudTargets[0] ? shareOrigin(cloudTargets[0]) : undefined);
+    let importedId = await materialiseSnapshot(snap, into, cloudTargets[0] ? shareOrigin(cloudTargets[0]) : undefined);
 
     if (localTargets.length > 0) {
       const next = list.map(s => batchKeyOf(s) === batchKey
@@ -1246,7 +1350,7 @@ export function acceptSharedProgramBatch(batchKey: string): Promise<string | nul
       }
     }
     await dropPendingUnlinks(cloudTargets.map(r => r.id));
-    return importedId;
+    return { programId: importedId, again };
   });
 }
 
@@ -1413,8 +1517,9 @@ export async function updateSharedProgramBatch(batchKey: string, patch: Partial<
 }
 
 /** Accept a shared program. On first accept the snapshot is appended to @avenas/programs.
- *  On a re-accept (trainer edited after the user previously accepted) the existing local program is updated in place. */
-export function acceptSharedProgram(shareId: string): Promise<string | null> {
+ *  On a re-accept (trainer edited after the user previously accepted) the existing local program is updated in place,
+ *  unless they've finished it: then it's a new copy (copyToUpdate). */
+export function acceptSharedProgram(shareId: string): Promise<Accepted> {
   return exclusive(async () => {
     if (isCloudShareId(shareId)) {
       let row: SharedProgramRow | null;
@@ -1428,11 +1533,8 @@ export function acceptSharedProgram(shareId: string): Promise<string | null> {
       if (!row || row.archived_at) throw new ShareUnavailableError();
       const meta = await loadShareMeta();
       const rows = (await fetchCloudRowsSafe())?.rows ?? [];
-      let importedId = await materialiseSnapshot(
-        row.snapshot as unknown as SavedProgram,
-        await copyToUpdate(meta[row.id]?.acceptedProgramId, shareOrigin(row), meta, rows, []),
-        shareOrigin(row),
-      );
+      const { into, again } = await copyToUpdate(meta[row.id]?.acceptedProgramId, shareOrigin(row), meta, rows, []);
+      let importedId = await materialiseSnapshot(row.snapshot as unknown as SavedProgram, into, shareOrigin(row));
       meta[row.id] = { acceptedProgramId: importedId, from: shareOrigin(row) };
       await saveShareMeta(meta);
       try {
@@ -1441,7 +1543,7 @@ export function acceptSharedProgram(shareId: string): Promise<string | null> {
         warnShares("acceptStamp", e); // local import done; re-accept updates the same copy
       }
       await dropPendingUnlinks([row.id]);
-      return importedId;
+      return { programId: importedId, again };
     }
 
     const list = await loadLocalSharedPrograms();
@@ -1451,19 +1553,17 @@ export function acceptSharedProgram(shareId: string): Promise<string | null> {
       // Nothing to materialise — just stamp acceptedAtISO.
       const next = list.map(s => s.id === shareId ? { ...s, acceptedAtISO: new Date().toISOString() } : s);
       await setJSON(SHARED_PROGRAMS_KEY, next);
-      return null;
+      return { programId: null, again: false };
     }
 
-    const importedId = await materialiseSnapshot(
-      target.programSnapshot,
-      await copyToUpdate(target.acceptedProgramId, undefined, {}, [], list.filter(s => s.programId === target.programId)),
-    );
+    const { into, again } = await copyToUpdate(target.acceptedProgramId, undefined, {}, [], list.filter(s => s.programId === target.programId));
+    const importedId = await materialiseSnapshot(target.programSnapshot, into);
     const next = list.map(s => s.id === shareId
       ? { ...s, acceptedAtISO: new Date().toISOString(), acceptedProgramId: importedId, deletedByRecipientAtISO: undefined }
       : s
     );
     await setJSON(SHARED_PROGRAMS_KEY, next);
-    return importedId;
+    return { programId: importedId, again };
   });
 }
 
@@ -1801,19 +1901,27 @@ export async function appendSentProgram(entry: SentProgram, recipientId?: string
   await setJSON(SENT_PROGRAMS_KEY, [entry, ...existing]);
 }
 
-/** When the gym user deletes a program in /programs, mark the matching SharedProgram(s)
- *  as withdrawn rather than removing them — the trainer's per-client view filters them out,
- *  but the gym user can still re-accept from their My Trainer page if they want it back. */
-export function removeSharedProgramByLocalId(localProgramId: string): Promise<void> {
-  return exclusive(() => unlinkSharesFromProgram(localProgramId));
+type DeletedCopy = Pick<SavedProgram, "id" | "shareOrigin" | "status" | "completedDate">;
+
+/**
+ * `program` has been deleted from My Programs (call it once it's gone): the
+ * sends accepted into it hear that I deleted my copy, which whoever sent it
+ * reads as Rejected (user decision, 2026-11-06), and I can still accept it
+ * again from their page. Not while it's here again, to do or finished since
+ * (utils/programCopies.ts gaveUp): clearing away a finished one while doing the
+ * program again turns nothing down, and those sends are the other copy's from
+ * then on, so their View opens that.
+ */
+export function tellSendersDeleted(program: DeletedCopy): Promise<void> {
+  return exclusive(() => unlinkSharesFromProgram(program));
 }
 
-async function unlinkSharesFromProgram(localProgramId: string): Promise<void> {
+async function unlinkSharesFromProgram(program: DeletedCopy): Promise<void> {
   const list = await loadLocalSharedPrograms();
   let mutated = false;
   const now = new Date().toISOString();
   const next = list.map(s => {
-    if (s.acceptedProgramId !== localProgramId) return s;
+    if (s.acceptedProgramId !== program.id) return s;
     mutated = true;
     return { ...s, deletedByRecipientAtISO: now, acceptedAtISO: undefined, acceptedProgramId: undefined };
   });
@@ -1825,8 +1933,15 @@ async function unlinkSharesFromProgram(localProgramId: string): Promise<void> {
   // waits and goes when it can. It used to be dropped, and the trainer's page
   // said "accepted" for good about a copy that no longer existed.
   const meta = await loadShareMeta();
-  const affected = Object.entries(meta).filter(([, m]) => m.acceptedProgramId === localProgramId);
+  const affected = Object.entries(meta).filter(([, m]) => m.acceptedProgramId === program.id);
   if (affected.length === 0) return;
+  const left = program.shareOrigin ? copiesOf(program.shareOrigin, await getJSON<SavedProgram[]>(PROGRAMS_KEY, []), null) : [];
+  const other = gaveUp(program, left) ? null : copyFor(left);
+  if (other) {
+    for (const [id] of affected) meta[id] = { ...meta[id], acceptedProgramId: other.id };
+    await saveShareMeta(meta);
+    return;
+  }
   const waiting: PendingUnlink[] = [];
   for (const [id] of affected) {
     delete meta[id];
@@ -1992,7 +2107,7 @@ export type TakeChanges = "update" | "new";
 /**
  * The program a trainer's changes to `entry` would go into ("update"): the one
  * I sent, or, deleted since, the copy an earlier accept of this review made in
- * its place, found as applyReturnedProgram finds it. Null when there's
+ * its place (inPlaceOf, as applyReturnedProgram finds it). Null when there's
  * neither, and they can only go in as a new program.
  */
 export async function returnedUpdateTarget(entry: SentProgram): Promise<SavedProgram | null> {
@@ -2003,10 +2118,7 @@ export async function returnedUpdateTarget(entry: SentProgram): Promise<SavedPro
     .map(id => (id ? list.find(p => p.id === id) : undefined))
     .find(Boolean);
   if (byId) return byId;
-  // The copy's own record of what it stands in for (shareOrigin of the row:
-  // my uid and my original's id), which a restore keeps.
-  const origin = isCloudShareId(entry.id) && entry.senderId ? `${entry.senderId}|${entry.programId}` : undefined;
-  return (origin ? list.find(p => p.shareOrigin === origin) : undefined) ?? null;
+  return inPlaceOf(isCloudShareId(entry.id) && entry.senderId ? `${entry.senderId}|${entry.programId}` : undefined, list);
 }
 
 /**
@@ -2171,80 +2283,81 @@ export async function acceptedChangesProgramId(entry: SentProgram): Promise<stri
 }
 
 /** Overwrite the first of `candidates` still in @avenas/programs with `snap`
- *  (preserving id, status, currentWeek, startDate), else the copy made in the
+ *  (preserving id, status, currentWeek, startDate), else the copy in the
  *  original's place, found by `origin` (the review's: my uid and my original's
- *  id), or import fresh when there's neither. `asNew` imports it fresh
+ *  id; inPlaceOf), or import fresh when there's neither. `asNew` imports it fresh
  *  whatever's there, as a program apart (no `origin`, so nothing takes it for
  *  the original's stand-in). Returns the id written to. */
 async function materialiseSnapshotOverExisting(snap: SavedProgram, candidates: string[], origin?: string, asNew = false): Promise<string> {
-  const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
-  const original = asNew ? undefined : candidates.map(id => programs.find(p => p.id === id)).find(Boolean)
-    // A restore clears the meta naming that copy (appliedProgramId); the copy
-    // itself still knows which program it stands in for.
-    ?? (origin ? programs.find(p => p.shareOrigin === origin) : undefined);
-  const programId = original?.id ?? "";
-  let nextPrograms: SavedProgram[];
-  let writtenId = programId;
-  if (original) {
-    // As materialiseSnapshot: the original's own run, kept legal for the cycle
-    // as returned (marksAfterEdit), the cycle it ran with kept for the days
-    // gone by.
-    const today = await appToday(programs);
-    nextPrograms = programs.map(p => p.id === programId ? marksAfterEdit(p, {
-      ...p,
-      name: snap.name,
-      // As materialiseSnapshot: never shorter than the run has reached.
-      totalWeeks: sentTotalWeeks(p, snap.totalWeeks),
-      trainingDays: snap.trainingDays,
-      cycleDays: snap.cycleDays,
-      cyclePattern: snap.cyclePattern,
-      // Keep the LOCAL day ids — the recipient's logged sessions point at these,
-      // so adopting the sender's would cut this program's own history loose.
-      // They're then run through the same fork rule a local edit uses, so a day
-      // the sender renamed AND re-stocked splits from its old sessions exactly
-      // as it would if the recipient had made that edit themselves.
-      dayIds: mergedDayIds(p, snap),
-      workouts: snap.workouts,
-      // Taking the trainer's changes brings an archived original back.
-      archivedAt: undefined,
-    }, today) : p);
-  } else {
-    const imported: SavedProgram = {
-      ...snap,
-      id: newLocalProgramId(),
-      status: "created",
-      currentWeek: 0,
-      startDate: formatStoredDate(new Date()),
-      cycleOffset: undefined,
-      completedDate: undefined,
-      archivedAt: undefined,
-      // The run it was sent from stays with that program, as a share's does
-      // (materialiseSnapshot): the program sent for review is often the one
-      // being run, its hold and its rest, moved and spent days all dated
-      // before this copy began. Kept, a copy saved apart read "Paused" and
-      // "Created" weeks before it was, and every mark counted as drift once
-      // it was made active.
-      pausedAt: undefined,
-      holds: undefined,
-      skippedDates: undefined,
-      pushedDates: undefined,
-      pulledDates: undefined,
-      // A new copy has run nothing yet.
-      runs: undefined,
-      cycles: undefined,
-      // Your own program, reviewed and made again because the original is
-      // gone: which program it stands in for, so the next accept of this
-      // review lands here, restored from a backup or not. One saved apart
-      // (`asNew`) stands in for nothing.
-      shareOrigin: asNew ? undefined : origin,
-    };
-    writtenId = imported.id;
-    nextPrograms = [...programs, imported];
-  }
-  await setJSON(PROGRAMS_KEY, nextPrograms);
+  const id = await savedToPrograms(async programs => {
+    const original = asNew ? null : candidates.map(id => programs.find(p => p.id === id)).find(Boolean)
+      // A restore clears the meta naming that copy (appliedProgramId); the copy
+      // itself still knows which program it stands in for.
+      ?? inPlaceOf(origin, programs);
+    const programId = original?.id ?? "";
+    let nextPrograms: SavedProgram[];
+    let writtenId = programId;
+    if (original) {
+      // As materialiseSnapshot: the original's own run, kept legal for the cycle
+      // as returned (marksAfterEdit), the cycle it ran with kept for the days
+      // gone by.
+      const today = await appToday(programs);
+      nextPrograms = programs.map(p => p.id === programId ? marksAfterEdit(p, {
+        ...p,
+        name: snap.name,
+        // As materialiseSnapshot: never shorter than the run has reached.
+        totalWeeks: sentTotalWeeks(p, snap.totalWeeks),
+        trainingDays: snap.trainingDays,
+        cycleDays: snap.cycleDays,
+        cyclePattern: snap.cyclePattern,
+        // Keep the LOCAL day ids — the recipient's logged sessions point at these,
+        // so adopting the sender's would cut this program's own history loose.
+        // They're then run through the same fork rule a local edit uses, so a day
+        // the sender renamed AND re-stocked splits from its old sessions exactly
+        // as it would if the recipient had made that edit themselves.
+        dayIds: mergedDayIds(p, snap),
+        workouts: snap.workouts,
+        // Taking the trainer's changes brings an archived original back.
+        archivedAt: undefined,
+      }, today) : p);
+    } else {
+      const imported: SavedProgram = {
+        ...snap,
+        id: newLocalProgramId(),
+        status: "created",
+        currentWeek: 0,
+        startDate: formatStoredDate(new Date()),
+        cycleOffset: undefined,
+        completedDate: undefined,
+        archivedAt: undefined,
+        // The run it was sent from stays with that program, as a share's does
+        // (materialiseSnapshot): the program sent for review is often the one
+        // being run, its hold and its rest, moved and spent days all dated
+        // before this copy began. Kept, a copy saved apart read "Paused" and
+        // "Created" weeks before it was, and every mark counted as drift once
+        // it was made active.
+        pausedAt: undefined,
+        holds: undefined,
+        skippedDates: undefined,
+        pushedDates: undefined,
+        pulledDates: undefined,
+        // A new copy has run nothing yet.
+        runs: undefined,
+        cycles: undefined,
+        // Your own program, reviewed and made again because the original is
+        // gone: which program it stands in for, so the next accept of this
+        // review lands here, restored from a backup or not. One saved apart
+        // (`asNew`) stands in for nothing.
+        shareOrigin: asNew ? undefined : origin,
+      };
+      writtenId = imported.id;
+      nextPrograms = [...programs, imported];
+    }
+    return { id: writtenId, next: nextPrograms };
+  });
   // The exercises it carries, assisted or not (utils/assisted.ts).
   await refreshAssisted();
-  return writtenId;
+  return id;
 }
 
 /**
@@ -2358,6 +2471,7 @@ export async function clearTrainerData(): Promise<void> {
     SHARED_PROGRAMS_KEY,
     CLOUD_SHARE_META_KEY,
     PENDING_SHARE_UNLINKS_KEY,
+    PENDING_BOARD_LEAVES_KEY,
     PT_SEEDED_KEY,
     ASSIGNED_PT_KEY,
     SENT_PROGRAMS_KEY,

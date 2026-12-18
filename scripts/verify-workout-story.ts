@@ -322,6 +322,7 @@ eq(celebrationFor(moment({ repPr: true }), null, 0.5), { kind: "gold", mark: "me
 const everyday = (last: CelebrationKind | null) =>
   [0, 0.2, 0.4, 0.6, 0.8, 0.999, 1].map(r => celebrationFor(moment(), last, r).kind);
 eq(new Set(everyday(null)), new Set(EVERYDAY), "anything else: one of the four");
+eq(EVERYDAY.includes("cannons"), false, "never the cannons after a workout (the app tour's alone)");
 eq(new Set(everyday(null)).size, 4, "each of the four can play");
 for (const last of EVERYDAY) eq(everyday(last).includes(last), false, `never ${last} twice in a row`);
 eq(everyday("fireworks").length === 7 && everyday("fireworks").every(isEveryday), true, "after a big one, any of the four");
@@ -337,6 +338,53 @@ const notice = { owner: "u1", ids: ["s1", "s2"], message: "Shared to 2 groups" }
 noteSharedWorkout(notice);
 eq(takeSharedWorkout(), notice, "shared: Home takes where it went, its rows for Undo");
 eq(takeSharedWorkout(), null, "...once: coming back to Home later doesn't say it again");
+
+// Share to Group's sheet went as it opened and its button did nothing from
+// then on (user report, 2026-12-16): drawn only as `visible` changed, it was
+// taken away by a setDrawn(false) React still had waiting. So anything kept
+// drawn while it goes away reads its prop on every render, and goes only once
+// its way out has finished.
+declare const __dirname: string;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- an `import` would need @types/node
+const fs = require("node:fs") as {
+  readdirSync(dir: string, opts: { recursive: true }): string[];
+  readFileSync(file: string, enc: "utf8"): string;
+};
+const COMPONENTS = `${__dirname}/../components`;
+const kept: string[] = [];
+for (const file of fs.readdirSync(COMPONENTS, { recursive: true }).filter(f => f.endsWith(".tsx"))) {
+  const source = fs.readFileSync(`${COMPONENTS}/${file}`, "utf8");
+  const state = /const \[(drawn|mounted), (set(?:Drawn|Mounted))\] = useState\((visible|open)\);/.exec(source);
+  if (!state) continue;
+  const [, name, set, prop] = state;
+  kept.push(file.replace(/\\/g, "/"));
+  eq(source.includes(`if (${prop} && !${name}) ${set}(true);`), true, `${file}: drawn whenever it's open, read on every render`);
+  eq(source.includes(`start(() => ${set}(false))`), false, `${file}: goes only once its way out has finished`);
+}
+eq(kept.includes("story/ShareToGroupSheet.tsx"), true, "Share to Group's sheet is one of them");
+
+// The buttons under those pages are glass (user request, 2026-12-16), which
+// iOS draws wrongly under any opacity above it. So the pages fade a layer at a
+// time, and every view the buttons' row sits in stays whole: the views still
+// open where it's drawn, read off the source.
+const openAround = (file: string, from: string, mark: string): string[] => {
+  const source = fs.readFileSync(`${COMPONENTS}/${file}`, "utf8").replace(/=>/g, "  ").replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
+  const start = source.indexOf(from);
+  const end = source.indexOf(mark, start);
+  if (start < 0 || end < 0) throw new Error(`${file}: no ${mark} after ${from}`);
+  const open: string[] = [];
+  for (const [tag] of source.slice(start, end).matchAll(/<\/?[A-Z][\w.]*[^<>]*>/g)) {
+    if (tag.startsWith("</")) open.pop();
+    else if (!tag.endsWith("/>")) open.push(tag);
+  }
+  return open;
+};
+const overButtons = [
+  ...openAround("WorkoutSummarySheet.tsx", "<Modal", "<WorkoutSummaryPages"),
+  ...openAround("summary/WorkoutSummaryPages.tsx", "<View style={styles.root}>", "{footer}"),
+];
+eq(overButtons.length, 4, "the buttons sit in the sheet, its rise, the pages and their foot");
+eq(overButtons.filter(tag => /opacity/i.test(tag)), [], "nothing the glass buttons sit in fades");
 
 if (failures.length > 0) {
   console.error(failures.join("\n"));

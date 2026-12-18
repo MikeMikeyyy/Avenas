@@ -27,19 +27,20 @@ import * as Haptics from "expo-haptics";
 import FadeScreen from "../../../../components/FadeScreen";
 import NeuCard from "../../../../components/NeuCard";
 import BounceButton from "../../../../components/BounceButton";
+import GlassButton from "../../../../components/GlassButton";
 import BackButton, { BACK_SIZE, BACK_TOP } from "../../../../components/BackButton";
 import ArchiveButton from "../../../../components/ArchiveButton";
 import OfflineBanner from "../../../../components/OfflineBanner";
 import Avatar from "../../../../components/Avatar";
 import SendIcon from "../../../../components/icons/SendIcon";
 import ProgramsIcon from "../../../../components/icons/ProgramsIcon";
-import ProgramRow, { CycleStrip, RecipientList, RowActions, StatusPill, rowButtonStyles } from "../../../../components/trainer/ProgramRow";
+import ProgramRow, { AcceptButton, CycleStrip, RecipientList, RowActions, StatusPill, rowButtonStyles } from "../../../../components/trainer/ProgramRow";
 import ReviewStatusPill, { reviewStage, reviewStatusLabel } from "../../../../components/trainer/ReviewStatusPill";
 import GroupSendSheet, { type GroupSendMode } from "../../../../components/trainer/GroupSendSheet";
 import RemoveReviewSheet from "../../../../components/trainer/RemoveReviewSheet";
 import ReviewNote from "../../../../components/trainer/ReviewNote";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily } from "../../../../constants/theme";
-import { cardButton, darkGlow, pill, pillGlow, PILL_H_SM, PILL_SHADOW } from "../../../../constants/buttons";
+import { cardButton, pill, PILL_H_SM, PILL_SHADOW } from "../../../../constants/buttons";
 import { scrollEndPadding } from "../../../../constants/floatingBars";
 import { useFloatingBarsReach } from "../../../../hooks/useFloatingBars";
 import { useTheme } from "../../../../contexts/ThemeContext";
@@ -67,6 +68,7 @@ import {
   returnedKeyOf,
   ReviewChangedError,
   setSendBatchArchived,
+  type Accepted,
   type SentProgram,
 } from "../../../../utils/trainerStore";
 import { takeFailedTitle, takeReturnedReview, type TakenReview } from "../../../../utils/reviewAccept";
@@ -75,6 +77,7 @@ import { confirmTakeBack, removeReviewForTrainer } from "../../../../utils/revie
 import { scheduleCloudPush } from "../../../../lib/syncManager";
 import { getJSON } from "../../../../utils/storage";
 import { fmtAgo } from "../../../../utils/dates";
+import { acceptedWords } from "../../../../utils/programCopies";
 import { archiveShareChoice, removeReceivedWords, removeShareConfirm } from "../../../../utils/removeShare";
 import { askArchiveOrDelete } from "../../../../utils/archiveChoice";
 import { alertMessage } from "../../../../utils/errors";
@@ -163,7 +166,6 @@ function BatchRow({ batch, kind, myUid, iCoachGroup, from, nameFor, first, open,
   /** Off MY list only: never My Programs, the group, or anyone else's view. */
   onDismiss: () => void;
 }) {
-  const { isDark } = useTheme();
   const mine = myEntry(batch, myUid);
   // The sender can always take their own send back out of the group, trainer
   // role or not; anyone else who isn't a coach takes it off their own list.
@@ -194,11 +196,7 @@ function BatchRow({ batch, kind, myUid, iCoachGroup, from, nameFor, first, open,
       title={batch.programName}
       meta={meta}
       trailing={kind === "accept" ? (
-        <BounceButton onPress={onAccept} needsConnection accessibilityLabel={`Accept ${batch.programName}`}>
-          <View style={[rowButtonStyles.pill, { backgroundColor: ACCT, ...pillGlow(ACCT, 0.4, isDark) }]}>
-            <Text style={rowButtonStyles.text}>Accept</Text>
-          </View>
-        </BounceButton>
+        <AcceptButton onPress={onAccept} accessibilityLabel={`Accept ${batch.programName}`} />
       ) : (
         <StatusPill label={status} done={done} alert={rejected} />
       )}
@@ -236,7 +234,6 @@ function MyRequestRow({ review, first, open, onToggle, onAccept, onView, onRemov
   onView: () => void;
   onRemove: () => void;
 }) {
-  const { isDark } = useTheme();
   const stage = reviewStage(review);
   const back = stage === "returned";
   const removed = stage === "removed";
@@ -253,15 +250,11 @@ function MyRequestRow({ review, first, open, onToggle, onAccept, onView, onRemov
         : removed ? `Removed without a review · ${fmtAgo(review.removedUnreviewedAtISO ?? review.sentAtISO)}`
         : `Sent ${fmtAgo(review.sentAtISO)}`}
       trailing={back ? (
-        <BounceButton
+        <AcceptButton
+          label={asIs ? "Got it" : "Accept"}
           onPress={onAccept}
-          needsConnection
           accessibilityLabel={asIs ? `Got it: ${review.programName} was reviewed with no changes` : `Accept the trainer's changes to ${review.programName}`}
-        >
-          <View style={[rowButtonStyles.pill, { backgroundColor: ACCT, ...pillGlow(ACCT, 0.4, isDark) }]}>
-            <Text style={rowButtonStyles.text}>{asIs ? "Got it" : "Accept"}</Text>
-          </View>
-        </BounceButton>
+        />
       ) : (
         <ReviewStatusPill review={review} />
       )}
@@ -498,8 +491,9 @@ export default function GroupProgramsScreen() {
     if (accepting.current.has(batch.key)) return;
     accepting.current.add(batch.key);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    let accepted: Accepted;
     try {
-      await acceptSharedProgramBatch(batch.key);
+      accepted = await acceptSharedProgramBatch(batch.key);
     } catch (e) {
       // Deleted or archived since the row was drawn: the refresh takes it away.
       Alert.alert("Couldn't add program", alertMessage(e, "Check your connection and try again."));
@@ -510,7 +504,8 @@ export default function GroupProgramsScreen() {
     }
     scheduleCloudPush(); // the accept materialised a local program
     await refreshPrograms();
-    Alert.alert("Program Added", `"${batch.programName}" is now in your programs.`);
+    const words = acceptedWords(batch.programName, accepted.again);
+    Alert.alert(words.title, words.body);
   }, [refreshPrograms]);
 
   /** Take what came back on my own request: a trainer's changes, into my
@@ -674,12 +669,14 @@ export default function GroupProgramsScreen() {
               them here). A member asks for one. */}
           {iCoachGroup ? (
             <>
-              <BounceButton onPress={() => setPicker("send")} needsConnection accessibilityLabel="Send a program to this group">
-                <View style={[styles.sendBtn, { backgroundColor: ACCT }, darkGlow(styles.sendBtn, isDark)]}>
-                  <SendIcon size={18} color="#fff" />
-                  <Text style={styles.sendText}>Send a Program</Text>
-                </View>
-              </BounceButton>
+              <GlassButton brand pill grow size={PILL_H_SM} contentStyle={styles.sendContent} onPress={() => setPicker("send")} needsConnection accessibilityLabel="Send a program to this group">
+                {ink => (
+                  <>
+                    <SendIcon size={18} color={ink} />
+                    <Text style={[styles.sendText, { color: ink }]}>Send a Program</Text>
+                  </>
+                )}
+              </GlassButton>
               {myRole !== "owner" ? (
                 <BounceButton style={styles.secondBtn} onPress={() => setPicker("review")} needsConnection accessibilityLabel="Send a program to this group for review">
                   <View style={[styles.reviewBtn, { backgroundColor: t.ctrl }]}>
@@ -690,12 +687,14 @@ export default function GroupProgramsScreen() {
               ) : null}
             </>
           ) : (
-            <BounceButton onPress={() => setPicker("review")} needsConnection accessibilityLabel="Send a program to this group for review">
-              <View style={[styles.sendBtn, { backgroundColor: ACCT }, darkGlow(styles.sendBtn, isDark)]}>
-                <SendIcon size={18} color="#fff" />
-                <Text style={styles.sendText}>Send a Program for Review</Text>
-              </View>
-            </BounceButton>
+            <GlassButton brand pill grow size={PILL_H_SM} contentStyle={styles.sendContent} onPress={() => setPicker("review")} needsConnection accessibilityLabel="Send a program to this group for review">
+              {ink => (
+                <>
+                  <SendIcon size={18} color={ink} />
+                  <Text style={[styles.sendText, { color: ink }]}>Send a Program for Review</Text>
+                </>
+              )}
+            </GlassButton>
           )}
 
           {section("TO REVIEW", lists.toReview.map(reviewRow))}
@@ -752,8 +751,8 @@ const styles = StyleSheet.create({
   header: { minHeight: BACK_SIZE, alignItems: "center", justifyContent: "center", paddingHorizontal: 52, marginBottom: 18 },
   screenTitle: { fontFamily: FontFamily.bold, fontSize: 22, lineHeight: 26, textAlign: "center" },
   groupName: { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 17, textAlign: "center" },
-  sendBtn: { ...pill(PILL_H_SM), gap: 10, ...pillGlow(ACCT, 0.4) },
-  sendText: { fontFamily: FontFamily.bold, fontSize: 15, color: "#fff", letterSpacing: 0.2 },
+  sendContent: { gap: 10 },
+  sendText: { fontFamily: FontFamily.bold, fontSize: 15, letterSpacing: 0.2 },
   secondBtn: { marginTop: 12 },
   reviewBtn: { ...pill(PILL_H_SM), gap: 9, ...PILL_SHADOW },
   reviewText: { fontFamily: FontFamily.bold, fontSize: 15 },

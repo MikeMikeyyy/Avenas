@@ -12,9 +12,7 @@ import {
   Platform,
   Keyboard,
   Animated,
-  Easing,
   Pressable,
-  ScrollView,
   type GestureResponderEvent,
   type ScrollViewInstance,
   type TextInputInstance,
@@ -22,7 +20,6 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../constants/floatingBars";
 import { useFloatingBarsReach, usePinnedLift } from "../hooks/useFloatingBars";
-import { useSheetDrag } from "../hooks/useSheetDrag";
 import { useRouter, useFocusEffect, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
@@ -30,8 +27,8 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Path } from "react-native-svg";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_DARK, NEU_BG, NEU_BG_DARK, PAUSED_ORANGE, WARMUP_ORANGE, accentTextColor, dangerTextColor, dropTextColor, tipFill } from "../constants/theme";
-import { cardButton, CARD_BUTTON_BORDER, darkGlow, glowOpacity, pill, pillGlow, PILL_H_CHIP, PILL_H_SM, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../constants/buttons";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_DARK, NEU_BG, NEU_BG_DARK, PAUSED_ORANGE, WARMUP_ORANGE, accentTextColor, dangerTextColor, dropTextColor, tipFill, ON_FILL } from "../constants/theme";
+import { cardButton, CARD_BUTTON_BORDER, glowOpacity, pill, PILL_H_CHIP, PILL_H_SM, PILL_RADIUS, PILL_SHADOW, setInputSurface, PILL_H_XS } from "../constants/buttons";
 import { CUSTOM_KEY, type CarriedExercise, type CustomExercise } from "../constants/exercises";
 import { PROGRAMS_KEY, CYCLE_COACHMARK_KEY, WORKOUTS_COACHMARK_KEY, WARMUP_TIP_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_HISTORY_KEY, NEW_PROGRAM_DRAFT_KEY, type CompletedWorkout, type SavedProgram, type Exercise, type ProgramSet, type WorkoutMap, getCurrentWeek, normaliseSets, programFinishDate } from "../constants/programs";
 import { SAVED_WORKOUTS_MAX } from "../utils/savedWorkouts";
@@ -42,11 +39,12 @@ import {
 import { useSavedWorkouts } from "../hooks/useSavedWorkouts";
 import { useReusablePrograms } from "../hooks/useReusablePrograms";
 import ReuseDaySheet, { type ReuseProgram, type ReuseStep } from "../components/ReuseDaySheet";
+import { tellBoardsOfSwitch } from "../utils/boardPresence";
 import { activateProgram, carryOnProgram, minTotalWeeks, withTotalWeeks, type FinishedProgram } from "../utils/programLifecycle";
 import { replaceMessage, storedStart } from "../utils/programStart";
 import ProgramStartSheet from "../components/ProgramStartSheet";
 import { ALERT_SETTLE_MS } from "../lib/photoPicker";
-import { getJSON } from "../utils/storage";
+import { getJSON, inTurn, readList, writeList } from "../utils/storage";
 import { marksAfterEdit } from "../utils/skippedDates";
 import { getEffectiveToday } from "../utils/workout";
 import { tabBarScrollRules } from "../utils/tabBarCollapse";
@@ -68,7 +66,8 @@ import FailureTag from "../components/FailureTag";
 import ReorderExercisesSheet, { DragHandleIcon, ReorderExerciseList } from "../components/ReorderExercisesSheet";
 import GoToDaySheet, { type GoToDayRow } from "../components/GoToDaySheet";
 import ProgramExerciseSheet, { formatRest } from "../components/ProgramExerciseSheet";
-import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetSurface } from "../components/SheetChrome";
+import SimpleSheet from "../components/trainer/SimpleSheet";
+import { useSheetStep } from "../components/SheetSteps";
 import { GuideBody, GuideDemo, GuideGotIt, GuideOverlay, GuideTitle } from "../components/GuideCard";
 import DumbbellIcon from "../components/DumbbellIcon";
 import PenIcon from "../components/PenIcon";
@@ -1167,7 +1166,7 @@ function Step1({
 // ─── Workout Summary sheet ────────────────────────────────────────────────────
 // Compact overview of the whole program, opened from the floating Summary
 // button on Step 2 (whose full page gets very long once exercises are added).
-// Two steps inside one sheet, mirroring workout.tsx's ChangeDaySheet:
+// Two steps of one sheet, which glides from one's height to the other's:
 //   - days list: every cycle day (Training AND Rest) with exercise/set counts
 //     and the muscle groups it hits. Drag the handle to reorder the cycle —
 //     each day's exercises travel with it (see reorderCycleDays).
@@ -1363,53 +1362,27 @@ function ProgramSummarySheet({ visible, isDark, t, programName, cyclePattern, is
   onReorderDays: (from: number, to: number) => void;
   onReorderExercises: (day: string, exercises: Exercise[]) => void;
   onRemoveExercise: (day: string, id: string) => void;
+  /** These three run once the sheet has slid away. */
   onEditExercise: (day: string, id: string) => void;
   onAddExercise: (day: string) => void;
   onJumpToDay: (cycleIdx: number) => void;
   onClose: () => void;
 }) {
-  // In state, not a ref's `.current`: read during render, a ref keeps the
-  // React Compiler off the whole sheet (hooks/useSheetDrag.ts).
-  const [slideY] = useState(() => new Animated.Value(600));
-  const [backdropOpacity] = useState(() => new Animated.Value(0));
   // null = days overview; a cycle index = that day's exercise list.
-  const [detailIdx, setDetailIdx] = useState<number | null>(null);
-  // The sheet's ScrollView must not fight row drags — same trick as Step 2.
-  const [listScrollEnabled, setListScrollEnabled] = useState(true);
-  // Each opening starts on the overview, set as it opens rather than in an
-  // effect after (which drew the last day's list for a frame first).
-  const [wasVisible, setWasVisible] = useState(visible);
-  if (visible !== wasVisible) {
-    setWasVisible(visible);
-    if (visible) {
-      setDetailIdx(null);
-      setListScrollEnabled(true);
-    }
-  }
+  const { step: detailIdx, goTo, entering } = useSheetStep<number | null>(visible, null);
+  // The sheet's scroll must not fight row drags — same trick as Step 2. Both
+  // lists hand it back as they go.
+  const [dragging, setDragging] = useState(false);
 
-  useEffect(() => {
-    if (visible) {
-      slideY.setValue(600);
-      backdropOpacity.setValue(0);
-      Animated.parallel([
-        Animated.timing(slideY, { toValue: 0, duration: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(backdropOpacity, { toValue: 1, duration: 320, easing: Easing.out(Easing.ease), useNativeDriver: true }),
-      ]).start();
-    }
-  }, [visible, slideY, backdropOpacity]);
-
-  const animateOut = useCallback((cb: () => void) => {
-    Animated.parallel([
-      Animated.timing(slideY, { toValue: 600, duration: 220, useNativeDriver: true }),
-      Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-    ]).start(() => { slideY.setValue(600); backdropOpacity.setValue(0); cb(); });
-  }, [slideY, backdropOpacity]);
-
-  const closeSheet = useCallback(() => animateOut(onClose), [animateOut, onClose]);
-  const drag = useSheetDrag({ slideY, backdrop: backdropOpacity, onClose: closeSheet });
-
-  // The line under the header, as the day list's below it (t.sheetLine).
-  const divider = t.sheetLine;
+  // What runs once the sheet has slid away (`leave` below): after its close.
+  const after = useRef<(() => void) | null>(null);
+  const handleClose = useCallback(() => {
+    const next = after.current;
+    after.current = null;
+    onClose();
+    next?.();
+  }, [onClose]);
+  const leaveBy = (close: () => void) => (then: () => void) => { after.current = then; close(); };
 
   const detailLabel = detailIdx != null ? (cyclePattern[detailIdx] ?? "").trim() || "Workout" : "";
   const detailKey = detailIdx != null ? `${detailIdx}:${detailLabel}` : null;
@@ -1427,31 +1400,22 @@ function ProgramSummarySheet({ visible, isDark, t, programName, cyclePattern, is
     totalEx += exs.length;
     totalSets += exs.reduce((s, e) => s + normaliseSets(e).length, 0);
   });
+  const stepKey = detailIdx == null ? "days" : "day";
 
   return (
-    <Modal
+    <SimpleSheet
       visible={visible}
-      transparent
-      presentationStyle="overFullScreen"
-      statusBarTranslucent
-      animationType="none"
-      onRequestClose={() => { if (detailIdx != null) setDetailIdx(null); else closeSheet(); }}
-    >
-      <View style={styles.restBackdrop}>
-        <Animated.View style={[StyleSheet.absoluteFill, styles.restOverlay, { opacity: backdropOpacity }]} />
-        <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={closeSheet} />
-        <Animated.View style={[styles.summarySheet, sheetSurface(t.bg), { transform: [{ translateY: slideY }] }]}>
-          <SheetGlass />
-          {/* Held by its handle or title and dragged down, it closes
-              (hooks/useSheetDrag.ts). */}
-          <View {...drag} style={styles.restHandleArea}>
-            <View style={styles.reorderHandle} />
-          </View>
-
-          <View {...drag} style={[styles.sumHeader, { borderBottomColor: divider }]}>
+      onClose={handleClose}
+      stepKey={stepKey}
+      scrollEnabled={!dragging}
+      header={
+        // Its line as the day list's below it (t.sheetLine), there through
+        // both steps.
+        <View style={[styles.sumHeader, { borderBottomColor: t.sheetLine }]}>
+          <Reanimated.View key={stepKey} entering={entering} style={styles.sumHeaderRow}>
             {detailIdx != null ? (
               <TouchableOpacity
-                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setDetailIdx(null); }}
+                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); goTo(null); }}
                 style={styles.sumBackBtn}
                 activeOpacity={0.7}
                 accessibilityLabel="Back to summary"
@@ -1465,87 +1429,81 @@ function ProgramSummarySheet({ visible, isDark, t, programName, cyclePattern, is
                   2026-11-12: it said "Workout Summary"), whole and wrapping,
                   never cut short; over one day, that day's name. */}
               {detailIdx != null ? (
-                <Text style={[styles.restTitle, { color: t.tp }]} numberOfLines={1}>{detailLabel}</Text>
+                <Text style={[styles.sumTitle, { color: t.tp }]} numberOfLines={1}>{detailLabel}</Text>
               ) : (
-                <Text style={[styles.restTitle, styles.sumProgramName, { color: t.tp }]}>
+                <Text style={[styles.sumTitle, styles.sumProgramName, { color: t.tp }]}>
                   {programName.trim() || "Workout Summary"}
                 </Text>
               )}
-              <Text style={[styles.restSubtitle, { color: t.ts }]} numberOfLines={1}>
+              <Text style={[styles.sumSubtitle, { color: t.ts }]} numberOfLines={1}>
                 {detailIdx != null
                   ? `${detailExs.length} exercise${detailExs.length === 1 ? "" : "s"} · ${detailSets} set${detailSets === 1 ? "" : "s"}`
                   : `${trainingCount} training day${trainingCount === 1 ? "" : "s"} · ${totalEx} exercise${totalEx === 1 ? "" : "s"} · ${totalSets} set${totalSets === 1 ? "" : "s"}`}
               </Text>
             </View>
             <View style={styles.sumBackBtn} />
-          </View>
-
-          <ScrollView
-            style={{ flexGrow: 0 }}
-            scrollEnabled={listScrollEnabled}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.sumListWrap}
+          </Reanimated.View>
+        </View>
+      }
+      // A day open: go to it, or add to it. The days' list has no Done: the
+      // glass X and a drag down close it (user request, 2026-11-06).
+      footer={detailIdx == null ? undefined : close => (
+        <View style={styles.restBtnPairRow}>
+          <BounceButton
+            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); leaveBy(close)(() => onJumpToDay(detailIdx)); }}
+            accessibilityLabel="Go to day"
+            accessibilityRole="button"
           >
-            {detailIdx == null ? (
-              <DraggableDayList
-                cyclePattern={cyclePattern}
-                isTrainingDay={isTrainingDay}
-                workouts={workouts}
-                customExercises={customExercises}
-                isDark={isDark}
-                t={t}
-                onReorder={onReorderDays}
-                onDragStateChange={dragging => setListScrollEnabled(!dragging)}
-                onOpenDay={setDetailIdx}
-              />
-            ) : detailExs.length === 0 ? (
-              <Text style={[styles.daySummaryEmpty, { color: t.ts }]}>No exercises yet</Text>
-            ) : (
-              <ReorderExerciseList
-                items={detailExs}
-                keyOf={ex => ex.id}
-                nameOf={ex => ex.name}
-                metaOf={ex => detailLines.get(ex.id) ?? ""}
-                move={moveKeepingSupersets}
-                onReorder={exs => onReorderExercises(detailKey!, exs)}
-                onDragStateChange={dragging => setListScrollEnabled(!dragging)}
-                onRemove={ex => onRemoveExercise(detailKey!, ex.id)}
-                onChange={ex => animateOut(() => onEditExercise(detailKey!, ex.id))}
-              />
-            )}
-          </ScrollView>
-
-          {/* A day open: go to it, or add to it. The days' list has no Done:
-              the glass X and a drag down close it (user request,
-              2026-11-06). */}
-          {detailIdx == null ? null : (
-            <View style={styles.restBtnPairRow}>
-              <BounceButton
-                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); animateOut(() => onJumpToDay(detailIdx)); }}
-                accessibilityLabel="Go to day"
-                accessibilityRole="button"
-              >
-                <View style={[styles.restApplyAllBtn, { backgroundColor: isDark ? BTN_SLATE_DARK : BTN_SLATE }]}>
-                  <Text style={[styles.restApplyAll, { color: isDark ? APP_DARK.bg : "#fff" }]}>Go to Day</Text>
-                </View>
-              </BounceButton>
-              <BounceButton
-                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); animateOut(() => onAddExercise(detailKey!)); }}
-                accessibilityLabel="Add exercise"
-                accessibilityRole="button"
-              >
-                <View style={[styles.restDoneWrap, darkGlow(styles.restDoneWrap, isDark)]}>
-                  <View style={[styles.restDoneBtn, { paddingHorizontal: 24 }]}>
-                    <Text style={styles.restDone}>Add Exercise</Text>
-                  </View>
-                </View>
-              </BounceButton>
+            <View style={[styles.restApplyAllBtn, { backgroundColor: isDark ? BTN_SLATE_DARK : BTN_SLATE }]}>
+              <Text style={[styles.restApplyAll, { color: isDark ? APP_DARK.bg : "#fff" }]}>Go to Day</Text>
             </View>
+          </BounceButton>
+          <GlassButton
+            brand
+            pill
+            grow
+            size={PILL_H_SM}
+            onPress={() => leaveBy(close)(() => onAddExercise(detailKey!))}
+            contentStyle={styles.restDoneContent}
+            accessibilityLabel="Add exercise"
+          >
+            <Text style={styles.restDone}>Add Exercise</Text>
+          </GlassButton>
+        </View>
+      )}
+    >
+      {close => (
+        <Reanimated.View key={stepKey} entering={entering} style={styles.sumListWrap}>
+          {detailIdx == null ? (
+            <DraggableDayList
+              cyclePattern={cyclePattern}
+              isTrainingDay={isTrainingDay}
+              workouts={workouts}
+              customExercises={customExercises}
+              isDark={isDark}
+              t={t}
+              onReorder={onReorderDays}
+              onDragStateChange={setDragging}
+              onOpenDay={goTo}
+            />
+          ) : detailExs.length === 0 ? (
+            <Text style={[styles.daySummaryEmpty, { color: t.ts }]}>No exercises yet</Text>
+          ) : (
+            <ReorderExerciseList
+              items={detailExs}
+              keyOf={ex => ex.id}
+              nameOf={ex => ex.name}
+              metaOf={ex => detailLines.get(ex.id) ?? ""}
+              move={moveKeepingSupersets}
+              onReorder={exs => onReorderExercises(detailKey!, exs)}
+              onDragStateChange={setDragging}
+              onRemove={ex => onRemoveExercise(detailKey!, ex.id)}
+              onChange={ex => leaveBy(close)(() => onEditExercise(detailKey!, ex.id))}
+            />
           )}
-          <SheetCloseButton onPress={closeSheet} />
-        </Animated.View>
-      </View>
-    </Modal>
+        </Reanimated.View>
+      )}
+    </SimpleSheet>
   );
 }
 
@@ -1687,14 +1645,10 @@ const DayCard = memo(function DayCard({
               </CollapsibleCard>
             );
           })}
-          <BounceButton onPress={() => onOpenPicker(day)} accessibilityLabel="Add exercise" accessibilityRole="button">
-            <View style={[styles.addExBtnWrap, darkGlow(styles.addExBtnWrap, isDark)]}>
-              <View style={styles.addExBtn}>
-                <Ionicons name="add" size={18} color="#fff" />
-                <Text style={styles.addExText}>Add Exercise</Text>
-              </View>
-            </View>
-          </BounceButton>
+          <GlassButton brand pill grow size={PILL_H_XS} onPress={() => onOpenPicker(day)} style={styles.addExBtn} contentStyle={styles.addExContent} accessibilityLabel="Add exercise">
+            <Ionicons name="add" size={18} color={ON_FILL} />
+            <Text style={styles.addExText}>Add Exercise</Text>
+          </GlassButton>
       </View>
     </View>
   );
@@ -2147,8 +2101,13 @@ export default function NewProgramScreen() {
         // Migrate old string[] format to CustomExercise[]
         const migrated: CustomExercise[] = (parsed as string[]).map(n => ({ name: n, muscles: [] }));
         setCustomExercises(migrated);
-        AsyncStorage.setItem(CUSTOM_KEY, JSON.stringify(migrated))
-          .catch((e) => warnStorage("setItem", CUSTOM_KEY, e));
+        // Read again in its turn with every other change to the lists
+        // (utils/storage.ts inTurn), and written only while still the old kind.
+        inTurn(async () => {
+          const stored = await readList<unknown>(CUSTOM_KEY);
+          if (typeof stored[0] !== "string") return;
+          await writeList<CustomExercise>(CUSTOM_KEY, (stored as string[]).map(n => ({ name: n, muscles: [] })));
+        }).catch((e) => warnStorage("setItem", CUSTOM_KEY, e));
       } else {
         setCustomExercises(parsed as CustomExercise[]);
       }
@@ -2951,17 +2910,27 @@ export default function NewProgramScreen() {
         dayIds: savedDayIds,
         workouts: savedWorkouts,
       }, today);
-      const write = async (updated: SavedProgram[]) => {
-        await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
+      // The programs changed as they're stored as it saves, in its turn with
+      // every other change to them (utils/storage.ts inTurn): written over the
+      // list read before a question (Carry On?), whatever changed while it was
+      // up (a workout finishing a program, the other phone's backup) went.
+      // Throws when they can't be read or written; nothing's left then.
+      const write = async <T,>(change: (stored: SavedProgram[]) => { next: SavedProgram[]; out: T }): Promise<T> => {
+        const out = await inTurn(async () => {
+          const { next, out } = change(await readList<SavedProgram>(PROGRAMS_KEY));
+          await writeList(PROGRAMS_KEY, next);
+          return out;
+        });
         draftDeleted.current = true;
-        await AsyncStorage.removeItem(DRAFT_KEY);
+        // Saved: a draft left behind says nothing about the save.
+        await AsyncStorage.removeItem(DRAFT_KEY).catch(err => warnStorage("removeItem", DRAFT_KEY, err));
         scheduleCloudPush();
+        return out;
       };
       const doUpdate = async () => {
         let existing: SavedProgram[];
         try {
-          const raw = await AsyncStorage.getItem(PROGRAMS_KEY);
-          existing = raw ? JSON.parse(raw) : [];
+          existing = await readList<SavedProgram>(PROGRAMS_KEY);
         } catch (e) {
           Alert.alert("Save failed", alertMessage(e, "Please try again."));
           return;
@@ -2977,9 +2946,11 @@ export default function NewProgramScreen() {
         // the day before it, and the moves are paired again from the next.
         const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
         const logged = Array.isArray(history) ? history : [];
-        const today = getEffectiveToday(existing.find(p => p.status === "active") ?? null, logged);
         try {
-          await write(existing.map(p => (p.id === editId ? edit(p, today) : p)));
+          await write(stored => {
+            const today = getEffectiveToday(stored.find(p => p.status === "active") ?? null, logged);
+            return { next: stored.map(p => (p.id === editId ? edit(p, today) : p)), out: null };
+          });
         } catch (e) {
           Alert.alert("Save failed", alertMessage(e, "Please try again."));
           return;
@@ -2994,7 +2965,7 @@ export default function NewProgramScreen() {
         const logged = Array.isArray(history) ? history : [];
         // The edit made by carryOnProgram, which reads where the run left off
         // from the program as it finished.
-        const { programs: carried, finished } = carryOnProgram(
+        const { programs: carried } = carryOnProgram(
           existing,
           stored.id,
           p => edit(p, todayYMD()),
@@ -3022,8 +2993,15 @@ export default function NewProgramScreen() {
               text: "Carry On",
               style: current || started ? "destructive" : "default",
               onPress: async () => {
+                // Carried on from the programs as they are now, the question
+                // answered: as they were before it, a change made while it was
+                // up was written away.
+                let made: { before: SavedProgram[]; after: SavedProgram[]; ended: FinishedProgram | null };
                 try {
-                  await write(carried);
+                  made = await write(now => {
+                    const again = carryOnProgram(now, stored.id, p => edit(p, todayYMD()), logged, todayYMD());
+                    return { next: again.programs, out: { before: now, after: again.programs, ended: again.finished } };
+                  });
                   // A day picked for today belonged to the program that was
                   // active, as when another is made active, and a custom
                   // workout's goes, the custom workout with it while it
@@ -3033,11 +3011,12 @@ export default function NewProgramScreen() {
                   Alert.alert("Save failed", alertMessage(e, "Please try again."));
                   return;
                 }
+                void tellBoardsOfSwitch(made.before, made.after);
                 // Under way, the Workout tab keeps it until told, after the pick.
                 if (started) replaceWorkout();
                 // The one it replaced, run to its end, finishes as Mark
                 // Complete would finish it.
-                if (finished) void awardProgramAchievement(finished.program, finished.week);
+                if (made.ended) void awardProgramAchievement(made.ended.program, made.ended.week);
                 leaveSaved();
               },
             },
@@ -3068,20 +3047,24 @@ export default function NewProgramScreen() {
     // Workout tab, which the prompt said goes.
     const save = async (makeActive: boolean, startYMD?: string, replaceStarted = false) => {
       try {
-        const raw = await AsyncStorage.getItem(PROGRAMS_KEY);
-        const existing: SavedProgram[] = raw ? JSON.parse(raw) : [];
-        let updated = [...existing, newProgram];
-        // The outgoing program, when activating this one finishes it.
-        let finished: FinishedProgram | null = null;
-        if (makeActive) {
-          // My Programs' Make Active, the one rule for both: the old active
-          // demoted by the week it reached (utils/programLifecycle.ts).
-          const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
-          ({ programs: updated, finished } = activateProgram(
-            updated, newProgram.id, startDate, Array.isArray(history) ? history : [], startYMD ? storedStart(startYMD) : startDate,
-          ));
-        }
-        await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
+        const history = makeActive ? await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []) : [];
+        // Added to the programs as they're stored now, in its turn with every
+        // other change to them (utils/storage.ts inTurn).
+        const { existing, updated, finished } = await inTurn(async () => {
+          const existing = await readList<SavedProgram>(PROGRAMS_KEY);
+          let updated = [...existing, newProgram];
+          // The outgoing program, when activating this one finishes it.
+          let finished: FinishedProgram | null = null;
+          if (makeActive) {
+            // My Programs' Make Active, the one rule for both: the old active
+            // demoted by the week it reached (utils/programLifecycle.ts).
+            ({ programs: updated, finished } = activateProgram(
+              updated, newProgram.id, startDate, Array.isArray(history) ? history : [], startYMD ? storedStart(startYMD) : startDate,
+            ));
+          }
+          await writeList(PROGRAMS_KEY, updated);
+          return { existing, updated, finished };
+        });
         // A same-day change-day override belongs to the demoted program — clear
         // it so the workout tab shows the new program's scheduled day. A
         // custom workout's goes too, and the custom workout with it while it
@@ -3093,6 +3076,8 @@ export default function NewProgramScreen() {
           if (replaceStarted) replaceWorkout();
         }
         scheduleCloudPush();
+        // The program it took the place of may be one a group's doing.
+        if (makeActive) void tellBoardsOfSwitch(existing, updated);
         // Same as programs.tsx handleMakeActive: replacing a program that ran
         // to its end finishes it, which earns the achievement.
         const done = finished as FinishedProgram | null;
@@ -3673,8 +3658,12 @@ export default function NewProgramScreen() {
             solidStyle={styles.createFabLift}
             accessibilityLabel="Next step"
           >
-            <Text style={[styles.createFabText, { color: isDark ? APP_DARK.bg : "#fff" }]}>Next</Text>
-            <Ionicons name="arrow-forward" size={16} color={isDark ? APP_DARK.bg : "#fff"} />
+            {ink => (
+              <>
+                <Text style={[styles.createFabText, { color: ink }]}>Next</Text>
+                <Ionicons name="arrow-forward" size={16} color={ink} />
+              </>
+            )}
           </GlassButton>
         </Reanimated.View>
       )}
@@ -3719,8 +3708,8 @@ export default function NewProgramScreen() {
 
       {/* Floating Workout Summary button — Step 2 only, where the full page gets
           long. Hidden while the keyboard is up so it never overlaps the toolbar.
-          Clear, as on every program page (components/ProgramActionFabs.tsx
-          SummaryPill; user request, 2026-11-12: it was green). Scrolled down
+          Clear, (components/ProgramActionFabs.tsx ShrinkingSummaryPill; user
+          request, 2026-11-12: it was green). Scrolled down
           it's a round button with the icon alone (`summarySmall`, above); its
           place stays the pill's size, so it lets taps through to the page
           where the word was. */}
@@ -3924,13 +3913,13 @@ export default function NewProgramScreen() {
                 Every training day has this button. Tap it to browse exercises, and select as many as you like. They are all added in one go.
               </GuideBody>
 
-              {/* Replica of the per-day Add Exercise button */}
+              {/* The per-day Add Exercise button itself, which does nothing here. */}
               <GuideDemo>
-                <View style={[styles.addExBtnWrap, darkGlow(styles.addExBtnWrap, isDark)]}>
-                  <View style={styles.addExBtn}>
-                    <Ionicons name="add" size={18} color="#fff" />
+                <View pointerEvents="none">
+                  <GlassButton brand pill grow size={PILL_H_XS} inert onPress={() => {}} contentStyle={styles.addExContent} accessibilityLabel="Add exercise">
+                    <Ionicons name="add" size={18} color={ON_FILL} />
                     <Text style={styles.addExText}>Add Exercise</Text>
-                  </View>
+                  </GlassButton>
                 </View>
               </GuideDemo>
 
@@ -4011,9 +4000,6 @@ const styles = StyleSheet.create({
   reuseSub:         { fontFamily: FontFamily.regular, fontSize: 13 },
 
   // Primary button
-  primaryBtnWrap:   { borderRadius: PILL_RADIUS, backgroundColor: ACCT, ...pillGlow(ACCT, 0.4) },
-  primaryBtn:       { ...pill(), backgroundColor: ACCT, gap: 8 },
-  primaryBtnText:   { fontFamily: FontFamily.bold, fontSize: 16, color: "#FFFFFF", letterSpacing: 0.3 },
   // The Update pill (components/GlassButton.tsx); its lift is the solid one's.
   updateContent:    { paddingHorizontal: 14 },
   updateLift:       { shadowColor: "#000", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.15, shadowRadius: 4 },
@@ -4052,8 +4038,8 @@ const styles = StyleSheet.create({
   exerciseCard:     { borderRadius: 16, marginBottom: EXERCISE_CARD_GAP },
   emptyCard:        { borderRadius: 16, marginBottom: 14 },
   emptyHint:        { fontFamily: FontFamily.regular, fontSize: 14, textAlign: "center", paddingVertical: 16 },
-  addExBtnWrap:     { alignSelf: "center", borderRadius: 50, backgroundColor: ACCT, shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.6, shadowRadius: 12, marginTop: 6, marginBottom: 8 },
-  addExBtn:         { borderRadius: 50, backgroundColor: ACCT, paddingVertical: 10, paddingHorizontal: 22, alignItems: "center", flexDirection: "row", justifyContent: "center", gap: 6 },
+  addExBtn:         { alignSelf: "center", marginTop: 6, marginBottom: 8 },
+  addExContent:     { paddingHorizontal: 22, gap: 6 },
   addExText:        { fontFamily: FontFamily.semibold, fontSize: 14, color: "#FFFFFF" },
 
   // Exercise row
@@ -4102,29 +4088,21 @@ const styles = StyleSheet.create({
   exNotesRow:       { borderTopWidth: 1, paddingVertical: 10, paddingLeft: 9 },
   exNotesInput:     { fontFamily: FontFamily.semibold, fontSize: 13, minHeight: 36, lineHeight: 20, paddingLeft: 0 },
 
-  // The Workout Summary sheet's frame and buttons (once the rest picker's too,
-  // before it moved into the exercise's ··· sheet)
-  restBackdrop:     { flex: 1, justifyContent: "flex-end" },
-  // The sheets' dim and grabber row with the X beside it: SheetChrome.
-  restOverlay:      { backgroundColor: SHEET_DIM },
-  restHandleArea:   { ...SHEET_TOP_ROW },
+  // The Workout Summary sheet's buttons (once the rest picker's too, before it
+  // moved into the exercise's ··· sheet)
   restBtnPairRow:   { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 12, paddingTop: 16, paddingBottom: 4 },
-  restApplyAllBtn:  { borderRadius: 50, paddingVertical: 13, paddingHorizontal: 24 },
+  restApplyAllBtn:  { ...pill(PILL_H_SM), paddingHorizontal: 24 },
   restApplyAll:     { fontFamily: FontFamily.semibold, fontSize: 16 },
-  restTitle:        { fontFamily: FontFamily.bold, fontSize: 16 },
-  restSubtitle:     { fontFamily: FontFamily.regular, fontSize: 14, marginTop: 2 },
   // A sheet's main button: SheetPill primary's glow, not the floating buttons'
   // brighter halo (haloGlow 0.6/12), which read far too bright in a sheet.
-  restDoneWrap:     { alignSelf: "center", borderRadius: 50, backgroundColor: ACCT, ...pillGlow(ACCT, 0.4) },
-  restDoneBtn:      { borderRadius: 50, backgroundColor: ACCT, paddingVertical: 13, paddingHorizontal: 40 },
-  restDone:         { fontFamily: FontFamily.semibold, fontSize: 16, color: "#FFFFFF" },
-
-  // The Workout Summary sheet's handle
-  reorderHandle:    { width: 36, height: 4, borderRadius: 2, backgroundColor: "rgba(128,128,128,0.4)" },
+  restDoneContent:  { paddingHorizontal: 24 },
+  restDone:         { fontFamily: FontFamily.semibold, fontSize: 16, color: ON_FILL },
 
   // Workout Summary sheet + floating button
-  summarySheet:     { borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingBottom: 30, maxHeight: "82%" },
-  sumHeader:        { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingBottom: 12, borderBottomWidth: 1 },
+  sumHeader:        { borderBottomWidth: 1 },
+  sumHeaderRow:     { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingBottom: 12 },
+  sumTitle:         { fontFamily: FontFamily.bold, fontSize: 16 },
+  sumSubtitle:      { fontFamily: FontFamily.regular, fontSize: 14, marginTop: 2 },
   sumBackBtn:       { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   // A long name wraps onto a second line, centred as the one line is.
   sumProgramName:   { textAlign: "center" },

@@ -28,11 +28,11 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
 import NeuCard from "../components/NeuCard";
-import BounceButton from "../components/BounceButton";
+import GlassButton from "../components/GlassButton";
 import { useTheme } from "../contexts/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 import { APP_LIGHT, APP_DARK, FontFamily, ACCT, DANGER } from "../constants/theme";
-import { darkGlow, pill, pillGlow } from "../constants/buttons";
+import { PILL_H } from "../constants/buttons";
 import { MONTH_NAMES } from "../utils/dates";
 import { cloudCounts, type SyncCounts } from "../lib/cloud";
 import { backUpNow, getBackupStatus, subscribeBackupStatus, type BackupStatus } from "../lib/syncManager";
@@ -111,7 +111,7 @@ export default function DataSyncScreen() {
 
   const onBackUpNow = async () => {
     if (status.state === "backing_up") return;
-    // BounceButton already plays the tap haptic; this adds the result.
+    // GlassButton already plays the tap haptic; this adds the result.
     const outcome = await backUpNow();
     if (outcome === "pushed") {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -194,16 +194,14 @@ export default function DataSyncScreen() {
                   </View>
                 </View>
 
-                <BounceButton onPress={onBackUpNow} accessibilityLabel="Back up now" accessibilityRole="button">
-                  <View style={[styles.primaryBtn, { backgroundColor: ACCT }, darkGlow(styles.primaryBtn, isDark), busy && styles.disabled]}>
-                    {busy
-                      ? <ActivityIndicator color="#fff" />
-                      : <>
-                          <Ionicons name="cloud-upload-outline" size={18} color="#fff" />
-                          <Text style={styles.primaryText}>Back Up Now</Text>
-                        </>}
-                  </View>
-                </BounceButton>
+                <GlassButton brand pill grow size={PILL_H} onPress={onBackUpNow} disabled={busy} contentStyle={styles.primaryContent} accessibilityLabel="Back up now">
+                  {ink => (busy
+                    ? <ActivityIndicator color={ink} />
+                    : <>
+                        <Ionicons name="cloud-upload-outline" size={18} color={ink} />
+                        <Text style={[styles.primaryText, { color: ink }]}>Back Up Now</Text>
+                      </>)}
+                </GlassButton>
               </View>
             </NeuCard>
 
@@ -253,9 +251,8 @@ const styles = StyleSheet.create({
   statusBadge:  { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   statusTitle:  { fontFamily: FontFamily.bold, fontSize: 16 },
   statusBody:   { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 19, marginTop: 2 },
-  primaryBtn:   { ...pill(), gap: 8, ...pillGlow(ACCT) },
-  primaryText:  { fontFamily: FontFamily.bold, fontSize: 15, color: "#fff" },
-  disabled:     { opacity: 0.6 },
+  primaryContent: { gap: 8 },
+  primaryText:  { fontFamily: FontFamily.bold, fontSize: 15 },
   divider:      { height: 1, marginHorizontal: 16 },
   countRow:     { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 18, paddingVertical: 14, minHeight: 50 },
   countLabel:   { fontFamily: FontFamily.semibold, fontSize: 15 },

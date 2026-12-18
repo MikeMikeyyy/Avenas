@@ -32,6 +32,8 @@ import { noteAutoPause } from "./syncLocal";
 import { completeIfFinished } from "./programFinish";
 import { resumedFrom, type ResumeMode } from "./programLifecycle";
 import { getEffectiveToday, resolveDayIndex } from "./workout";
+import { sayNotSaved } from "./saveFailed";
+import { inTurn, readList, writeList } from "./storage";
 
 /**
  * The first day a hold asked for on `whenYMD` covers: that day, or the next
@@ -140,7 +142,7 @@ export { idleDays } from "./programHolds";
 /**
  * Take a program off hold, asking which day to pick up on when the two answers
  * differ, then persist. Returns the updated list, or null when the user
- * cancelled or the program wasn't paused.
+ * cancelled, the program wasn't paused, or it couldn't be saved (said here).
  *
  * Lives here rather than in a screen because two places resume: the actions
  * sheet on My Programs and the paused screen on the Workout tab. Duplicating
@@ -148,14 +150,34 @@ export { idleDays } from "./programHolds";
  * offering the day choice.
  */
 export async function resumeWithPrompt(programId: string): Promise<SavedProgram[] | null> {
-  const raw = await AsyncStorage.getItem(PROGRAMS_KEY);
-  const programs: SavedProgram[] = raw ? JSON.parse(raw) : [];
-  const program = programs.find(p => p.id === programId);
+  const notSaved = (e: unknown) => {
+    if (__DEV__) console.warn("[avenas]", "resumeWithPrompt", PROGRAMS_KEY, e);
+    sayNotSaved("that change");
+    return null;
+  };
+  let program: SavedProgram | undefined;
+  try {
+    program = (await readList<SavedProgram>(PROGRAMS_KEY)).find(p => p.id === programId);
+  } catch (e) {
+    return notSaved(e);
+  }
   if (!program?.pausedAt) return null;
 
-  const commit = async (mode: ResumeMode): Promise<SavedProgram[]> => {
-    const updated = resumeProgram(programs, programId, mode);
-    await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
+  // Made to the programs as they're stored as the day's picked, in its turn
+  // with every other change to them (utils/storage.ts inTurn): written over
+  // the list read before the question, a change made while it was up (a group's
+  // program joined, the other phone's backup) was written away.
+  const commit = async (mode: ResumeMode): Promise<SavedProgram[] | null> => {
+    let updated: SavedProgram[];
+    try {
+      updated = await inTurn(async () => {
+        const next = resumeProgram(await readList<SavedProgram>(PROGRAMS_KEY), programId, mode);
+        await writeList(PROGRAMS_KEY, next);
+        return next;
+      });
+    } catch (e) {
+      return notSaved(e);
+    }
     // A resume re-decides what today is, so any same-day override left from
     // before the hold is stale by definition. Leaving it meant the Workout tab
     // kept honouring it while Home read the resumed cycle — the two showed
@@ -218,28 +240,31 @@ export { AUTO_PAUSE_AFTER_DAYS } from "./programHolds";
  */
 export async function autoPauseIfIdle(): Promise<SavedProgram | null> {
   try {
-    const raw = await AsyncStorage.getItem(PROGRAMS_KEY);
-    const programs: SavedProgram[] = raw ? JSON.parse(raw) : [];
-    const active = programs.find(p => p.status === "active");
-    if (!active || active.pausedAt) return null;
+    // In its turn with every other change to the programs (utils/storage.ts
+    // inTurn): a session saved as it read them was otherwise written away.
+    return await inTurn(async () => {
+      const programs = await readList<SavedProgram>(PROGRAMS_KEY);
+      const active = programs.find(p => p.status === "active");
+      if (!active || active.pausedAt) return null;
 
-    const datesRaw = await AsyncStorage.getItem(WORKOUT_DATES_KEY);
-    const dates: string[] = datesRaw ? JSON.parse(datesRaw) : [];
-    if (idleDays(active, dates) < AUTO_PAUSE_AFTER_DAYS) return null;
+      const dates = await readList<string>(WORKOUT_DATES_KEY);
+      if (idleDays(active, dates) < AUTO_PAUSE_AFTER_DAYS) return null;
 
-    // From the day the Workout tab is on (before 3am it can still be
-    // yesterday), as a pause from My Programs is: from the calendar day, a 1am
-    // open left last night's workout up on a held program, and a move put it
-    // inside the hold.
-    const logged = dates.map(date => ({ date }));
-    const updated = pauseProgram(programs, active.id, getEffectiveToday(active, logged), logged);
-    await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
-    const held = updated.find(p => p.id === active.id) ?? null;
-    // Marked as the app's own: on a phone that was behind (the account's other
-    // phone trained meanwhile), the next merge with the backup undoes it
-    // (utils/syncMerge.ts undoStaleAutoPause).
-    if (held?.pausedAt) await noteAutoPause({ programId: held.id, pausedAt: held.pausedAt });
-    return held;
+      // From the day the Workout tab is on (before 3am it can still be
+      // yesterday), as a pause from My Programs is: from the calendar day, a 1am
+      // open left last night's workout up on a held program, and a move put it
+      // inside the hold.
+      const logged = dates.map(date => ({ date }));
+      const updated = pauseProgram(programs, active.id, getEffectiveToday(active, logged), logged);
+      await writeList(PROGRAMS_KEY, updated);
+      const held = updated.find(p => p.id === active.id) ?? null;
+      // Marked as the app's own: on a phone that was behind (the account's other
+      // phone trained meanwhile), the next merge with the backup undoes it
+      // (utils/syncMerge.ts undoStaleAutoPause). In the same turn, so no merge
+      // finds the hold without it.
+      if (held?.pausedAt) await noteAutoPause({ programId: held.id, pausedAt: held.pausedAt });
+      return held;
+    });
   } catch (err) {
     if (__DEV__) console.warn("[avenas] autoPauseIfIdle", err);
     return null;

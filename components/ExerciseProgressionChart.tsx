@@ -4,14 +4,14 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import NeuCard from "./NeuCard";
-import BounceButton from "./BounceButton";
+import GlassButton from "./GlassButton";
 import SegmentedControl from "./SegmentedControl";
 import DumbbellIcon from "./DumbbellIcon";
 import ExerciseChartPlot, { type ChartRecords } from "./progress/ExerciseChartPlot";
 import RecordsHeading, { RecordMarker } from "./progress/RecordsHeading";
 import { displayWorkoutName } from "../utils/programDays";
-import { ACCT, APP_DARK, APP_LIGHT, FontFamily } from "../constants/theme";
-import { darkGlow, pill, pillGlow } from "../constants/buttons";
+import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../constants/theme";
+import { PILL_H } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import { MONTH_NAMES } from "../utils/dates";
 import { trimNumber } from "../utils/units";
@@ -348,11 +348,15 @@ export default function ExerciseProgressionChart({
       </>
     ) : null}
 
-    {/* "See exercise history" — primary CTA. ACCT-filled with a matching
-        shadow glow so it stands apart from the neutral NeuCards around it
-        (per CLAUDE.md: "primary = ACCT bg + ACCT shadow glow"). */}
-    <BounceButton
+    {/* "See exercise history" — the page's green button, so it stands apart
+        from the neutral NeuCards around it. */}
+    <GlassButton
+      brand
+      pill
+      grow
+      size={PILL_H}
       style={styles.historyBtnWrap}
+      contentStyle={styles.historyBtnContent}
       onPress={() => {
         router.navigate({
           pathname: "/exercise-history",
@@ -365,16 +369,13 @@ export default function ExerciseProgressionChart({
           },
         });
       }}
-      accessibilityRole="button"
       accessibilityLabel={`See full history for ${exerciseName}`}
     >
-      <View style={[styles.historyBtn, darkGlow(styles.historyBtn, isDark)]}>
-        <Text style={styles.historyBtnLabel} numberOfLines={1}>
-          See Exercise History
-        </Text>
-        <Ionicons name="chevron-forward" size={16} color="#fff" />
-      </View>
-    </BounceButton>
+      <Text style={styles.historyBtnLabel} numberOfLines={1}>
+        See Exercise History
+      </Text>
+      <Ionicons name="chevron-forward" size={16} color={ON_FILL} />
+    </GlassButton>
     </>
   );
 }
@@ -423,11 +424,11 @@ const styles = StyleSheet.create({
     marginTop: 14,
     marginHorizontal: 20,
   },
-  historyBtn: { ...pill(), paddingHorizontal: 18, gap: 10, backgroundColor: ACCT, ...pillGlow(ACCT, 0.4), elevation: 8 },
+  historyBtnContent: { paddingHorizontal: 18, gap: 10 },
   historyBtnLabel: {
     fontFamily: FontFamily.bold,
     fontSize: 15,
-    color: "#fff",
+    color: ON_FILL,
     flex: 1,
     textAlign: "center",
   },

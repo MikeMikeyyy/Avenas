@@ -7,7 +7,7 @@
 //
 // Also a trainer's window onto one of a CLIENT's own programs, from the client
 // page's Programs tab (?clientId=&programId=): the same header card, day
-// breakdown and Summary, and nothing else. It's the client's program, so there
+// breakdown, and nothing else. It's the client's program, so there
 // is nothing here to edit, remove or accept.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,19 +26,17 @@ import { scheduleCloudPush } from "../lib/syncManager";
 
 import FadeScreen from "../components/FadeScreen";
 import NeuCard from "../components/NeuCard";
-import BounceButton from "../components/BounceButton";
 import GlassButton from "../components/GlassButton";
 import OfflineBanner from "../components/OfflineBanner";
 import ProgramHeaderCard from "../components/ProgramHeaderCard";
 import ProgramSnapshotView from "../components/ProgramSnapshotView";
-import ProgramActionFabs from "../components/ProgramActionFabs";
+import OpenInBuilderFab from "../components/ProgramActionFabs";
 import SquarePenIcon from "../components/SquarePenIcon";
-import ProgramSummarySheet from "../components/ProgramSummarySheet";
 import TrashIcon from "../components/TrashIcon";
 import RecipientPickerSheet from "../components/trainer/RecipientPickerSheet";
 import { NOTE_LABEL } from "../components/trainer/ReviewNote";
-import { APP_DARK, APP_LIGHT, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, DANGER, DANGER_BRIGHT, dangerTextColor } from "../constants/theme";
-import { darkGlow, pill, PILL_H_SM } from "../constants/buttons";
+import { APP_DARK, APP_LIGHT, FontFamily, BTN_SLATE, BTN_SLATE_DARK, DANGER, DANGER_BRIGHT, dangerTextColor, ON_FILL } from "../constants/theme";
+import { PILL_H_SM } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import { alertOffline, useOffline } from "../contexts/ConnectivityContext";
 import { useAccountType } from "../contexts/AccountTypeContext";
@@ -60,6 +58,7 @@ import {
   removeSharedProgram,
   ReviewChangedError,
   setSendBatchArchived,
+  type Accepted,
   type Client,
   type SentProgram,
   type SharedProgram,
@@ -68,6 +67,7 @@ import { takeFailedTitle, takeReturnedReview, type TakenReview } from "../utils/
 import { getJSON } from "../utils/storage";
 import { resolveTrainerRoster } from "../utils/roster";
 import { reviewNoteOf, sentToSummary, shareEntriesFor, type RecipientChoice } from "../utils/trainerLists";
+import { acceptedWords } from "../utils/programCopies";
 import { archiveShareChoice, removeShareConfirm } from "../utils/removeShare";
 import { askArchiveOrDelete } from "../utils/archiveChoice";
 import { PROGRAMS_KEY, type SavedProgram } from "../constants/programs";
@@ -109,7 +109,6 @@ export default function ProgramViewScreen() {
   const [myUid, setMyUid] = useState<string | null>(null);
   const [passDownTarget, setPassDownTarget] = useState<SavedProgram | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [summaryOpen, setSummaryOpen] = useState(false);
 
   const reload = useCallback(async () => {
     if (clientId) {
@@ -236,13 +235,12 @@ export default function ProgramViewScreen() {
   const showFloatingAccept = showFloatingAcceptProgram || showFloatingAcceptChanges;
   // Got it, on my program back reviewed with no changes: nothing to accept.
   const floatingAcceptLabel = !showFloatingAcceptChanges ? "Accept program" : sent?.noChanges ? "Got it" : "Accept changes";
-  // See Changes (my program back from a review) has no Summary: its page is
-  // the program as it came back, day by day, and the Summary said the same
-  // again (user request, 2026-11-06). Nor a builder (it isn't mine to edit
-  // until I take the changes), so no pair at all.
-  const showFabs = !!snapshot && !sentReturned;
-  // Accept and the pair above it (or the pair alone) stand on the workout bar
-  // while it shows, the lowest of them setting how far.
+  // Only the sender edits: a program sent TO you becomes yours to change once
+  // you accept it, and until then the builder would be editing someone else's
+  // copy. Nor on See Changes (my program back from a review), which isn't mine
+  // to edit until I take the changes. So it's never there with Accept.
+  const showBuilder = !!snapshot && isOutgoing && !sentReturned;
+  // Whichever of the two is there stands on the workout bar while it shows.
   const { lift: pinnedLift, liftStyle: pinnedStyle } = usePinnedLift(insets.bottom + (showFloatingAccept ? 16 : 24));
 
   // A second tap on Accept while the first is on its way would otherwise say
@@ -253,8 +251,9 @@ export default function ProgramViewScreen() {
     if (!share || accepted || accepting.current) return;
     accepting.current = true;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    let taken: Accepted;
     try {
-      await acceptSharedProgram(share.id);
+      taken = await acceptSharedProgram(share.id);
     } catch (e) {
       // Deleted or archived since this page was opened: the reload shows that.
       Alert.alert("Couldn't add program", alertMessage(e, "Check your connection and try again."));
@@ -265,7 +264,8 @@ export default function ProgramViewScreen() {
     }
     scheduleCloudPush(); // the accept materialised/updated @avenas/programs (a synced key)
     await reload();
-    Alert.alert("Program Added", `"${share.programName}" was added to your programs.`);
+    const words = acceptedWords(share.programName, taken.again);
+    Alert.alert(words.title, words.body);
   }, [share, accepted, reload]);
 
   const handleApplyReturned = useCallback(async () => {
@@ -464,10 +464,10 @@ export default function ProgramViewScreen() {
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingTop: insets.top + BACK_TOP,
-          // Clears whichever floats over its foot: the Builder/Summary pills,
-          // the Accept CTA (under them when both show), or nothing at all.
+          // Clears whichever floats over its foot: Open in Builder, Accept, or
+          // nothing at all.
           paddingBottom: scrollEndPadding(
-            insets.bottom + (showFabs ? (showFloatingAccept ? 170 : 100) : (showFloatingAccept ? 100 : 40)) + pinnedLift,
+            insets.bottom + (showBuilder || showFloatingAccept ? 100 : 40) + pinnedLift,
             barsReach,
           ),
         }}
@@ -535,16 +535,19 @@ export default function ProgramViewScreen() {
                 <View style={styles.actionsWrap}>
                   {isSent ? (
                     sentReturned ? (
-                      <BounceButton
+                      <GlassButton
+                        brand
+                        pill
+                        grow
+                        size={PILL_H_SM}
                         style={{ flex: 1 }}
+                        contentStyle={styles.primaryContent}
                         // The program with the changes: the new one, when I
                         // saved them apart.
                         onPress={async () => router.navigate({ pathname: "/programs", params: { focus: await acceptedChangesProgramId(sent!) } })}
                       >
-                        <View style={[styles.primaryBtn, { backgroundColor: ACCT, shadowColor: ACCT }, darkGlow(styles.primaryBtn, isDark)]}>
-                          <Text style={styles.primaryBtnText}>Open in My Programs</Text>
-                        </View>
-                      </BounceButton>
+                        <Text style={styles.primaryBtnText}>Open in My Programs</Text>
+                      </GlassButton>
                     ) : sent?.removedUnreviewedAtISO ? (
                       // A trainer took it off their list without sending it
                       // back: said here as on Sent for Review (user request,
@@ -561,26 +564,31 @@ export default function ProgramViewScreen() {
                     )
                   ) : accepted ? (
                     accountType === "pt" ? (
-                      <BounceButton style={{ flex: 1 }} onPress={handleOpenPassDown} needsConnection>
-                        <View style={[styles.primaryBtn, { backgroundColor: ACCT, shadowColor: ACCT }, darkGlow(styles.primaryBtn, isDark)]}>
-                          <Ionicons name="paper-plane-outline" size={16} color="#fff" />
-                          <Text style={styles.primaryBtnText}>Send to my clients</Text>
-                        </View>
-                      </BounceButton>
+                      <GlassButton brand pill grow size={PILL_H_SM} style={{ flex: 1 }} contentStyle={styles.primaryContent} onPress={handleOpenPassDown} needsConnection>
+                        {ink => (
+                          <>
+                            <Ionicons name="paper-plane-outline" size={16} color={ink} />
+                            <Text style={[styles.primaryBtnText, { color: ink }]}>Send to my clients</Text>
+                          </>
+                        )}
+                      </GlassButton>
                     ) : (
-                      <BounceButton
+                      <GlassButton
+                        brand
+                        pill
+                        grow
+                        size={PILL_H_SM}
                         style={{ flex: 1 }}
+                        contentStyle={styles.primaryContent}
                         onPress={() => router.navigate(
                           share?.acceptedProgramId
                             ? { pathname: "/programs", params: { focus: share.acceptedProgramId } }
                             : "/programs"
                         )}
                       >
-                        <View style={[styles.primaryBtn, { backgroundColor: ACCT, shadowColor: ACCT }, darkGlow(styles.primaryBtn, isDark)]}>
-                          <Ionicons name="folder-open-outline" size={16} color="#fff" />
-                          <Text style={styles.primaryBtnText}>Open in My Programs</Text>
-                        </View>
-                      </BounceButton>
+                        <Ionicons name="folder-open-outline" size={16} color={ON_FILL} />
+                        <Text style={styles.primaryBtnText}>Open in My Programs</Text>
+                      </GlassButton>
                     )
                   ) : null}
                 </View>
@@ -597,10 +605,7 @@ export default function ProgramViewScreen() {
           style={[styles.floatingBtnWrap, { bottom: insets.bottom + 16 }, pinnedStyle]}
         >
           {/* Slate, the app's other primary colour, the same as the builder's
-              Create pill and "Open in Builder": the one coloured button here,
-              under the clear Summary pill (it was slate beside a green Summary
-              so the two didn't read as one cluster), and on See Changes, where
-              it stands alone. */}
+              Create pill and "Open in Builder". */}
           <GlassButton
             pill
             size={PILL_H_SM}
@@ -610,48 +615,22 @@ export default function ProgramViewScreen() {
             solidStyle={styles.slateLift}
             accessibilityLabel={floatingAcceptLabel}
           >
-            <Text style={[styles.primaryBtnText, { color: isDark ? APP_DARK.bg : "#fff" }]}>
-              {floatingAcceptLabel}
-            </Text>
+            {ink => <Text style={[styles.primaryBtnText, { color: ink }]}>{floatingAcceptLabel}</Text>}
           </GlassButton>
         </Reanimated.View>
       )}
 
-      {/* Builder + Summary, sitting above the Accept CTA when there is one;
-          none on See Changes (showFabs). */}
-      {showFabs && (
-        <ProgramActionFabs
-          bottom={insets.bottom + (showFloatingAccept ? 80 : 24)}
-          liftStyle={pinnedStyle}
-          isDark={isDark}
-          // Only the sender edits: a program sent TO you becomes yours to change
-          // once you accept it, and until then the builder would be editing
-          // someone else's copy.
-          onOpenBuilder={isOutgoing ? (offline ? alertOffline : handleEdit) : undefined}
-          onOpenSummary={() => setSummaryOpen(true)}
-        />
+      {showBuilder && (
+        <OpenInBuilderFab bottom={insets.bottom + 24} liftStyle={pinnedStyle} isDark={isDark} onPress={offline ? alertOffline : handleEdit} />
       )}
 
-      {/* One RN Modal on screen at a time: two mounted at once and the second
-          never presents again for the life of the screen. The summary is only
-          reachable from the page itself, and the recipient picker only from the
-          "Send to my clients" action, so they can never both be wanted. */}
-      {summaryOpen && snapshot ? (
-        <ProgramSummarySheet
-          visible
-          snapshot={snapshot}
-          isDark={isDark}
-          onClose={() => setSummaryOpen(false)}
-        />
-      ) : (
-        <RecipientPickerSheet
-          visible={!!passDownTarget}
-          programName={passDownTarget?.name ?? ""}
-          clients={clients}
-          onConfirm={handleConfirmPassDown}
-          onClose={() => setPassDownTarget(null)}
-        />
-      )}
+      <RecipientPickerSheet
+        visible={!!passDownTarget}
+        programName={passDownTarget?.name ?? ""}
+        clients={clients}
+        onConfirm={handleConfirmPassDown}
+        onClose={() => setPassDownTarget(null)}
+      />
     </FadeScreen>
   );
 }
@@ -694,8 +673,8 @@ const styles = StyleSheet.create({
   commentBox: { padding: 14, gap: 6 },
   commentLabel: { fontFamily: FontFamily.semibold, fontSize: 10, letterSpacing: 0.8 },
   commentBody: { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 19 },
-  primaryBtn: { ...pill(PILL_H_SM), gap: 8, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 10 },
-  primaryBtnText: { fontFamily: FontFamily.bold, fontSize: 16, color: "#fff", letterSpacing: 0.3 },
+  primaryContent: { gap: 8 },
+  primaryBtnText: { fontFamily: FontFamily.bold, fontSize: 16, color: ON_FILL, letterSpacing: 0.3 },
   // The slate pill's own shadow (components/ProgramActionFabs.tsx): a neutral
   // drop rather than a coloured glow, which is reserved for accent buttons.
   // The solid one's: the glass Accept is lit by the glass.

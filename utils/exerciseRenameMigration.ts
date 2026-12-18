@@ -18,6 +18,7 @@
 // details, or named like one of the user's own custom exercises.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { inTurn } from "./storage";
 import { PROGRAMS_KEY, type Exercise, type SavedProgram } from "../constants/programs";
 import { CUSTOM_KEY, FAVOURITE_EXERCISES_KEY, type CustomExercise } from "../constants/exercises";
 import { currentExerciseName, exerciseKey, isFormerExerciseName } from "./exerciseNames";
@@ -77,26 +78,30 @@ export function renameFavourites(
  *  startup, after the one-shot migrations, before any screen reads them. */
 export async function runExerciseRenames(): Promise<void> {
   try {
-    const [progRaw, favRaw, customRaw] = await Promise.all([
-      AsyncStorage.getItem(PROGRAMS_KEY),
-      AsyncStorage.getItem(FAVOURITE_EXERCISES_KEY),
-      AsyncStorage.getItem(CUSTOM_KEY),
-    ]);
-    const customs: CustomExercise[] = customRaw ? JSON.parse(customRaw) : [];
-    const customNames = new Set(customs.map(c => lower(c.name)));
-    const pairs: [string, string][] = [];
-    if (progRaw) {
-      const r = renameProgramExercises(JSON.parse(progRaw), customNames);
-      if (r.changed) pairs.push([PROGRAMS_KEY, JSON.stringify(r.programs)]);
-    }
-    if (favRaw) {
-      const parsed = JSON.parse(favRaw);
-      if (Array.isArray(parsed)) {
-        const r = renameFavourites(parsed.filter((n): n is string => typeof n === "string"), customNames);
-        if (r.changed) pairs.push([FAVOURITE_EXERCISES_KEY, JSON.stringify(r.favourites)]);
+    // In its turn with every other change to the lists (utils/storage.ts
+    // inTurn): run before anything else is drawn, but never side by side.
+    await inTurn(async () => {
+      const [progRaw, favRaw, customRaw] = await Promise.all([
+        AsyncStorage.getItem(PROGRAMS_KEY),
+        AsyncStorage.getItem(FAVOURITE_EXERCISES_KEY),
+        AsyncStorage.getItem(CUSTOM_KEY),
+      ]);
+      const customs: CustomExercise[] = customRaw ? JSON.parse(customRaw) : [];
+      const customNames = new Set(customs.map(c => lower(c.name)));
+      const pairs: [string, string][] = [];
+      if (progRaw) {
+        const r = renameProgramExercises(JSON.parse(progRaw), customNames);
+        if (r.changed) pairs.push([PROGRAMS_KEY, JSON.stringify(r.programs)]);
       }
-    }
-    if (pairs.length) await AsyncStorage.multiSet(pairs);
+      if (favRaw) {
+        const parsed = JSON.parse(favRaw);
+        if (Array.isArray(parsed)) {
+          const r = renameFavourites(parsed.filter((n): n is string => typeof n === "string"), customNames);
+          if (r.changed) pairs.push([FAVOURITE_EXERCISES_KEY, JSON.stringify(r.favourites)]);
+        }
+      }
+      if (pairs.length) await AsyncStorage.multiSet(pairs);
+    });
   } catch (e) {
     if (__DEV__) console.warn("[avenas] exercise renames", e);
   }

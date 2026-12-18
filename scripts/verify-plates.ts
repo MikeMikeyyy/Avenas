@@ -8,13 +8,17 @@
 
 import {
   DEFAULT_PLATE_SETUP, barFor, catalogueKind, changeLabel, isPlateKind, loadFor, plateChange, plateKindFor, plateLiftFor,
-  plateLineFor, plateRowUpNext, plateSetupOf, plateStartWeight, plateStep, sideCounts, sideLabel, sideOnBar, typedWeight,
+  plateLineFor, plateLineWords, plateRowUpNext, plateSetupOf, plateStartWeight, plateStep, sideCounts, sideLabel, sideOnBar, typedWeight,
   withLiftBar, withPick, withoutSwitch,
   type LiftPick, type PlateRow,
 } from "../utils/plates";
 import { exerciseIdentity } from "../utils/exerciseNames";
 import { EXERCISES } from "../constants/exerciseData";
 import type { CustomExercise } from "../constants/exercises";
+
+declare const __dirname: string;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- an `import` would need @types/node
+const fs = require("node:fs") as { readFileSync(file: string, enc: "utf8"): string };
 
 let passed = 0;
 const failures: string[] = [];
@@ -149,13 +153,13 @@ for (let w = 0; w <= 300; w += 1.25) {
 }
 
 eq(plateChange([25, 15], [25, 20]), { off: [15], on: [20] }, "a swap");
-eq(changeLabel([25, 25, 10], [25, 25, 10, 2.5]), "+2.5 a side", "the change: added");
-eq(changeLabel([25, 25, 10], [25, 25]), "Take off 10 a side", "the change: taken off");
-eq(changeLabel([25, 15], [25, 20]), "15 off, 20 on", "the change: swapped");
+eq(changeLabel([25, 25, 10], [25, 25, 10, 2.5]), { off: "", on: "+2.5" }, "the change: added");
+eq(changeLabel([25, 25, 10], [25, 25]), { off: "−10", on: "" }, "the change: taken off");
+eq(changeLabel([25, 15], [25, 20]), { off: "−15", on: "+20" }, "the change: swapped");
+eq(changeLabel([25, 25, 25, 10], [25, 15, 1.25]), { off: "−25×2 −10", on: "+15 +1.25" }, "the change: plates the same counted together");
 eq(changeLabel([25], [25]), null, "the change: none");
-eq([changeLabel([25], [25, 10], 1), changeLabel([25, 10], [25], 1), changeLabel([25, 15], [25, 20], 1), changeLabel([25], [25], 1)],
-  ["+10", "Take off 10", "15 off, 20 on", null], "the change on one side: no \"a side\"");
-eq(sideLabel([25, 25, 10, 1.25]), "25 · 25 · 10 · 1.25", "a side in words");
+eq(sideLabel([25, 25, 10, 1.25]), "25×2 · 10 · 1.25", "a side in words");
+eq(sideLabel([20]), "20", "one plate: no count");
 eq(sideCounts([25, 25, 10]), [{ plate: 25, count: 2 }, { plate: 10, count: 1 }], "a side grouped");
 eq([plateStep(KG.plates), plateStep(LB.plates), plateStep([10, 5])], [2.5, 5, 10], "the − and + step: a pair of the lightest");
 eq([plateStep(KG.plates, 1), plateStep(LB.plates, 1), plateStep([10, 5], 1), plateStep([], 1)], [1.25, 2.5, 5, 1.25], "on one side: one of the lightest");
@@ -179,10 +183,10 @@ eq(plateLineFor([row("60", false, "warmup"), row("100", false)], "barbell", KG, 
 }
 {
   const drop = plateLineFor([row("100", true), row("100", true), row("70", false, "drop")], "barbell", KG, "x");
-  eq(drop && [drop.flatIdx, drop.change], [2, "Take off 15 a side"], "a drop set up next: under it, what comes off (100 is 25 + 15 a side, 70 is 25)");
+  eq(drop && [drop.flatIdx, drop.change], [2, { off: "−15", on: "" }], "a drop set up next: under it, what comes off (100 is 25 + 15 a side, 70 is 25)");
 }
 const line = plateLineFor([row("140", true), row("140", true), row("145", false), row("145", false)], "barbell", KG, "x");
-eq(line && [line.flatIdx, line.side, line.fromSide, line.change], [2, [25, 25, 10, 2.5], [25, 25, 10], "+2.5 a side"], "under the set up next, with the change");
+eq(line && [line.flatIdx, line.side, line.fromSide, line.change], [2, [25, 25, 10, 2.5], [25, 25, 10], { off: "", on: "+2.5" }], "under the set up next, with the change");
 eq(plateLineFor([row("140", true), row("140", false)], "barbell", KG, "x")?.change, null, "the same weight: the same plates");
 {
   const more = plateLineFor([row("140", true), row("", false)], "barbell", KG, "x");
@@ -198,7 +202,7 @@ eq(plateLineFor([row("140", true), row("100", false), row("150", false)], "machi
   // 1, 2, 3 ticked, then 2 unticked (user request, 2026-12-02: the line comes back for it).
   const sets = [at("100", 1), untickedAt("110", 4), at("120", 3), row("120", false)];
   const back = plateLineFor(sets, "barbell", KG, "x");
-  eq(back && [back.flatIdx, back.weight, back.fromSide, back.change], [1, 110, [25, 15, 10], "10 off, 5 on"],
+  eq(back && [back.flatIdx, back.weight, back.fromSide, back.change], [1, 110, [25, 15, 10], { off: "−10", on: "+5" }],
     "a set unticked: the line is back under it, from the plates the set ticked last left on (100 is 25 + 15, 120 a 10 on, 110 the 10 for a 5)");
   eq(plateRowUpNext([at("100", 1), untickedAt("110", 5), untickedAt("120", 4), row("120", false)]), 1, "two unticked: the higher first");
   eq(plateRowUpNext([at("100", 1), untickedAt("110", 4), at("120", 3), at("120", 5), row("120", false)]), 4,
@@ -226,14 +230,44 @@ eq(plateRowUpNext([at("100", 1), at("100", 2)]), null, "every set ticked: none")
 eq(sideOnBar([at("100", 2), at("140", 1)], "barbell", KG, "x"), loadFor(100, 20, KG.plates, loadFor(140, 20, KG.plates).side).side,
   "the bar now: the sets in the order they were ticked, 140 then 100");
 
+// ── What the line says: one thing alone (user report, 2026-12-16) ──
+// A heavy side and its change were too much for a line, and both were cut
+// short with "…".
+{
+  const says = (rows: PlateRow[], kind: "barbell" | "machine" = "barbell") => {
+    const info = plateLineFor(rows, kind, KG, "x");
+    const w = info && plateLineWords(info);
+    return w && [w.plates, w.off, w.on].filter(Boolean).join(" ") + (w.aSide ? " a side" : "");
+  };
+  eq(says([row("190", false)]), "25×3 · 10 a side", "the first set: its plates");
+  eq(says([row("190", true), row("190", false)]), "25×3 · 10 a side", "the same again: its plates");
+  eq(says([row("190", true), row("220", false)]), "−10 +25 a side", "a swap: the change alone, not the plates as well");
+  eq(says([row("190", true), row("195", false)]), "+2.5 a side", "more on: the change alone");
+  eq(says([row("190", true), row("170", false, "drop")]), "−10 a side", "a drop set: what comes off");
+  eq(says([row("60", true), row("20", false)]), "Just the bar", "everything off: what's left, never a list of what came off");
+  eq(says([row("60", true), row("0", false)], "machine"), "No plates", "...a machine's, with no bar");
+  eq(says([row("", false)]), "Plate Calculator", "no weight to go on: the calculator");
+  // The longest there can be, from and to any weight a bar holds: short
+  // enough for one line on the narrowest phone, but for a few.
+  let longest = "";
+  for (let from = 20; from <= 300; from += 2.5) for (let to = 20; to <= 300; to += 2.5) {
+    const s = says([row(String(from), true), row(String(to), false)]) ?? "";
+    if (s.length > longest.length) longest = s;
+  }
+  eq(longest.length <= 34, true, `the longest there is, up to 300 kg: "${longest}"`);
+  const source = fs.readFileSync(`${__dirname}/../components/PlateLine.tsx`, "utf8");
+  eq(/numberOfLines|ellipsizeMode/.test(source), false, "the line wraps: nothing on it is ever cut short with \"…\"");
+}
+
 // ── The line on one side (the Hip Thrust Machine) ──
 {
   const sets = [row("60", true), row("70", false)];
   const one = plateLineFor(sets, "machine", KG, "hip thrust machine", 1);
-  eq(one && [one.side, one.fromSide, one.change, one.sides, one.noBar], [[25, 25, 10, 10], [25, 25, 10], "+10", 1, true],
-    "one side: the whole weight on it, the change with no \"a side\"");
+  eq(one && [one.side, one.fromSide, one.change, one.sides, one.noBar], [[25, 25, 10, 10], [25, 25, 10], { off: "", on: "+10" }, 1, true],
+    "one side: the whole weight on it");
+  eq(one && plateLineWords(one), { off: "", on: "+10", plates: "", aSide: false }, "one side: no \"a side\" after it");
   const two = plateLineFor(sets, "machine", KG, "hip thrust machine", 2);
-  eq(two && [two.side, two.change, two.sides], [[25, 5, 5], "+5 a side", 2], "both sides: half on each");
+  eq(two && [two.side, two.change, two.sides], [[25, 5, 5], { off: "", on: "+5" }, 2], "both sides: half on each");
   eq(plateLineFor(sets, "machine", KG, "leg press")?.sides, 2, "both unless told");
   eq(sideOnBar([at("60", 1), at("70", 2)], "machine", KG, "hip thrust machine", 1), [25, 25, 10, 10], "what's on the one side, set by set");
 }

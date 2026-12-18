@@ -41,8 +41,9 @@ import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { inTurn, readList, writeList } from "../utils/storage";
 import {
-  APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, DANGER_BRIGHT, ON_FILL,
+  APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK,
   accentTextColor, dangerTextColor, tipFill,
 } from "../constants/theme";
 import { cardButton, PILL_H, PILL_SHADOW } from "../constants/buttons";
@@ -51,7 +52,7 @@ import {
   type SelectableMuscle, type CustomExercise,
 } from "../constants/exercises";
 import { customNameTaken, liveCustoms, liveIndexOf, newCustomId } from "../utils/customExercises";
-import { deleteCustomExercise, renameCustomExercise } from "../utils/customExerciseStore";
+import { carryRenameInTurn, deleteCustomExercise } from "../utils/customExerciseStore";
 import { refreshAssisted } from "../utils/assistedStore";
 import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
@@ -63,10 +64,12 @@ import AppSwitch from "../components/AppSwitch";
 import FilterChip from "../components/FilterChip";
 import ExpandReveal, { useReveal } from "../components/ExpandReveal";
 import PlatesIcon from "../components/icons/PlatesIcon";
+import SheetPill from "../components/SheetPill";
 import TrashIcon from "../components/TrashIcon";
 import { PLATE_KINDS, PLATE_KIND_LABEL, isPlateKind, type PlateKind } from "../utils/plates";
 import { dropPlateSwitch } from "../utils/plateStore";
 import { alertMessage } from "../utils/errors";
+import { sayNotSaved } from "../utils/saveFailed";
 import { exerciseByName } from "../utils/exerciseLookup";
 import { exerciseIdentity } from "../utils/exerciseNames";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
@@ -316,55 +319,65 @@ export default function CreateCustomExerciseScreen() {
     }
     setSaving(true);
     try {
-      const raw = await AsyncStorage.getItem(CUSTOM_KEY);
-      const current: CustomExercise[] = raw ? JSON.parse(raw) : [];
-      const idx = isEditMode ? liveIndexOf(current, editName) : -1;
-      if (isEditMode && idx === -1) { Alert.alert("Error", "Original exercise not found."); setSaving(false); return; }
-      // Two of your exercises can't share a name. A deleted one's name is free,
-      // and the new exercise is a new one: none of the old one's history.
-      if (customNameTaken(name, current, idx)) {
+      // Read and written in its turn with every other change to the lists
+      // (utils/storage.ts inTurn), the questions asked once it's done.
+      const outcome = await inTurn(async () => {
+        const current = await readList<CustomExercise>(CUSTOM_KEY);
+        const idx = isEditMode ? liveIndexOf(current, editName) : -1;
+        if (isEditMode && idx === -1) return { kind: "missing" as const };
+        // Two of your exercises can't share a name. A deleted one's name is free,
+        // and the new exercise is a new one: none of the old one's history.
+        if (customNameTaken(name, current, idx)) return { kind: "taken" as const };
+        const before = idx >= 0 ? current[idx] : null;
+        // An edit keeps the exercise's id (one made before ids stays without, as
+        // its history is by name); a new exercise gets its own.
+        const id = before ? before.id : newCustomId();
+        // In the order they stand, empty ones left out.
+        const cleanSteps = steps.map(s => s.text.trim()).filter(Boolean);
+        // The photo and video by their file names: one an older build saved as a
+        // full address is the same file (utils/mediaFiles.ts).
+        const updated: CustomExercise = {
+          ...(id ? { id } : {}),
+          name,
+          muscles: selectedMuscles,
+          ...(imageUri ? { imageUri: mediaToSave(imageUri) } : {}),
+          ...(videoUri ? { videoUri: mediaToSave(videoUri), ...(muted ? { muted: true } : {}) } : {}),
+          ...(cleanSteps.length > 0 ? { steps: cleanSteps } : {}),
+          ...(assisted ? { assisted: true } : {}),
+          ...(platesOn ? { plates: plateKind } : {}),
+        };
+        if (before) {
+          // A rename reaches every program, the builder's draft and the star,
+          // before the list: one cut short leaves the list as it was, and Save
+          // again does it all again (utils/customExerciseStore.ts).
+          if (name !== before.name) await carryRenameInTurn(before, name);
+          await writeList(CUSTOM_KEY, current.map((c, i) => (i === idx ? updated : c)));
+          return { kind: "saved" as const, before };
+        }
+        if (liveCustoms(current).length >= MAX_CUSTOM) return { kind: "full" as const };
+        await writeList(CUSTOM_KEY, [...current, updated]);
+        return { kind: "saved" as const, before: null };
+      });
+      if (outcome.kind === "missing") { Alert.alert("Error", "Original exercise not found."); setSaving(false); return; }
+      if (outcome.kind === "taken") {
         Alert.alert("That name is taken", `You already have an exercise called "${name}". Give this one a different name.`);
         setSaving(false);
         return;
       }
-      const before = idx >= 0 ? current[idx] : null;
-      // An edit keeps the exercise's id (one made before ids stays without, as
-      // its history is by name); a new exercise gets its own.
-      const id = before ? before.id : newCustomId();
-      // In the order they stand, empty ones left out.
-      const cleanSteps = steps.map(s => s.text.trim()).filter(Boolean);
-      // The photo and video by their file names: one an older build saved as a
-      // full address is the same file (utils/mediaFiles.ts).
-      const updated: CustomExercise = {
-        ...(id ? { id } : {}),
-        name,
-        muscles: selectedMuscles,
-        ...(imageUri ? { imageUri: mediaToSave(imageUri) } : {}),
-        ...(videoUri ? { videoUri: mediaToSave(videoUri), ...(muted ? { muted: true } : {}) } : {}),
-        ...(cleanSteps.length > 0 ? { steps: cleanSteps } : {}),
-        ...(assisted ? { assisted: true } : {}),
-        ...(platesOn ? { plates: plateKind } : {}),
-      };
-      if (before) {
-        current[idx] = updated;
-        await AsyncStorage.setItem(CUSTOM_KEY, JSON.stringify(current));
-        // A rename reaches every program, the builder's draft and the star.
-        if (name !== before.name) await renameCustomExercise(before, name);
-        if (platesChanged) await dropPlateSwitch(exerciseIdentity({ name: before.name, customId: before.id }));
-      } else {
-        if (liveCustoms(current).length >= MAX_CUSTOM) {
-          Alert.alert("Limit reached", `You have used all ${MAX_CUSTOM} custom exercise slots.`);
-          setSaving(false);
-          return;
-        }
-        await AsyncStorage.setItem(CUSTOM_KEY, JSON.stringify([...current, updated]));
+      if (outcome.kind === "full") {
+        Alert.alert("Limit reached", `You have used all ${MAX_CUSTOM} custom exercise slots.`);
+        setSaving(false);
+        return;
       }
+      const { before } = outcome;
+      if (before && platesChanged) await dropPlateSwitch(exerciseIdentity({ name: before.name, customId: before.id }));
       // Its Assisted switch, for every count from here (utils/assisted.ts).
       await refreshAssisted();
       scheduleCloudPush(); // custom exercises (and cascaded program renames) are synced
       router.back();
     } catch (e) {
-      Alert.alert("Save failed", alertMessage(e, "Please try again."));
+      if (__DEV__) console.warn("[avenas]", "save a custom exercise", CUSTOM_KEY, e);
+      sayNotSaved("the exercise", { kept: true });
       setSaving(false);
     }
   };
@@ -388,8 +401,9 @@ export default function CreateCustomExerciseScreen() {
             deleteCustomExercise(editName)
               .then(() => router.back())
               .catch(e => {
+                if (__DEV__) console.warn("[avenas]", "delete a custom exercise", CUSTOM_KEY, e);
                 setSaving(false);
-                Alert.alert("Couldn't delete", alertMessage(e, "Please try again."));
+                sayNotSaved("that change");
               });
           },
         },
@@ -412,7 +426,6 @@ export default function CreateCustomExerciseScreen() {
   const { lift: pinnedLift, liftStyle } = usePinnedLift(saveBottom);
   const footBody = (showSlots ? SLOT_LINE_H : 0) + PILL_H + saveBottom;
   const slate = isDark ? BTN_SLATE_DARK : BTN_SLATE;
-  const slateInk = isDark ? APP_DARK.bg : ON_FILL;
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
@@ -633,22 +646,18 @@ export default function CreateCustomExerciseScreen() {
           <StepsEditor steps={steps} onChange={setSteps} onDragStateChange={setStepsDragging} />
         </NeuCard>
 
-        {/* Editing one: Delete, the page's last card (it was beside Edit on
-            the picker's row, which cut long names short). */}
+        {/* Editing one: Delete, the last thing on the page (it was beside Edit
+            on the picker's row, which cut long names short). */}
         {isEditMode ? (
-          <NeuCard dark={isDark} style={styles.card}>
-            <TouchableOpacity
-              onPress={handleDelete}
-              disabled={saving}
-              activeOpacity={0.7}
-              style={styles.deleteRow}
-              accessibilityRole="button"
-              accessibilityLabel={`Delete ${editName}`}
-            >
-              <TrashIcon size={19} color={DANGER_BRIGHT} />
-              <Text style={[styles.deleteText, { color: DANGER_BRIGHT }]}>Delete Exercise</Text>
-            </TouchableOpacity>
-          </NeuCard>
+          <SheetPill
+            label="Delete Exercise"
+            variant="danger"
+            icon={c => <TrashIcon size={17} color={c} />}
+            onPress={handleDelete}
+            disabled={saving}
+            style={styles.card}
+            accessibilityLabel={`Delete ${editName}`}
+          />
         ) : null}
       </KeyboardAwareScrollView>
 
@@ -691,8 +700,12 @@ export default function CreateCustomExerciseScreen() {
             solidStyle={styles.saveLift}
             accessibilityLabel={isEditMode ? "Save changes" : "Save exercise"}
           >
-            <Ionicons name="checkmark" size={18} color={slateInk} />
-            <Text style={[styles.saveText, { color: slateInk }]}>{saving ? "Saving..." : "Save Exercise"}</Text>
+            {ink => (
+              <>
+                <Ionicons name="checkmark" size={18} color={ink} />
+                <Text style={[styles.saveText, { color: ink }]}>{saving ? "Saving..." : "Save Exercise"}</Text>
+              </>
+            )}
           </GlassButton>
         </View>
         <View style={{ height: saveBottom }} />
@@ -716,8 +729,6 @@ const styles = StyleSheet.create({
   labelRequired:   { fontFamily: FontFamily.bold, fontSize: 12 },
   labelNote:       { fontFamily: FontFamily.regular, fontSize: 12 },
   card:            { marginBottom: 24 },
-  deleteRow:       { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 15 },
-  deleteText:      { fontFamily: FontFamily.semibold, fontSize: 15 },
   hairline:        { height: StyleSheet.hairlineWidth, marginHorizontal: 16 },
 
   // The preview: the list's thumbnail, the name and the muscles' tags.

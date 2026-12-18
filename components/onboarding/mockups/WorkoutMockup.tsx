@@ -7,11 +7,12 @@ import Reanimated, {
 import { Ionicons } from "@expo/vector-icons";
 
 import NeuCard from "../../NeuCard";
+import { GreenFill } from "../../GlassButton";
 import NumberBadge from "../../NumberBadge";
 import PrTrophy from "../../PrTrophy";
 import { RestRing, RestTime } from "../../RestControls";
-import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../../../constants/theme";
-import { darkGlow, glowOpacity, PILL_RADIUS, setInputSurface } from "../../../constants/buttons";
+import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL, greenButton } from "../../../constants/theme";
+import { glowOpacity, pillGlow, PILL_RADIUS, setInputSurface } from "../../../constants/buttons";
 import { BAR_SHADOW, REST_PILL_H, barButtonFill } from "../../../constants/floatingBars";
 import { useMockupWidth } from "./mockupWidth";
 
@@ -36,6 +37,8 @@ const ROWS = [
 ] as const;
 /** A set row's height, as the Workout tab's. */
 const ROW_H = 56;
+/** The rest's buttons, as tall as RestControls' are. */
+const REST_CHIP_H = 36;
 /** When the first set's trophy pops, as its tick lands (ms after the page). */
 const TROPHY_AT_MS = 420;
 const DURATION = 1800;
@@ -191,7 +194,8 @@ export default function WorkoutMockup({ dark, active }: MockupProps) {
           <View style={[styles.restChip, { backgroundColor: barButtonFill(dark) }]}>
             <Text style={[styles.restChipText, { color: t.tp }]}>+15s</Text>
           </View>
-          <View style={[styles.restSkip, darkGlow(styles.restSkip, dark)]}>
+          <View style={[styles.restSkip, pillGlow(greenButton(dark).glow, 0.4, dark), styles.restSkipGlow]}>
+            <GreenFill radius={REST_CHIP_H / 2} />
             <Text style={styles.restSkipText}>Skip</Text>
           </View>
         </View>
@@ -234,9 +238,7 @@ const styles = StyleSheet.create({
   restActions:  { flexDirection: "row", alignItems: "center", gap: 6 },
   restChip:     { borderRadius: PILL_RADIUS, paddingHorizontal: 11, paddingVertical: 9 },
   restChipText: { fontFamily: FontFamily.semibold, fontSize: 13, lineHeight: 18 },
-  restSkip:     {
-    borderRadius: PILL_RADIUS, paddingHorizontal: 15, paddingVertical: 9, backgroundColor: ACCT,
-    shadowColor: ACCT, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 6,
-  },
+  restSkip:     { height: REST_CHIP_H, paddingHorizontal: 15, justifyContent: "center" },
+  restSkipGlow: { shadowOffset: { width: 0, height: 2 }, shadowRadius: 6 },
   restSkipText: { fontFamily: FontFamily.bold, fontSize: 13, lineHeight: 18, color: ON_FILL },
 });

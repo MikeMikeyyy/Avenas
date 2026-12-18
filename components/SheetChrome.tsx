@@ -105,10 +105,9 @@ export function SheetBacking({ radius = GLASS_SHEET_RADIUS }: { radius?: number 
   );
 }
 
-/** The back chevron in a sheet's top left corner, facing the X, on a sheet
- *  that's a step after another (Send a Program's people, after its program;
- *  user request, 2026-10-30): pass the sheet's own animated close, then the
- *  step before's open. It places itself. */
+/** The back chevron in a sheet's top left corner, facing the X, on a step
+ *  after another (Send a Program's people, after its program; user request,
+ *  2026-10-30): pass what takes the sheet back a step. It places itself. */
 export function SheetBackButton({ onPress }: { onPress: () => void }) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;

@@ -26,17 +26,17 @@ function validTime(t: Partial<ReminderTime> | undefined): ReminderTime {
  * so newly added categories appear as their default rather than `undefined`.
  * A category split out of another (SPLIT_FROM: group chats out of messages,
  * programs in groups out of programs shared) that was never set takes the
- * one it came out of instead: turned off before the split, it stays off.
+ * one it came out of instead: turned off before the split, it stays off. And
+ * that one's, when it was never set either (a group's board, out of group
+ * chats, out of messages).
  */
 export function prefsWithDefaults(stored: Partial<NotificationPrefs> | null): NotificationPrefs {
   const saved: Partial<Record<NotificationCategory, unknown>> = stored?.categories ?? {};
   const categories = { ...DEFAULT_NOTIFICATION_PREFS.categories };
   for (const key of Object.keys(categories) as NotificationCategory[]) {
-    const own = saved[key];
-    const parent = SPLIT_FROM[key];
-    const inherited = parent ? saved[parent] : undefined;
-    if (typeof own === "boolean") categories[key] = own;
-    else if (typeof inherited === "boolean") categories[key] = inherited;
+    let from: NotificationCategory | undefined = key;
+    while (from && typeof saved[from] !== "boolean") from = SPLIT_FROM[from];
+    if (from) categories[key] = saved[from] as boolean;
   }
   return {
     master: typeof stored?.master === "boolean" ? stored.master : DEFAULT_NOTIFICATION_PREFS.master,

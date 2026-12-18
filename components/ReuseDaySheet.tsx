@@ -122,6 +122,7 @@ export default function ReuseDaySheet({ opensOn, onClose, saved, programs, daysO
     <SimpleSheet
       visible={opensOn !== null}
       onClose={onClose}
+      stepKey={showing}
       footer={close => (showing === "programs" ? null : (
         <View style={styles.doneRow}>
           <SheetPill label="Done" variant="primary" onPress={close} />

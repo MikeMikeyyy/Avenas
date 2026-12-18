@@ -2,24 +2,20 @@
 // this message". Pick a reason → onSubmit(reason); the caller logs it and shows
 // the confirmation.
 //
-// Two shapes of the same thing:
-//   ReportReasonList  — just the content, for a screen that already has a sheet
-//                       open and shows the reasons as a step inside it. The chat
-//                       threads do this: one RN Modal per screen, because two
-//                       mounted at once is the bug where the second never
-//                       presents again.
-//   ReportReasonSheet — the list in its own SimpleSheet, for screens with no
-//                       other sheet.
+// Always a step of the sheet Report was tapped on, never a sheet of its own:
+// one RN Modal per screen, because two mounted at once is the bug where the
+// second never presents again, and a sheet glides on to its next step
+// (components/SheetSteps.tsx) where a second one came up in its place at
+// another height.
 
 import { View, Text, StyleSheet } from "react-native";
 
-import SimpleSheet from "./SimpleSheet";
 import SheetPill from "../SheetPill";
 import { APP_DARK, APP_LIGHT, FontFamily } from "../../constants/theme";
 import { useTheme } from "../../contexts/ThemeContext";
 import { REPORT_REASONS, type ReportReason } from "../../constants/chat";
 
-interface ListProps {
+interface Props {
   title: string;
   subtitle?: string;
   onSubmit: (reason: ReportReason) => void;
@@ -27,7 +23,7 @@ interface ListProps {
   onCancel: () => void;
 }
 
-export function ReportReasonList({ title, subtitle, onSubmit, onCancel }: ListProps) {
+export function ReportReasonList({ title, subtitle, onSubmit, onCancel }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
 
@@ -45,22 +41,6 @@ export function ReportReasonList({ title, subtitle, onSubmit, onCancel }: ListPr
         <SheetPill label="Cancel" variant="cancel" onPress={onCancel} />
       </View>
     </>
-  );
-}
-
-interface Props {
-  visible: boolean;
-  title: string;
-  subtitle?: string;
-  onSubmit: (reason: ReportReason) => void;
-  onClose: () => void;
-}
-
-export default function ReportReasonSheet({ visible, title, subtitle, onSubmit, onClose }: Props) {
-  return (
-    <SimpleSheet visible={visible} onClose={onClose}>
-      <ReportReasonList title={title} subtitle={subtitle} onSubmit={onSubmit} onCancel={onClose} />
-    </SimpleSheet>
   );
 }
 

@@ -40,7 +40,7 @@ import {
   dangerTextColor,
   dropTextColor,
 } from "../constants/theme";
-import { PILL_H_XS, PILL_SHADOW, darkGlow, pill, pillGlow } from "../constants/buttons";
+import { PILL_H, PILL_H_XS, PILL_SHADOW } from "../constants/buttons";
 import { formatWeightForDisplay, toDisplayWeight, trimNumber } from "../utils/units";
 import { effortMark, isDropSet, marksInWords, setLabels, type EffortScale } from "../utils/setMarks";
 import { useSetLogging } from "../hooks/useSetLogging";
@@ -487,17 +487,19 @@ export default function ExerciseHistoryScreen() {
             Progress chart's "See Exercise History" the other way. Whatever
             the filter lists, so long as it was ever done. */}
         {options.programs.length > 0 || options.free ? (
-          <BounceButton
+          <GlassButton
+            brand
+            pill
+            grow
+            size={PILL_H}
             style={tiles.length > 0 ? styles.progressBtnWrap : null}
+            contentStyle={styles.progressBtnContent}
             onPress={goToAllProgress}
-            accessibilityRole="button"
             accessibilityLabel={`See all progress for ${exerciseName ?? ""}, across every program`}
           >
-            <View style={[styles.progressBtn, darkGlow(styles.progressBtn, isDark)]}>
-              <Text style={styles.progressBtnLabel} numberOfLines={1}>See All Progress</Text>
-              <Ionicons name="chevron-forward" size={16} color={ON_FILL} />
-            </View>
-          </BounceButton>
+            <Text style={styles.progressBtnLabel} numberOfLines={1}>See All Progress</Text>
+            <Ionicons name="chevron-forward" size={16} color={ON_FILL} />
+          </GlassButton>
         ) : null}
 
         {sessions.length === 0 ? (
@@ -757,7 +759,7 @@ const styles = StyleSheet.create({
   // (components/ExerciseProgressionChart.tsx), the canonical primary pill.
   // Under the two numbers, or straight under the filter's own margin.
   progressBtnWrap: { marginTop: 14 },
-  progressBtn: { ...pill(), paddingHorizontal: 18, gap: 10, backgroundColor: ACCT, ...pillGlow(ACCT, 0.4), elevation: 8 },
+  progressBtnContent: { paddingHorizontal: 18, gap: 10 },
   progressBtnLabel: { flex: 1, textAlign: "center", fontFamily: FontFamily.bold, fontSize: 15, color: ON_FILL },
 
   // A month's heading: the section-label look (exercise-summary's), its

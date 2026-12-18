@@ -20,13 +20,13 @@ import { useFloatingBars } from "../hooks/useFloatingBars";
 import { useOpenWorkoutTimer } from "../hooks/useOpenWorkoutTimer";
 import { tabBarCollapse } from "../hooks/useTabBarCollapse";
 import { RestActions, RestRing, RestTime, formatRestTime, useRestProgress } from "./RestControls";
-import { APP_LIGHT, APP_DARK } from "../constants/theme";
-import { ABOVE_KEYBOARD_TOOLS, BAR_INSET_X, BAR_SHADOW, COLLAPSED_BAR_DROP, REST_PILL_H } from "../constants/floatingBars";
+import { BarGlass, barSurface } from "./BarSurface";
+import { GLASS } from "./GlassButton";
+import { ABOVE_KEYBOARD_TOOLS, BAR_INSET_X, COLLAPSED_BAR_DROP, REST_PILL_H } from "../constants/floatingBars";
 
 export default function RestTimerBanner() {
   const { restDisplay, restBannerActive } = useRestTimer();
   const { isDark } = useTheme();
-  const t = isDark ? APP_DARK : APP_LIGHT;
   const progress = useRestProgress();
   const openTimer = useOpenWorkoutTimer();
 
@@ -71,7 +71,8 @@ export default function RestTimerBanner() {
       exiting={SlideOutDown.duration(250)}
       pointerEvents="box-none"
     >
-      <View style={[styles.pill, BAR_SHADOW, { backgroundColor: t.nav, borderColor: t.navEdge }]}>
+      <View style={[styles.pill, barSurface(isDark)]}>
+        <BarGlass radius={REST_PILL_H / 2} />
         <Pressable
           style={styles.open}
           onPress={openTimer}
@@ -79,7 +80,7 @@ export default function RestTimerBanner() {
           accessibilityLabel={`Rest, ${formatRestTime(restDisplay)} left`}
           accessibilityHint="Opens the timer"
         >
-          <RestRing progress={progress} isDark={isDark} />
+          <RestRing progress={progress} isDark={isDark} glass={GLASS} />
           <RestTime seconds={restDisplay} size={18} isDark={isDark} />
         </Pressable>
         <RestActions isDark={isDark} />
@@ -92,7 +93,7 @@ const styles = StyleSheet.create({
   outer: { position: "absolute", left: BAR_INSET_X, right: BAR_INSET_X },
   // The ring sits in the left end, centred on its curve: (56 − 38) / 2 in.
   pill:  {
-    height: REST_PILL_H, borderRadius: REST_PILL_H / 2, borderWidth: StyleSheet.hairlineWidth,
+    height: REST_PILL_H, borderRadius: REST_PILL_H / 2,
     flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 9, paddingRight: 10,
   },
   open:  { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },

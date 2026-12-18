@@ -27,6 +27,7 @@ import PlatesIcon from "../icons/PlatesIcon";
 import ProgramsIcon from "../icons/ProgramsIcon";
 import SendIcon from "../icons/SendIcon";
 import GroupAvatar from "../trainer/GroupAvatar";
+import { GreenFill } from "../GlassButton";
 import MemberStack from "../trainer/MemberStack";
 import WeekRecap from "../trainer/WeekRecap";
 import { BookIcon } from "./TourOrb";
@@ -36,7 +37,7 @@ import { sentGradient } from "../../constants/chat";
 import { PROGRESS_ICON } from "../../constants/tabIcons";
 import {
   ACCT, APP_DARK, APP_LIGHT, AURORA, FontFamily, NEU_BG, NEU_BG_DARK, ON_FILL, ORB_PASTELS, REPLACED_ORANGE,
-  SETTINGS_TILE, WARMUP_ORANGE, accentTextColor, compareBlue, compareBlueText, dropTextColor, replacedTextColor, tourInk,
+  SETTINGS_TILE, WARMUP_ORANGE, accentTextColor, compareBlue, compareBlueText, dropTextColor, greenButton, replacedTextColor, tourInk,
   type SettingsTileColor,
 } from "../../constants/theme";
 import { useTheme } from "../../contexts/ThemeContext";
@@ -75,7 +76,8 @@ export function DemoCard({ children, style }: { children: ReactNode; style?: Sty
 function Pilled({ label, icon, height, style }: { label: string; icon?: ReactNode; height: number; style?: StyleProp<ViewStyle> }) {
   const { isDark } = useTheme();
   return (
-    <View style={[styles.pilled, pillGlow(ACCT, 0.3, isDark), { height, borderRadius: height / 2 }, style]}>
+    <View style={[styles.pilled, pillGlow(greenButton(isDark).glow, 0.3, isDark), { height }, style]}>
+      <GreenFill radius={height / 2} />
       {icon}
       <Say style={styles.pilledText} numberOfLines={1}>{label}</Say>
     </View>
@@ -564,7 +566,7 @@ const styles = StyleSheet.create({
   sub13: { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18 },
   initials: { fontFamily: FontFamily.bold, fontSize: 13 },
 
-  pilled: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: ACCT },
+  pilled: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   pilledText: { fontFamily: FontFamily.bold, fontSize: 14, color: ON_FILL },
   accept: { paddingHorizontal: 15 },
 

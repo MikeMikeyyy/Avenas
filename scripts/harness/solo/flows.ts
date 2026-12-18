@@ -450,7 +450,7 @@ async function saveWithRoom(req: SaveRequestShape): Promise<SaveOutcome> {
  *  its name or the first number free; Make Room deleting one, with its
  *  tombstone; as saved already, nothing changed. */
 function savedAsAsked(before: Snap, after: Snap, req: SaveRequestShape, outcome: SaveOutcome, clash: string, fromSaved: string): string[] {
-  if (outcome.kind === "cancelled" || outcome.kind === "room") return [`Save Workout came back ${outcome.kind}`];
+  if (outcome.kind === "cancelled" || outcome.kind === "room" || outcome.kind === "failed") return [`Save Workout came back ${outcome.kind}`];
   const now = after.saved.find(w => w.id === outcome.saved.id);
   if (!now) return [`saved, ${outcome.saved.name} isn't among the saved workouts`];
   const issues: string[] = [];
@@ -527,10 +527,11 @@ async function logFromJournal(
     durationSeconds: 1800,
     exercises,
   };
-  const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
-  await setJSON(WORKOUT_HISTORY_KEY, [completed, ...history]);
+  // Its day a workout day, then the history (saveSessionToHistory).
   const dates = await getJSON<string[]>(WORKOUT_DATES_KEY, []);
   if (!dates.includes(date)) await setJSON(WORKOUT_DATES_KEY, [...dates, date]);
+  const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
+  await setJSON(WORKOUT_HISTORY_KEY, [completed, ...history]);
   const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
   const after = programsAfterPastLog(programs, { owningProgramId: day.programId, programId: day.programId, date, workoutName: day.name });
   if (after.changed) await setJSON(PROGRAMS_KEY, after.programs);

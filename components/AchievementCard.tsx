@@ -28,12 +28,13 @@ import * as Haptics from "expo-haptics";
 
 import NeuCard from "./NeuCard";
 import BounceButton from "./BounceButton";
+import GlassButton from "./GlassButton";
 import DumbbellIcon from "./DumbbellIcon";
 import FlameIcon from "./FlameIcon";
 import MedalIcon from "./icons/MedalIcon";
 import ExpandReveal, { useReveal, useRevealChevron } from "./ExpandReveal";
-import { APP_DARK, APP_LIGHT, ACCT, AURORA, FontFamily, GOLD, GOLD_DARK } from "../constants/theme";
-import { pill, pillGlow, PILL_H_XS } from "../constants/buttons";
+import { APP_DARK, APP_LIGHT, ACCT, AURORA, FontFamily, GOLD, GOLD_DARK, ON_FILL } from "../constants/theme";
+import { PILL_H_XS } from "../constants/buttons";
 import { getTier } from "../constants/streakTiers";
 import { PROGRAM_DONE_ICON, TROPHY_ICON } from "../constants/icons";
 import type { Achievement } from "../constants/achievements";
@@ -217,19 +218,22 @@ function AchievementCard({ achievement, isDark, isKg, streakColor, onOpenWorkout
               );
             })}
             {/* A real button, not green text: it's the one action on this card,
-                and the app's primary action everywhere else is an ACCT pill
-                with white text and the accent glow. */}
-            <BounceButton
+                and the app's main action is its green button everywhere else.
+                No glass on it: the card opens with a fade. */}
+            <GlassButton
+              brand
+              flat
+              pill
+              grow
+              size={PILL_H_XS}
               style={styles.viewRow}
+              contentStyle={styles.viewContent}
               onPress={onOpenWorkout}
-              accessibilityRole="button"
               accessibilityLabel="View the workout these PRs were set in"
             >
-              <View style={[styles.viewBtn, { backgroundColor: ACCT, ...pillGlow(ACCT, 0.4, isDark) }]}>
-                <Text style={styles.viewText}>View workout</Text>
-                <Ionicons name="chevron-forward" size={14} color="#fff" />
-              </View>
-            </BounceButton>
+              <Text style={styles.viewText}>View workout</Text>
+              <Ionicons name="chevron-forward" size={14} color={ON_FILL} />
+            </GlassButton>
           </ExpandReveal>
         </View>
       </NeuCard>
@@ -268,6 +272,6 @@ const styles = StyleSheet.create({
   // program pages' Summary pill and most sheets' confirm live in. alignSelf
   // keeps it only as wide as its label rather than the card.
   viewRow:   { alignSelf: "flex-end", marginTop: 8 },
-  viewBtn:   { ...pill(PILL_H_XS), gap: 4, paddingHorizontal: 14 },
-  viewText:  { fontFamily: FontFamily.bold, fontSize: 13, color: "#fff" },
+  viewContent: { gap: 4, paddingHorizontal: 14 },
+  viewText:  { fontFamily: FontFamily.bold, fontSize: 13, color: ON_FILL },
 });

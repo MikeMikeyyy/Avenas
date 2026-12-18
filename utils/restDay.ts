@@ -32,6 +32,8 @@ import { getEffectiveToday, getWorkoutForDate, normalizeDriftDates, resolveWorko
 import { isDatePulled, isDatePushed, isDateSkipped, moveLandsOn, pickAfterMove, pickAfterUndoMove, planDoItTomorrow, skipDate, unskipDate } from "./skippedDates";
 import { scheduleCloudPush } from "../lib/syncManager";
 import { resyncScheduledNotifications } from "./notificationScheduler";
+import { sayNotSaved } from "./saveFailed";
+import { inTurn, readList, writeList } from "./storage";
 
 export type RestDayMode =
   /** Miss the workout, leave the rest of the week alone. */
@@ -89,19 +91,23 @@ async function writeOverride(override: DayOverride): Promise<void> {
 }
 
 /**
- * Write `programId`'s days marked off and moved, re-read as it's written: the
- * Workout tab and Home both write the programs. Returns the list written, or
- * null when it couldn't be. Shared with utils/missedWorkoutsStore.ts.
+ * Write `programId`'s days marked off and moved, re-read as it's written, in
+ * its turn with every other change to the programs (utils/storage.ts inTurn):
+ * the Workout tab, Home and a workout finishing all write them. Returns the
+ * list written, or null when it couldn't be (said here: every way here is a
+ * tap). Shared with utils/missedWorkoutsStore.ts.
  */
 export async function commitProgram(programId: string, apply: (p: SavedProgram) => SavedProgram): Promise<SavedProgram[] | null> {
   try {
-    const raw = await AsyncStorage.getItem(PROGRAMS_KEY);
-    const programs: SavedProgram[] = raw ? JSON.parse(raw) : [];
-    // normalizeDriftDates on every write, the same discipline canonicalizeWorkouts
-    // gets: a mark stored earlier can be invalidated by the one being added now,
-    // and the reader is a dumb count by design so it will not catch that itself.
-    const updated = programs.map(p => (p.id === programId ? normalizeDriftDates(apply(p)) : p));
-    await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
+    const updated = await inTurn(async () => {
+      const programs = await readList<SavedProgram>(PROGRAMS_KEY);
+      // normalizeDriftDates on every write, the same discipline canonicalizeWorkouts
+      // gets: a mark stored earlier can be invalidated by the one being added now,
+      // and the reader is a dumb count by design so it will not catch that itself.
+      const next = programs.map(p => (p.id === programId ? normalizeDriftDates(apply(p)) : p));
+      await writeList(PROGRAMS_KEY, next);
+      return next;
+    });
     scheduleCloudPush();
     // The queued reminders were built against the OLD schedule, so without this
     // you get a reminder for a workout you just moved, and none on the day it
@@ -110,12 +116,15 @@ export async function commitProgram(programId: string, apply: (p: SavedProgram) 
     return updated;
   } catch (e) {
     warn("applyRestDay", e);
+    sayNotSaved("that change");
     return null;
   }
 }
 
-async function commit(programId: string, apply: (p: SavedProgram) => SavedProgram): Promise<void> {
-  await commitProgram(programId, apply);
+/** False when it couldn't be saved: nothing else of the change is made then
+ *  (a day's pick stays with it), as on Cancel. */
+async function commit(programId: string, apply: (p: SavedProgram) => SavedProgram): Promise<boolean> {
+  return (await commitProgram(programId, apply)) !== null;
 }
 
 /**
@@ -131,8 +140,8 @@ async function commit(programId: string, apply: (p: SavedProgram) => SavedProgra
  * was planned as, and a mark would put an X on that rest day whose undo brings
  * nothing back.
  */
-async function makeRestDay(programId: string, ymd: string): Promise<"skip"> {
-  await commit(programId, p => (getWorkoutForDate(p, ymd) ? skipDate(p, ymd) : p));
+async function makeRestDay(programId: string, ymd: string): Promise<"skip" | null> {
+  if (!await commit(programId, p => (getWorkoutForDate(p, ymd) ? skipDate(p, ymd) : p))) return null;
   await clearOverrideFor(ymd);
   return "skip";
 }
@@ -229,12 +238,13 @@ export async function applyRestDay(
     const override = await readOverride();
     let kind: "moved" | "extended" = "moved";
     let carried = null as DayOverride | null;
-    await commit(programId, p => {
+    const moved = await commit(programId, p => {
       carried = pickAfterMove(p, override, ymd);
       const plan = planDoItTomorrow(p, ymd);
       kind = plan.kind === "absorbed" ? "moved" : "extended";
       return plan.program;
     });
+    if (!moved) return null;
     if (carried) await writeOverride(carried);
     else await clearOverrideFor(ymd);
     return kind;
@@ -357,10 +367,10 @@ export async function clearRestDay(
   restorePick = true,
 ): Promise<void> {
   let moved = null as SavedProgram | null;
-  await commit(programId, p => {
+  if (!await commit(programId, p => {
     if (isDatePushed(p, ymd)) moved = p;
     return unskipDate(p, ymd);
-  });
+  })) return;
   // A pick the move carried on comes back with its day.
   if (!moved || !restorePick) return;
   const restored = pickAfterUndoMove(moved, await readOverride(), ymd);

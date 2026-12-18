@@ -38,7 +38,7 @@
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { IMPORT_LOG_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
-import { getJSON } from "./storage";
+import { getJSON, inTurn } from "./storage";
 import { forgetDeleted, noteDeleted } from "./syncLocal";
 import { completeIfFinished, liftAutoHold, putBackAutoHold, reopenIfUnfinishedAfter, staleAutoHold } from "./programFinish";
 import type { ImportPlan, ImportSource, ParsedImport } from "./workoutImport";
@@ -151,6 +151,30 @@ export async function saveImport(
   source: ImportSource,
   opts: { maxHistoryChars?: number; now?: number } = {},
 ): Promise<{ added: number; skipped: number; replaced: number }> {
+  const saved = await inTurn(() => writeImport(plan, source, opts));
+  if (!saved.written) return saved.result;
+  // Before the program is settled: a held program doesn't end by its last
+  // day going by.
+  if (saved.lifting) await liftAutoHold(saved.lifting);
+  await settlePrograms(saved.removing, saved.adding);
+  return saved.result;
+}
+
+/** saveImport's reads and writes, in one turn with every other change to the
+ *  lists (utils/storage.ts inTurn): a workout finished as it saved was
+ *  otherwise written away by the history it had read. What comes after (the
+ *  hold lifted, the programs settled) takes turns of its own, after it. */
+async function writeImport(
+  plan: Pick<ImportPlan, "workouts" | "replaced" | "seen">,
+  source: ImportSource,
+  opts: { maxHistoryChars?: number; now?: number },
+): Promise<{
+  result: { added: number; skipped: number; replaced: number };
+  written: boolean;
+  lifting: SavedProgram | null;
+  removing: CompletedWorkout[];
+  adding: CompletedWorkout[];
+}> {
   const history = await readList<CompletedWorkout>(WORKOUT_HISTORY_KEY);
   const onDay = new Map<string, CompletedWorkout[]>();
   for (const w of history.list) onDay.set(w.date, [...(onDay.get(w.date) ?? []), w]);
@@ -166,7 +190,7 @@ export async function saveImport(
   const outIds = new Set(plan.replaced.map(w => w.id));
   const removing = history.list.filter(w => outIds.has(w.id) && addingDays.has(w.date));
   const result = { added: adding.length, skipped: plan.workouts.length - adding.length, replaced: removing.length };
-  if (adding.length === 0) return result;
+  if (adding.length === 0) return { result, written: false, lifting: null, removing, adding };
 
   const removingIds = new Set(removing.map(w => w.id));
   const nextHistory = JSON.stringify([...history.list.filter(w => !removingIds.has(w.id)), ...adding]);
@@ -194,11 +218,7 @@ export async function saveImport(
     { key: WORKOUT_DATES_KEY, value: JSON.stringify(nextDates), was: dates.raw },
     { key: IMPORT_LOG_KEY, value: JSON.stringify([record, ...log.list]), was: log.raw },
   ]);
-  // Before the program is settled: a held program doesn't end by its last
-  // day going by.
-  if (lifting) await liftAutoHold(lifting);
-  await settlePrograms(removing, adding);
-  return result;
+  return { result, written: true, lifting, removing, adding };
 }
 
 /** A session of yours an undo puts back: a new copy (see the top). */
@@ -214,9 +234,26 @@ export function broughtBack(w: CompletedWorkout, at: number): CompletedWorkout {
  * out.
  */
 export async function undoImport(at: number): Promise<number> {
+  const undone = await inTurn(() => writeUndo(at));
+  if (!undone) return 0;
+  const { record, removed, back } = undone;
+  await settlePrograms(removed, back);
+  // The hold it took off, back on while nothing's been logged in its days
+  // since (the sessions put back included: they were there before).
+  if (record.liftedHold) {
+    const { program, during } = record.liftedHold;
+    const there = new Set([...during, ...back.map(sessionKey)].map(keyOf));
+    await putBackAutoHold(program, w => there.has(keyOf(w)));
+  }
+  return removed.length;
+}
+
+/** undoImport's reads and writes, in one turn with every other change to the
+ *  lists, as writeImport's are. Null when there's no such import. */
+async function writeUndo(at: number): Promise<{ record: ImportRecord; removed: CompletedWorkout[]; back: CompletedWorkout[] } | null> {
   const log = await readList<ImportRecord>(IMPORT_LOG_KEY);
   const record = log.list.find(r => r.at === at);
-  if (!record) return 0;
+  if (!record) return null;
   const history = await readList<CompletedWorkout>(WORKOUT_HISTORY_KEY);
   // As many of each as it added: the same session twice comes out twice.
   const owed = new Map<string, number>();
@@ -249,15 +286,7 @@ export async function undoImport(at: number): Promise<number> {
     { key: WORKOUT_DATES_KEY, value: JSON.stringify(nextDates), was: dates.raw },
     { key: IMPORT_LOG_KEY, value: JSON.stringify(nextLog), was: log.raw },
   ]);
-  await settlePrograms(removed, back);
-  // The hold it took off, back on while nothing's been logged in its days
-  // since (the sessions put back included: they were there before).
-  if (record.liftedHold) {
-    const { program, during } = record.liftedHold;
-    const there = new Set([...during, ...back.map(sessionKey)].map(keyOf));
-    await putBackAutoHold(program, w => there.has(keyOf(w)));
-  }
-  return removed.length;
+  return { record, removed, back };
 }
 
 // ─── The file being reviewed ─────────────────────────────────────────────────

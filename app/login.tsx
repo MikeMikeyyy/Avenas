@@ -9,10 +9,11 @@ import * as Haptics from "expo-haptics";
 import { useTheme } from "../contexts/ThemeContext";
 import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
+import PrimaryButton from "../components/PrimaryButton";
 import GoogleIcon from "../components/icons/GoogleIcon";
 import KeyboardDismissButton from "../components/KeyboardDismissButton";
 import { ABOVE_KEYBOARD_TOOLS } from "../constants/floatingBars";
-import { APP_DARK, APP_LIGHT, BTN_SLATE, BTN_SLATE_DARK, FontFamily, accentTextColor } from "../constants/theme";
+import { APP_DARK, APP_LIGHT, FontFamily, accentTextColor } from "../constants/theme";
 import { pill, PILL_H, PILL_SHADOW } from "../constants/buttons";
 import { AppleSignInCancelled, isAppleSignInAvailable, oauthOnlyProvidersForEmail, signInWithApple, signInWithEmail, signInWithProvider, signOut } from "../lib/auth";
 import { supabase } from "../lib/supabase";
@@ -47,10 +48,6 @@ export default function LoginScreen() {
   const router = useRouter();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
-
-  const btnBg = isDark ? BTN_SLATE_DARK : BTN_SLATE;
-  const btnContent = isDark ? APP_DARK.bg : "#fff";
-  const btnShadow = isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.45)";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -231,13 +228,7 @@ export default function LoginScreen() {
         )}
 
         <View style={[styles.ctaSection, !PASSWORD_RESET_READY && styles.ctaSectionNoForgot]}>
-          <BounceButton onPress={onSubmit} accessibilityRole="button" accessibilityLabel="Log in">
-            <View style={[styles.ctaWrap, { backgroundColor: btnBg, shadowColor: btnShadow }, (!canSubmit || busy) && styles.ctaDisabled]}>
-              <View style={[styles.cta, { backgroundColor: btnBg }]}>
-                <Text style={[styles.ctaText, { color: btnContent }]}>{busy ? "Please wait…" : "Log in"}</Text>
-              </View>
-            </View>
-          </BounceButton>
+          <PrimaryButton short label={busy ? "Please wait…" : "Log in"} dark={isDark} disabled={!canSubmit || busy} onPress={onSubmit} accessibilityLabel="Log in" />
 
           <View style={styles.orRow}>
             <View style={[styles.orLine, { backgroundColor: t.div }]} />
@@ -288,10 +279,6 @@ const styles = StyleSheet.create({
   forgotText:    { fontFamily: FontFamily.semibold, fontSize: 14 },
   ctaSection:    { marginTop: 20, gap: 16 },
   ctaSectionNoForgot: { marginTop: 28 },
-  ctaWrap:       { borderRadius: 28, shadowOffset: { width: 4, height: 4 }, shadowOpacity: 0.5, shadowRadius: 8 },
-  ctaDisabled:   { opacity: 0.4 },
-  cta:           { ...pill(PILL_H) },
-  ctaText:       { fontFamily: FontFamily.bold, fontSize: 17, letterSpacing: 0.3 },
   orRow:         { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 4 },
   orLine:        { flex: 1, height: 1 },
   orText:        { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 0.3 },

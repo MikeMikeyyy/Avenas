@@ -6,13 +6,17 @@
 // or delete any send of it.
 //
 // Beside what the single-send flow (./sends.ts) checks, the rule under test:
-// a client has ONE copy of the program however many sends of it they accept.
-// Each accept updates it, as a Send Update would, so it holds the version they
-// accepted last (user decision, 2026-10-01; copyToUpdate in
-// utils/trainerStore.ts). And Tara can only send what her picker lists: not
-// while the program is archived, and again once it's restored. Either of
-// them can restore onto a new phone along the way, which mustn't change any
-// of that (user report, 2026-10-13).
+// a client has ONE copy of the program to do however many sends of it they
+// accept. Each accept updates it, as a Send Update would, so it holds the
+// version they accepted last (user decision, 2026-10-01; copyToUpdate in
+// utils/trainerStore.ts). One they've finished is never touched again: the next
+// accept, of an update or another send, is a new copy beside it (user decision,
+// 2026-12-17). Clearing the finished one away while they're doing the next says
+// nothing to Tara, and each card's View opens the copy its accept made, or the
+// one that's left. And Tara can only send what her picker lists: not while the
+// program is archived, and again once it's restored. Either of them can restore
+// onto a new phone along the way, which mustn't change any of that (user
+// report, 2026-10-13).
 
 import { on } from "../app";
 import { OK, pressed, type Action, type Flow, type Outcome, type Press, type View } from "../explore";
@@ -23,6 +27,8 @@ import type { SharedProgram } from "../../../utils/trainerStore";
 import { groupAlertCounts } from "../../../utils/groupAlerts";
 import { shareRejected, shareStatus } from "../../../utils/trainerLists";
 import { archiveProgram, restoreProgram, unarchivedPrograms } from "../../../utils/programArchive";
+import { completeProgram } from "../../../utils/programLifecycle";
+import { formatStoredDate } from "../../../utils/dates";
 import { getJSON, setJSON } from "../../../utils/storage";
 import { PROGRAMS_KEY, type SavedProgram } from "../../../constants/programs";
 
@@ -43,6 +49,9 @@ const nameOf = (n: number) => `send ${n + 1}`;
 /** How many sends have gone this run: the next one's index. Sends are never
  *  pressed at the same instant (one screen), so this counts in model order. */
 let sendsMade = 0;
+/** How many copies have been finished this run: each on the day after the last,
+ *  so which was finished last is never a tie. */
+let finishes = 0;
 
 /** The row of send `n` a person has: what a card or page they drew holds. */
 async function rowOf(p: Person, n: number): Promise<{ id: string } | undefined> {
@@ -57,8 +66,9 @@ type Rec = {
   /** Their row of the send still exists (not deleted, not taken back). */
   row: boolean;
   accepted: boolean;
-  /** Their accept of this send landed on the copy they have now. */
-  linked: boolean;
+  /** The copy of theirs this send is (Copy.id): the one their accept landed on,
+   *  or the one left when that was cleared away. Null when there's none. */
+  on: number | null;
   /** They've turned this send's version down (deleted_by_recipient_at):
    *  removed its card without accepting it, or deleted the copy it was on.
    *  Tara reads it as Rejected; an accept or her update clears it. */
@@ -67,15 +77,42 @@ type Rec = {
   removedAt: number | null;
 };
 type Send = { archived: boolean; version: number; weeks: number; r: Record<string, Rec> };
-type Copy = { state: "none" | "present" | "archived"; weeks: number };
+/** A copy in their My Programs. `id` is the model's, to tell them apart. */
+type Copy = { id: number; weeks: number; done: boolean; archived: boolean };
 type Model = {
   kind: Kind;
   /** Tara's own program: archived in her My Programs, and its length, which
    *  marks each version of it (an edit adds 10 weeks, a Send Update one). */
   block: { archived: boolean; weeks: number };
   sends: Send[];
-  copies: Record<string, Copy>;
+  /** Each client's, in the order they were made, which is the order they were
+   *  finished in too: there's only ever one to do, the last. */
+  copies: Record<string, Copy[]>;
+  copiesMade: number;
 };
+
+const toDo = (copies: Copy[]) => copies.find(x => !x.done);
+/** The one that stands for the program: the one to do, else the last finished. */
+const standing = (copies: Copy[]): Copy | undefined => toDo(copies) ?? copies[copies.length - 1];
+
+/** `gone` deleted from `name`'s My Programs. Every send whose accept landed on
+ *  it hears: Rejected to Tara (user decision, 2026-11-06). Not while the
+ *  program's still there, to do or finished since: those are that one's. */
+function deleteCopy(m: Model, name: string, gone: Copy | undefined): Outcome {
+  if (!gone) return OK; // gone already (another screen)
+  const before = m.copies[name];
+  const left = before.filter(x => x !== gone);
+  const stillThere = left.some(x => !x.done || (gone.done && before.indexOf(x) > before.indexOf(gone)));
+  m.copies[name] = left;
+  for (const x of m.sends) {
+    const r = x.r[name];
+    if (!r || r.on !== gone.id) continue;
+    if (stillThere) { r.on = standing(left)!.id; continue; }
+    if (r.row) { r.rejected = true; r.accepted = false; }
+    r.on = null;
+  }
+  return OK;
+}
 
 const rows = (s: Send) => Object.values(s.r).filter(r => r.row);
 const live = (s: Send) => rows(s).length > 0;
@@ -92,6 +129,7 @@ function expected(m: Model): View {
   const cards: Record<string, unknown> = {};
   const groupCards: Record<string, unknown> = {};
   const copies: Record<string, unknown> = {};
+  const opens: Record<string, number[]> = {};
   const badges: Record<string, number> = {};
   const clientPage: Record<string, unknown> = {};
   for (const c of CLIENTS) {
@@ -101,8 +139,10 @@ function expected(m: Model): View {
       return [{ send: n, accepted: r.accepted, rejected: !r.accepted && r.rejected }];
     });
     cards[c.name] = shown;
-    const copy = m.copies[c.name];
-    copies[c.name] = copy.state === "none" ? null : { count: 1, archived: copy.state === "archived", weeks: copy.weeks };
+    const mine = m.copies[c.name];
+    copies[c.name] = mine.map(({ weeks, done, archived }) => ({ weeks, done, archived }));
+    // Which of them each accepted card's View opens.
+    opens[c.name] = shown.filter(x => x.accepted).map(x => mine.findIndex(y => y.id === m.sends[x.send].r[c.name].on));
     if (m.kind === "group") {
       groupCards[c.name] = shown;
       badges[c.name] = shown.filter(x => !x.accepted && !x.rejected).length;
@@ -125,7 +165,7 @@ function expected(m: Model): View {
     }] : []));
   const archived = m.sends.flatMap((s, n) => (live(s) && s.archived ? [{ send: n, total: rows(s).length }] : []));
   const v: View = {
-    cards, copies, trainerSent: listed, trainerArchive: archived,
+    cards, copies, opens, trainerSent: listed, trainerArchive: archived,
     picker: !m.block.archived,
     taraBlock: m.block,
   };
@@ -154,20 +194,17 @@ async function observe(kind: Kind): Promise<View> {
   const cards: Record<string, unknown> = {};
   const groupCards: Record<string, unknown> = {};
   const copies: Record<string, unknown> = {};
+  const opens: Record<string, number[]> = {};
   const badges: Record<string, number> = {};
   const clientPage: Record<string, unknown> = {};
   for (const c of CLIENTS) {
     await on(c, async () => {
       const shares = await c.app.loadSharedPrograms();
-      cards[c.name] = c.app.receivedFromTrainers(shares, c.uid).filter(ofBlock)
-        .map(s => ({ send: sendOf(s), accepted: !!s.acceptedAtISO, rejected: shareRejected(s) }))
-        .sort((a, b) => a.send - b.send);
+      const received = c.app.receivedFromTrainers(shares, c.uid).filter(ofBlock).sort((a, b) => sendOf(a) - sendOf(b));
+      cards[c.name] = received.map(s => ({ send: sendOf(s), accepted: !!s.acceptedAtISO, rejected: shareRejected(s) }));
       const mine = (await getJSON<SavedProgram[]>(PROGRAMS_KEY, [])).filter(p => p.name === BLOCK.name);
-      copies[c.name] = mine.length === 0 ? null : {
-        count: mine.length,
-        archived: mine.some(p => !!p.archivedAt),
-        weeks: Math.max(...mine.map(p => p.totalWeeks)),
-      };
+      copies[c.name] = mine.map(p => ({ weeks: p.totalWeeks, done: p.status === "completed", archived: !!p.archivedAt }));
+      opens[c.name] = received.filter(s => s.acceptedAtISO).map(s => mine.findIndex(p => p.id === s.acceptedProgramId));
       if (kind === "group") {
         // The group page's Group Programs, as a member sees it.
         const sent = (await c.app.loadGroupSharedPrograms(GROUP)).filter(s => ofBlock(s) && s.senderId !== c.uid);
@@ -179,7 +216,7 @@ async function observe(kind: Kind): Promise<View> {
       }
     });
   }
-  const v: View = { cards, copies };
+  const v: View = { cards, copies, opens };
   await on(TARA, async () => {
     // PTHome's Programs Sent: my sends, one card per send.
     const mine = (await TARA.app.loadSharedPrograms()).filter(s => ofBlock(s) && !s.receivedFromCoachId);
@@ -242,7 +279,7 @@ async function sendNow(kind: Kind, onlyCara: boolean, program: SavedProgram): Pr
 
 function newSend(kind: Kind, onlyCara: boolean, weeks: number): Send {
   const r: Record<string, Rec> = {};
-  for (const p of recipientsOf(kind, onlyCara)) r[p.name] = { row: true, accepted: false, linked: false, rejected: false, removedAt: null };
+  for (const p of recipientsOf(kind, onlyCara)) r[p.name] = { row: true, accepted: false, on: null, rejected: false, removedAt: null };
   return { archived: false, version: 0, weeks, r };
 }
 
@@ -399,10 +436,16 @@ function perSendActions(n: number): Action<Model>[] {
       if (!x || !r || !r.row || x.archived) return "refused";
       r.accepted = true;
       r.rejected = false;
-      r.linked = true;
-      // One copy: made by the first accept, updated (and back from the
-      // archive) by every one after.
-      m.copies[c.name] = { state: "present", weeks: x.weeks };
+      // The one they'd do, updated (and back from the archive), else a new one:
+      // their first, or beside those they've finished.
+      let copy = toDo(m.copies[c.name]);
+      if (!copy) {
+        copy = { id: m.copiesMade++, weeks: 0, done: false, archived: false };
+        m.copies[c.name].push(copy);
+      }
+      copy.weeks = x.weeks;
+      copy.archived = false;
+      r.on = copy.id;
       return OK;
     };
     const acceptable = (m: Model) => !!s(m) && cardShows(s(m)!, c.name) && !s(m)!.r[c.name].accepted;
@@ -452,63 +495,85 @@ function perSendActions(n: number): Action<Model>[] {
   return [...trainer, ...client];
 }
 
-/** A client's actions on their one copy, in My Programs. */
+/** A client's actions on a copy of theirs, in My Programs. */
 function copyActions(c: Person): Action<Model>[] {
-  const findCopy = async () => {
+  const isDone = (p: SavedProgram) => p.status === "completed";
+  /** Their programs, and the copy `pick` picks of those of it, in order. */
+  const findCopy = async (pick: (mine: SavedProgram[]) => SavedProgram | undefined) => {
     const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
-    return { programs, copy: programs.find(p => p.name === BLOCK.name) };
+    return { programs, copy: pick(programs.filter(p => p.name === BLOCK.name)) };
   };
+  /** The one they'd do, else the last they finished: `standing`, in the app. */
+  const theirs = (mine: SavedProgram[]) => mine.find(p => !isDone(p)) ?? mine[mine.length - 1];
+  const lastArchived = <X>(list: X[], archived: (x: X) => boolean) => list.filter(archived).pop();
+  /** app/programs.tsx's Delete (the program archive's does the same). */
+  const deleting = (pick: (mine: SavedProgram[]) => SavedProgram | undefined) => async () => () => on(c, async () => {
+    const { programs, copy } = await findCopy(pick);
+    if (!copy) return OK;
+    await setJSON(PROGRAMS_KEY, programs.filter(p => p.id !== copy.id));
+    await c.app.tellSendersDeleted(copy);
+    return OK;
+  });
+  // Cara's alone, as Cody would only play the same again: what one client does
+  // with their copies never touches the other's. Each goes through a prompt on
+  // My Programs, so nothing else on her phone is pressed in the same instant.
+  const finishing: Action<Model>[] = c !== CARA ? [] : [
+    {
+      label: "Cara finishes their copy",
+      screen: "Cara:programs",
+      kinds: ["direct", "group"],
+      alone: true,
+      enabled: m => { const x = toDo(m.copies.Cara); return !!x && !x.archived; },
+      draw: async () => () => on(c, async () => {
+        const { programs, copy } = await findCopy(mine => mine.find(p => !isDone(p)));
+        if (copy) await setJSON(PROGRAMS_KEY, completeProgram(programs, copy.id, formatStoredDate(new Date(2026, 9, 1 + finishes++))).programs);
+        return OK;
+      }),
+      apply: m => { const x = toDo(m.copies.Cara); if (x) x.done = true; return OK; },
+    },
+    {
+      label: "Cara deletes the first they finished",
+      screen: "Cara:programs",
+      kinds: ["direct", "group"],
+      alone: true,
+      enabled: m => m.copies.Cara.some(x => x.done),
+      draw: deleting(mine => mine.find(isDone)),
+      apply: m => deleteCopy(m, "Cara", m.copies.Cara.find(x => x.done)),
+    },
+  ];
   return [
+    ...finishing,
     {
       label: `${c.name} deletes their copy`,
       screen: `${c.name}:programs`,
       kinds: ["direct", "group"],
-      enabled: m => m.copies[c.name].state !== "none",
-      draw: async () => () => on(c, async () => {
-        // app/programs.tsx's Delete (the program archive's does the same).
-        const { programs, copy } = await findCopy();
-        if (!copy) return OK;
-        await setJSON(PROGRAMS_KEY, programs.filter(p => p.id !== copy.id));
-        await c.app.removeSharedProgramByLocalId(copy.id);
-        return OK;
-      }),
-      apply: m => {
-        if (m.copies[c.name].state === "none") return OK; // gone already (another screen)
-        m.copies[c.name] = { state: "none", weeks: 0 };
-        // Every send whose accept landed on it hears it was deleted: Rejected
-        // to Tara (user decision, 2026-11-06).
-        for (const x of m.sends) {
-          const r = x.r[c.name];
-          if (!r?.linked) continue;
-          if (r.row) { r.rejected = true; r.accepted = false; }
-          r.linked = false;
-        }
-        return OK;
-      },
+      enabled: m => m.copies[c.name].length > 0,
+      draw: deleting(theirs),
+      apply: m => deleteCopy(m, c.name, standing(m.copies[c.name])),
     },
     {
       label: `${c.name} archives their copy`,
       screen: `${c.name}:programs`,
       kinds: ["direct", "group"],
-      enabled: m => m.copies[c.name].state === "present",
+      enabled: m => { const x = standing(m.copies[c.name]); return !!x && !x.archived; },
       draw: async () => () => on(c, async () => {
-        const { programs, copy } = await findCopy();
+        const { programs, copy } = await findCopy(theirs);
         if (copy) await setJSON(PROGRAMS_KEY, archiveProgram(programs, copy.id));
         return OK;
       }),
-      apply: m => { if (m.copies[c.name].state === "present") m.copies[c.name].state = "archived"; return OK; },
+      apply: m => { const x = standing(m.copies[c.name]); if (x) x.archived = true; return OK; },
     },
     {
       label: `${c.name} restores their copy`,
       screen: `${c.name}:programs`,
       kinds: ["direct", "group"],
-      enabled: m => m.copies[c.name].state === "archived",
+      enabled: m => m.copies[c.name].some(x => x.archived),
       draw: async () => () => on(c, async () => {
-        const { programs, copy } = await findCopy();
+        const { programs, copy } = await findCopy(mine => lastArchived(mine, p => !!p.archivedAt));
         if (copy) await setJSON(PROGRAMS_KEY, restoreProgram(programs, copy.id));
         return OK;
       }),
-      apply: m => { if (m.copies[c.name].state === "archived") m.copies[c.name].state = "present"; return OK; },
+      apply: m => { const x = lastArchived(m.copies[c.name], y => y.archived); if (x) x.archived = false; return OK; },
     },
   ];
 }
@@ -522,14 +587,14 @@ const restoreActions: Action<Model>[] = [
     alone: true,
     draw: async () => async () => { await restoreOntoNewPhone(CARA); return OK; },
     apply: m => {
-      // Her copy comes back as it was, under its own id. The cards she removed
-      // were this phone's alone; and the restore links her copy back to each
-      // send whose accept of it still stands.
+      // Her copies come back as they were, under their own ids. The cards she
+      // removed were this phone's alone; and the restore links each send whose
+      // accept still stands back to the one that stands for the program.
       for (const x of m.sends) {
         const r = x.r[CARA.name];
         if (!r) continue;
         r.removedAt = null;
-        r.linked = r.row && r.accepted;
+        r.on = r.row && r.accepted ? standing(m.copies.Cara)?.id ?? null : null;
       }
       return OK;
     },
@@ -558,6 +623,7 @@ export function resendFlow(kind: Kind): Flow<Model> {
       CODY.programs = [];
       await resetWorld();
       sendsMade = 0;
+      finishes = 0;
       // Send 1 is already out: the Trainer tab to both, or the group.
       await on(TARA, () => sendNow(kind, false, BLOCK));
     },
@@ -565,7 +631,8 @@ export function resendFlow(kind: Kind): Flow<Model> {
       kind,
       block: { archived: false, weeks: BLOCK.totalWeeks },
       sends: [newSend(kind, false, BLOCK.totalWeeks)],
-      copies: { Cara: { state: "none", weeks: 0 }, Cody: { state: "none", weeks: 0 } },
+      copies: { Cara: [], Cody: [] },
+      copiesMade: 0,
     }),
     expected,
     observe: () => observe(kind),
@@ -604,6 +671,23 @@ export function resendFlow(kind: Kind): Flow<Model> {
       // Both sends' accepts on her one copy, restored: deleting it tells Tara
       // about both.
       ["Cara accepts send 1", sendCara, "Cara accepts send 2", "Cara restores onto a new phone", "Cara deletes their copy"],
+      // Finished, then updated: a new copy beside it (user decision,
+      // 2026-12-17). Clearing the finished one away says nothing to Tara, and
+      // her next update goes into the new one; deleting that one does.
+      ["Cara accepts send 1", "Cara finishes their copy", "Tara sends an update to send 1", "Cara accepts send 1",
+        "Cara deletes the first they finished", "Tara sends an update to send 1", "Cara accepts send 1", "Cara deletes their copy"],
+      // Finished, then sent again, and finished again: each send its own copy's,
+      // the first's becoming the second's as it's cleared away.
+      ["Cara accepts send 1", "Cara finishes their copy", "Tara edits Block (builder)", sendCara, "Cara accepts send 2",
+        "Cara finishes their copy", "Cara deletes the first they finished", "Cara restores onto a new phone", "Cara deletes their copy"],
+      // The new one deleted, with the finished one left: that send's turned
+      // down, and the one she finished still stands.
+      ["Cara accepts send 1", "Cara finishes their copy", sendCara, "Cara accepts send 2", "Cara deletes their copy", "Cara accepts send 2 on its page"],
+      // Two sends on the one she finished, both updated: one new copy between
+      // them. The finished one, archived, stays in the archive, new phone or not.
+      ["Cara accepts send 1", sendCara, "Cara accepts send 2", "Cara finishes their copy", "Cara archives their copy",
+        "Cara restores onto a new phone", "Tara sends an update to send 1", "Tara sends an update to send 2",
+        "Cara accepts send 2", "Cara accepts send 1 on its page", "Cara restores their copy"],
       ...(kind === "direct" ? [
         // Taken back from her, then sent to her alone.
         ["Cara accepts send 1", "Tara takes send 1 back from Cara (client page)", sendCara, "Cara accepts send 2", "Cara deletes their copy"],

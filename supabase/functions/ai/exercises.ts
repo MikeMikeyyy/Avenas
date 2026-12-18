@@ -266,7 +266,6 @@ export const AI_EXERCISES: readonly string[] = [
   "Overhead Triceps Stretch | Arms | Body weight",
   "Pallof Press | Core | Cable",
   "Pause Squat | Legs | Barbell",
-  "Pec Deck | Chest | Machine",
   "Pec Deck Fly | Chest | Machine",
   "Pendlay Row | Back | Barbell",
   "Pendulum Squat | Legs | Machine",

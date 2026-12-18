@@ -38,7 +38,11 @@ export const TERMS_BY_ACCOUNT_KEY = "@avenas/terms_by_account";
 // 4 (2026-12-11): section 6 says every workout logged counts toward a group's
 // totals for the week (migration 0080), unless Share My Wins is off. As
 // before: sign-ups from then on record 4.
-export const TERMS_VERSION = 4;
+// 5 (2026-12-13): section 6 says what a group's Board shows of you (migration
+// 0081): that you're doing a program you joined there, and the answer you
+// picked in a poll. It also says your groups see the program you're running,
+// which they have since 0051. As before: sign-ups from then on record 5.
+export const TERMS_VERSION = 5;
 
 export const FEATURE_SLIDES: FeatureSlideCopy[] = [
   {

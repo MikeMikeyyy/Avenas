@@ -19,11 +19,12 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import Reanimated, { useAnimatedStyle } from "react-native-reanimated";
 
 import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import ChevronToggle from "../ChevronToggle";
 import ExpandReveal, { useReveal } from "../ExpandReveal";
 import TrashIcon from "../TrashIcon";
-import { ACCT, APP_DARK, APP_LIGHT, DANGER, DANGER_BRIGHT, FontFamily, accentTextColor, dangerTextColor } from "../../constants/theme";
-import { cardButton, haloGlow, pillGlow, PILL_RADIUS } from "../../constants/buttons";
+import { ACCT, APP_DARK, APP_LIGHT, DANGER, DANGER_BRIGHT, FontFamily, accentTextColor, dangerTextColor, fillInk } from "../../constants/theme";
+import { cardButton, filledSurface, haloGlow, PILL_RADIUS } from "../../constants/buttons";
 import { CARD_META, CARD_PILL, CARD_PILL_TEXT, CARD_TITLE, REVEAL_BLEED } from "../../constants/cards";
 import { useTheme } from "../../contexts/ThemeContext";
 import { fmtAgo } from "../../utils/dates";
@@ -64,13 +65,10 @@ export function CycleStrip({ cycle }: { cycle: string[] }) {
  *  gym user's Programs page and a trainer's. `label` for another word in the
  *  same place: Got it, on a review sent back with no changes. */
 export function AcceptButton({ onPress, accessibilityLabel, label = "Accept" }: { onPress: () => void; accessibilityLabel: string; label?: string }) {
-  const { isDark } = useTheme();
   return (
-    <BounceButton onPress={onPress} needsConnection accessibilityLabel={accessibilityLabel}>
-      <View style={[rowButtonStyles.pill, { backgroundColor: ACCT, ...pillGlow(ACCT, 0.4, isDark) }]}>
-        <Text style={rowButtonStyles.text}>{label}</Text>
-      </View>
-    </BounceButton>
+    <GlassButton brand pill size={ROW_BUTTON_H} contentStyle={rowButtonStyles.content} onPress={onPress} needsConnection accessibilityLabel={accessibilityLabel}>
+      {ink => <Text style={[rowButtonStyles.text, { color: ink }]}>{label}</Text>}
+    </GlassButton>
   );
 }
 
@@ -78,7 +76,8 @@ export function AcceptButton({ onPress, accessibilityLabel, label = "Accept" }: 
  *  the same width, as the cards before them had. `accept` puts a green button
  *  between them: Accept, for a row whose own button isn't Accept (a group's
  *  program sent to a trainer of it, opened from its Programs page), or its
- *  `label` (Send, on a trainer's program from someone else, to pass it on). */
+ *  `label` (Send, on a trainer's program from someone else, to pass it on).
+ *  With no glass: the row opens with a fade. */
 export function RowActions({ label, onOpen, onRemove, accessibilityLabel, removeLabel, removeNeedsConnection = true, accept }: {
   label: string;
   onOpen: () => void;
@@ -99,17 +98,28 @@ export function RowActions({ label, onOpen, onRemove, accessibilityLabel, remove
         </View>
       </BounceButton>
       {accept ? (
-        <BounceButton style={{ flex: 1 }} onPress={accept.onPress} needsConnection accessibilityLabel={accept.accessibilityLabel}>
-          <View style={[styles.actionBtn, { backgroundColor: ACCT, ...pillGlow(ACCT, 0.4, isDark) }]}>
-            <Text style={[styles.actionText, { color: "#fff" }]}>{accept.label ?? "Accept"}</Text>
-          </View>
-        </BounceButton>
+        <GlassButton
+          brand
+          flat
+          pill
+          grow
+          size={ACTION_H}
+          style={{ flex: 1 }}
+          contentStyle={styles.actionContent}
+          onPress={accept.onPress}
+          needsConnection
+          accessibilityLabel={accept.accessibilityLabel}
+        >
+          {ink => <Text style={[styles.actionText, { color: ink }]}>{accept.label ?? "Accept"}</Text>}
+        </GlassButton>
       ) : null}
       <BounceButton style={{ flex: 1 }} onPress={onRemove} needsConnection={removeNeedsConnection} accessibilityLabel={removeLabel}>
-        <View style={[styles.actionBtn, { backgroundColor: DANGER_BRIGHT, ...haloGlow(DANGER_BRIGHT, 0.5, 6, isDark) }]}>
-          <TrashIcon size={16} color="#fff" />
-          <Text style={[styles.actionText, { color: "#fff" }]}>Remove</Text>
-        </View>
+        {off => (
+          <View style={[styles.actionBtn, filledSurface(DANGER_BRIGHT, haloGlow(DANGER_BRIGHT, 0.5, 6, isDark), off)]}>
+            <TrashIcon size={16} color={fillInk(DANGER_BRIGHT, isDark, off)} />
+            <Text style={[styles.actionText, { color: fillInk(DANGER_BRIGHT, isDark, off) }]}>Remove</Text>
+          </View>
+        )}
       </BounceButton>
     </View>
   );
@@ -237,12 +247,17 @@ export default function ProgramRow({ first, open, onToggle, accessibilityLabel, 
 }
 
 /** The row's own button (the trainer's white Review, a gym user's green
- *  Accept): a small filled pill. A coloured one has white words and its own
- *  colour's glow; the white one overrides both. */
+ *  Accept): a small pill. The green one is AcceptButton's; each gives its
+ *  words its own colour. */
+const ROW_BUTTON_H = 32;
 export const rowButtonStyles = StyleSheet.create({
-  pill: { height: 32, borderRadius: PILL_RADIUS, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
-  text: { fontFamily: FontFamily.bold, fontSize: 13, color: "#fff" },
+  pill: { height: ROW_BUTTON_H, borderRadius: PILL_RADIUS, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
+  content: { paddingHorizontal: 14 },
+  text: { fontFamily: FontFamily.bold, fontSize: 13 },
 });
+
+/** The buttons of a row that's open. */
+const ACTION_H = 38;
 
 const styles = StyleSheet.create({
   rowInner: { paddingHorizontal: 14, paddingVertical: 12 },
@@ -266,6 +281,7 @@ const styles = StyleSheet.create({
   // Pills rather than NeuCards: these sit INSIDE a card, and a raised button on
   // a raised card reads as two stacked surfaces. The plain one is the card's
   // button (cardButton); Accept and Remove carry their own glows.
-  actionBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 14, minHeight: 38, borderRadius: PILL_RADIUS },
+  actionBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 14, minHeight: ACTION_H, borderRadius: PILL_RADIUS },
+  actionContent: { paddingHorizontal: 14 },
   actionText: { fontFamily: FontFamily.bold, fontSize: 14 },
 });

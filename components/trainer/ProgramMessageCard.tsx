@@ -21,9 +21,10 @@ import { ActivityIndicator, StyleSheet, Text, View, type StyleProp, type ViewSty
 import { Ionicons } from "@expo/vector-icons";
 
 import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import ProgramsIcon from "../icons/ProgramsIcon";
 import {
-  ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL, accentTextColor, chatOrchidText,
+  APP_DARK, APP_LIGHT, FontFamily, ON_FILL, accentTextColor, chatOrchidText,
 } from "../../constants/theme";
 import { cardButton } from "../../constants/buttons";
 import type { ChatTone, ProgramAttachment } from "../../constants/chat";
@@ -88,11 +89,9 @@ export default function ProgramMessageCard({
                 <Text style={[styles.buttonText, { color: t.tp }]}>Decline</Text>
               </View>
             </BounceButton>
-            <BounceButton onPress={onAccept} accessibilityRole="button" accessibilityLabel={`Accept ${attachment.name}`} style={styles.grow}>
-              <View style={[styles.button, { backgroundColor: ACCT }]}>
-                <Text style={[styles.buttonText, { color: ON_FILL }]}>Accept</Text>
-              </View>
-            </BounceButton>
+            <GlassButton {...GREEN} onPress={() => onAccept?.()} style={styles.grow} accessibilityLabel={`Accept ${attachment.name}`}>
+              <Text style={[styles.buttonText, { color: ON_FILL }]}>Accept</Text>
+            </GlassButton>
           </View>
         );
       case "sent":
@@ -113,11 +112,9 @@ export default function ProgramMessageCard({
       case "toReview":
         if (state.stage === "awaiting") {
           return (
-            <BounceButton onPress={onReview} accessibilityRole="button" accessibilityLabel={`Review ${attachment.name}`}>
-              <View style={[styles.button, { backgroundColor: ACCT }]}>
-                <Text style={[styles.buttonText, { color: ON_FILL }]}>Review</Text>
-              </View>
-            </BounceButton>
+            <GlassButton {...GREEN} onPress={() => onReview?.()} accessibilityLabel={`Review ${attachment.name}`}>
+              <Text style={[styles.buttonText, { color: ON_FILL }]}>Review</Text>
+            </GlassButton>
           );
         }
         if (state.stage === "removed") return line("You removed it");
@@ -143,6 +140,14 @@ export default function ProgramMessageCard({
   );
 }
 
+const BUTTON_H = 36;
+const BUTTON_RADIUS = 12;
+/** Its green button, with no glass and no glow: a chat's rows fade (a message
+ *  held, its copy over the thread), and its bubbles carry no glow. */
+const GREEN = {
+  brand: true, flat: true, pill: true, size: BUTTON_H, radius: BUTTON_RADIUS, solidStyle: { shadowOpacity: 0 },
+} as const;
+
 const styles = StyleSheet.create({
   card:      { width: PROGRAM_CARD_W, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12 },
   // Theirs on a light page: just enough to lift white off the background, as
@@ -158,7 +163,7 @@ const styles = StyleSheet.create({
   status:    { flexShrink: 1, fontFamily: FontFamily.semibold, fontSize: 13 },
   buttons:   { flexDirection: "row", gap: 8 },
   grow:      { flex: 1 },
-  button:    { height: 36, borderRadius: 12, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
+  button:    { height: BUTTON_H, borderRadius: BUTTON_RADIUS, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
   buttonText: { fontFamily: FontFamily.bold, fontSize: 14 },
-  busy:      { alignSelf: "flex-start", height: 36 },
+  busy:      { alignSelf: "flex-start", height: BUTTON_H },
 });

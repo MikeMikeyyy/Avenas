@@ -42,6 +42,7 @@ import * as Haptics from "expo-haptics";
 import FadeScreen from "../../components/FadeScreen";
 import NeuCard from "../../components/NeuCard";
 import BounceButton from "../../components/BounceButton";
+import GlassButton from "../../components/GlassButton";
 import BackButton, { BACK_SIZE, BACK_TOP } from "../../components/BackButton";
 import ArchiveButton from "../../components/ArchiveButton";
 import OfflineBanner from "../../components/OfflineBanner";
@@ -50,13 +51,12 @@ import SendIcon from "../../components/icons/SendIcon";
 import ProgramsIcon from "../../components/icons/ProgramsIcon";
 import GroupAvatar from "../../components/trainer/GroupAvatar";
 import ProgramRow, { AcceptButton, CycleStrip, RecipientList, RowActions, StatusPill, rowButtonStyles } from "../../components/trainer/ProgramRow";
-import ProgramPickerSheet from "../../components/trainer/ProgramPickerSheet";
 import RecipientPickerSheet from "../../components/trainer/RecipientPickerSheet";
 import RemoveReviewSheet from "../../components/trainer/RemoveReviewSheet";
 import ReviewNote from "../../components/trainer/ReviewNote";
 import ReviewStatusPill, { reviewStatusLabel } from "../../components/trainer/ReviewStatusPill";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily } from "../../constants/theme";
-import { cardButton, darkGlow, pill, pillGlow, PILL_H_SM } from "../../constants/buttons";
+import { cardButton, PILL_H_SM } from "../../constants/buttons";
 import { PROGRAMS_KEY, type SavedProgram } from "../../constants/programs";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useAuth } from "../../contexts/AuthContext";
@@ -71,6 +71,7 @@ import {
   ReviewChangedError,
   setSendBatchArchived,
   ShareUnavailableError,
+  type Accepted,
   type AssignedPT,
   type Client,
   type SentProgram,
@@ -93,6 +94,7 @@ import {
 } from "../../utils/trainerLists";
 import { askRemoveReturned, confirmTakeBack, removeReviewForTrainer } from "../../utils/reviewRemoval";
 import { getJSON } from "../../utils/storage";
+import { acceptedWords, copyFor } from "../../utils/programCopies";
 import { archiveShareChoice, removeReceivedWords } from "../../utils/removeShare";
 import { askArchiveOrDelete } from "../../utils/archiveChoice";
 import { alertMessage } from "../../utils/errors";
@@ -537,14 +539,13 @@ export default function TrainerProgramsScreen() {
     });
   }, [groups]);
 
-  // Sending: pick a program, then who gets it. The program sheet closes itself
-  // as it hands over (ProgramPickerSheet), so only one sheet is ever up.
+  // Sending: pick a program, then who gets it, two steps of one sheet
+  // (components/trainer/RecipientPickerSheet.tsx).
+  /** Send a Program: opened on which program. Send on a program someone sent
+   *  me starts at who gets it, with no step before it. */
   const [sendOpen, setSendOpen] = useState(false);
   const [pendingProgram, setPendingProgram] = useState<SavedProgram | null>(null);
-  /** The program was picked in the program sheet, so the send sheet's back
-   *  chevron reopens it to pick another (user request, 2026-10-30). Send on a
-   *  program someone sent me starts at the send sheet: no step before it. */
-  const [pickedInSheet, setPickedInSheet] = useState(false);
+  const closeSend = useCallback(() => { setSendOpen(false); setPendingProgram(null); }, []);
 
   // The groups the send sheet offers: the ones I may send to (mine, and those
   // I'm a trainer in), each sent to as its own page sends (shareEntriesFor),
@@ -561,8 +562,11 @@ export default function TrainerProgramsScreen() {
     }));
   }, [groups, coachedGroupIds, groupMemberships, groupFaces]);
 
-  const handleProgramPicked = useCallback((program: SavedProgram) => {
+  /** On to who gets it, or with no one to send it to, `close` slides the sheet
+   *  it was picked in away (Send on a program's row has none up yet). */
+  const handleProgramPicked = useCallback((program: SavedProgram, close?: () => void) => {
     if (clients.length === 0 && recipientGroups.length === 0) {
+      close?.();
       Alert.alert("No one to send to", "Add a client or a group before sending a program.");
       return;
     }
@@ -599,8 +603,8 @@ export default function TrainerProgramsScreen() {
       .map(id => groups.find(g => g.id === id)?.name ?? "a group");
     const oneByOne = entries.filter(e => !e.groupId).length;
     Alert.alert("Program Sent", `"${pendingProgram.name}" was sent to ${sentToSummary(groupNames, oneByOne)}.`);
-    setPendingProgram(null);
-  }, [pendingProgram, clients, groupMemberships, myUid, groups]);
+    closeSend();
+  }, [pendingProgram, clients, groupMemberships, myUid, groups, closeSend]);
 
   // ── Programs sent to me ──
 
@@ -630,9 +634,9 @@ export default function TrainerProgramsScreen() {
     const key = batchKeyOf(share);
     if (share.acceptedAtISO || accepting.current.has(key)) return;
     accepting.current.add(key);
-    let importedId: string | null;
+    let accepted: Accepted;
     try {
-      importedId = await acceptSharedProgramBatch(key);
+      accepted = await acceptSharedProgramBatch(key);
     } catch (e) {
       Alert.alert("Couldn't add program", alertMessage(e, "Check your connection and try again."));
       // Deleted or archived since this row was drawn: it's gone, so is its row.
@@ -646,12 +650,13 @@ export default function TrainerProgramsScreen() {
     setHub(h => h && {
       ...h,
       sharedOut: h.sharedOut.map(s => (s.receivedFromCoachId && batchKeyOf(s) === key
-        ? { ...s, acceptedAtISO: acceptedAt, acceptedProgramId: importedId ?? undefined, deletedByRecipientAtISO: undefined }
+        ? { ...s, acceptedAtISO: acceptedAt, acceptedProgramId: accepted.programId ?? undefined, deletedByRecipientAtISO: undefined }
         : s)),
     });
     // One of my programs now, so the send sheet offers it too.
     void getJSON<SavedProgram[]>(PROGRAMS_KEY, []).then(progs => setMyPrograms(Array.isArray(progs) ? progs : []));
-    Alert.alert("Program Added", `"${share.programName}" was added to your programs.`);
+    const words = acceptedWords(share.programName, accepted.again);
+    Alert.alert(words.title, words.body);
   }, [dropReceived]);
 
   /**
@@ -699,16 +704,15 @@ export default function TrainerProgramsScreen() {
   }, [router]);
 
   /** Send, on one I've taken: my copy as it stands now (I may have changed it
-   *  since), through the same sheet as Send a Program. */
+   *  since), the one its View opens, through the same sheet as Send a Program. */
   const handleSendOn = useCallback(async (s: SharedProgram) => {
     const progs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
     const origin = s.senderId ? `${s.senderId}|${s.programId}` : undefined;
-    const copy = progs.find(p => p.id === s.acceptedProgramId) ?? (origin ? progs.find(p => p.shareOrigin === origin) : undefined);
+    const copy = progs.find(p => p.id === s.acceptedProgramId) ?? copyFor(progs.filter(p => !!origin && p.shareOrigin === origin));
     if (!copy) {
       Alert.alert("Program not found", "The accepted program no longer exists in your library.");
       return;
     }
-    setPickedInSheet(false);
     handleProgramPicked(copy);
   }, [handleProgramPicked]);
 
@@ -884,12 +888,14 @@ export default function TrainerProgramsScreen() {
 
         <OfflineBanner />
 
-        <BounceButton onPress={() => setSendOpen(true)} needsConnection accessibilityLabel="Send a program">
-          <View style={[styles.sendBtn, { backgroundColor: ACCT }, darkGlow(styles.sendBtn, isDark)]}>
-            <SendIcon size={18} color="#fff" />
-            <Text style={styles.sendText}>Send a Program</Text>
-          </View>
-        </BounceButton>
+        <GlassButton brand pill grow size={PILL_H_SM} contentStyle={styles.sendContent} onPress={() => setSendOpen(true)} needsConnection accessibilityLabel="Send a program">
+          {ink => (
+            <>
+              <SendIcon size={18} color={ink} />
+              <Text style={[styles.sendText, { color: ink }]}>Send a Program</Text>
+            </>
+          )}
+        </GlassButton>
 
         {mine.toAccept.length > 0 ? (
           <>
@@ -998,22 +1004,14 @@ export default function TrainerProgramsScreen() {
         ) : null}
       </ScrollView>
 
-      <ProgramPickerSheet
-        visible={sendOpen}
-        title="Send a Program"
-        subtitle="Pick a program, then choose who receives it."
-        programs={myPrograms}
-        onPick={p => { setPickedInSheet(true); handleProgramPicked(p); }}
-        onClose={() => setSendOpen(false)}
-      />
       <RecipientPickerSheet
-        visible={pendingProgram !== null}
-        programName={pendingProgram?.name ?? ""}
+        visible={sendOpen || pendingProgram !== null}
+        programName={pendingProgram?.name ?? null}
         clients={clients}
         groups={recipientGroups}
         onConfirm={handleConfirmRecipients}
-        onClose={() => setPendingProgram(null)}
-        onBack={pickedInSheet ? () => setSendOpen(true) : undefined}
+        onClose={closeSend}
+        pick={sendOpen ? { programs: myPrograms, onPick: handleProgramPicked, onBack: () => setPendingProgram(null) } : undefined}
       />
       <RemoveReviewSheet
         review={removingReview}
@@ -1029,8 +1027,8 @@ const styles = StyleSheet.create({
   topGradient: { position: "absolute", left: 0, right: 0, zIndex: 5 },
   header: { flexDirection: "row", alignItems: "center", height: BACK_SIZE, marginBottom: 18 },
   screenTitle: { fontFamily: FontFamily.bold, fontSize: 22, textAlign: "center", flex: 1 },
-  sendBtn: { ...pill(PILL_H_SM), gap: 10, ...pillGlow(ACCT, 0.4) },
-  sendText: { fontFamily: FontFamily.bold, fontSize: 15, color: "#fff", letterSpacing: 0.2 },
+  sendContent: { gap: 10 },
+  sendText: { fontFamily: FontFamily.bold, fontSize: 15, letterSpacing: 0.2 },
   sectionLabel: { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 0.6, marginTop: 24, marginBottom: 8, marginLeft: 4 },
   avatarText: { fontFamily: FontFamily.bold, fontSize: 13 },
   emptyInner: { padding: 28, alignItems: "center", gap: 10 },

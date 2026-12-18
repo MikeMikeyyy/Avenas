@@ -9,22 +9,23 @@
 // Each run is a SheetPill with its status, length and workouts; a program run
 // more than once lists each run ("Push Pull Legs, 1st run"). One sheet for
 // every step, so the page never has two up at once, and a step moves on in
-// place rather than sliding away and back. While there's nothing to compare it
+// place rather than sliding away and back, the sheet gliding to its height
+// (components/trainer/SimpleSheet.tsx). While there's nothing to compare it
 // opens locked: a small chart of what comparing looks like and the two steps
 // comparing needs (user request, 2026-10-15, in place of hiding the button). A drag down on
 // its top closes it, the locked card's being all of it but Close (user
 // request, 2026-10-16).
 
-import { useEffect, useRef, useState } from "react";
-import { View, Text, StyleSheet, Modal, TouchableWithoutFeedback, ScrollView, Animated, Easing } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useState } from "react";
+import { View, Text, StyleSheet } from "react-native";
+import Reanimated from "react-native-reanimated";
 import SheetPill from "../SheetPill";
-import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "../SheetChrome";
+import { STEP_FADE } from "../SheetSteps";
+import SimpleSheet from "../trainer/SimpleSheet";
 import { Ionicons } from "@expo/vector-icons";
 import { ACCT, APP_DARK, APP_LIGHT, CUE_INK, CUE_INK_DARK, FontFamily, accentTextColor, compareBlue } from "../../constants/theme";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
 import { useTheme } from "../../contexts/ThemeContext";
-import { useSheetDrag } from "../../hooks/useSheetDrag";
 import { runDates, runName, runStatus, runSummary } from "../../utils/programCompare";
 import { sameRun, type ProgramRunView, type RunRef } from "../../utils/programRuns";
 
@@ -125,7 +126,7 @@ function LockedPreview({ readiness, forClient }: { readiness: Readiness; forClie
     },
   ];
   return (
-    <View>
+    <View style={styles.locked}>
       <Text style={[styles.other, styles.intro, { color: t.ts }]}>
         {forClient
           ? "Compare two of their programs week by week and lift by lift: the one they're on beside one they've finished, or two they've finished."
@@ -180,73 +181,36 @@ function LockedPreview({ readiness, forClient }: { readiness: Readiness; forClie
 export default function CompareSheet({ side, options, selected, other, todayYMD, locked, forClient, onPick, onBack, onClose }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
-  const insets = useSafeAreaInsets();
-  const [mounted, setMounted] = useState(false);
   // The step it's on, whether it opened locked, and whether the first pick was
-  // made in it (so the second offers Back), all kept through the slide-out.
-  const [shown, setShown] = useState<CompareSheetSide>("blue");
+  // made in it (so the second offers Back), all kept as it shuts. A new side is
+  // taken as it renders, rather than in an effect after. A step after another
+  // comes in with the sheets' fade (`moved`).
+  const [shown, setShown] = useState<CompareSheetSide>("first");
   const [shownLocked, setShownLocked] = useState<Readiness | null>(null);
   const [madeFirst, setMadeFirst] = useState(false);
-  // Up or on its way up: a new step while it is moves on in place.
-  const open = useRef(false);
-  // In state, not a ref's `.current`: read during render, a ref keeps the
-  // React Compiler off the whole sheet (hooks/useSheetDrag.ts).
-  const [slideY] = useState(() => new Animated.Value(600));
-  const [backdrop] = useState(() => new Animated.Value(0));
-  // A new side is taken as it renders, rather than in an effect after: the
-  // step it shows, and, opening from shut, whether it opened locked and
-  // whether the first pick was made in it.
+  const [moved, setMoved] = useState(false);
   const [wasSide, setWasSide] = useState<CompareSheetSide | null>(null);
   if (side !== wasSide) {
     setWasSide(side);
     if (side) {
       setShown(side);
+      setMoved(wasSide !== null);
       if (!wasSide) {
         setMadeFirst(side === "first");
         setShownLocked(locked);
-        setMounted(true);
       } else if (side === "first") setMadeFirst(true);
     }
   }
 
-  // The top of the card follows a finger down, as every sheet's handle does
-  // (hooks/useSheetDrag.ts): let go far enough down, or flicked, it closes,
-  // the slide-out below carrying on from where the finger left it; short of
-  // that it springs back.
-  const drag = useSheetDrag({ slideY, backdrop, onClose });
-
-  useEffect(() => {
-    if (side) {
-      if (open.current) return;
-      open.current = true;
-      slideY.setValue(600);
-      backdrop.setValue(0);
-      Animated.parallel([
-        Animated.timing(slideY, { toValue: 0, duration: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(backdrop, { toValue: 1, duration: 320, easing: Easing.out(Easing.ease), useNativeDriver: true }),
-      ]).start();
-    } else if (open.current) {
-      open.current = false;
-      Animated.parallel([
-        Animated.timing(slideY, { toValue: 600, duration: 260, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(backdrop, { toValue: 0, duration: 220, easing: Easing.in(Easing.ease), useNativeDriver: true }),
-      ]).start(() => {
-        // Taken away when it's down, and also when anything but opening again
-        // cuts the slide short: a sheet cut short used to stay up for good.
-        if (!open.current) setMounted(false);
-      });
-    }
-  }, [side, slideY, backdrop]);
-
   // The first pick moves the sheet on to the second. Any other opens nothing
   // else, so it lands at once, under the sheet sliding away.
-  const choose = (ref: RunRef) => {
+  const choose = (ref: RunRef, close: () => void) => {
     if (shown === "first") {
       onPick(ref);
       return;
     }
     if (!sameRun(ref, selected)) onPick(ref);
-    onClose();
+    close();
   };
 
   const cue = isDark ? CUE_INK_DARK : CUE_INK;
@@ -255,7 +219,6 @@ export default function CompareSheet({ side, options, selected, other, todayYMD,
   const otherSide = markerSide === "blue" ? "green" : "blue";
   const title = shownLocked ? "Compare programs" : shown === "first" ? "Compare" : shown === "blue" ? "Compare with" : "Show in green";
   const greenNote = forClient ? "Their current program, or one they've finished." : "Your current program, or one you've finished.";
-  const backShown = shown === "blue" && madeFirst && !shownLocked;
   // The other side as the header has it: a finished run by its dates, which
   // tells two of one name apart, the one going by where it's up to.
   const when = (v: ProgramRunView) => {
@@ -263,96 +226,81 @@ export default function CompareSheet({ side, options, selected, other, todayYMD,
     const s = runStatus(v, todayYMD);
     return `${s.charAt(0).toLowerCase()}${s.slice(1)}`;
   };
+  const step = shownLocked ? "locked" : shown;
+  const entering = moved ? STEP_FADE : undefined;
 
   return (
-    <Modal visible={mounted} transparent animationType="none" presentationStyle="overFullScreen" onRequestClose={onClose}>
-      {/* Sliding away, it takes no touches. A quick tap on its top sprang it
-          back up after the page had closed it, a sheet nothing could close
-          over a page that took no taps (user report, 2026-10-23), and a tap
-          on a row picked whichever row had slid under the finger. */}
-      <View style={{ flex: 1 }} pointerEvents={side ? "auto" : "none"}>
-        <TouchableWithoutFeedback onPress={onClose}>
-          <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: SHEET_DIM, opacity: backdrop }]} />
-        </TouchableWithoutFeedback>
-        <View style={styles.sheetWrap} pointerEvents="box-none">
-          <Animated.View
-            style={[styles.sheet, sheetSurface(t.bg), { paddingBottom: sheetFootGap(insets.bottom) + 16, transform: [{ translateY: slideY }] }]}
-          >
-            <SheetGlass />
-            {/* What takes the drag: the handle, the title and what's under it,
-                never the list, which scrolls, or a button. */}
-            <View {...drag}>
-              <View style={styles.handleWrap}>
-                <View style={styles.handle} />
-              </View>
-              <Text style={[styles.title, { color: t.tp }]}>{title}</Text>
-              {shownLocked ? (
-                <LockedPreview readiness={shownLocked} forClient={forClient} />
-              ) : shown === "first" ? (
-                <View style={styles.otherRow}>
-                  <Marker side="green" isDark={isDark} />
-                  <Text style={[styles.other, { color: t.ts }]}>Pick the first program. It shows in green.</Text>
-                </View>
-              ) : other ? (
-                <View style={styles.otherRow}>
-                  <Marker side={otherSide} isDark={isDark} />
-                  <Text style={[styles.other, { color: t.ts }]}>
-                    {`${shown === "blue" ? "" : "Compared with "}${runName(other)}, ${when(other)}`}
-                  </Text>
-                </View>
-              ) : null}
+    <SimpleSheet
+      visible={side !== null}
+      onClose={onClose}
+      stepKey={step}
+      // What takes the drag: the handle, the title and what's under it, never
+      // the list, which scrolls, or a button.
+      header={
+        <Reanimated.View key={step} entering={entering} style={styles.top}>
+          <Text style={[styles.title, { color: t.tp }]}>{title}</Text>
+          {shownLocked ? (
+            <LockedPreview readiness={shownLocked} forClient={forClient} />
+          ) : shown === "first" ? (
+            <View style={styles.otherRow}>
+              <Marker side="green" isDark={isDark} />
+              <Text style={[styles.other, { color: t.ts }]}>Pick the first program. It shows in green.</Text>
             </View>
-
-            {shownLocked ? null : (
-              <>
-                <ScrollView
-                  style={{ maxHeight: 420, marginHorizontal: -14, marginTop: 12 }}
-                  contentContainerStyle={{ paddingTop: 8, paddingBottom: 8, paddingHorizontal: 14, gap: 12 }}
-                  showsVerticalScrollIndicator={false}
-                >
-                  {options.map(v => {
-                    const sel = sameRun(v.ref, selected);
-                    return (
-                      <SheetPill
-                        key={`${v.ref.programId}|${v.ref.run}`}
-                        label={runName(v)}
-                        sub={v.finished ? runSummary(v, todayYMD) : `${runStatus(v, todayYMD)} · ${v.sessions.length} ${v.sessions.length === 1 ? "workout" : "workouts"}`}
-                        selected={sel}
-                        icon={() => <Marker side={markerSide} isDark={isDark} />}
-                        onPress={() => choose(v.ref)}
-                        accessibilityState={{ selected: sel }}
-                      />
-                    );
-                  })}
-                </ScrollView>
-
-                <Text style={[styles.note, { color: cue }]}>
-                  {shown === "blue" ? "A program shows here once it's finished." : greenNote}
-                </Text>
-              </>
-            )}
-            {backShown ? <SheetPill label="Back" onPress={onBack} style={{ marginTop: 16 }} /> : null}
-            <SheetPill label={shownLocked ? "Close" : "Cancel"} variant="cancel" onPress={onClose} style={{ marginTop: backShown ? 12 : 16 }} />
-            <SheetCloseButton onPress={onClose} />
-          </Animated.View>
+          ) : other ? (
+            <View style={styles.otherRow}>
+              <Marker side={otherSide} isDark={isDark} />
+              <Text style={[styles.other, { color: t.ts }]}>
+                {`${shown === "blue" ? "" : "Compared with "}${runName(other)}, ${when(other)}`}
+              </Text>
+            </View>
+          ) : null}
+        </Reanimated.View>
+      }
+      footer={close => (
+        <View style={styles.foot}>
+          {shownLocked ? null : (
+            <Text style={[styles.note, { color: cue }]}>
+              {shown === "blue" ? "A program shows here once it's finished." : greenNote}
+            </Text>
+          )}
+          {shown === "blue" && madeFirst && !shownLocked ? <SheetPill label="Back" onPress={onBack} /> : null}
+          <SheetPill label={shownLocked ? "Close" : "Cancel"} variant="cancel" onPress={close} />
         </View>
-      </View>
-    </Modal>
+      )}
+    >
+      {close => shownLocked ? null : (
+        <Reanimated.View key={step} entering={entering} style={styles.list}>
+          {options.map(v => {
+            const sel = sameRun(v.ref, selected);
+            return (
+              <SheetPill
+                key={`${v.ref.programId}|${v.ref.run}`}
+                label={runName(v)}
+                sub={v.finished ? runSummary(v, todayYMD) : `${runStatus(v, todayYMD)} · ${v.sessions.length} ${v.sessions.length === 1 ? "workout" : "workouts"}`}
+                selected={sel}
+                icon={() => <Marker side={markerSide} isDark={isDark} />}
+                onPress={() => choose(v.ref, close)}
+                accessibilityState={{ selected: sel }}
+              />
+            );
+          })}
+        </Reanimated.View>
+      )}
+    </SimpleSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  sheetWrap: { ...StyleSheet.absoluteFill, justifyContent: "flex-end" },
-  sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingTop: 4 },
-  // The grabber row, with the X beside it (SheetChrome).
-  handleWrap: { ...SHEET_TOP_ROW },
-  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: "rgba(128,128,128,0.4)" },
+  top: { paddingHorizontal: 20 },
+  list: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 8, gap: 12 },
+  foot: { paddingHorizontal: 20, paddingTop: 12, gap: 12 },
   title: { fontFamily: FontFamily.bold, fontSize: 18, marginTop: 4, marginLeft: 4 },
   otherRow: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 4, marginLeft: 4 },
   other: { flexShrink: 1, fontFamily: FontFamily.semibold, fontSize: 13 },
-  note: { fontFamily: FontFamily.regular, fontSize: 12, textAlign: "center", marginTop: 12 },
+  note: { fontFamily: FontFamily.regular, fontSize: 12, textAlign: "center", marginBottom: 4 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   ring: { width: 9, height: 9, borderRadius: 4.5, borderWidth: 2 },
+  locked: { paddingBottom: 4 },
   intro: { marginTop: 4, marginLeft: 4, lineHeight: 18 },
   legend: { flexDirection: "row", flexWrap: "wrap", columnGap: 16, rowGap: 6, marginTop: 18, marginLeft: 4 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 7 },

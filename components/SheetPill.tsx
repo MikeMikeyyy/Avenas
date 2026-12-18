@@ -6,11 +6,16 @@
 //            `compact`, a list of them inside a card, the card's button
 //            (cardButton: a pale fill and a hairline, since white on the white
 //            card didn't show)
-//   primary  accent fill + accent glow (the sheet's main action)
+//   primary  the app's green button (the sheet's main action): GlassButton's
+//            `brand`, the app icon's green and light blue behind glass
 //   danger   red fill + centred halo (Delete)
 //   cancel   the app's slate button, near-black in light mode and off-white in
 //            dark, like Complete Workout (Cancel). It was a translucent grey
 //            the sheet nearly swallowed (user decision, 2026-10-02).
+//
+// Off (nothing to confirm yet, or no signal), a pill's colour fades and its
+// words don't, so they can still be read (constants/theme.ts, "A button that's
+// off"): dark on light and white on dark, or grey on the default one.
 //
 // An on/off SETTING in a sheet is a SheetToggle (below), not one of these.
 
@@ -19,10 +24,11 @@ import { View, Text, StyleSheet, type StyleProp, type ViewStyle, type Accessibil
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import BounceButton from "./BounceButton";
-import { APP_DARK, APP_LIGHT, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_DARK, DANGER_BRIGHT, FontFamily } from "../constants/theme";
-import { cardButton, haloGlow, pill, pillGlow, PILL_H_SM, PILL_H_XS, PILL_SHADOW } from "../constants/buttons";
+import { APP_DARK, APP_LIGHT, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_DARK, DANGER_BRIGHT, FontFamily, fillInk } from "../constants/theme";
+import { cardButton, filledSurface, haloGlow, pill, PILL_H_SM, PILL_H_XS, PILL_SHADOW } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import AppSwitch from "./AppSwitch";
+import GlassButton from "./GlassButton";
 
 export type SheetPillVariant = "default" | "primary" | "danger" | "cancel";
 
@@ -36,14 +42,16 @@ interface Props {
   /** A second line under the label (a program's days). Makes the pill taller. */
   sub?: string;
   /** The second line's colour, a warning's in dangerTextColor (the Workout
-   *  tab's Choose a Program over a custom workout under way). */
+   *  tab's Choose a Program over a custom workout under way). Grey without it,
+   *  or the label's own on a pill with a colour. */
   subTint?: string;
   /** Label + icon colour on a default pill (Mark Complete in accent, etc.). */
   tint?: string;
   /** The current choice: accent label, accent ring and a tick right after the
    *  label, on its line (never centred against `sub` as well). */
   selected?: boolean;
-  /** Dimmed and inert (a confirm with nothing to confirm yet). */
+  /** Off (a confirm with nothing to confirm yet): faded, its words still to be
+   *  read, and it takes no taps. */
   disabled?: boolean;
   /** The action needs the server: dims while offline, and a tap says so
    *  (BounceButton's). */
@@ -68,16 +76,52 @@ export default function SheetPill({
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
 
-  const filled = variant === "primary" || variant === "danger";
-  const slate = variant === "cancel";
-  // On the slate, the page's own colours: white on near-black, navy on off-white.
-  const color = filled ? "#fff" : slate ? (isDark ? APP_DARK.bg : "#fff") : selected ? ACCT : (tint ?? t.tp);
-  const surface: ViewStyle =
-    variant === "primary" ? { backgroundColor: ACCT, ...pillGlow(ACCT, 0.4, isDark) }
-    : variant === "danger" ? { backgroundColor: DANGER_BRIGHT, ...haloGlow(DANGER_BRIGHT, 0.5, 6, isDark) }
-    : slate ? { backgroundColor: isDark ? BTN_SLATE_DARK : BTN_SLATE, ...PILL_SHADOW }
-    : compact ? cardButton(t)
-    : { backgroundColor: t.ctrl, ...PILL_SHADOW };
+  const words = (color: string) => (
+    <View style={s.label}>
+      {/* The icon, badge and tick ride on the label's own line, the line
+          under it centred beneath. Beside the whole column, a pill with a
+          `sub` had its tick centred between the two lines, past the end of
+          the longer one (user request, 2026-10-23: the Progress page's
+          program picker), and its icon floating between them, pushed out
+          by a longer line under it (user request, 2026-11-21: Save
+          Workout's bookmark, Choose a Program's). Without a `sub` it's the
+          same pill as before: icon, gap, label. */}
+      <View style={s.line}>
+        {icon?.(color)}
+        <Text style={[s.text, s.lineText, compact ? s.compactText : null, { color }]} numberOfLines={1}>{label}</Text>
+        {badge}
+        {selected ? <Ionicons name="checkmark-circle" size={compact ? 16 : 18} color={ACCT} /> : null}
+      </View>
+      {sub ? <Text style={[s.sub, { color: subTint ?? (variant === "default" ? t.ts : color) }]} numberOfLines={1}>{sub}</Text> : null}
+    </View>
+  );
+
+  if (variant === "primary") {
+    return (
+      <GlassButton
+        brand
+        pill
+        grow
+        size={sub ? TALL_H : compact ? PILL_H_XS : PILL_H_SM}
+        onPress={() => onPress?.()}
+        disabled={disabled}
+        needsConnection={needsConnection}
+        style={style}
+        contentStyle={compact ? s.compactFace : s.face}
+        accessibilityLabel={accessibilityLabel ?? (sub ? `${label}, ${sub}` : label)}
+        accessibilityRole={accessibilityRole}
+        accessibilityState={accessibilityState}
+      >
+        {words}
+      </GlassButton>
+    );
+  }
+
+  // The colour it's filled with and what goes with it, a shadow or a card
+  // button's hairline. The primary's are GlassButton's own.
+  const plain = variant === "default";
+  const fill = variant === "danger" ? DANGER_BRIGHT : variant === "cancel" ? (isDark ? BTN_SLATE_DARK : BTN_SLATE) : compact ? t.cardCtrl : t.ctrl;
+  const cast = variant === "danger" ? haloGlow(DANGER_BRIGHT, 0.5, 6, isDark) : plain && compact ? cardButton(t) : PILL_SHADOW;
 
   return (
     <BounceButton
@@ -88,31 +132,14 @@ export default function SheetPill({
       accessibilityRole={accessibilityRole}
       accessibilityState={disabled ? { ...accessibilityState, disabled: true } : accessibilityState}
     >
-      <View style={[
-        s.pill, surface,
-        compact ? s.compact : null,
-        sub ? s.tall : null,
-        selected ? s.selected : null,
-        disabled ? s.disabled : null,
-      ]}>
-        <View style={s.label}>
-          {/* The icon, badge and tick ride on the label's own line, the line
-              under it centred beneath. Beside the whole column, a pill with a
-              `sub` had its tick centred between the two lines, past the end of
-              the longer one (user request, 2026-10-23: the Progress page's
-              program picker), and its icon floating between them, pushed out
-              by a longer line under it (user request, 2026-11-21: Save
-              Workout's bookmark, Choose a Program's). Without a `sub` it's the
-              same pill as before: icon, gap, label. */}
-          <View style={s.line}>
-            {icon?.(color)}
-            <Text style={[s.text, s.lineText, compact ? s.compactText : null, { color }]} numberOfLines={1}>{label}</Text>
-            {badge}
-            {selected ? <Ionicons name="checkmark-circle" size={compact ? 16 : 18} color={ACCT} /> : null}
+      {blocked => {
+        const off = blocked || !!disabled;
+        return (
+          <View style={[s.pill, filledSurface(fill, cast, off), compact ? s.compact : null, sub ? s.tall : null, selected ? s.selected : null]}>
+            {words(!plain ? fillInk(fill, isDark, off) : off ? t.ts : selected ? ACCT : (tint ?? t.tp))}
           </View>
-          {sub ? <Text style={[s.sub, { color: subTint ?? t.ts }]} numberOfLines={1}>{sub}</Text> : null}
-        </View>
-      </View>
+        );
+      }}
     </BounceButton>
   );
 }
@@ -186,13 +213,17 @@ export function SheetToggle({ label, icon, value, onChange, outline = true }: {
   );
 }
 
+/** With a second line. */
+const TALL_H = 56;
+
 const s = StyleSheet.create({
   pill:         { ...pill(PILL_H_SM), gap: 8, paddingHorizontal: 20 },
-  tall:         { minHeight: 56, paddingVertical: 8 },
+  face:         { gap: 8, paddingHorizontal: 20 },
+  compactFace:  { gap: 8, paddingHorizontal: 16 },
+  tall:         { minHeight: TALL_H, paddingVertical: 8 },
   compact:      { minHeight: PILL_H_XS, paddingHorizontal: 16 },
   compactText:  { fontSize: 14 },
   selected:     { borderWidth: 1.5, borderColor: ACCT },
-  disabled:     { opacity: 0.35 },
   label:        { flexShrink: 1, alignItems: "center" },
   // The pill's own gap, so a pill without a `sub` looks just as it did.
   line:         { flexDirection: "row", alignItems: "center", gap: 8 },

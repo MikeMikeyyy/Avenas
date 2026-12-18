@@ -25,7 +25,7 @@ import Constants from "expo-constants";
 import { supabase } from "./supabase";
 import { getJSON, setJSON, removeKey } from "../utils/storage";
 import { loadNotificationPrefs } from "../utils/notifications";
-import { PUSH_CATEGORIES, type NotificationPrefs } from "../constants/notifications";
+import { PUSH_CATEGORIES, type NotificationCategory, type NotificationPrefs } from "../constants/notifications";
 
 /** The token this device last registered, so sign-out can delete exactly that
  *  row without another round-trip to Expo. Local-only, never synced. */
@@ -132,4 +132,16 @@ export async function unregisterPushToken(): Promise<void> {
   } catch (e) {
     warn("unregister", e);
   }
+}
+
+/**
+ * Runs `on` with the data of each push of `category` that arrives while the app
+ * is open, for a page showing what it's about. Returns the way to stop.
+ */
+export function onPushArrived(category: NotificationCategory, on: (data: Record<string, unknown>) => void): () => void {
+  const sub = Notifications.addNotificationReceivedListener(notification => {
+    const data = notification.request.content.data;
+    if (data?.category === category) on(data);
+  });
+  return () => sub.remove();
 }

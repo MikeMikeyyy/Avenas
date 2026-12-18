@@ -12,14 +12,12 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
 import { useTheme } from "../contexts/ThemeContext";
-import { useOffline } from "../contexts/ConnectivityContext";
 import NeuCard from "../components/NeuCard";
-import BounceButton from "../components/BounceButton";
+import PrimaryButton from "../components/PrimaryButton";
 import KeyboardDismissButton from "../components/KeyboardDismissButton";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 import { ABOVE_KEYBOARD_TOOLS } from "../constants/floatingBars";
-import { APP_DARK, APP_LIGHT, ACCT, BTN_SLATE, BTN_SLATE_DARK, FontFamily } from "../constants/theme";
-import { pill, PILL_H } from "../constants/buttons";
+import { APP_DARK, APP_LIGHT, ACCT, FontFamily } from "../constants/theme";
 import { oauthOnlyProvidersForEmail, sendPasswordResetCode, setNewPassword, verifyPasswordResetCode } from "../lib/auth";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -53,12 +51,7 @@ export default function ForgotPasswordScreen() {
   const router = useRouter();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
-  const offline = useOffline();
   const params = useLocalSearchParams<{ email?: string }>();
-
-  const btnBg = isDark ? BTN_SLATE_DARK : BTN_SLATE;
-  const btnContent = isDark ? APP_DARK.bg : APP_LIGHT.ctrl;
-  const btnShadow = isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.45)";
 
   const [email, setEmail] = useState(params.email ?? "");
   const [step, setStep] = useState<"email" | "code">("email");
@@ -197,13 +190,7 @@ export default function ForgotPasswordScreen() {
             </NeuCard>
 
             <View style={styles.ctaSection}>
-              <BounceButton onPress={onSend} needsConnection accessibilityRole="button" accessibilityLabel="Send code">
-                <View style={[styles.ctaWrap, { backgroundColor: btnBg, shadowColor: btnShadow }, (!canSend || offline) && styles.ctaDisabled]}>
-                  <View style={[styles.cta, { backgroundColor: btnBg }]}>
-                    <Text style={[styles.ctaText, { color: btnContent }]}>{busy ? "Please wait…" : "Send code"}</Text>
-                  </View>
-                </View>
-              </BounceButton>
+              <PrimaryButton short label={busy ? "Please wait…" : "Send code"} dark={isDark} disabled={!canSend} needsConnection onPress={onSend} accessibilityLabel="Send code" />
             </View>
           </>
         ) : (
@@ -257,13 +244,7 @@ export default function ForgotPasswordScreen() {
             </NeuCard>
 
             <View style={styles.ctaSection}>
-              <BounceButton onPress={onReset} needsConnection accessibilityRole="button" accessibilityLabel="Set new password">
-                <View style={[styles.ctaWrap, { backgroundColor: btnBg, shadowColor: btnShadow }, (!canReset || offline) && styles.ctaDisabled]}>
-                  <View style={[styles.cta, { backgroundColor: btnBg }]}>
-                    <Text style={[styles.ctaText, { color: btnContent }]}>{busy ? "Please wait…" : "Set new password"}</Text>
-                  </View>
-                </View>
-              </BounceButton>
+              <PrimaryButton short label={busy ? "Please wait…" : "Set new password"} dark={isDark} disabled={!canReset} needsConnection onPress={onReset} accessibilityLabel="Set new password" />
 
               {!verified && (
                 <>
@@ -303,10 +284,6 @@ const styles = StyleSheet.create({
   passwordInput: { flex: 1, paddingRight: 8 },
   eyeBtn:        { paddingHorizontal: 16, paddingVertical: 16, alignItems: "center", justifyContent: "center" },
   ctaSection:    { marginTop: 28, gap: 16 },
-  ctaWrap:       { borderRadius: 28, shadowOffset: { width: 4, height: 4 }, shadowOpacity: 0.5, shadowRadius: 8 },
-  ctaDisabled:   { opacity: 0.4 },
-  cta:           { ...pill(PILL_H) },
-  ctaText:       { fontFamily: FontFamily.bold, fontSize: 17, letterSpacing: 0.3 },
   hint:          { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18, textAlign: "center", marginTop: 4 },
   linkRow:       { alignItems: "center", paddingVertical: 4 },
   linkText:      { fontFamily: FontFamily.semibold, fontSize: 14 },

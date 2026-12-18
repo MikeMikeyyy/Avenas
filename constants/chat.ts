@@ -175,20 +175,22 @@ export const REPORT_REASONS: ReportReason[] = [
 ];
 
 /**
- * A logged report. Three kinds:
+ * A logged report. Four kinds:
  *   'user'    — the person in general
  *   'message' — one message (text snapshotted, since the row can be deleted)
  *   'profile' — their display name and/or photo (both snapshotted, since they
  *               are live fields the reported account can change immediately)
+ *   'post'    — one post or poll on a group's board (0081; its words
+ *               snapshotted as a message's are, in the same two fields)
  */
 export type Report = {
   id: string;
-  kind: "user" | "message" | "profile";
+  kind: "user" | "message" | "profile" | "post";
   /** The reported person's contact id (the message author for message reports). */
   contactId: string;
   contactName: string;
   reason: ReportReason;
-  /** Present for message reports. */
+  /** Present for message reports, and for a board's post (its id and words). */
   messageId?: string;
   messageText?: string;
   /** Present for profile reports — what the reporter actually saw when they

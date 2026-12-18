@@ -25,14 +25,14 @@ import * as Haptics from "expo-haptics";
 import { useFocusEffect, useRouter } from "expo-router";
 
 import NeuCard from "../NeuCard";
-import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import Avatar from "../Avatar";
 import UnreadBadge from "../UnreadBadge";
 import SearchField from "../SearchField";
 import PeopleIcon from "../icons/PeopleIcon";
 import { RemoveCircleButton, RemoveModeBar, RemoveModeButton } from "./RemoveMode";
-import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../constants/theme";
-import { darkGlow, pill, pillGlow, PILL_H_SM } from "../../constants/buttons";
+import { APP_DARK, APP_LIGHT, FontFamily, ACCT, ON_FILL } from "../../constants/theme";
+import { PILL_H_SM } from "../../constants/buttons";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useAuth } from "../../contexts/AuthContext";
 import { resolveMyTrainers } from "../../utils/roster";
@@ -183,11 +183,9 @@ export default function MyTrainersSection({ presenceById, unreadByPerson }: {
             <Text style={[styles.emptyBody, { color: t.ts }]}>
               Connect with a trainer to share programs and get feedback on your progress.
             </Text>
-            <BounceButton style={{ marginTop: 8 }} onPress={handleConnect}>
-              <View style={[styles.cta, { backgroundColor: ACCT }, darkGlow(styles.cta, isDark)]}>
-                <Text style={styles.ctaText}>Connect a Trainer</Text>
-              </View>
-            </BounceButton>
+            <GlassButton brand pill grow size={PILL_H_SM} style={{ marginTop: 8 }} contentStyle={styles.ctaContent} onPress={handleConnect}>
+              <Text style={styles.ctaText}>Connect a Trainer</Text>
+            </GlassButton>
           </View>
         </NeuCard>
       ) : (
@@ -335,8 +333,8 @@ const styles = StyleSheet.create({
   emptyIcon:    { width: 56, height: 56, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   emptyTitle:   { fontFamily: FontFamily.bold, fontSize: 16, textAlign: "center" },
   emptyBody:    { fontFamily: FontFamily.regular, fontSize: 13, textAlign: "center", lineHeight: 19 },
-  cta:          { ...pill(PILL_H_SM), paddingHorizontal: 22, ...pillGlow(ACCT, 0.4) },
-  ctaText:      { fontFamily: FontFamily.bold, fontSize: 14, color: "#fff" },
+  ctaContent:   { paddingHorizontal: 22 },
+  ctaText:      { fontFamily: FontFamily.bold, fontSize: 14, color: ON_FILL },
 
   trainerCard:  { flexDirection: "row", alignItems: "center", gap: 12, padding: 14 },
   avatarText:   { fontFamily: FontFamily.bold, fontSize: 16 },

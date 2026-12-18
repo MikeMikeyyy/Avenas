@@ -1172,17 +1172,13 @@ export class Lifter {
     };
     const prior = await this.readHistory();
     await this.run(async () => {
-      if (s.via === "workout") {
-        // persistCompletedWorkout: dates, then history, then the awards.
-        const dates = await getJSON<string[]>(WORKOUT_DATES_KEY, []);
-        if (!dates.includes(completed.date)) await setJSON(WORKOUT_DATES_KEY, [...dates, completed.date]);
-        await setJSON(WORKOUT_HISTORY_KEY, [completed, ...prior]);
-        await awardWorkoutAchievements(completed, prior, isKg);
-      } else {
-        await setJSON(WORKOUT_HISTORY_KEY, [completed, ...prior]);
-        await awardWorkoutAchievements(completed, prior, isKg);
-        const dates = await getJSON<string[]>(WORKOUT_DATES_KEY, []);
-        if (!dates.includes(completed.date)) await setJSON(WORKOUT_DATES_KEY, [...dates, completed.date]);
+      // Both screens' save (saveSessionToHistory, persistCompletedWorkout's
+      // and doSave's alike): dates, then history, then the awards.
+      const dates = await getJSON<string[]>(WORKOUT_DATES_KEY, []);
+      if (!dates.includes(completed.date)) await setJSON(WORKOUT_DATES_KEY, [...dates, completed.date]);
+      await setJSON(WORKOUT_HISTORY_KEY, [completed, ...prior]);
+      await awardWorkoutAchievements(completed, prior, isKg);
+      if (s.via === "journal") {
         if (s.programId) {
           const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
           const after = programsAfterPastLog(programs, {

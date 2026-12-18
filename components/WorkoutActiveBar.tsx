@@ -11,13 +11,14 @@ import { reportBarsReach, useFloatingBars } from "../hooks/useFloatingBars";
 import { useOpenWorkoutTimer } from "../hooks/useOpenWorkoutTimer";
 import { tabBarCollapse } from "../hooks/useTabBarCollapse";
 import { useUpNext } from "../hooks/useWorkoutTimerStore";
-import BounceButton from "./BounceButton";
 import TrashIcon from "./TrashIcon";
+import { BarGlass, barSurface } from "./BarSurface";
+import GlassButton, { GLASS } from "./GlassButton";
 import { RestActions, RestDrainLine, RestTime, formatRestTime, useRestProgress } from "./RestControls";
 import { upNextTail } from "../utils/workoutTimer";
 import { FontFamily, ACCT, APP_LIGHT, APP_DARK, CUE_INK, CUE_INK_DARK } from "../constants/theme";
 import {
-  BAR_INSET_X, BAR_RISE, BAR_SETTLE_MS, BAR_SHADOW, COLLAPSED_BAR_DROP, REST_DIVIDER_H, REST_SECTION_H, WORKOUT_BAR_H, barButtonFill,
+  BAR_BTN, BAR_INSET_X, BAR_RISE, BAR_SETTLE_MS, COLLAPSED_BAR_DROP, REST_DIVIDER_H, REST_SECTION_H, WORKOUT_BAR_H, barButtonFill,
   workoutBarReach,
 } from "../constants/floatingBars";
 
@@ -30,6 +31,8 @@ function fmtTime(secs: number): string {
   }
   return `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
 }
+
+const AnimatedPressable = Reanimated.createAnimatedComponent(Pressable);
 
 // The timer side's touch area reaches the bar's edges (its padding) and the gap
 // before the pause button, so a tap anywhere but the two buttons opens the workout.
@@ -97,7 +100,9 @@ export default function WorkoutActiveBar() {
     height: WORKOUT_BAR_H + (REST_SECTION_H + REST_DIVIDER_H) * restOpen.value,
   }));
   // The countdown fades in once there's room for it, and out before the edge
-  // reaches it.
+  // reaches it. Each part by itself, never the section they're in: Skip is
+  // glass, which is drawn wrongly in anything fading, so the buttons do their
+  // own going (RestActions' `open`).
   const restFade = useAnimatedStyle(() => ({
     opacity: interpolate(restOpen.value, [0.4, 1], [0, 1], Extrapolation.CLAMP),
   }));
@@ -131,40 +136,43 @@ export default function WorkoutActiveBar() {
     ]);
   };
 
-  const buttonFill = { backgroundColor: barButtonFill(isDark) };
+  const buttonFill = barButtonFill(isDark, GLASS);
 
   return (
     <Reanimated.View
       style={[styles.outer, animStyle]}
       pointerEvents={active ? "box-none" : "none"}
     >
-      {/* Two views, like the nav bar: the outer casts the shadow, the inner
-          clips (iOS drops a shadow on a view that clips). */}
-      <Reanimated.View style={[styles.bar, BAR_SHADOW, { backgroundColor: t.nav, borderColor: t.navEdge }, sizeStyle, pressStyle]}>
+      {/* Two views, like the nav bar: the outer casts the shadow (or holds the
+          glass), the inner clips (iOS drops a shadow on a view that clips). */}
+      <Reanimated.View style={[styles.bar, barSurface(isDark), sizeStyle, pressStyle]}>
+        <BarGlass radius={WORKOUT_BAR_H / 2} />
         <View style={styles.clip}>
-          <Reanimated.View style={[styles.restSection, restFade]} pointerEvents={resting ? "box-none" : "none"}>
+          <View style={styles.restSection} pointerEvents={resting ? "box-none" : "none"}>
             <View style={styles.restTop}>
-              {/* The time opens the timer on the rest. */}
-              <Pressable
-                style={styles.restOpen}
+              {/* The time opens the timer on the rest. It fades itself: in a
+                  fading view of its own it's laid out 0 high (RestTime takes
+                  its height from the one thing round it), and went missing. */}
+              <AnimatedPressable
+                style={[styles.restOpen, restFade]}
                 onPress={openTimer}
                 accessibilityRole="button"
                 accessibilityLabel={`Rest, ${formatRestTime(restDisplay)} left`}
                 accessibilityHint="Opens the timer"
               >
                 <RestTime seconds={restDisplay} size={24} isDark={isDark} />
-              </Pressable>
-              <RestActions isDark={isDark} />
+              </AnimatedPressable>
+              <RestActions isDark={isDark} open={resting} />
             </View>
             {upNext ? (
               // The name is what gives way; the set and its numbers stay whole.
-              <View style={styles.upNext} accessible accessibilityLabel={`Up next: ${upNext.exerciseName}, ${upNext.setLabel}`}>
+              <Reanimated.View style={[styles.upNext, restFade]} accessible accessibilityLabel={`Up next: ${upNext.exerciseName}, ${upNext.setLabel}`}>
                 <Text style={[styles.upNextLabel, { color: isDark ? CUE_INK_DARK : CUE_INK }]}>UP NEXT</Text>
                 <Text style={[styles.upNextName, { color: t.tp }]} numberOfLines={1}>{upNext.exerciseName}</Text>
                 <Text style={[styles.upNextTail, { color: isDark ? CUE_INK_DARK : CUE_INK }]} numberOfLines={1}>{upNextTail(upNext)}</Text>
-              </View>
+              </Reanimated.View>
             ) : null}
-          </Reanimated.View>
+          </View>
           <Reanimated.View style={[styles.divider, { backgroundColor: t.div }, restFade]} />
           {/* The countdown: the line between the rest and the workout's row,
               in the timer's gradient, draining from the right. */}
@@ -188,19 +196,18 @@ export default function WorkoutActiveBar() {
               <View style={[styles.dot, isPaused && styles.dotPaused]} />
               <Text style={[styles.timerText, { color: t.tp }]}>{fmtTime(elapsedSeconds)}</Text>
             </Pressable>
-            <BounceButton onPress={() => {
-              if (isPaused) resumeTimer();
-              else pauseTimer();
-            }}>
-              <View style={[styles.iconBtn, buttonFill]}>
-                <Ionicons name={isPaused ? "play" : "pause"} size={16} color={t.tp} />
-              </View>
-            </BounceButton>
-            <BounceButton onPress={handleDiscard}>
-              <View style={[styles.iconBtn, buttonFill]}>
-                <TrashIcon size={17} color={t.ts} />
-              </View>
-            </BounceButton>
+            {/* Grey behind clear glass, as Skip's green is. */}
+            <GlassButton
+              under={buttonFill}
+              size={BAR_BTN}
+              onPress={isPaused ? resumeTimer : pauseTimer}
+              accessibilityLabel={isPaused ? "Resume workout" : "Pause workout"}
+            >
+              <Ionicons name={isPaused ? "play" : "pause"} size={16} color={t.tp} />
+            </GlassButton>
+            <GlassButton under={buttonFill} size={BAR_BTN} onPress={handleDiscard} accessibilityLabel="Discard workout">
+              <TrashIcon size={17} color={GLASS ? t.tp : t.ts} />
+            </GlassButton>
           </View>
         </View>
       </Reanimated.View>
@@ -210,7 +217,7 @@ export default function WorkoutActiveBar() {
 
 const styles = StyleSheet.create({
   outer:      { position: "absolute", left: BAR_INSET_X, right: BAR_INSET_X },
-  bar:        { borderRadius: WORKOUT_BAR_H / 2, borderWidth: StyleSheet.hairlineWidth },
+  bar:        { borderRadius: WORKOUT_BAR_H / 2 },
   clip:       { ...StyleSheet.absoluteFill, borderRadius: WORKOUT_BAR_H / 2, overflow: "hidden" },
   // Everything stands on the bar's bottom edge, which stays put as it grows.
   restSection: {
@@ -234,5 +241,4 @@ const styles = StyleSheet.create({
   dot:        { width: 8, height: 8, borderRadius: 4, backgroundColor: ACCT },
   dotPaused:  { backgroundColor: "#F59E0B" },
   timerText:  { fontFamily: FontFamily.bold, fontSize: 18, letterSpacing: 0.5 },
-  iconBtn:    { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
 });

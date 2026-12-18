@@ -20,6 +20,7 @@
 // at the instant of upgrade is the one rare untouched case (noted, not handled).
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { inTurn } from "./storage";
 import { PROGRAMS_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
 import { UNIT_KEY, migrateWeightLbToKg } from "./units";
 
@@ -63,34 +64,38 @@ export function migrateProgramWeights(programs: SavedProgram[]): SavedProgram[] 
  */
 export async function runWeightUnitMigrationIfNeeded(): Promise<void> {
   try {
-    const done = await AsyncStorage.getItem(WEIGHT_KG_MIGRATION_KEY);
-    if (done === "1") return;
+    // In its turn with every other change to the lists (utils/storage.ts
+    // inTurn): run before anything else is drawn, but never side by side.
+    await inTurn(async () => {
+      const done = await AsyncStorage.getItem(WEIGHT_KG_MIGRATION_KEY);
+      if (done === "1") return;
 
-    const unit = await AsyncStorage.getItem(UNIT_KEY);
-    if (unit !== "lbs") {
-      // kg / default — already canonical. Just record that we've handled it.
-      await AsyncStorage.setItem(WEIGHT_KG_MIGRATION_KEY, "1");
-      return;
-    }
+      const unit = await AsyncStorage.getItem(UNIT_KEY);
+      if (unit !== "lbs") {
+        // kg / default — already canonical. Just record that we've handled it.
+        await AsyncStorage.setItem(WEIGHT_KG_MIGRATION_KEY, "1");
+        return;
+      }
 
-    const [histRaw, progRaw] = await Promise.all([
-      AsyncStorage.getItem(WORKOUT_HISTORY_KEY),
-      AsyncStorage.getItem(PROGRAMS_KEY),
-    ]);
+      const [histRaw, progRaw] = await Promise.all([
+        AsyncStorage.getItem(WORKOUT_HISTORY_KEY),
+        AsyncStorage.getItem(PROGRAMS_KEY),
+      ]);
 
-    const pairs: [string, string][] = [];
-    if (histRaw) {
-      const history: CompletedWorkout[] = JSON.parse(histRaw);
-      pairs.push([WORKOUT_HISTORY_KEY, JSON.stringify(migrateHistoryWeights(history))]);
-    }
-    if (progRaw) {
-      const programs: SavedProgram[] = JSON.parse(progRaw);
-      pairs.push([PROGRAMS_KEY, JSON.stringify(migrateProgramWeights(programs))]);
-    }
-    pairs.push([WEIGHT_KG_MIGRATION_KEY, "1"]);
+      const pairs: [string, string][] = [];
+      if (histRaw) {
+        const history: CompletedWorkout[] = JSON.parse(histRaw);
+        pairs.push([WORKOUT_HISTORY_KEY, JSON.stringify(migrateHistoryWeights(history))]);
+      }
+      if (progRaw) {
+        const programs: SavedProgram[] = JSON.parse(progRaw);
+        pairs.push([PROGRAMS_KEY, JSON.stringify(migrateProgramWeights(programs))]);
+      }
+      pairs.push([WEIGHT_KG_MIGRATION_KEY, "1"]);
 
-    // Single batched write: converted data + flag commit together.
-    await AsyncStorage.multiSet(pairs);
+      // Single batched write: converted data + flag commit together.
+      await AsyncStorage.multiSet(pairs);
+    });
   } catch (e) {
     if (__DEV__) console.warn("[avenas] weight unit migration", e);
   }

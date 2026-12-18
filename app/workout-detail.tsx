@@ -22,7 +22,7 @@ import MaskedView from "../components/MaskedView";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFloatingBarsReach, usePinnedLift } from "../hooks/useFloatingBars";
-import { useRouter, useLocalSearchParams } from "expo-router";
+import { useRouter, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -40,8 +40,8 @@ import TrashIcon from "../components/TrashIcon";
 import TimeEditSheet from "../components/TimeEditSheet";
 import WorkoutAchievements from "../components/WorkoutAchievements";
 import { stampSession } from "../components/TimeWheelPicker";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, DANGER_BRIGHT, accentTextColor, dangerTextColor, dropTextColor } from "../constants/theme";
-import { cardButton, CARD_BUTTON_BORDER, darkGlow, haloGlow, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../constants/buttons";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, DANGER_BRIGHT, ON_FILL, accentTextColor, dangerTextColor, dropTextColor } from "../constants/theme";
+import { cardButton, CARD_BUTTON_BORDER, darkGlow, PILL_RADIUS, PILL_SHADOW, setInputSurface } from "../constants/buttons";
 import { ABOVE_KEYBOARD_TOOLS, scrollEndPadding } from "../constants/floatingBars";
 import { SessionCueLine, SkippedRow } from "../components/ChangeCue";
 import { sessionChanges } from "../utils/exerciseChanges";
@@ -55,6 +55,8 @@ import {
 } from "../constants/programs";
 import { CUSTOM_KEY, type CustomExercise } from "../constants/exercises";
 import { scheduleCloudPush } from "../lib/syncManager";
+import { inTurn, readList, writeList } from "../utils/storage";
+import { sayNotSaved } from "../utils/saveFailed";
 import { noteDeleted } from "../utils/syncLocal";
 import { reopenIfUnfinished } from "../utils/programFinish";
 import { useUnit } from "../contexts/UnitContext";
@@ -86,6 +88,8 @@ import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 const WARMUP_ORANGE = "#ffbf0f";
 /** The floating + while editing, a size up from the buttons at the top. */
 const ADD_SIZE = 44;
+/** The session notes card's tick, which saves them and shuts the card. */
+const NOTES_TICK = 32;
 /** A date / time chip's height: its 18pt line, 6pt above and below. */
 const META_CHIP_H = 30;
 const MONTH_SHORT = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -225,6 +229,37 @@ function ExpandablePanel({ expanded, children, duration = 280, clip = false }: {
     </View>
   );
 }
+
+// ─── Writes ────────────────────────────────────────────────────────────────────
+
+// This page's writes to the history (a save, the session notes, the notes
+// saved as the page goes, a delete) each take their turn with every other
+// change to the lists (utils/storage.ts inTurn): two at once, the second
+// landed over the first and took its change away. A write as the page goes
+// still waits its turn.
+
+/** One session of the history changed as it's stored now, so a change made
+ *  to it elsewhere since the page read it stays (its saved workout, another
+ *  phone's edit). Nothing written when it's gone or unchanged. Throws if
+ *  storage does. */
+function changeSavedSession(id: string, change: (w: CompletedWorkout) => CompletedWorkout): Promise<void> {
+  return inTurn(async () => {
+    const history = await readList<CompletedWorkout>(WORKOUT_HISTORY_KEY);
+    let changed = false;
+    const next = history.map(w => {
+      if (w.id !== id) return w;
+      const c = change(w);
+      if (c !== w) changed = true;
+      return c;
+    });
+    if (!changed) return;
+    await writeList(WORKOUT_HISTORY_KEY, next);
+    scheduleCloudPush();
+  });
+}
+
+/** Session notes as they're saved: none when only spaces. */
+const notesToSave = (typed: string): string | undefined => (typed.trim() ? typed : undefined);
 
 // ─── WorkoutDetailScreen ───────────────────────────────────────────────────────
 
@@ -433,10 +468,16 @@ export default function WorkoutDetailScreen() {
 
   // The three writers below all target THIS account's history, so each refuses
   // a client's workout outright rather than relying on its button being hidden.
-  const handleSave = async () => {
-    if (!workout || readOnly) return;
+  // True once it's saved. One that fails leaves the page editing, everything
+  // typed still there, and leaving asks first (the guard below).
+  const handleSave = async (): Promise<boolean> => {
+    if (!workout || readOnly) return false;
     const updated = {
       ...workout,
+      // The notes as they're typed, the box still open or not: a save
+      // carried the ones saved before, and a blur's save of them racing it
+      // could be written away.
+      sessionNotes: notesToSave(editedSessionNotes),
       // display units → canonical kg. A filled set on a logged workout was
       // performed, so mark it done on save — progress stats only count done
       // working sets, and this edit view has no checkbox (sets added here or
@@ -457,16 +498,20 @@ export default function WorkoutDetailScreen() {
       completedAt: editedCompletedAt || workout.completedAt,
       durationSeconds: editedDurationSeconds,
     };
-    const raw = await AsyncStorage.getItem(WORKOUT_HISTORY_KEY);
-    const history: CompletedWorkout[] = raw ? JSON.parse(raw) : [];
-    await AsyncStorage.setItem(
-      WORKOUT_HISTORY_KEY,
-      JSON.stringify(history.map(w => w.id === updated.id ? updated : w))
-    );
-    scheduleCloudPush();
+    const { exercises, sessionNotes, completedAt, durationSeconds } = updated;
+    try {
+      await changeSavedSession(updated.id, w => ({ ...w, exercises, sessionNotes, completedAt, durationSeconds }));
+    } catch (e) {
+      // Still editing, every change on the page, to save again.
+      if (__DEV__) console.warn("[avenas]", "handleSave", WORKOUT_HISTORY_KEY, e);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      sayNotSaved("your changes", { kept: true });
+      return false;
+    }
     setWorkout(updated);
     savedKeys.current = editedKeys;
     setIsEditing(false);
+    return true;
   };
 
   const handleCancel = () => {
@@ -494,15 +539,15 @@ export default function WorkoutDetailScreen() {
             // Recorded first, so the delete reaches the account's other phone
             // and no merge brings the session back (utils/syncLocal.ts).
             await noteDeleted("workouts", [workout]);
-            const raw = await AsyncStorage.getItem(WORKOUT_HISTORY_KEY);
-            const history: CompletedWorkout[] = raw ? JSON.parse(raw) : [];
-            const updated = history.filter(w => w.id !== workout.id);
-            await AsyncStorage.setItem(WORKOUT_HISTORY_KEY, JSON.stringify(updated));
-            if (!updated.some(w => w.date === workout.date)) {
-              const dRaw = await AsyncStorage.getItem(WORKOUT_DATES_KEY);
-              const dates: string[] = dRaw ? JSON.parse(dRaw) : [];
-              await AsyncStorage.setItem(WORKOUT_DATES_KEY, JSON.stringify(dates.filter(d => d !== workout.date)));
-            }
+            await inTurn(async () => {
+              const history = await readList<CompletedWorkout>(WORKOUT_HISTORY_KEY);
+              const updated = history.filter(w => w.id !== workout.id);
+              await writeList(WORKOUT_HISTORY_KEY, updated);
+              if (!updated.some(w => w.date === workout.date)) {
+                const dates = await readList<string>(WORKOUT_DATES_KEY);
+                await writeList(WORKOUT_DATES_KEY, dates.filter(d => d !== workout.date));
+              }
+            });
             scheduleCloudPush();
             // The program's last session, which ended it: picked back up while
             // its last day hasn't gone by (utils/programFinish.ts).
@@ -516,21 +561,39 @@ export default function WorkoutDetailScreen() {
 
   // Persist just the session notes back to history (independent of the exercise
   // save flow). Reads the latest history so it never clobbers other edits, and
-  // mirrors the change into local `workout` state so handleSave's `...workout`
-  // carries it forward. No-ops when nothing changed to avoid spurious sync pushes.
+  // mirrors the change into local `workout` state. No-ops when nothing changed
+  // to avoid spurious sync pushes. Saved too as the page goes (below).
   const persistSessionNotes = async (value: string) => {
     if (!workout || readOnly) return;
-    const next = value.trim() ? value : undefined;
+    const next = notesToSave(value);
     if ((workout.sessionNotes ?? "") === (next ?? "")) return;
-    const raw = await AsyncStorage.getItem(WORKOUT_HISTORY_KEY);
-    const history: CompletedWorkout[] = raw ? JSON.parse(raw) : [];
-    await AsyncStorage.setItem(
-      WORKOUT_HISTORY_KEY,
-      JSON.stringify(history.map(w => (w.id === workout.id ? { ...w, sessionNotes: next } : w))),
-    );
-    scheduleCloudPush();
+    try {
+      await changeSavedSession(workout.id, w => ((w.sessionNotes ?? "") === (next ?? "") ? w : { ...w, sessionNotes: next }));
+    } catch (e) {
+      // Still in the box, and tried again as the page goes.
+      if (__DEV__) console.warn("[avenas]", "persistSessionNotes", WORKOUT_HISTORY_KEY, e);
+      sayNotSaved("your notes", { kept: true });
+      return;
+    }
     setWorkout(prev => (prev ? { ...prev, sessionNotes: next } : prev));
   };
+
+  // Session notes typed and not yet saved as the page goes (Back with the box
+  // still open, whose blur never came): saved then, as its tick or a blur
+  // would have. They were lost.
+  const notesAsLeft = useRef<{ id: string; notes: string | undefined } | null>(null);
+  useLayoutEffect(() => {
+    notesAsLeft.current = workout && !readOnly ? { id: workout.id, notes: notesToSave(editedSessionNotes) } : null;
+  });
+  useEffect(() => () => {
+    const left = notesAsLeft.current;
+    if (!left) return;
+    changeSavedSession(left.id, w => ((w.sessionNotes ?? "") === (left.notes ?? "") ? w : { ...w, sessionNotes: left.notes }))
+      .catch(e => {
+        if (__DEV__) console.warn("[avenas]", "notesAsLeft", WORKOUT_HISTORY_KEY, e);
+        sayNotSaved("your notes");
+      });
+  }, []);
 
   const openSessionNotes = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -668,6 +731,29 @@ export default function WorkoutDetailScreen() {
     }
   }, []);
 
+  // Leaving with edits not saved (Back, a swipe back) asks first, as the
+  // program builder does: every number changed went without a word.
+  // usePreventRemove holds the page while it would ask; Discard, or a Save
+  // that lands, lets it go.
+  const [leaving, setLeaving] = useState(false);
+  const editsUnsaved = isEditing && !!workout && !readOnly && (
+    JSON.stringify(editedExercises) !== JSON.stringify(exToDisplay(workout.exercises))
+    || JSON.stringify(editedIsIsometric) !== JSON.stringify(workout.exercises.map(e => !!e.isIsometric))
+    || (editedCompletedAt || workout.completedAt) !== workout.completedAt
+    || editedDurationSeconds !== workout.durationSeconds
+  );
+  usePreventRemove(!leaving && editsUnsaved, ({ repeat }) => {
+    Alert.alert(
+      "Unsaved Changes",
+      "Would you like to save your changes or discard them?",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Discard", style: "destructive", onPress: () => { setLeaving(true); repeat(); } },
+        { text: "Save", onPress: () => { void handleSave().then(saved => { if (saved) { setLeaving(true); repeat(); } }); } },
+      ],
+    );
+  });
+
   const exercises = workout ? (isEditing ? editedExercises : exToDisplay(workout.exercises)) : [];
   // Each card's place in its superset (the line joining them), and each
   // member's line in the reorder sheet.
@@ -712,8 +798,8 @@ export default function WorkoutDetailScreen() {
             <GlassButton onPress={handleCancel} size={BACK_SIZE} accessibilityLabel="Cancel editing">
               <Ionicons name="close" size={22} color={t.tp} />
             </GlassButton>
-            <GlassButton tint={ACCT} onPress={handleSave} size={BACK_SIZE} accessibilityLabel="Save changes" solidStyle={[styles.saveGlow, darkGlow(styles.saveGlow, isDark)]}>
-              <Ionicons name="checkmark" size={22} color="#fff" />
+            <GlassButton brand onPress={handleSave} size={BACK_SIZE} accessibilityLabel="Save changes">
+              <Ionicons name="checkmark" size={22} color={ON_FILL} />
             </GlassButton>
           </>
         ) : (
@@ -784,11 +870,9 @@ export default function WorkoutDetailScreen() {
                   <View style={styles.sessionNotesInner}>
                     <View style={styles.sessionNotesHeader}>
                       <Text style={[styles.sessionNotesTitle, { color: t.tp }]}>Session Notes</Text>
-                      <BounceButton onPress={closeSessionNotes} accessibilityLabel="Save session notes">
-                        <View style={[styles.notesTickBtn, darkGlow(styles.notesTickBtn, isDark)]}>
-                          <Ionicons name="checkmark" size={18} color="#fff" />
-                        </View>
-                      </BounceButton>
+                      <GlassButton brand size={NOTES_TICK} onPress={closeSessionNotes} accessibilityLabel="Save session notes">
+                        <Ionicons name="checkmark" size={18} color={ON_FILL} />
+                      </GlassButton>
                     </View>
                     <TextInput
                       ref={r => { sessionNotesRef.current = r; }}
@@ -1134,13 +1218,14 @@ export default function WorkoutDetailScreen() {
                                   ]
                                 );
                               },
-                              icon: <TrashIcon size={13} color={DANGER_BRIGHT} />,
+                              icon: <TrashIcon size={13} color={ON_FILL} />,
                               label: "Remove",
-                              color: DANGER_BRIGHT,
+                              color: ON_FILL,
+                              danger: true,
                             },
-                          ].map(({ onPress, icon, label, color }) => (
+                          ].map(({ onPress, icon, label, color, danger }) => (
                             <TouchableOpacity key={label} onPress={onPress} activeOpacity={0.8} style={{ flex: 1 }}>
-                              <View style={[styles.editChip, cardButton(t)]}>
+                              <View style={[styles.editChip, cardButton(t), danger && styles.editChipDanger]}>
                                 {icon}
                                 <Text style={[styles.editChipText, { color }]}>{label}</Text>
                               </View>
@@ -1174,13 +1259,12 @@ export default function WorkoutDetailScreen() {
       {isEditing && (
         <Reanimated.View style={[{ position: "absolute", left: 20, bottom: insets.bottom + 24, zIndex: 6 }, pinnedStyle]}>
           <GlassButton
-            tint={ACCT}
-            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setAddingExercise(true); }}
+            brand
+            onPress={() => setAddingExercise(true)}
             size={ADD_SIZE}
             accessibilityLabel="Add exercise"
-            solidStyle={[styles.addGlow, darkGlow(styles.addGlow, isDark)]}
           >
-            <Ionicons name="add" size={24} color="#fff" />
+            <Ionicons name="add" size={24} color={ON_FILL} />
           </GlassButton>
         </Reanimated.View>
       )}
@@ -1301,8 +1385,6 @@ export default function WorkoutDetailScreen() {
 const styles = StyleSheet.create({
   topGradient: { position: "absolute", left: 0, right: 0, zIndex: 5 },
   // The solid tick's and +'s glows: the glass ones are lit by the glass.
-  saveGlow:    haloGlow(ACCT),
-  addGlow:     haloGlow(ACCT, 0.6, 12),
 
   title: { fontFamily: FontFamily.bold, fontSize: 26, marginBottom: 4 },
   unitNote: { fontFamily: FontFamily.regular, fontSize: 12, marginTop: 6 },
@@ -1357,6 +1439,8 @@ const styles = StyleSheet.create({
   // A button inside the exercise card (cardButton), a point less padding for
   // its hairline.
   editChip:     { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 10 - CARD_BUTTON_BORDER, paddingHorizontal: 8 - CARD_BUTTON_BORDER, borderRadius: PILL_RADIUS },
+  // Remove: red with white words, as every delete button.
+  editChipDanger: { backgroundColor: DANGER_BRIGHT, borderColor: DANGER_BRIGHT },
   editChipText: { fontFamily: FontFamily.semibold, fontSize: 12 },
 
   scrollTitleRow: { flexDirection: "row", alignItems: "center", height: BACK_SIZE, marginBottom: 16 },
@@ -1370,7 +1454,6 @@ const styles = StyleSheet.create({
   // The workout page's topIconBtn: the circle the button draws in t.ctrl.
   notesIconBtn:        { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   // Same green save-tick as the live workout page's notes card.
-  notesTickBtn:        { width: 32, height: 32, borderRadius: 16, backgroundColor: ACCT, alignItems: "center", justifyContent: "center", shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.5, shadowRadius: 6 },
   notesTogglePlus:     { position: "absolute", top: -4, right: -6, backgroundColor: ACCT, borderRadius: 7, width: 14, height: 14, alignItems: "center", justifyContent: "center" },
   notesTogglePlusText: { color: "#fff", fontSize: 10, fontFamily: FontFamily.bold, lineHeight: 14 },
   sessionNotesInner:   { padding: 16 },

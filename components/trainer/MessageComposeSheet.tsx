@@ -14,7 +14,7 @@
 // what was said.
 
 import { useEffect, useMemo, useState } from "react";
-import { Alert, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { Alert, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
@@ -22,13 +22,13 @@ import SimpleSheet from "./SimpleSheet";
 import PersonRow, { PERSON_AVATAR, Tick } from "./PersonRow";
 import VoiceRecorderBar from "./VoiceRecorderBar";
 import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import FoldAway from "../FoldAway";
 import SendIcon from "../icons/SendIcon";
 import MicIcon from "../icons/MicIcon";
 import { useVoiceRecorder } from "../../hooks/useVoiceRecorder";
 import type { RecordedVoice } from "../../lib/voiceAudio";
 import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../constants/theme";
-import { darkGlow } from "../../constants/buttons";
 import { CARD_META } from "../../constants/cards";
 import { useTheme } from "../../contexts/ThemeContext";
 import type { ChatContact } from "../../constants/chat";
@@ -156,18 +156,16 @@ export default function MessageComposeSheet({ visible, contacts, onSend, onSendV
             />
           </View>
           {/* The mic records a voice message, there while the box is empty. */}
-          <FoldAway shown={voiceOn && !text.trim()} size={44} gap={styles.inputBar.gap}>
+          <FoldAway shown={voiceOn && !text.trim()} size={SEND_SIZE} gap={styles.inputBar.gap}>
             <BounceButton onPress={() => { void recorder.start(); }} accessibilityRole="button" accessibilityLabel="Record a voice message">
               <View style={[styles.micBtn, { backgroundColor: t.ctrl, borderColor: t.div }]}>
                 <MicIcon size={20} color={t.ts} />
               </View>
             </BounceButton>
           </FoldAway>
-          <TouchableOpacity onPress={handleSend} disabled={!canSend} activeOpacity={0.8} accessibilityLabel={ctaLabel} accessibilityRole="button">
-            <View style={[styles.sendBtn, { backgroundColor: ACCT, opacity: canSend ? 1 : 0.4 }, darkGlow(styles.sendBtn, isDark)]}>
-              <SendIcon size={18} color="#fff" />
-            </View>
-          </TouchableOpacity>
+          <GlassButton brand size={SEND_SIZE} onPress={handleSend} disabled={!canSend} accessibilityLabel={ctaLabel}>
+            {ink => <SendIcon size={18} color={ink} />}
+          </GlassButton>
         </View>
       )}
     >
@@ -224,6 +222,9 @@ export default function MessageComposeSheet({ visible, contacts, onSend, onSendV
   );
 }
 
+/** The mic's and the send's circles, beside the box. */
+const SEND_SIZE = 44;
+
 const styles = StyleSheet.create({
   header:       { paddingHorizontal: 24, paddingBottom: 14 },
   title:        { fontFamily: FontFamily.bold, fontSize: 20 },
@@ -241,5 +242,4 @@ const styles = StyleSheet.create({
   micBtn:       { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   composeBox:   { flex: 1, borderRadius: 22, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 10, minHeight: 48, maxHeight: MSG_INPUT_MAX_H + 20, justifyContent: "center" },
   composeInput: { fontFamily: FontFamily.regular, fontSize: 15, maxHeight: MSG_INPUT_MAX_H },
-  sendBtn:      { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", shadowColor: ACCT, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 6 },
 });

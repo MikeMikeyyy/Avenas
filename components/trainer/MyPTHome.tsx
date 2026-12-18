@@ -26,6 +26,7 @@ import MaskedView from "../MaskedView";
 import FadeScreen from "../FadeScreen";
 import NeuCard from "../NeuCard";
 import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import Avatar from "../Avatar";
 import UnreadBadge from "../UnreadBadge";
 import OfflineBanner from "../OfflineBanner";
@@ -65,9 +66,9 @@ import {
   compareBlue,
   compareBlueText,
   replacedTextColor,
-  dangerTextColor,
+  dangerTextColor, ON_FILL,
 } from "../../constants/theme";
-import { cardButton, darkGlow, pill, pillGlow, PILL_H_SM } from "../../constants/buttons";
+import { cardButton, pill, PILL_H_SM } from "../../constants/buttons";
 import { CARD_META, CARD_TITLE, SUMMARY_ROW } from "../../constants/cards";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useAuth } from "../../contexts/AuthContext";
@@ -410,11 +411,9 @@ export default function MyPTHome() {
               <Text style={[styles.emptyBody, { color: t.ts }]}>
                 Connect with a personal trainer to share programs and get feedback on your progress.
               </Text>
-              <BounceButton style={{ marginTop: 8 }} onPress={() => router.navigate("/connect")}>
-                <View style={[styles.cta, { backgroundColor: ACCT }, darkGlow(styles.cta, isDark)]}>
-                  <Text style={styles.ctaText}>Connect a Trainer</Text>
-                </View>
-              </BounceButton>
+              <GlassButton brand pill grow size={PILL_H_SM} style={{ marginTop: 8 }} contentStyle={styles.ctaContent} onPress={() => router.navigate("/connect")}>
+                <Text style={styles.ctaText}>Connect a Trainer</Text>
+              </GlassButton>
             </View>
           </NeuCard>
         ) : (
@@ -473,17 +472,24 @@ export default function MyPTHome() {
                     <UnreadBadge count={unreadFromTrainer} style={styles.heroBadge} />
                   </View>
                 </BounceButton>
-                <BounceButton
+                <GlassButton
+                  brand
+                  pill
+                  grow
+                  size={PILL_H_SM}
                   style={{ flex: 1 }}
+                  contentStyle={styles.heroContent}
                   onPress={() => setSendOpen(true)}
                   needsConnection
                   accessibilityLabel={`Send a program to ${pt.name} for review`}
                 >
-                  <View style={[styles.heroBtn, { backgroundColor: ACCT, ...pillGlow(ACCT, 0.4, isDark) }]}>
-                    <SendIcon size={16} color="#fff" />
-                    <Text style={[styles.heroBtnText, { color: "#fff" }]}>Send for Review</Text>
-                  </View>
-                </BounceButton>
+                  {ink => (
+                    <>
+                      <SendIcon size={16} color={ink} />
+                      <Text style={[styles.heroBtnText, { color: ink }]}>Send for Review</Text>
+                    </>
+                  )}
+                </GlassButton>
               </View>
             </View>
           </NeuCard>
@@ -603,6 +609,7 @@ const styles = StyleSheet.create({
   // Inside the trainer's card: Message is the card's button (cardButton),
   // Send for Review glows green.
   heroBtn: { ...pill(PILL_H_SM), gap: 8 },
+  heroContent: { gap: 8 },
   heroBtnText: { fontFamily: FontFamily.bold, fontSize: 14 },
   heroBadge: { position: "absolute", top: -5, right: -3 },
   // The mute bell, in the card's top right corner, in points.
@@ -632,6 +639,6 @@ const styles = StyleSheet.create({
   emptyIcon: { width: 64, height: 64, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   emptyTitle: { fontFamily: FontFamily.bold, fontSize: 17, textAlign: "center" },
   emptyBody: { fontFamily: FontFamily.regular, fontSize: 13, textAlign: "center", lineHeight: 19 },
-  cta: { ...pill(PILL_H_SM), paddingHorizontal: 24, ...pillGlow(ACCT, 0.4) },
-  ctaText: { fontFamily: FontFamily.bold, fontSize: 14, color: "#fff" },
+  ctaContent: { paddingHorizontal: 24 },
+  ctaText: { fontFamily: FontFamily.bold, fontSize: 14, color: ON_FILL },
 });

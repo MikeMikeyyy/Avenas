@@ -19,11 +19,11 @@ import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 
 import SimpleSheet from "./SimpleSheet";
-import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import SheetPill from "../SheetPill";
 import PersonRow, { Tick, type RowTag } from "./PersonRow";
-import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL, roleColor, roleTextColor } from "../../constants/theme";
-import { darkGlow, pill, pillGlow, PILL_H_SM } from "../../constants/buttons";
+import { ACCT, APP_DARK, APP_LIGHT, FontFamily, roleColor, roleTextColor } from "../../constants/theme";
+import { PILL_H_SM } from "../../constants/buttons";
 import { useTheme } from "../../contexts/ThemeContext";
 import { inviteToGroup, isGroupFullError, isNotGroupTrainerError } from "../../lib/groups";
 import { isCloudContactId } from "../../lib/chat";
@@ -138,18 +138,21 @@ export default function GroupInviteSheet({ visible, onClose, groupId, groupName,
       onClose={onClose}
       footer={close => (
         <View style={styles.actions}>
-          <BounceButton
-            onPress={count > 0 && !busy ? () => void invite(close) : undefined}
+          <GlassButton
+            brand
+            pill
+            grow
+            size={PILL_H_SM}
+            onPress={() => void invite(close)}
+            disabled={count === 0}
+            inert={busy}
             needsConnection
             accessibilityLabel={count > 0 ? `Invite ${count === 1 ? "1 person" : `${count} people`}` : "Invite"}
-            accessibilityState={{ disabled: count === 0 }}
           >
-            <View style={[styles.send, darkGlow(styles.send, isDark), { opacity: count > 0 ? 1 : 0.4 }]}>
-              {busy
-                ? <ActivityIndicator color={ON_FILL} />
-                : <Text style={styles.sendText}>{count > 1 ? `Invite ${count} People` : "Invite"}</Text>}
-            </View>
-          </BounceButton>
+            {ink => (busy
+              ? <ActivityIndicator color={ink} />
+              : <Text style={[styles.sendText, { color: ink }]}>{count > 1 ? `Invite ${count} People` : "Invite"}</Text>)}
+          </GlassButton>
           <SheetPill label="Cancel" variant="cancel" onPress={onClose} style={{ marginTop: 8 }} />
         </View>
       )}
@@ -203,6 +206,5 @@ const styles = StyleSheet.create({
   loading:  { paddingVertical: 32, alignItems: "center" },
   empty:    { fontFamily: FontFamily.regular, fontSize: 14, textAlign: "center", lineHeight: 20, paddingVertical: 24, paddingHorizontal: 12 },
   actions:  { paddingHorizontal: 20, paddingTop: 12 },
-  send:     { ...pill(PILL_H_SM), backgroundColor: ACCT, ...pillGlow(ACCT, 0.4) },
-  sendText: { fontFamily: FontFamily.bold, fontSize: 15, color: ON_FILL },
+  sendText: { fontFamily: FontFamily.bold, fontSize: 15 },
 });

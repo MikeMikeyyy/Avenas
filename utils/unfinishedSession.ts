@@ -62,6 +62,14 @@ export type WorkoutDraft = {
   planned?: boolean;
   /** When the session last changed (epoch ms). Absent on drafts from before it. */
   savedAt?: number;
+  /** The session it's being finished as, written just before Finish puts it in
+   *  the history; the draft goes once the history has it (the Workout tab's
+   *  finalizeComplete). Left behind by a finish cut short (the app closed
+   *  between the two, or the history couldn't be written), it's no longer a
+   *  workout under way (loadDraft), and the session goes to the history from
+   *  here as it was finished, never lost and never twice
+   *  (utils/unfinishedSessionStore.ts fileStaleDraft). */
+  finishing?: CompletedWorkout;
 };
 
 /** The workout clock as WorkoutTimerContext saves it: running from an effective

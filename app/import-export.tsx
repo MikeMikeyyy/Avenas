@@ -24,11 +24,12 @@ import { File, Paths } from "expo-file-system";
 
 import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
+import GlassButton from "../components/GlassButton";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 import { useTheme } from "../contexts/ThemeContext";
 import { useUnit } from "../contexts/UnitContext";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, DANGER_BRIGHT, BTN_SLATE, BTN_SLATE_DARK, ON_FILL } from "../constants/theme";
-import { darkGlow, haloGlow, pill, pillGlow, PILL_SHADOW } from "../constants/buttons";
+import { APP_LIGHT, APP_DARK, FontFamily, DANGER_BRIGHT, BTN_SLATE, BTN_SLATE_DARK, fillInk } from "../constants/theme";
+import { filledSurface, haloGlow, pill, PILL_H, PILL_SHADOW } from "../constants/buttons";
 import { scrollEndPadding } from "../constants/floatingBars";
 import { useFloatingBarsReach } from "../hooks/useFloatingBars";
 import { PROGRAMS_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
@@ -161,9 +162,11 @@ export default function ImportExportScreen() {
   };
 
   const slate = isDark ? BTN_SLATE_DARK : BTN_SLATE;
-  const onSlate = isDark ? APP_DARK.bg : ON_FILL;
   const unit = isKg ? "kg" : "lbs";
   const noWorkouts = workoutCount === 0;
+  const exportOff = exporting || noWorkouts || workoutCount === null;
+  const exportInk = fillInk(slate, isDark, exportOff);
+  const undoInk = fillInk(DANGER_BRIGHT, isDark, undoing);
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
@@ -214,16 +217,14 @@ export default function ImportExportScreen() {
                 {"Save the file to Files, then choose it here. For days you've already logged in Avenas, you choose which to keep."}
               </Text>
             </View>
-            <BounceButton onPress={onChooseFile} accessibilityLabel="Choose a CSV file to import" accessibilityRole="button">
-              <View style={[styles.btn, styles.accentBtn, darkGlow(styles.accentBtn, isDark), choosing && styles.disabled]}>
-                {choosing
-                  ? <ActivityIndicator color={ON_FILL} />
-                  : <>
-                      <Ionicons name="document-outline" size={18} color={ON_FILL} />
-                      <Text style={[styles.btnText, { color: ON_FILL }]}>Choose CSV File</Text>
-                    </>}
-              </View>
-            </BounceButton>
+            <GlassButton brand pill grow size={PILL_H} onPress={onChooseFile} disabled={choosing} contentStyle={styles.btnContent} accessibilityLabel="Choose a CSV file to import">
+              {ink => (choosing
+                ? <ActivityIndicator color={ink} />
+                : <>
+                    <Ionicons name="document-outline" size={18} color={ink} />
+                    <Text style={[styles.btnText, { color: ink }]}>Choose CSV File</Text>
+                  </>)}
+            </GlassButton>
           </View>
         </NeuCard>
 
@@ -239,12 +240,12 @@ export default function ImportExportScreen() {
                   <Text style={[styles.body, { color: t.ts, marginTop: 2 }]}>Imported {fmtImportedAt(last.at)}</Text>
                 </View>
                 <BounceButton onPress={onUndo} accessibilityLabel="Undo import" accessibilityRole="button">
-                  <View style={[styles.btn, styles.dangerBtn, darkGlow(styles.dangerBtn, isDark), undoing && styles.disabled]}>
+                  <View style={[styles.btn, filledSurface(DANGER_BRIGHT, haloGlow(DANGER_BRIGHT, 0.5, 6, isDark), undoing)]}>
                     {undoing
-                      ? <ActivityIndicator color={ON_FILL} />
+                      ? <ActivityIndicator color={undoInk} />
                       : <>
-                          <Ionicons name="arrow-undo-outline" size={18} color={ON_FILL} />
-                          <Text style={[styles.btnText, { color: ON_FILL }]}>Undo Import</Text>
+                          <Ionicons name="arrow-undo-outline" size={18} color={undoInk} />
+                          <Text style={[styles.btnText, { color: undoInk }]}>Undo Import</Text>
                         </>}
                   </View>
                 </BounceButton>
@@ -271,12 +272,12 @@ export default function ImportExportScreen() {
               accessibilityRole="button"
               accessibilityState={{ disabled: noWorkouts || workoutCount === null }}
             >
-              <View style={[styles.btn, styles.slateBtn, { backgroundColor: slate }, (exporting || noWorkouts || workoutCount === null) && styles.disabled]}>
+              <View style={[styles.btn, filledSurface(slate, PILL_SHADOW, exportOff)]}>
                 {exporting
-                  ? <ActivityIndicator color={onSlate} />
+                  ? <ActivityIndicator color={exportInk} />
                   : <>
-                      <Ionicons name="share-outline" size={18} color={onSlate} />
-                      <Text style={[styles.btnText, { color: onSlate }]}>Export CSV</Text>
+                      <Ionicons name="share-outline" size={18} color={exportInk} />
+                      <Text style={[styles.btnText, { color: exportInk }]}>Export CSV</Text>
                     </>}
               </View>
             </BounceButton>
@@ -304,9 +305,6 @@ const styles = StyleSheet.create({
   step:         { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 19 },
   stepApp:      { fontFamily: FontFamily.semibold },
   btn:          { ...pill(), gap: 8 },
-  accentBtn:    { backgroundColor: ACCT, ...pillGlow(ACCT) },
-  slateBtn:     { ...PILL_SHADOW },
-  dangerBtn:    { backgroundColor: DANGER_BRIGHT, ...haloGlow(DANGER_BRIGHT) },
+  btnContent:   { gap: 8 },
   btnText:      { fontFamily: FontFamily.bold, fontSize: 15 },
-  disabled:     { opacity: 0.6 },
 });

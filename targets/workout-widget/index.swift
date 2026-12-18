@@ -6,16 +6,17 @@
 // styles so they keep counting natively while the app is suspended.
 //
 // It looks like the app (redesigned 2026-10-11 from a review canvas the user
-// approved): the app's colours, in the app's own Dark Mode, never the phone's
-// (a white card in light mode); SF Rounded standing in for Nunito; the
-// in-app checkbox's white tick on green; the rest bar's time with REST beside
-// it and −15s +15s Skip; the workout bar's dot, green running and amber
-// paused; and the exercise's sets as dots, like the app's session track
-// (warmups orange, working sets green). Every
-// state fits in the 160pt iOS gives a lock-screen card: the old one, resting,
-// was about 186pt and lost its rest buttons off the bottom. A long exercise
-// name takes a second line rather than hide the weight and reps beside it
-// (2026-10-15, RestBlock), still inside 160pt.
+// approved; its buttons 2026-12-17): the app's colours, in the app's own Dark
+// Mode, never the phone's (a white card in light mode); SF Rounded standing in
+// for Nunito; the timer page's white tick on the app's green going to light
+// blue; the rest bar's time with REST beside it and its −15s +15s Skip, drawn
+// to look like the glass they are there (ButtonFill); the workout bar's dot,
+// green running and amber paused; and the exercise's sets as dots, like the
+// app's session track (warmups orange, working sets green). Every state fits in
+// the 160pt iOS gives a lock-screen card: the old one, resting, was about 186pt
+// and lost its rest buttons off the bottom. A long exercise name takes a second
+// line rather than hide the weight and reps beside it (2026-10-15, RestBlock),
+// still inside 160pt.
 
 import ActivityKit
 import AppIntents
@@ -40,6 +41,12 @@ extension Color {
 let avenasAccent = Color(hex: 0x1DECA0)
 /// ACCT_DEEP: the accent where it's small on white.
 let avenasAccentDeep = Color(hex: 0x0C9F6E)
+/// GREEN_BUTTON: the app's green button, green at the top left into light blue
+/// at the bottom right, and what glows round it.
+let greenButtonDark = [Color(hex: 0x5EE08F), Color(hex: 0x3AA7E3)]
+let greenButtonLight = [Color(hex: 0x4EDEA3), Color(hex: 0x4EBFE9)]
+let greenGlowDark = Color(hex: 0x4CC4B9)
+let greenGlowLight = Color(hex: 0x4ECFC6)
 /// The workout bar's paused dot.
 let pausedAmber = Color(hex: 0xF59E0B)
 /// WARMUP_ORANGE: a warmup set, as the Workout tab marks one.
@@ -50,21 +57,21 @@ struct CardPalette {
   let bg: Color    // the card: APP_DARK.bg, or white like the light workout bar
   let tp: Color    // text
   let ts: Color    // quieter text
-  let chip: Color  // the rest buttons: the workout bar's button fill
+  let chip: Color  // the rest buttons: glassCtrl, the workout bar's
   let ring: Color  // a set still to come
   let isDark: Bool
 
   // Graphite on dark and Porcelain on light, as the app (2026-10-28).
   static let dark = CardPalette(
     bg: Color(hex: 0x111214), tp: Color(hex: 0xF3F4F6), ts: Color(hex: 0x9A9EA8),
-    chip: .white.opacity(0.12), ring: Color(hex: 0x9A9EA8, opacity: 0.6), isDark: true)
+    chip: .white.opacity(0.26), ring: Color(hex: 0x9A9EA8, opacity: 0.6), isDark: true)
   static let light = CardPalette(
     bg: .white, tp: Color(hex: 0x1E2738), ts: Color(hex: 0x5E6B82),
-    chip: Color(hex: 0xEDF1F6), ring: Color(hex: 0xC4CAD3), isDark: false)
+    chip: Color(hex: 0x1E2738, opacity: 0.24), ring: Color(hex: 0xC4CAD3), isDark: false)
   /// The Dynamic Island is always black, whatever the theme.
   static let island = CardPalette(
     bg: .black, tp: .white, ts: Color(hex: 0x9A9EA8),
-    chip: .white.opacity(0.14), ring: Color(hex: 0x9A9EA8, opacity: 0.6), isDark: true)
+    chip: .white.opacity(0.26), ring: Color(hex: 0x9A9EA8, opacity: 0.6), isDark: true)
 
   /// The app's Dark Mode, from the card. A card an older build put up has
   /// none, and reads light, the app's default.
@@ -249,8 +256,40 @@ struct SetDots: View {
   }
 }
 
-/// The app's ticked checkbox, big: a white tick on green, glowing. On the
-/// always-on display just its outline, so it doesn't glare. Its glow is softer
+/// A button's surface, in the look of the app's glass ones: its colour, a soft
+/// light over its top half and a bright edge where the light falls. It's drawn,
+/// not Liquid Glass: iOS's glass isn't to be relied on in a Live Activity, whose
+/// views iOS draws itself (developers report it doing nothing there, or taking
+/// the words with it), so the card stays solid as well (user request,
+/// 2026-12-17: glass if it can be, else the card as it was and these buttons).
+struct ButtonFill<S: InsettableShape, Fill: ShapeStyle>: View {
+  let shape: S
+  let fill: Fill
+
+  var body: some View {
+    shape.fill(fill)
+      .overlay {
+        shape.fill(LinearGradient(
+          colors: [.white.opacity(0.25), .white.opacity(0)], startPoint: .top, endPoint: .center))
+      }
+      .overlay {
+        shape.strokeBorder(
+          LinearGradient(
+            colors: [.white.opacity(0.65), .white.opacity(0.12)],
+            startPoint: .topLeading, endPoint: .bottomTrailing),
+          lineWidth: 1)
+      }
+  }
+}
+
+/// The app's green for a button, corner to corner.
+func greenButtonFill(dark: Bool) -> LinearGradient {
+  LinearGradient(
+    colors: dark ? greenButtonDark : greenButtonLight, startPoint: .topLeading, endPoint: .bottomTrailing)
+}
+
+/// The timer page's tick: a white tick on the app's green button, glowing. On
+/// the always-on display just its outline, so it doesn't glare. Its glow is softer
 /// and tighter on dark (the dark card and the Dynamic Island; user request,
 /// 2026-12-12), where it blooms brighter: the app's DARK_GLOW_SCALE, 0.6.
 struct TickDisc: View {
@@ -268,8 +307,8 @@ struct TickDisc: View {
           Circle().strokeBorder(avenasAccent, lineWidth: 2)
         } else {
           let dark = scheme == .dark
-          Circle().fill(avenasAccent)
-            .shadow(color: avenasAccent.opacity(dark ? 0.3 : 0.5), radius: size * (dark ? 0.11 : 0.16))
+          ButtonFill(shape: Circle(), fill: greenButtonFill(dark: dark))
+            .shadow(color: (dark ? greenGlowDark : greenGlowLight).opacity(dark ? 0.3 : 0.5), radius: size * (dark ? 0.11 : 0.16))
         }
       }
   }
@@ -288,7 +327,7 @@ struct TickButton: View {
   }
 }
 
-/// −15s / +15s, on the workout bar's button fill.
+/// −15s / +15s, in the workout bar's grey.
 struct RestChip: View {
   let label: String
   let spoken: String
@@ -304,14 +343,14 @@ struct RestChip: View {
         .padding(.horizontal, 11)
         .frame(maxWidth: wide ? .infinity : nil)
         .frame(height: 34)
-        .background(Capsule().fill(p.chip))
+        .background { ButtonFill(shape: Capsule(), fill: p.chip) }
     }
     .buttonStyle(.plain)
     .accessibilityLabel(spoken)
   }
 }
 
-/// Skip, the app's green: outlined on the always-on display.
+/// Skip, the app's green button: outlined on the always-on display.
 struct SkipChip: View {
   let p: CardPalette
   var wide = false
@@ -329,7 +368,8 @@ struct SkipChip: View {
           if dim {
             Capsule().strokeBorder(avenasAccent, lineWidth: 1.5)
           } else {
-            Capsule().fill(avenasAccent).shadow(color: avenasAccent.opacity(0.4), radius: 4, y: 2)
+            ButtonFill(shape: Capsule(), fill: greenButtonFill(dark: p.isDark))
+              .shadow(color: (p.isDark ? greenGlowDark : greenGlowLight).opacity(p.isDark ? 0.24 : 0.4), radius: 4, y: 2)
           }
         }
     }

@@ -40,26 +40,30 @@ import { Ionicons } from "@expo/vector-icons";
 import FadeScreen from "../components/FadeScreen";
 import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
+import GlassButton from "../components/GlassButton";
 import OfflineBanner from "../components/OfflineBanner";
 import ProgramSummarySheet from "../components/ProgramSummarySheet";
 import TrashIcon from "../components/TrashIcon";
 import ArchiveIcon from "../components/icons/ArchiveIcon";
 import BackButton, { BACK_SIZE, BACK_TOP } from "../components/BackButton";
-import { APP_DARK, APP_LIGHT, ACCT, DANGER_BRIGHT, FontFamily } from "../constants/theme";
-import { cardButton, haloGlow, pillGlow, PILL_RADIUS } from "../constants/buttons";
+import { APP_DARK, APP_LIGHT, ACCT, DANGER_BRIGHT, FontFamily, fillInk } from "../constants/theme";
+import { cardButton, filledSurface, haloGlow, PILL_RADIUS } from "../constants/buttons";
 import { CARD_INNER, CARD_META, CARD_PILL, CARD_PILL_TEXT, CARD_TITLE, CARD_TOP } from "../constants/cards";
 import { PROGRAMS_KEY, getCurrentWeek, type SavedProgram } from "../constants/programs";
 import { useTheme } from "../contexts/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 import { scheduleCloudPush } from "../lib/syncManager";
-import { noteDeleted } from "../utils/syncLocal";
+import { forgetDeleted, noteDeleted } from "../utils/syncLocal";
 import { useSyncedDataReload } from "../hooks/useSyncedDataReload";
 import { fmtAgo, formatStoredDate, fromYMD } from "../utils/dates";
-import { getJSON, setJSON } from "../utils/storage";
+import { getJSON, inTurn, readList, writeList } from "../utils/storage";
+import { notSavedMessage } from "../utils/saveFailed";
 import { alertMessage } from "../utils/errors";
 import { confirmDeleteArchived } from "../utils/archiveChoice";
 import { archivedPrograms, restoreProgram } from "../utils/programArchive";
+import { timeLabel, timeThrough } from "../utils/programCopies";
 import { keepDeletedProgramName } from "../utils/programDelete";
+import { leaveBoardsOf } from "../utils/boardPresence";
 import { programStatus } from "../utils/programStatus";
 import { Image } from "expo-image";
 import { PROGRAM_DONE_ICON } from "../constants/icons";
@@ -71,8 +75,8 @@ import {
   loadTrainerArchive,
   removeGroupSharedProgramBatch,
   removeSharedProgramBatch,
-  removeSharedProgramByLocalId,
   setSendBatchArchived,
+  tellSendersDeleted,
   type ProgramArchive,
   type SharedProgram,
 } from "../utils/trainerStore";
@@ -152,17 +156,31 @@ function ArchiveCard({ name, meta, pill, cycle, isDark, onSummary, onRestore, on
               </View>
             </BounceButton>
           ) : null}
-          <BounceButton style={{ flex: 1 }} onPress={onRestore} needsConnection={needsConnection} accessibilityLabel={`Restore ${name}`}>
-            <View style={[styles.actionBtn, { backgroundColor: ACCT, ...pillGlow(ACCT, 0.4, isDark) }]}>
-              <Ionicons name="arrow-undo" size={15} color="#fff" />
-              <Text style={styles.actionText}>Restore</Text>
-            </View>
-          </BounceButton>
+          <GlassButton
+            brand
+            pill
+            grow
+            size={ACTION_H}
+            style={{ flex: 1 }}
+            contentStyle={styles.actionContent}
+            onPress={onRestore}
+            needsConnection={needsConnection}
+            accessibilityLabel={`Restore ${name}`}
+          >
+            {ink => (
+              <>
+                <Ionicons name="arrow-undo" size={15} color={ink} />
+                <Text style={[styles.actionText, { color: ink }]}>Restore</Text>
+              </>
+            )}
+          </GlassButton>
           <BounceButton style={{ flex: 1 }} onPress={onDelete} needsConnection={needsConnection} accessibilityLabel={`Delete ${name} for good`}>
-            <View style={[styles.actionBtn, { backgroundColor: DANGER_BRIGHT, ...haloGlow(DANGER_BRIGHT, 0.5, 6, isDark) }]}>
-              <TrashIcon size={15} color="#fff" />
-              <Text style={styles.actionText}>Delete</Text>
-            </View>
+            {off => (
+              <View style={[styles.actionBtn, filledSurface(DANGER_BRIGHT, haloGlow(DANGER_BRIGHT, 0.5, 6, isDark), off)]}>
+                <TrashIcon size={15} color={fillInk(DANGER_BRIGHT, isDark, off)} />
+                <Text style={[styles.actionText, { color: fillInk(DANGER_BRIGHT, isDark, off) }]}>Delete</Text>
+              </View>
+            )}
           </BounceButton>
         </View>
       </View>
@@ -216,8 +234,9 @@ export default function ProgramArchiveScreen() {
     void load(() => cancelled);
     return () => { cancelled = true; };
   }, [load]));
-  // My Programs' archive saves the list it holds: read it again when the
-  // account's other phone's changes merge in while it's open.
+  // My Programs' archive, read again when the account's other phone's changes
+  // merge in while it's open (its changes are made to the programs as stored:
+  // changePrograms).
   useSyncedDataReload(() => { if (scope === "programs") void load(() => false); });
 
   const [refreshing, setRefreshing] = useState(false);
@@ -275,14 +294,29 @@ export default function ProgramArchiveScreen() {
 
   // ── My Programs ────────────────────────────────────────────────────────────
 
-  const writePrograms = async (next: SavedProgram[]) => {
+  // A change to the programs as they're stored now, in its turn with every
+  // other change to them (utils/storage.ts inTurn): the list this page read,
+  // written back, took away whatever changed since (a program sent, a workout
+  // finishing one, the other phone's backup). Throws when it can't be saved,
+  // the page as it was.
+  const changePrograms = async (change: (list: SavedProgram[]) => SavedProgram[]) => {
+    let next: SavedProgram[];
+    try {
+      next = await inTurn(async () => {
+        const changed = change(await readList<SavedProgram>(PROGRAMS_KEY));
+        await writeList(PROGRAMS_KEY, changed);
+        return changed;
+      });
+    } catch (e) {
+      if (__DEV__) console.warn("[avenas]", "program-archive", PROGRAMS_KEY, e);
+      throw new Error(notSavedMessage("that change"));
+    }
     setPrograms(next);
-    await setJSON(PROGRAMS_KEY, next);
     scheduleCloudPush();
   };
 
   const restoreMine = (p: SavedProgram) => {
-    void run("Couldn't restore it", () => writePrograms(restoreProgram(programs, p.id)));
+    void run("Couldn't restore it", () => changePrograms(list => restoreProgram(list, p.id)));
   };
 
   const deleteMine = (p: SavedProgram) => {
@@ -295,10 +329,18 @@ export default function ProgramArchiveScreen() {
         // Recorded before it goes, so the delete reaches the account's other
         // phone and no merge brings it back (utils/syncLocal.ts).
         await noteDeleted("programs", [p]);
-        await writePrograms(programs.filter(x => x.id !== p.id));
-        // The same clean-up as My Programs' Delete: a received program's card
+        try {
+          await changePrograms(list => list.filter(x => x.id !== p.id));
+        } catch (e) {
+          // Not deleted: nothing for the other phone to drop.
+          await forgetDeleted("programs", [p]);
+          throw e;
+        }
+        // The same as My Programs' Delete: whoever sent it hears, and its card
         // stops pointing at a copy that's gone.
-        await removeSharedProgramByLocalId(p.id);
+        await tellSendersDeleted(p);
+        // And a group doing it stops counting me (utils/boardPresence.ts).
+        void leaveBoardsOf(p);
       }),
     });
   };
@@ -405,11 +447,13 @@ export default function ProgramArchiveScreen() {
         ) : scope === "programs" ? (
           archivedMine.map(p => {
             const status = programStatus(p, t.ts);
+            // "2nd time", as its card on My Programs says it.
+            const time = timeLabel(timeThrough(p, programs, userId ?? null));
             return (
               <ArchiveCard
                 key={p.id}
                 name={p.name}
-                meta={`${archivedOn(p.archivedAt)} · ${weekText(p)}`}
+                meta={[archivedOn(p.archivedAt), weekText(p), time].filter(Boolean).join(" · ")}
                 pill={
                   <View style={[styles.pill, { backgroundColor: `${status.color}22` }]}>
                     {status.done && <Image source={PROGRAM_DONE_ICON} style={styles.pillDoneIcon} contentFit="contain" />}
@@ -473,6 +517,9 @@ export default function ProgramArchiveScreen() {
   );
 }
 
+/** A row's buttons: Summary, Restore, Delete. */
+const ACTION_H = 38;
+
 const styles = StyleSheet.create({
   topGradient:   { position: "absolute", left: 0, right: 0, zIndex: 5 },
   // The title row is the back button's row: it starts at the same top and is
@@ -508,6 +555,7 @@ const styles = StyleSheet.create({
   // buttons share the width and centre their labels: on a 375pt-wide phone a
   // button is 96pt, Restore with its arrow 73 of it, and 14 a side would
   // leave it 68 and wrap it.
-  actionBtn:     { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 8, minHeight: 38, borderRadius: PILL_RADIUS },
-  actionText:    { fontFamily: FontFamily.bold, fontSize: 14, color: "#fff" },
+  actionBtn:     { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 8, minHeight: ACTION_H, borderRadius: PILL_RADIUS },
+  actionContent: { gap: 7, paddingHorizontal: 8 },
+  actionText:    { fontFamily: FontFamily.bold, fontSize: 14 },
 });

@@ -20,24 +20,27 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import * as Clipboard from "expo-clipboard";
 import QRCode from "react-native-qrcode-svg";
+import Reanimated from "react-native-reanimated";
 
 import { useTheme } from "../contexts/ThemeContext";
 import { useAccountType } from "../contexts/AccountTypeContext";
 import { initialsFromName } from "../contexts/UserProfileContext";
 import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
+import GlassButton from "../components/GlassButton";
 import Avatar from "../components/Avatar";
 import Scanner from "../components/connect/Scanner";
 import SimpleSheet from "../components/trainer/SimpleSheet";
-import ReportReasonSheet from "../components/trainer/ReportReasonSheet";
+import { ReportReasonList } from "../components/trainer/ReportReasonSheet";
+import { useSheetStep } from "../components/SheetSteps";
 import KeyboardDismissButton from "../components/KeyboardDismissButton";
 import SearchField from "../components/SearchField";
 import { ABOVE_KEYBOARD_TOOLS, scrollEndPadding } from "../constants/floatingBars";
 import SheetPill from "../components/SheetPill";
 import UserRoundMinusIcon from "../components/icons/UserRoundMinusIcon";
 import FlagIcon from "../components/icons/FlagIcon";
-import { ACCT, APP_DARK, APP_LIGHT, FontFamily } from "../constants/theme";
-import { cardButton, darkGlow, pill, pillGlow, PILL_H_SM, PILL_H_XS } from "../constants/buttons";
+import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../constants/theme";
+import { cardButton, pill, PILL_H, PILL_H_SM, PILL_H_XS } from "../constants/buttons";
 import { blockContact, reportPerson, loadBlockedIds, unblockUser } from "../utils/moderation";
 import { askConnectionRole, promptUndecidedConnectionRoles } from "../utils/connectionRolePrompt";
 import { noteConnections } from "../utils/connectionSummary";
@@ -79,9 +82,10 @@ export default function ConnectScreen() {
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
-  // The connection whose 3-dot menu / report sheet is open (null = closed).
+  // The connection whose 3-dot menu is open (null = closed), and Report's
+  // reasons, its next step.
   const [menuFor, setMenuFor] = useState<Connection | null>(null);
-  const [reportFor, setReportFor] = useState<Connection | null>(null);
+  const { step: menuStep, goTo: goToStep, entering } = useSheetStep<"menu" | "reasons">(menuFor, "menu");
   // Raw (unfiltered) connections from the last refresh — used to tell which row a
   // connect request just touched, so re-adding a blocked person can be caught.
   const rawConnections = useRef<Connection[]>([]);
@@ -304,12 +308,6 @@ export default function ConnectScreen() {
   // same actions as the chat thread's 3-dot menu.
   const contactOf = (c: Connection) => ({ id: c.otherId, name: c.name || "User", initials: renderInitials(c.name) });
 
-  const onReportConn = () => {
-    const c = menuFor;
-    setMenuFor(null);
-    if (c) setReportFor(c);
-  };
-
   const onBlockConn = () => {
     const c = menuFor;
     setMenuFor(null);
@@ -336,8 +334,8 @@ export default function ConnectScreen() {
   };
 
   const submitConnReport = async (reason: ReportReason) => {
-    const c = reportFor;
-    setReportFor(null);
+    const c = menuFor;
+    setMenuFor(null);
     if (!c) return;
     // reportPerson, not reportUser: an "inappropriate name or photo" report has
     // to snapshot what's on screen right now, because the account can change
@@ -421,12 +419,10 @@ export default function ConnectScreen() {
 
         {/* Add a connection */}
         <Text style={[styles.label, { color: t.ts }]}>ADD A CONNECTION</Text>
-        <BounceButton onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setScannerOpen(true); }} accessibilityLabel="Scan a QR code">
-          <View style={[styles.scanWrap, { backgroundColor: ACCT }, darkGlow(styles.scanWrap, isDark)]}>
-            <Ionicons name="qr-code-outline" size={20} color="#fff" />
-            <Text style={styles.scanText}>Scan QR Code</Text>
-          </View>
-        </BounceButton>
+        <GlassButton brand pill grow size={PILL_H} onPress={() => setScannerOpen(true)} contentStyle={styles.scanContent} accessibilityLabel="Scan a QR code">
+          <Ionicons name="qr-code-outline" size={20} color={ON_FILL} />
+          <Text style={styles.scanText}>Scan QR Code</Text>
+        </GlassButton>
 
         <View style={styles.manualRow}>
           <NeuCard dark={isDark} radius={14} style={styles.manualField}>
@@ -442,11 +438,18 @@ export default function ConnectScreen() {
               onSubmitEditing={() => void submitCode(manual)}
             />
           </NeuCard>
-          <BounceButton onPress={() => void submitCode(manual)} accessibilityLabel="Send connection request">
-            <View style={[styles.connectBtn, { backgroundColor: ACCT }, darkGlow(styles.connectBtn, isDark), (busy || !manual.trim()) && styles.disabled]}>
-              {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.connectBtnText}>Connect</Text>}
-            </View>
-          </BounceButton>
+          <GlassButton
+            brand
+            pill
+            grow
+            size={PILL_H_SM}
+            onPress={() => void submitCode(manual)}
+            disabled={busy || !manual.trim()}
+            contentStyle={styles.connectContent}
+            accessibilityLabel="Send connection request"
+          >
+            {ink => (busy ? <ActivityIndicator color={ink} /> : <Text style={[styles.connectBtnText, { color: ink }]}>Connect</Text>)}
+          </GlassButton>
         </View>
 
         {/* Search the people below, once there's anyone (Messages' field). Under
@@ -476,9 +479,9 @@ export default function ConnectScreen() {
                   <TouchableOpacity onPress={() => void respond(c, false)} style={[styles.iconBtn, { borderColor: t.div }]} accessibilityLabel={`Decline ${c.name}`}>
                     <Ionicons name="close" size={18} color={t.ts} />
                   </TouchableOpacity>
-                  <TouchableOpacity onPress={() => void respond(c, true)} style={[styles.iconBtn, { backgroundColor: ACCT, borderColor: ACCT }]} accessibilityLabel={`Accept ${c.name}`}>
-                    <Ionicons name="checkmark" size={18} color="#fff" />
-                  </TouchableOpacity>
+                  <GlassButton brand size={ICON_BTN} onPress={() => void respond(c, true)} accessibilityLabel={`Accept ${c.name}`}>
+                    <Ionicons name="checkmark" size={18} color={ON_FILL} />
+                  </GlassButton>
                 </View>
               </NeuCard>
             ))}
@@ -538,24 +541,35 @@ export default function ConnectScreen() {
       <KeyboardDismissButton />
 
       {/* Connection options — Report / Block / Remove (mirrors the chat 3-dot menu) */}
-      <SimpleSheet visible={menuFor !== null} onClose={() => setMenuFor(null)}>
-        <Text style={[styles.menuName, { color: t.tp }]} numberOfLines={1}>{menuFor?.name || "User"}</Text>
-        <View style={styles.menu}>
-          <SheetPill label="Report" icon={c => <FlagIcon size={18} color={c} />} onPress={onReportConn} />
-          <SheetPill label="Block" variant="danger" icon={c => <Ionicons name="ban-outline" size={18} color={c} />} onPress={onBlockConn} />
-          <SheetPill label="Remove connection" icon={c => <UserRoundMinusIcon size={18} color={c} />} onPress={onRemoveConn} />
-        </View>
+      <SimpleSheet
+        visible={menuFor !== null}
+        onClose={() => setMenuFor(null)}
+        stepKey={menuStep}
+        onStepBack={menuStep === "reasons" ? () => goToStep("menu") : undefined}
+      >
+        {close => (
+          <Reanimated.View key={menuStep} entering={entering}>
+            {menuStep === "reasons" ? (
+              <ReportReasonList title={`Report ${menuFor?.name || "user"}`} onSubmit={submitConnReport} onCancel={close} />
+            ) : (
+              <>
+                <Text style={[styles.menuName, { color: t.tp }]} numberOfLines={1}>{menuFor?.name || "User"}</Text>
+                <View style={styles.menu}>
+                  <SheetPill label="Report" icon={c => <FlagIcon size={18} color={c} />} onPress={() => goToStep("reasons")} />
+                  <SheetPill label="Block" variant="danger" icon={c => <Ionicons name="ban-outline" size={18} color={c} />} onPress={onBlockConn} />
+                  <SheetPill label="Remove connection" icon={c => <UserRoundMinusIcon size={18} color={c} />} onPress={onRemoveConn} />
+                </View>
+              </>
+            )}
+          </Reanimated.View>
+        )}
       </SimpleSheet>
-
-      <ReportReasonSheet
-        visible={reportFor !== null}
-        title={`Report ${reportFor?.name || "user"}`}
-        onSubmit={submitConnReport}
-        onClose={() => setReportFor(null)}
-      />
     </View>
   );
 }
+
+/** A request's round answers: accept it, decline it. */
+const ICON_BTN = 38;
 
 const styles = StyleSheet.create({
   root:        { flex: 1 },
@@ -571,14 +585,13 @@ const styles = StyleSheet.create({
   codeActions: { flexDirection: "row", gap: 12, alignSelf: "stretch" },
   smallBtn:    { ...pill(PILL_H_XS), gap: 7 },
   smallBtnText:{ fontFamily: FontFamily.semibold, fontSize: 14 },
-  scanWrap:    { ...pill(), gap: 9, ...pillGlow(ACCT, 0.4) },
-  scanText:    { fontFamily: FontFamily.bold, fontSize: 16, color: "#fff" },
+  scanContent: { gap: 9 },
+  scanText:    { fontFamily: FontFamily.bold, fontSize: 16, color: ON_FILL },
   manualRow:   { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 12 },
   manualField: { flex: 1, borderRadius: 14 },
   input:       { fontFamily: FontFamily.regular, fontSize: 16, paddingVertical: 14, paddingHorizontal: 16, letterSpacing: 2 },
-  connectBtn:  { ...pill(PILL_H_SM), paddingHorizontal: 22, minWidth: 110, ...pillGlow(ACCT, 0.35) },
-  connectBtnText: { fontFamily: FontFamily.bold, fontSize: 15, color: "#fff" },
-  disabled:    { opacity: 0.4 },
+  connectContent: { paddingHorizontal: 22, minWidth: 110 },
+  connectBtnText: { fontFamily: FontFamily.bold, fontSize: 15 },
   // Messages' "No people match", value for value.
   noMatch:     { fontFamily: FontFamily.regular, fontSize: 14, textAlign: "center", paddingVertical: 24 },
   reqCard:     { borderRadius: 16, marginBottom: 10 },
@@ -589,7 +602,7 @@ const styles = StyleSheet.create({
   avatarText:  { fontFamily: FontFamily.bold, fontSize: 16 },
   reqName:     { fontFamily: FontFamily.bold, fontSize: 16 },
   reqSub:      { fontFamily: FontFamily.regular, fontSize: 13, marginTop: 1 },
-  iconBtn:     { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  iconBtn:     { width: ICON_BTN, height: ICON_BTN, borderRadius: ICON_BTN / 2, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   menuName:    { fontFamily: FontFamily.bold, fontSize: 18, textAlign: "center", paddingHorizontal: 24, paddingBottom: 6 },
   menu:        { paddingHorizontal: 20, paddingTop: 10, gap: 12 },
 });

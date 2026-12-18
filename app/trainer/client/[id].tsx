@@ -12,7 +12,6 @@ import { useFloatingBarsReach } from "../../../hooks/useFloatingBars";
 import { Ionicons } from "@expo/vector-icons";
 
 import NeuCard from "../../../components/NeuCard";
-import BounceButton from "../../../components/BounceButton";
 import GlassButton from "../../../components/GlassButton";
 import OfflineBanner from "../../../components/OfflineBanner";
 import { alertOffline, useOffline } from "../../../contexts/ConnectivityContext";
@@ -31,7 +30,8 @@ import { lastInAt, personMark, unreadNow } from "../../../utils/readMarks";
 import { useNotificationMutes } from "../../../hooks/useNotificationMutes";
 import { setMuted } from "../../../utils/notificationMutes";
 import { isCloudContactId } from "../../../lib/chat";
-import ReportReasonSheet from "../../../components/trainer/ReportReasonSheet";
+import { ReportReasonList } from "../../../components/trainer/ReportReasonSheet";
+import { useSheetStep } from "../../../components/SheetSteps";
 import ChatIcon from "../../../components/icons/ChatIcon";
 import SendIcon from "../../../components/icons/SendIcon";
 import UserRoundMinusIcon from "../../../components/icons/UserRoundMinusIcon";
@@ -41,8 +41,8 @@ import FlagIcon from "../../../components/icons/FlagIcon";
 import TrashIcon from "../../../components/TrashIcon";
 import SheetPill from "../../../components/SheetPill";
 import JournalProgramsBlock from "../../../components/journal/JournalProgramsBlock";
-import { APP_DARK, APP_LIGHT, BUBBLE_LIGHT, FontFamily, ACCT, DANGER_BRIGHT } from "../../../constants/theme";
-import { darkGlow, PILL_RADIUS, PILL_SHADOW } from "../../../constants/buttons";
+import { APP_DARK, APP_LIGHT, BUBBLE_LIGHT, FontFamily, ACCT, DANGER_BRIGHT, ON_FILL } from "../../../constants/theme";
+import { PILL_SHADOW, PILL_H } from "../../../constants/buttons";
 import { useTheme } from "../../../contexts/ThemeContext";
 import { useAccountType } from "../../../contexts/AccountTypeContext";
 import { UnitLens, useUnit } from "../../../contexts/UnitContext";
@@ -158,9 +158,9 @@ export default function ClientDetailScreen() {
   const [shareOpen, setShareOpen] = useState(false);
   const [tabsWidth, setTabsWidth] = useState(0);
   // Client options sheet (Report / Block / Remove — Apple Guideline 1.2, same
-  // menu the chat screen offers) + the report-reason picker it can open.
+  // menu the chat screen offers), and Report's reasons, its next step.
   const [menuOpen, setMenuOpen] = useState(false);
-  const [reportOpen, setReportOpen] = useState(false);
+  const { step: menuStep, goTo: goToStep, entering } = useSheetStep<"menu" | "reasons">(menuOpen, "menu");
   /** Starred, from the account-wide favourites list this shares with a group's
    *  roster — star someone here and they're pinned in both. */
   const [isFavourite, setIsFavourite] = useState(false);
@@ -369,8 +369,6 @@ export default function ClientDetailScreen() {
     }
   };
 
-  const onReportUser = () => { setMenuOpen(false); setReportOpen(true); };
-
   const onBlock = () => {
     if (!client) return;
     setMenuOpen(false);
@@ -453,7 +451,7 @@ export default function ClientDetailScreen() {
   };
 
   const submitReport = async (reason: ReportReason) => {
-    setReportOpen(false);
+    setMenuOpen(false);
     if (!client) return;
     await reportUser(client, reason);
     Alert.alert(
@@ -482,11 +480,9 @@ export default function ClientDetailScreen() {
     return (
       <View style={{ flex: 1, backgroundColor: t.bg, justifyContent: "center", alignItems: "center", padding: 32 }}>
         <Text style={{ fontFamily: FontFamily.semibold, fontSize: 16, color: t.tp, textAlign: "center" }}>Only trainers can view client pages</Text>
-        <BounceButton style={{ marginTop: 16 }} onPress={() => router.back()}>
-          <View style={{ paddingHorizontal: 20, paddingVertical: 10, borderRadius: 12, backgroundColor: ACCT }}>
-            <Text style={{ color: "#fff", fontFamily: FontFamily.bold }}>Back</Text>
-          </View>
-        </BounceButton>
+        <GlassButton brand pill grow style={{ marginTop: 16 }} contentStyle={{ paddingHorizontal: 20 }} onPress={() => router.back()}>
+          <Text style={{ color: ON_FILL, fontFamily: FontFamily.bold }}>Back</Text>
+        </GlassButton>
       </View>
     );
   }
@@ -503,11 +499,9 @@ export default function ClientDetailScreen() {
     return (
       <View style={{ flex: 1, backgroundColor: t.bg, justifyContent: "center", alignItems: "center", padding: 32 }}>
         <Text style={{ fontFamily: FontFamily.semibold, fontSize: 16, color: t.tp }}>Client not found</Text>
-        <BounceButton style={{ marginTop: 16 }} onPress={() => router.back()}>
-          <View style={{ paddingHorizontal: 20, paddingVertical: 10, borderRadius: 12, backgroundColor: ACCT }}>
-            <Text style={{ color: "#fff", fontFamily: FontFamily.bold }}>Back</Text>
-          </View>
-        </BounceButton>
+        <GlassButton brand pill grow style={{ marginTop: 16 }} contentStyle={{ paddingHorizontal: 20 }} onPress={() => router.back()}>
+          <Text style={{ color: ON_FILL, fontFamily: FontFamily.bold }}>Back</Text>
+        </GlassButton>
       </View>
     );
   }
@@ -642,12 +636,14 @@ export default function ClientDetailScreen() {
             refreshControl={refreshControl}
           >
             <OfflineBanner />
-            <BounceButton style={{ marginBottom: 16 }} onPress={() => setShareOpen(true)} needsConnection>
-              <View style={[styles.shareBtn, { backgroundColor: ACCT, shadowColor: ACCT }, darkGlow(styles.shareBtn, isDark)]}>
-                <SendIcon size={18} color="#fff" />
-                <Text style={styles.shareBtnText}>Share a Program</Text>
-              </View>
-            </BounceButton>
+            <GlassButton brand pill grow size={PILL_H} style={{ marginBottom: 16 }} contentStyle={styles.shareContent} onPress={() => setShareOpen(true)} needsConnection>
+              {ink => (
+                <>
+                  <SendIcon size={18} color={ink} />
+                  <Text style={[styles.shareBtnText, { color: ink }]}>Share a Program</Text>
+                </>
+              )}
+            </GlassButton>
 
             {/* The client's programs exactly as their own Journal shows them:
                 the active one as a card, the rest behind All Programs, and each
@@ -695,7 +691,7 @@ export default function ClientDetailScreen() {
                         activeOpacity={0.7}
                         accessibilityLabel="Remove program"
                         accessibilityRole="button"
-                        accessibilityState={{ disabled: offline }}
+                        accessibilityHint={offline ? "Needs a connection" : undefined}
                         style={offline ? styles.offlineDim : undefined}
                       >
                         <TrashIcon size={18} color={DANGER_BRIGHT} />
@@ -724,51 +720,59 @@ export default function ClientDetailScreen() {
       {/* Client options — favourite first, then Report / Block / Remove (the
           same moderation trio as the chat screen). Starring is the everyday one
           and the only one that isn't destructive, so it leads. */}
-      <SimpleSheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
-        <Text style={[styles.menuName, { color: t.tp }]} numberOfLines={1}>{client.name}</Text>
-        <View style={styles.menu}>
-          <SheetPill
-            label={isFavourite ? "Remove from favourites" : "Add to favourites"}
-            tint={isFavourite ? favouriteGold : undefined}
-            icon={() => <FavouriteStar size={20} filled={isFavourite} inactiveColor={t.tp} />}
-            onPress={onToggleFavourite}
-            accessibilityState={{ selected: isFavourite }}
-          />
-          {canMute && (
-            <SheetPill
-              label={clientMuted ? "Unmute notifications" : "Mute notifications"}
-              icon={c => <Ionicons name={clientMuted ? "notifications-outline" : "notifications-off-outline"} size={18} color={c} />}
-              onPress={() => { void onToggleMute(); }}
-              accessibilityState={{ selected: clientMuted }}
-              needsConnection
-            />
-          )}
-          {/* A fellow trainer I coach can be my trainer too (lib/connectionRoles.ts). */}
-          {client.isTrainer && (
-            <SheetPill
-              label={role === "both" ? "Remove as my trainer" : "Add as my trainer"}
-              icon={c => role === "both"
-                ? <UserRoundMinusIcon size={18} color={c} />
-                : <UserRoundPlusIcon size={18} color={c} />}
-              onPress={onToggleAlsoTrainer}
-            />
-          )}
-          <SheetPill label="Report" icon={c => <FlagIcon size={18} color={c} />} onPress={onReportUser} />
-          <SheetPill label="Block" variant="danger" icon={c => <Ionicons name="ban-outline" size={18} color={c} />} onPress={onBlock} />
-          <SheetPill
-            label={client.isTrainer && role === "both" ? "Remove as client" : "Remove connection"}
-            icon={c => <UserRoundMinusIcon size={18} color={c} />}
-            onPress={onUnadd}
-          />
-        </View>
+      <SimpleSheet
+        visible={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        stepKey={menuStep}
+        onStepBack={menuStep === "reasons" ? () => goToStep("menu") : undefined}
+      >
+        {close => (
+          <Reanimated.View key={menuStep} entering={entering}>
+            {menuStep === "reasons" ? (
+              <ReportReasonList title={`Report ${client.name}`} onSubmit={submitReport} onCancel={close} />
+            ) : (
+              <>
+                <Text style={[styles.menuName, { color: t.tp }]} numberOfLines={1}>{client.name}</Text>
+                <View style={styles.menu}>
+                  <SheetPill
+                    label={isFavourite ? "Remove from favourites" : "Add to favourites"}
+                    tint={isFavourite ? favouriteGold : undefined}
+                    icon={() => <FavouriteStar size={20} filled={isFavourite} inactiveColor={t.tp} />}
+                    onPress={onToggleFavourite}
+                    accessibilityState={{ selected: isFavourite }}
+                  />
+                  {canMute && (
+                    <SheetPill
+                      label={clientMuted ? "Unmute notifications" : "Mute notifications"}
+                      icon={c => <Ionicons name={clientMuted ? "notifications-outline" : "notifications-off-outline"} size={18} color={c} />}
+                      onPress={() => { void onToggleMute(); }}
+                      accessibilityState={{ selected: clientMuted }}
+                      needsConnection
+                    />
+                  )}
+                  {/* A fellow trainer I coach can be my trainer too (lib/connectionRoles.ts). */}
+                  {client.isTrainer && (
+                    <SheetPill
+                      label={role === "both" ? "Remove as my trainer" : "Add as my trainer"}
+                      icon={c => role === "both"
+                        ? <UserRoundMinusIcon size={18} color={c} />
+                        : <UserRoundPlusIcon size={18} color={c} />}
+                      onPress={onToggleAlsoTrainer}
+                    />
+                  )}
+                  <SheetPill label="Report" icon={c => <FlagIcon size={18} color={c} />} onPress={() => goToStep("reasons")} />
+                  <SheetPill label="Block" variant="danger" icon={c => <Ionicons name="ban-outline" size={18} color={c} />} onPress={onBlock} />
+                  <SheetPill
+                    label={client.isTrainer && role === "both" ? "Remove as client" : "Remove connection"}
+                    icon={c => <UserRoundMinusIcon size={18} color={c} />}
+                    onPress={onUnadd}
+                  />
+                </View>
+              </>
+            )}
+          </Reanimated.View>
+        )}
       </SimpleSheet>
-
-      <ReportReasonSheet
-        visible={reportOpen}
-        title={`Report ${client.name}`}
-        onSubmit={submitReport}
-        onClose={() => setReportOpen(false)}
-      />
     </View>
   );
 }
@@ -808,8 +812,8 @@ const styles = StyleSheet.create({
   itemRow:       { flexDirection: "row", alignItems: "center", gap: 12, padding: 14 },
   itemName:      { fontFamily: FontFamily.semibold, fontSize: 14 },
   itemMeta:      { fontFamily: FontFamily.regular, fontSize: 12, marginTop: 2 },
-  shareBtn:      { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, borderRadius: PILL_RADIUS, paddingVertical: 14, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 10 },
-  shareBtnText:  { fontFamily: FontFamily.bold, fontSize: 15, color: "#fff" },
+  shareContent:  { gap: 10 },
+  shareBtnText:  { fontFamily: FontFamily.bold, fontSize: 15 },
   // Options sheet — mirrors the chat screen's menu styles.
   menuName:      { fontFamily: FontFamily.bold, fontSize: 18, textAlign: "center", paddingHorizontal: 24, paddingBottom: 6 },
   menu:          { paddingHorizontal: 20, paddingTop: 10, gap: 12 },

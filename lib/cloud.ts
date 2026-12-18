@@ -6,7 +6,7 @@
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { signOutHere, supabase } from "./supabase";
-import { getJSON, removeKey, setJSON } from "../utils/storage";
+import { getJSON, inTurn, removeKey, setJSON, writeList } from "../utils/storage";
 import { ACHIEVEMENTS_KEY } from "../constants/achievements";
 import {
   PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, WORKOUT_DRAFT_KEY, WORKOUT_DAY_OVERRIDE_KEY,
@@ -122,12 +122,16 @@ async function fetchAllFromCloud(): Promise<{ snap: CloudSnapshot; backup: Backu
  *  sends made which of the restored copies, which only the phone kept and a
  *  restore clears (relinkSharesAfterRestore). */
 async function writeSnapshotToLocal(snap: CloudSnapshot): Promise<void> {
-  await setJSON(PROGRAMS_KEY, snap.programs);
-  await setJSON(WORKOUT_HISTORY_KEY, snap.workouts);
-  await setJSON(WORKOUT_DATES_KEY, Array.from(new Set(snap.workouts.map((w) => w.date))));
-  await setJSON(JOURNAL_KEY, snap.journal);
-  await setJSON(CUSTOM_KEY, snap.custom);
-  await setJSON(SAVED_WORKOUTS_KEY, snap.saved);
+  // In one turn with every other change to the lists (utils/storage.ts
+  // inTurn), so none lands between them.
+  await inTurn(async () => {
+    await setJSON(PROGRAMS_KEY, snap.programs);
+    await setJSON(WORKOUT_HISTORY_KEY, snap.workouts);
+    await setJSON(WORKOUT_DATES_KEY, Array.from(new Set(snap.workouts.map((w) => w.date))));
+    await setJSON(JOURNAL_KEY, snap.journal);
+    await setJSON(CUSTOM_KEY, snap.custom);
+    await setJSON(SAVED_WORKOUTS_KEY, snap.saved);
+  });
   await relinkSharesAfterRestore();
   // Which custom exercises are assisted, as restored (utils/assisted.ts).
   await refreshAssisted();
@@ -308,33 +312,45 @@ async function readLocalCopy(): Promise<{ snap: SyncSnapshot; raw: string }> {
   };
 }
 
+/** A list as the phone holds it, for a merge to write over: a read that
+ *  fails throws (getJSON's empty list in its place, everything in it was
+ *  written away but what the merge brought), and one that can't be parsed is
+ *  empty, as readLocalCopy read it, so the merge's copy of it goes back. */
+async function listHere<T>(key: string): Promise<T[]> {
+  return listFrom(await AsyncStorage.getItem(key)) as T[];
+}
+
 /** A merge's changes written on the phone. Each list is read again just
  *  before it's written, and applyChanges leaves alone anything changed in the
- *  meantime (a workout finished while the backup downloaded). The days
- *  trained follow the sessions. Errors are thrown: the backup then fails and
- *  is tried again, rather than going up without what it should have brought. */
+ *  meantime (a workout finished while the backup downloaded). All in one turn
+ *  with every other change to the lists (utils/storage.ts inTurn): between a
+ *  read and its write, a workout saved was written away, or the merge's change
+ *  by the save's. The days trained follow the sessions. Errors are thrown: the
+ *  backup then fails and is tried again, rather than going up without what it
+ *  should have brought. */
 async function writeMergeHere(result: MergeResult): Promise<void> {
   const c = result.changes;
   const changed = (k: keyof typeof c) => c[k].put.size > 0 || c[k].drop.size > 0;
-  const write = (key: string, value: unknown) => AsyncStorage.setItem(key, JSON.stringify(value));
-  if (changed("programs")) {
-    await write(PROGRAMS_KEY, applyChanges("programs", await getJSON<SavedProgram[]>(PROGRAMS_KEY, []), c.programs));
-  }
-  if (changed("workouts")) {
-    const before = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
-    const after = applyChanges("workouts", before, c.workouts);
-    await write(WORKOUT_HISTORY_KEY, after);
-    await write(WORKOUT_DATES_KEY, datesAfter(await getJSON<string[]>(WORKOUT_DATES_KEY, []), before, after));
-  }
-  if (changed("journal")) {
-    await write(JOURNAL_KEY, applyChanges("journal", await getJSON<JournalEntry[]>(JOURNAL_KEY, []), c.journal));
-  }
-  if (changed("custom")) {
-    await write(CUSTOM_KEY, applyChanges("custom", await getJSON<CustomExercise[]>(CUSTOM_KEY, []), c.custom));
-  }
-  if (changed("saved")) {
-    await write(SAVED_WORKOUTS_KEY, applyChanges("saved", await getJSON<SavedWorkout[]>(SAVED_WORKOUTS_KEY, []), c.saved));
-  }
+  await inTurn(async () => {
+    if (changed("programs")) {
+      await writeList(PROGRAMS_KEY, applyChanges("programs", await listHere<SavedProgram>(PROGRAMS_KEY), c.programs));
+    }
+    if (changed("workouts")) {
+      const before = await listHere<CompletedWorkout>(WORKOUT_HISTORY_KEY);
+      const after = applyChanges("workouts", before, c.workouts);
+      await writeList(WORKOUT_HISTORY_KEY, after);
+      await writeList(WORKOUT_DATES_KEY, datesAfter(await listHere<string>(WORKOUT_DATES_KEY), before, after));
+    }
+    if (changed("journal")) {
+      await writeList(JOURNAL_KEY, applyChanges("journal", await listHere<JournalEntry>(JOURNAL_KEY), c.journal));
+    }
+    if (changed("custom")) {
+      await writeList(CUSTOM_KEY, applyChanges("custom", await listHere<CustomExercise>(CUSTOM_KEY), c.custom));
+    }
+    if (changed("saved")) {
+      await writeList(SAVED_WORKOUTS_KEY, applyChanges("saved", await listHere<SavedWorkout>(SAVED_WORKOUTS_KEY), c.saved));
+    }
+  });
   // A program the other phone accepted from a trainer: which send it came
   // from is the phone's own to know, learnt from its origin as after a restore.
   if (changed("programs")) await relinkSharesAfterRestore();
@@ -564,12 +580,16 @@ export async function clearLocalUserData(): Promise<void> {
   // account's programs and clients.
   clearProgressSessions();
   await Promise.all([
-    removeKey(PROGRAMS_KEY),
-    removeKey(WORKOUT_HISTORY_KEY),
-    removeKey(WORKOUT_DATES_KEY),
-    removeKey(JOURNAL_KEY),
-    removeKey(CUSTOM_KEY),
-    removeKey(SAVED_WORKOUTS_KEY),
+    // The lists, in their turn with every other change to them
+    // (utils/storage.ts inTurn): none half made as they go.
+    inTurn(() => Promise.all([
+      removeKey(PROGRAMS_KEY),
+      removeKey(WORKOUT_HISTORY_KEY),
+      removeKey(WORKOUT_DATES_KEY),
+      removeKey(JOURNAL_KEY),
+      removeKey(CUSTOM_KEY),
+      removeKey(SAVED_WORKOUTS_KEY),
+    ])),
     removeKey(EXERCISE_MEDIA_UPLOADS_KEY),
     removeKey(WORKOUT_DRAFT_KEY),
     removeKey(WORKOUT_DAY_OVERRIDE_KEY),

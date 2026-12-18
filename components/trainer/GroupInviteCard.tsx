@@ -14,10 +14,11 @@ import * as Haptics from "expo-haptics";
 
 import NeuCard from "../NeuCard";
 import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import Avatar from "../Avatar";
 import GroupAvatar from "./GroupAvatar";
-import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../constants/theme";
-import { cardButton, pillGlow, PILL_RADIUS } from "../../constants/buttons";
+import { APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../../constants/theme";
+import { cardButton, PILL_RADIUS } from "../../constants/buttons";
 import { CARD_INNER, CARD_META, CARD_TITLE, CARD_TOP } from "../../constants/cards";
 import { useTheme } from "../../contexts/ThemeContext";
 import { inviteFrom } from "../../utils/groupInvites";
@@ -70,16 +71,17 @@ export default function GroupInviteCard({ invite, onAccept, onDecline }: {
               <Text style={[styles.btnText, { color: t.tp }]}>Decline</Text>
             </View>
           </BounceButton>
-          <BounceButton style={{ flex: 1 }} onPress={tap(onAccept)} accessibilityLabel={`Join ${invite.name}`}>
-            <View style={[styles.btn, { backgroundColor: ACCT, ...pillGlow(ACCT, 0.4, isDark) }]}>
-              <Text style={[styles.btnText, { color: "#fff" }]}>Join group</Text>
-            </View>
-          </BounceButton>
+          <GlassButton brand pill grow size={BTN_H} style={{ flex: 1 }} contentStyle={styles.joinContent} onPress={() => onAccept(invite)} accessibilityLabel={`Join ${invite.name}`}>
+            <Text style={[styles.btnText, { color: ON_FILL }]}>Join group</Text>
+          </GlassButton>
         </View>
       </View>
     </NeuCard>
   );
 }
+
+/** Decline and Join. */
+const BTN_H = 38;
 
 const styles = StyleSheet.create({
   inner:    { ...CARD_INNER, gap: 10 },
@@ -91,7 +93,8 @@ const styles = StyleSheet.create({
   fromInitials: { fontFamily: FontFamily.bold, fontSize: 10 },
   fromText: { fontFamily: FontFamily.regular, fontSize: 12, flex: 1 },
   actions:  { flexDirection: "row", gap: 10 },
-  // Join glows green; Decline is the card's button (cardButton).
-  btn:      { flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: 14, minHeight: 38, borderRadius: PILL_RADIUS },
+  // Join is the app's green button; Decline is the card's (cardButton).
+  btn:      { flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: 14, minHeight: BTN_H, borderRadius: PILL_RADIUS },
+  joinContent: { paddingHorizontal: 14 },
   btnText:  { fontFamily: FontFamily.bold, fontSize: 14 },
 });

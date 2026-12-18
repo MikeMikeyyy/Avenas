@@ -28,6 +28,7 @@ export const NOTIF_PREFS_KEY = "@avenas/notification_prefs";
 export type NotificationCategory =
   | "coachMessages"
   | "groupMessages"
+  | "groupBoard"
   | "workoutReminders"
   | "streakReminders"
   | "restTimerAlerts"
@@ -42,17 +43,20 @@ export type NotificationCategory =
  *  the effective value (master && category) of exactly these keys into the
  *  push_tokens.categories column that migration 0012's triggers check.
  *  coachMessages and programShared are one to one since 0068: group chats and
- *  programs sent in groups are groupMessages and groupPrograms. */
-export const PUSH_CATEGORIES = ["coachMessages", "groupMessages", "programShared", "groupPrograms", "coachingRequests"] as const;
+ *  programs sent in groups are groupMessages and groupPrograms. groupBoard is
+ *  what's put on a group's board (0081), sent only to phones that know it. */
+export const PUSH_CATEGORIES = ["coachMessages", "groupMessages", "groupBoard", "programShared", "groupPrograms", "coachingRequests"] as const;
 
 /** A category split out of another (2026-11-22, migration 0068: group chats
- *  out of messages, programs in groups out of programs shared): until it's
- *  been set, it's whatever the one it came out of was, so someone who'd
- *  turned messages off doesn't start getting group chats with the update
- *  (utils/notifications.ts). The server asks the same parent of a phone that
- *  has never sent the new one (send_expo_push). */
+ *  out of messages, programs in groups out of programs shared; a group's board
+ *  out of its chat, 0081): until it's been set, it's whatever the one it came
+ *  out of was, so someone who'd turned messages off doesn't start getting
+ *  group chats with the update (utils/notificationPrefs.ts). The server asks
+ *  the same parent of a phone that has never sent the new one
+ *  (send_expo_push). */
 export const SPLIT_FROM: Partial<Record<NotificationCategory, NotificationCategory>> = {
   groupMessages: "coachMessages",
+  groupBoard: "groupMessages",
   groupPrograms: "programShared",
 };
 
@@ -83,6 +87,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   categories: {
     coachMessages: true,
     groupMessages: true,
+    groupBoard: true,
     workoutReminders: false,
     streakReminders: false,
     restTimerAlerts: false,
@@ -116,6 +121,12 @@ export const NOTIFICATION_SECTIONS: {
         label: "Group chats",
         description: "Messages in your groups.",
         icon: "chatbubbles-outline",
+      },
+      {
+        key: "groupBoard",
+        label: "Group boards",
+        description: "Posts and polls your groups' trainers let everyone know about.",
+        icon: "pin-outline",
       },
     ],
   },

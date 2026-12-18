@@ -16,8 +16,8 @@ import * as Haptics from "expo-haptics";
 import { useTheme } from "../contexts/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 import NeuCard from "../components/NeuCard";
-import BounceButton from "../components/BounceButton";
-import { APP_DARK, APP_LIGHT, BTN_SLATE, BTN_SLATE_DARK, FontFamily } from "../constants/theme";
+import PrimaryButton from "../components/PrimaryButton";
+import { APP_DARK, APP_LIGHT, FontFamily } from "../constants/theme";
 import { changePassword } from "../lib/cloud";
 import { getShareActivity, setShareActivity } from "../lib/connections";
 import { getShareWins, setShareWins } from "../lib/groupWins";
@@ -37,9 +37,6 @@ export default function PrivacySecurityScreen() {
   const router = useRouter();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
-  const btnBg = isDark ? BTN_SLATE_DARK : BTN_SLATE;
-  const btnContent = isDark ? APP_DARK.bg : "#fff";
-  const btnShadow = isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.45)";
 
   const { session } = useAuth();
   const identities = session?.user?.identities ?? [];
@@ -239,13 +236,10 @@ export default function PrivacySecurityScreen() {
               <Text style={[styles.hint, { color: t.ts }]}>Passwords don&apos;t match yet.</Text>
             ) : null}
 
-            <BounceButton style={{ marginTop: 32 }} onPress={onSave} accessibilityRole="button" accessibilityLabel="Update password">
-              <View style={[styles.ctaWrap, { backgroundColor: btnBg, shadowColor: btnShadow }, !canSave && styles.ctaDisabled]}>
-                <View style={[styles.cta, { backgroundColor: btnBg }]}>
-                  <Text style={[styles.ctaText, { color: btnContent }]}>{busy ? "Updating…" : "Update password"}</Text>
-                </View>
-              </View>
-            </BounceButton>
+            <PrimaryButton
+              label={busy ? "Updating…" : "Update password"} dark={isDark} disabled={!canSave} onPress={onSave}
+              style={{ marginTop: 32 }} accessibilityLabel="Update password"
+            />
           </>
         )}
       </KeyboardAwareScrollView>
@@ -262,10 +256,6 @@ const styles = StyleSheet.create({
   field:       { borderRadius: 16 },
   input:       { fontFamily: FontFamily.regular, fontSize: 16, paddingVertical: 16, paddingHorizontal: 18 },
   hint:        { fontFamily: FontFamily.regular, fontSize: 12, marginTop: 8, marginLeft: 4 },
-  ctaWrap:     { borderRadius: 28, shadowOffset: { width: 4, height: 4 }, shadowOpacity: 0.5, shadowRadius: 8 },
-  ctaDisabled: { opacity: 0.4 },
-  cta:         { borderRadius: 28, paddingVertical: 17, alignItems: "center", justifyContent: "center" },
-  ctaText:     { fontFamily: FontFamily.bold, fontSize: 17, letterSpacing: 0.3 },
   toggleRow:   { flexDirection: "row", alignItems: "center", gap: 14, padding: 16 },
   toggleTitle: { fontFamily: FontFamily.semibold, fontSize: 15 },
   toggleBody:  { fontFamily: FontFamily.regular, fontSize: 12, lineHeight: 17, marginTop: 4 },

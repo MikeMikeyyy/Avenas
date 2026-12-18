@@ -5,6 +5,11 @@
 // all do the same thing: the builder's used to take it out of the program being
 // edited and no other, the Workout tab's only out of the list, and the
 // Journal's and a workout page's weren't backed up.
+//
+// Each change is one turn with every other change to the lists
+// (utils/storage.ts inTurn), read as they're stored, and throws when it can't
+// be saved. The programs are written before the exercise list: a change cut
+// short leaves the list as it was, and doing it again does all of it again.
 
 import * as FileSystem from "expo-file-system/legacy";
 import { CUSTOM_KEY, FAVOURITE_EXERCISES_KEY, MAX_CUSTOM, type CustomExercise, type SelectableMuscle } from "../constants/exercises";
@@ -17,7 +22,7 @@ import { refreshAssisted } from "./assistedStore";
 import { exerciseByName } from "./exerciseLookup";
 import { todayYMD } from "./dates";
 import { normalizeFavourite } from "./exerciseFavourites";
-import { getJSON, setJSON } from "./storage";
+import { getJSON, inTurn, readList, setJSON, writeList } from "./storage";
 
 /**
  * Delete your live custom exercise called `name`. What was logged with it
@@ -28,35 +33,40 @@ import { getJSON, setJSON } from "./storage";
  * for the caller's state; unchanged when there's no live exercise of that name.
  */
 export async function deleteCustomExercise(name: string): Promise<CustomExercise[]> {
-  const list = await getJSON<CustomExercise[]>(CUSTOM_KEY, []);
-  const i = liveIndexOf(list, name);
-  if (i < 0) return list;
-  const target = list[i];
-  const next = list.map((c, j) => (j === i ? tombstoneOf(c, todayYMD()) : c));
-  await setJSON(CUSTOM_KEY, next);
+  const { next, target } = await inTurn(async () => {
+    const list = await readList<CustomExercise>(CUSTOM_KEY);
+    const i = liveIndexOf(list, name);
+    if (i < 0) return { next: list, target: null };
+    const target = list[i];
 
-  // Out of every program, finished ones too (one can be run again), and the
-  // one in the builder.
-  const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
-  let changed = false;
-  const kept = programs.map(p => {
-    const workouts = withoutCustomExercise(p.workouts ?? {}, target);
-    if (workouts === p.workouts) return p;
-    changed = true;
-    return { ...p, workouts };
+    // Out of every program, finished ones too (one can be run again), and the
+    // one in the builder.
+    const programs = await readList<SavedProgram>(PROGRAMS_KEY);
+    let changed = false;
+    const kept = programs.map(p => {
+      const workouts = withoutCustomExercise(p.workouts ?? {}, target);
+      if (workouts === p.workouts) return p;
+      changed = true;
+      return { ...p, workouts };
+    });
+    if (changed) await writeList(PROGRAMS_KEY, kept);
+    const draft = await getJSON<{ workouts?: WorkoutMap } | null>(NEW_PROGRAM_DRAFT_KEY, null);
+    if (draft?.workouts) {
+      const workouts = withoutCustomExercise(draft.workouts, target);
+      if (workouts !== draft.workouts) await setJSON(NEW_PROGRAM_DRAFT_KEY, { ...draft, workouts });
+    }
+
+    // Its star, so a new exercise later given its name starts without one.
+    const favourites = await getJSON<string[]>(FAVOURITE_EXERCISES_KEY, []);
+    const key = normalizeFavourite(target.name);
+    const unstarred = favourites.filter(f => normalizeFavourite(f) !== key);
+    if (unstarred.length !== favourites.length) await setJSON(FAVOURITE_EXERCISES_KEY, unstarred);
+
+    const next = list.map((c, j) => (j === i ? tombstoneOf(c, todayYMD()) : c));
+    await writeList(CUSTOM_KEY, next);
+    return { next, target };
   });
-  if (changed) await setJSON(PROGRAMS_KEY, kept);
-  const draft = await getJSON<{ workouts?: WorkoutMap } | null>(NEW_PROGRAM_DRAFT_KEY, null);
-  if (draft?.workouts) {
-    const workouts = withoutCustomExercise(draft.workouts, target);
-    if (workouts !== draft.workouts) await setJSON(NEW_PROGRAM_DRAFT_KEY, { ...draft, workouts });
-  }
-
-  // Its star, so a new exercise later given its name starts without one.
-  const favourites = await getJSON<string[]>(FAVOURITE_EXERCISES_KEY, []);
-  const key = normalizeFavourite(target.name);
-  const unstarred = favourites.filter(f => normalizeFavourite(f) !== key);
-  if (unstarred.length !== favourites.length) await setJSON(FAVOURITE_EXERCISES_KEY, unstarred);
+  if (!target) return next;
 
   // Its photo and video, off the phone, found where they are now: a full
   // address saved before this install names a folder that's gone
@@ -73,12 +83,13 @@ export async function deleteCustomExercise(name: string): Promise<CustomExercise
 /**
  * Carry a rename of `target` (as it was before the edit) to `name` through
  * every saved program, the builder's draft and its star. The list itself is the
- * caller's (create-custom-exercise writes it, then calls this), and so is the
+ * caller's (create-custom-exercise writes it after this, in the same turn:
+ * this runs inside the caller's turn, never one of its own), and so is the
  * backup. Only rows that are this exercise: one made before ids by its name,
  * and never a trainer's exercise of the same name carried with a program.
  */
-export async function renameCustomExercise(target: CustomExercise, name: string): Promise<void> {
-  const programs = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
+export async function carryRenameInTurn(target: CustomExercise, name: string): Promise<void> {
+  const programs = await readList<SavedProgram>(PROGRAMS_KEY);
   let changed = false;
   const renamed = programs.map(p => {
     const workouts = withRenamedCustom(p.workouts ?? {}, target, name);
@@ -86,7 +97,7 @@ export async function renameCustomExercise(target: CustomExercise, name: string)
     changed = true;
     return { ...p, workouts };
   });
-  if (changed) await setJSON(PROGRAMS_KEY, renamed);
+  if (changed) await writeList(PROGRAMS_KEY, renamed);
   const draft = await getJSON<{ workouts?: WorkoutMap } | null>(NEW_PROGRAM_DRAFT_KEY, null);
   if (draft?.workouts) {
     const workouts = withRenamedCustom(draft.workouts, target, name);
@@ -117,32 +128,34 @@ export type NewCustomExercise = { name: string; muscles: SelectableMuscle[]; ste
  * and the names that couldn't be.
  */
 export async function addCustomExercises(defs: readonly NewCustomExercise[]): Promise<{ added: CustomExercise[]; skipped: string[] }> {
-  const stored = await getJSON<CustomExercise[]>(CUSTOM_KEY, []);
-  const list = Array.isArray(stored) ? stored : [];
-  const added: CustomExercise[] = [];
-  const skipped: string[] = [];
-  for (const def of defs) {
-    const name = def.name.trim();
-    const taken = exerciseByName(name);
-    const all = [...list, ...added];
-    if (!name || def.muscles.length === 0 || (taken && !taken.hidden) || customNameTaken(name, all) || liveCustoms(all).length >= MAX_CUSTOM) {
-      skipped.push(def.name);
-      continue;
+  const made = await inTurn(async () => {
+    const list = await readList<CustomExercise>(CUSTOM_KEY);
+    const added: CustomExercise[] = [];
+    const skipped: string[] = [];
+    for (const def of defs) {
+      const name = def.name.trim();
+      const taken = exerciseByName(name);
+      const all = [...list, ...added];
+      if (!name || def.muscles.length === 0 || (taken && !taken.hidden) || customNameTaken(name, all) || liveCustoms(all).length >= MAX_CUSTOM) {
+        skipped.push(def.name);
+        continue;
+      }
+      const steps = (def.steps ?? []).map(step => step.trim()).filter(Boolean);
+      added.push({
+        id: newCustomId(),
+        name,
+        muscles: [...def.muscles],
+        ...(steps.length ? { steps } : {}),
+        ...(def.assisted ? { assisted: true } : {}),
+      });
     }
-    const steps = (def.steps ?? []).map(step => step.trim()).filter(Boolean);
-    added.push({
-      id: newCustomId(),
-      name,
-      muscles: [...def.muscles],
-      ...(steps.length ? { steps } : {}),
-      ...(def.assisted ? { assisted: true } : {}),
-    });
-  }
-  if (added.length) {
-    await setJSON(CUSTOM_KEY, [...list, ...added]);
+    if (added.length) await writeList(CUSTOM_KEY, [...list, ...added]);
+    return { added, skipped };
+  });
+  if (made.added.length) {
     // Its Assisted switch, for every count from here (utils/assisted.ts).
     await refreshAssisted();
     scheduleCloudPush(); // custom exercises are synced
   }
-  return { added, skipped };
+  return made;
 }

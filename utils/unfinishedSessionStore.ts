@@ -15,6 +15,7 @@ import {
 import { scheduleCloudPush } from "../lib/syncManager";
 import { awardWorkoutAchievements } from "./achievementStore";
 import { completeIfFinished } from "./programFinish";
+import { inTurn, readList, writeList } from "./storage";
 import { UNIT_KEY } from "./units";
 import { getEffectiveToday } from "./workout";
 import {
@@ -28,20 +29,21 @@ import { heldCustomWorkout } from "./customWorkout";
  * dates, each read→write awaited in turn so a writer beside it can't be lost
  * (CLAUDE.md), then backs it up and checks it for records and milestones
  * against the history before it. A session already there (by id) isn't added
- * twice, so a filing cut short can run again. Returns the history after it.
+ * twice, so a filing cut short can run again. In its turn with every other
+ * change to the lists (utils/storage.ts inTurn). Returns the history after it.
  * Throws if storage does.
  */
 export async function saveSessionToHistory(completed: CompletedWorkout, isKg: boolean): Promise<CompletedWorkout[]> {
-  const datesRaw = await AsyncStorage.getItem(WORKOUT_DATES_KEY);
-  const dates: string[] = datesRaw ? JSON.parse(datesRaw) : [];
-  if (!dates.includes(completed.date)) {
-    await AsyncStorage.setItem(WORKOUT_DATES_KEY, JSON.stringify([...dates, completed.date]));
-  }
-  const histRaw = await AsyncStorage.getItem(WORKOUT_HISTORY_KEY);
-  const history: CompletedWorkout[] = histRaw ? JSON.parse(histRaw) : [];
-  if (history.some(w => w.id === completed.id)) return history;
-  const next = [completed, ...history];
-  await AsyncStorage.setItem(WORKOUT_HISTORY_KEY, JSON.stringify(next));
+  const { history, next } = await inTurn(async () => {
+    const dates = await readList<string>(WORKOUT_DATES_KEY);
+    if (!dates.includes(completed.date)) await writeList(WORKOUT_DATES_KEY, [...dates, completed.date]);
+    const history = await readList<CompletedWorkout>(WORKOUT_HISTORY_KEY);
+    if (history.some(w => w.id === completed.id)) return { history, next: null };
+    const next = [completed, ...history];
+    await writeList(WORKOUT_HISTORY_KEY, next);
+    return { history, next };
+  });
+  if (!next) return history;
   scheduleCloudPush();
   // PRs and workout milestones, checked against the history BEFORE this
   // session. Fire and forget: it never throws, and a failure mustn't block.
@@ -59,28 +61,31 @@ export async function saveSessionToHistory(completed: CompletedWorkout, isKg: bo
  * tied to it. Throws if storage does.
  */
 export async function linkSessionToSaved(sessionId: string, savedId: string): Promise<void> {
-  const histRaw = await AsyncStorage.getItem(WORKOUT_HISTORY_KEY);
-  const history: CompletedWorkout[] = histRaw ? JSON.parse(histRaw) : [];
-  const at = history.findIndex(w => w.id === sessionId);
-  if (at < 0 || history[at].savedId === savedId) return;
-  await AsyncStorage.setItem(WORKOUT_HISTORY_KEY, JSON.stringify(history.map((w, i) => (i === at ? { ...w, savedId } : w))));
-  scheduleCloudPush();
+  const linked = await inTurn(async () => {
+    const history = await readList<CompletedWorkout>(WORKOUT_HISTORY_KEY);
+    const at = history.findIndex(w => w.id === sessionId);
+    if (at < 0 || history[at].savedId === savedId) return false;
+    await writeList(WORKOUT_HISTORY_KEY, history.map((w, i) => (i === at ? { ...w, savedId } : w)));
+    return true;
+  });
+  if (linked) scheduleCloudPush();
 }
 
 /** A custom workout's name added to a program's other workouts
  *  (`extraWorkouts`), when it was started to be added to the program. */
-export async function addExtraWorkout(programId: string, name: string): Promise<void> {
-  const raw = await AsyncStorage.getItem(PROGRAMS_KEY);
-  const programs: SavedProgram[] = raw ? JSON.parse(raw) : [];
-  let changed = false;
-  const next = programs.map(p => {
-    if (p.id !== programId) return p;
-    const extras = p.extraWorkouts ?? [];
-    if (extras.includes(name)) return p;
-    changed = true;
-    return { ...p, extraWorkouts: [...extras, name] };
+export function addExtraWorkout(programId: string, name: string): Promise<void> {
+  return inTurn(async () => {
+    const programs = await readList<SavedProgram>(PROGRAMS_KEY);
+    let changed = false;
+    const next = programs.map(p => {
+      if (p.id !== programId) return p;
+      const extras = p.extraWorkouts ?? [];
+      if (extras.includes(name)) return p;
+      changed = true;
+      return { ...p, extraWorkouts: [...extras, name] };
+    });
+    if (changed) await writeList(PROGRAMS_KEY, next);
   });
-  if (changed) await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(next));
 }
 
 /** A saved number of milliseconds, or null. */
@@ -98,13 +103,22 @@ export async function loadSavedClock(): Promise<SavedClock> {
   return { startMs: savedMs(startRaw), pausedMs: savedMs(pausedRaw) };
 }
 
-/** The Workout tab's saved session, if it holds one the tab could have written. */
-export async function loadDraft(): Promise<WorkoutDraft | null> {
+/** The Workout tab's saved session as it was written, if it's one the tab
+ *  could have written: a finish cut short's too. */
+async function readDraft(): Promise<WorkoutDraft | null> {
   const raw = await AsyncStorage.getItem(WORKOUT_DRAFT_KEY);
   if (!raw) return null;
   const draft = JSON.parse(raw) as WorkoutDraft | null;
   if (!draft || typeof draft !== "object" || !draft.log || !draft.workoutInfo) return null;
   return draft;
+}
+
+/** The Workout tab's saved session, if it holds a workout under way: not one
+ *  that's being finished (WorkoutDraft.finishing), which fileStaleDraft puts in
+ *  the history, so nothing asks to replace, discard or finish it again. */
+export async function loadDraft(): Promise<WorkoutDraft | null> {
+  const draft = await readDraft();
+  return draft && !draft.finishing ? draft : null;
 }
 
 /** The custom workout the Workout tab holds, if any (utils/customWorkout.ts
@@ -154,9 +168,11 @@ export async function takeUnfinishedNotice(): Promise<UnfinishedNotice | null> {
  * over is saved if anything was entered in it, leaves a notice for
  * components/UnfinishedWorkoutWatcher.tsx, then goes, its clock with it: the
  * clock was its, and left running it showed a workout under way for hours.
- * Every step can run again, so a filing cut short finishes next time. `filed`
- * is what was saved; `stale` says a session that was over was found (and is
- * gone). Never throws.
+ * Every step can run again, so a filing cut short finishes next time. A finish
+ * cut short (WorkoutDraft.finishing) is completed here whatever its day, with
+ * no notice: it was finished. `filed` is what was saved unfinished; `stale`
+ * says a session that was over was found (and is gone, its clock with it).
+ * Never throws.
  */
 export function fileStaleDraft(now: Date = new Date()): Promise<{ stale: boolean; filed: CompletedWorkout | null }> {
   // One at a time: the launch, the Workout tab and the watcher can all ask at
@@ -168,10 +184,22 @@ export function fileStaleDraft(now: Date = new Date()): Promise<{ stale: boolean
 }
 let filing: Promise<unknown> = Promise.resolve();
 
+/** Finish's own save of a session (the Workout tab's finalizeComplete), taking
+ *  its turn with fileStaleDraft, which can meet the same session in the draft
+ *  (WorkoutDraft.finishing) as the app comes back to the front: side by side,
+ *  both read the history without it, and each saved it and checked it for
+ *  records. One after the other, the second finds it saved. Returns the
+ *  history after it. Throws if storage does. */
+export function saveFinishedSession(completed: CompletedWorkout, isKg: boolean): Promise<CompletedWorkout[]> {
+  const run = filing.then(() => saveSessionToHistory(completed, isKg));
+  filing = run.catch(() => {});
+  return run;
+}
+
 async function fileStaleDraftNow(now: Date): Promise<{ stale: boolean; filed: CompletedWorkout | null }> {
   try {
     const [draft, progRaw, histRaw, clock, unitRaw] = await Promise.all([
-      loadDraft(),
+      readDraft(),
       AsyncStorage.getItem(PROGRAMS_KEY),
       AsyncStorage.getItem(WORKOUT_HISTORY_KEY),
       loadSavedClock(),
@@ -181,13 +209,32 @@ async function fileStaleDraftNow(now: Date): Promise<{ stale: boolean; filed: Co
     if (!draft) return { stale: false, filed: null };
     const programs: SavedProgram[] = progRaw ? JSON.parse(progRaw) : [];
     const active = programs.find(p => p.status === "active") ?? null;
+    // The unit setting is "kg" or "lbs", kg until changed (contexts/UnitContext.tsx).
+    const isKg = unitRaw === null || unitRaw === "kg";
+
+    // A finish cut short (WorkoutDraft.finishing): the session goes to the
+    // history as it was finished, once (saveSessionToHistory keeps one of an
+    // id: it's there already when only the draft's removal was cut short), and
+    // the draft goes. Never filed as unfinished: it was finished, with the times
+    // its Complete Workout sheet said. Its clock goes with it, unless it's one
+    // started since.
+    if (draft.finishing) {
+      const done = draft.finishing;
+      await saveSessionToHistory(done, isKg);
+      if (draft.isFreeWorkout && draft.freeWorkoutAddToProgram && active) {
+        await addExtraWorkout(active.id, done.workoutName);
+      }
+      const ownClock = clock.startMs === null || clock.startMs <= new Date(done.completedAt).getTime();
+      await AsyncStorage.multiRemove(ownClock ? [WORKOUT_DRAFT_KEY, WORKOUT_TIMER_START_KEY, WORKOUT_TIMER_PAUSED_KEY] : [WORKOUT_DRAFT_KEY]);
+      await completeIfFinished(now);
+      return { stale: ownClock, filed: null };
+    }
+
     const history: CompletedWorkout[] = histRaw ? JSON.parse(histRaw) : [];
     if (!draftIsOver(draft, getEffectiveToday(active, history, now), clock, now.getTime())) {
       return { stale: false, filed: null };
     }
 
-    // The unit setting is "kg" or "lbs", kg until changed (contexts/UnitContext.tsx).
-    const isKg = unitRaw === null || unitRaw === "kg";
     // Named by when it ended, so filing the same session again finds it saved.
     const span = sessionSpan(draft, clock);
     const filed = completedFromDraft(draft, clock, `workout_${span ? span.end.getTime() : now.getTime()}`, isKg, now);

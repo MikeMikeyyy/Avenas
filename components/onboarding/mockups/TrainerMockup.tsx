@@ -7,13 +7,14 @@ import Reanimated, {
 
 import NeuCard from "../../NeuCard";
 import Avatar from "../../Avatar";
+import { GreenFill } from "../../GlassButton";
 import HubTile from "../../trainer/HubTile";
 import ChatIcon from "../../icons/ChatIcon";
 import ProgramsIcon from "../../icons/ProgramsIcon";
 import SendIcon from "../../icons/SendIcon";
 import {
   ACCT, APP_DARK, APP_LIGHT, AWAITING_ORANGE, FontFamily, ON_FILL,
-  compareBlue, compareBlueText, replacedTextColor,
+  compareBlue, compareBlueText, greenButton, replacedTextColor,
 } from "../../../constants/theme";
 import { cardButton, pill, pillGlow, PILL_H_SM } from "../../../constants/buttons";
 import { useMockupWidth } from "./mockupWidth";
@@ -71,7 +72,8 @@ export default function TrainerMockup({ dark, active }: MockupProps) {
                 <ChatIcon size={17} color={t.tp} />
                 <Text style={[styles.heroBtnText, { color: t.tp }]}>Message</Text>
               </View>
-              <View style={[styles.heroBtn, { backgroundColor: ACCT, ...pillGlow(ACCT, 0.4, dark) }]}>
+              <View style={[styles.heroBtn, pillGlow(greenButton(dark).glow, 0.4, dark)]}>
+                <GreenFill radius={PILL_H_SM / 2} />
                 <SendIcon size={16} color={ON_FILL} />
                 <Text style={[styles.heroBtnText, { color: ON_FILL }]}>Send for Review</Text>
               </View>

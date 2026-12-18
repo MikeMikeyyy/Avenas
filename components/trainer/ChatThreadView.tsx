@@ -865,6 +865,7 @@ export default function ChatThreadView<T extends ThreadMessage>({
               </GlassButton>
               <GlassButton
                 pill
+                tint={DANGER_BRIGHT}
                 size={FIELD_H}
                 style={styles.pickDelete}
                 contentStyle={styles.pickDeleteContent}
@@ -873,10 +874,14 @@ export default function ChatThreadView<T extends ThreadMessage>({
                 needsConnection={actions.canReact}
                 accessibilityLabel={`Delete for you, ${pickedNow.length} ${pickedNow.length === 1 ? "message" : "messages"}`}
               >
-                <Ionicons name="trash-outline" size={18} color={DANGER_BRIGHT} />
-                <Text style={[styles.pickText, { color: DANGER_BRIGHT }]} numberOfLines={1}>
-                  {`Delete for you (${pickedNow.length})`}
-                </Text>
+                {ink => (
+                  <>
+                    <Ionicons name="trash-outline" size={18} color={ink} />
+                    <Text style={[styles.pickText, { color: ink }]} numberOfLines={1}>
+                      {`Delete for you (${pickedNow.length})`}
+                    </Text>
+                  </>
+                )}
               </GlassButton>
             </Animated.View>
           ) : (

@@ -415,7 +415,7 @@ function caraActions(kind: Kind): Action<Model>[] {
         const { programs, plan } = await caraPrograms();
         if (!plan) return OK;
         await setJSON(PROGRAMS_KEY, programs.filter(p => p.id !== plan.id));
-        await CARA.app.removeSharedProgramByLocalId(plan.id);
+        await CARA.app.tellSendersDeleted(plan);
         return OK;
       }),
       apply: m => { m.program = "none"; return OK; }, // (already gone: still none)

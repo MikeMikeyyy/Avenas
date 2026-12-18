@@ -18,9 +18,10 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
 import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import BackButton, { BACK_SIZE, BACK_TOP } from "../BackButton";
-import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../constants/theme";
-import { darkGlow, pill, PILL_H_SM } from "../../constants/buttons";
+import { APP_DARK, APP_LIGHT, FontFamily, ACCT, ON_FILL } from "../../constants/theme";
+import { pill, PILL_H_SM, PILL_H } from "../../constants/buttons";
 import { NO_TAB_BAR_GAP } from "../../constants/floatingBars";
 import { useTheme } from "../../contexts/ThemeContext";
 import { usePinnedLift } from "../../hooks/useFloatingBars";
@@ -67,11 +68,9 @@ export default function CommunityGuidelinesGate({ onAccept, pushed = false }: {
           </Text>
         </View>
         <Reanimated.View style={liftStyle}>
-          <BounceButton onPress={() => setDeclined(false)} accessibilityLabel="Review the community guidelines">
-            <View style={[styles.primaryBtn, { backgroundColor: ACCT, shadowColor: ACCT }, darkGlow(styles.primaryBtn, isDark)]}>
-              <Text style={styles.primaryText}>Review guidelines</Text>
-            </View>
-          </BounceButton>
+          <GlassButton brand pill grow size={PILL_H} onPress={() => setDeclined(false)} accessibilityLabel="Review the community guidelines">
+            <Text style={styles.primaryText}>Review guidelines</Text>
+          </GlassButton>
         </Reanimated.View>
         {pushed ? <BackButton /> : null}
       </View>
@@ -112,11 +111,9 @@ export default function CommunityGuidelinesGate({ onAccept, pushed = false }: {
       </ScrollView>
 
       <Reanimated.View style={[styles.actions, liftStyle]}>
-        <BounceButton onPress={accept} accessibilityLabel="Agree to the community guidelines">
-          <View style={[styles.primaryBtn, { backgroundColor: ACCT, shadowColor: ACCT }, darkGlow(styles.primaryBtn, isDark)]}>
-            <Text style={styles.primaryText}>I agree</Text>
-          </View>
-        </BounceButton>
+        <GlassButton brand pill grow size={PILL_H} onPress={accept} accessibilityLabel="Agree to the community guidelines">
+          <Text style={styles.primaryText}>I agree</Text>
+        </GlassButton>
         <BounceButton style={{ marginTop: 10 }} onPress={() => setDeclined(true)} accessibilityLabel="Decline the community guidelines">
           <View style={[styles.secondaryBtn, { backgroundColor: isDark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.05)" }]}>
             <Text style={[styles.secondaryText, { color: t.tp }]}>Not now</Text>
@@ -143,8 +140,7 @@ const styles = StyleSheet.create({
   listBody:      { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 19 },
   link:          { fontFamily: FontFamily.semibold, fontSize: 14, textAlign: "center", paddingVertical: 6 },
   actions:       { paddingTop: 12 },
-  primaryBtn:    { ...pill(), shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 10 },
-  primaryText:   { fontFamily: FontFamily.bold, fontSize: 15, color: "#fff" },
+  primaryText:   { fontFamily: FontFamily.bold, fontSize: 15, color: ON_FILL },
   secondaryBtn:  { ...pill(PILL_H_SM) },
   secondaryText: { fontFamily: FontFamily.bold, fontSize: 14 },
 });

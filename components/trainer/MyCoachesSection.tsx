@@ -1,7 +1,8 @@
 // "My Trainers" (trainer side) — rendered inside the /trainer/coaches route.
 // Lets a trainer also be coached by other trainers: the trainers they're
-// connected with, each card's menu sending one a program, messaging them, or
-// taking them on as a client too.
+// connected with, each card's menu sending one a program, asking them to review
+// one, messaging them, or taking them on as a client too. Which program is the
+// menu's next step, the one sheet gliding on to it (components/SheetSteps.tsx).
 //
 // The programs those trainers send are on the Programs page now
 // (app/trainer/programs.tsx, TO ACCEPT and ADDED), where an added one's Send
@@ -22,22 +23,24 @@ import { Alert, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useFocusEffect, useRouter } from "expo-router";
+import Reanimated from "react-native-reanimated";
 
 import NeuCard from "../NeuCard";
-import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import Avatar from "../Avatar";
 import SearchField from "../SearchField";
 import PeopleIcon from "../icons/PeopleIcon";
 import SendIcon from "../icons/SendIcon";
 import UserRoundMinusIcon from "../icons/UserRoundMinusIcon";
 import UserRoundPlusIcon from "../icons/UserRoundPlusIcon";
-import ProgramPickerSheet from "./ProgramPickerSheet";
-import SendForReviewSheet from "./SendForReviewSheet";
+import { ProgramPickerList } from "./ProgramPickerSheet";
+import { useSendForReview } from "./SendForReviewSheet";
 import SimpleSheet from "./SimpleSheet";
 import SheetPill from "../SheetPill";
+import { useSheetStep } from "../SheetSteps";
 import { RemoveCircleButton, RemoveModeBar, RemoveModeButton } from "./RemoveMode";
-import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../constants/theme";
-import { darkGlow, pill, PILL_H_SM } from "../../constants/buttons";
+import { APP_DARK, APP_LIGHT, FontFamily, ACCT, ON_FILL } from "../../constants/theme";
+import { PILL_H_SM } from "../../constants/buttons";
 import { useTheme } from "../../contexts/ThemeContext";
 import {
   appendSharedPrograms,
@@ -69,12 +72,11 @@ export default function MyCoachesSection({ presenceById }: Props) {
   const [trainerClientIds, setTrainerClientIds] = useState<Set<string>>(new Set());
   /** The trainer whose action sheet is open (null = closed). */
   const [menuFor, setMenuFor] = useState<AssignedPT | null>(null);
+  /** Its step: what to do, then, to send them a program or ask them to review
+   *  one, which of mine. */
+  const { step, goTo, entering } = useSheetStep<"menu" | "send" | "review">(menuFor, "menu");
   /** "Remove a Trainer" was picked: each card shows a red minus (RemoveMode.tsx). */
   const [removing, setRemoving] = useState(false);
-  /** Set while picking which program to send to `sendTo`. */
-  const [sendTo, setSendTo] = useState<AssignedPT | null>(null);
-  /** Set while picking which program to ask `reviewWith` to review. */
-  const [reviewWith, setReviewWith] = useState<AssignedPT | null>(null);
   const [myPrograms, setMyPrograms] = useState<SavedProgram[]>([]);
 
   // "None" is only true once we've looked. The list drew its empty state ("No
@@ -140,32 +142,24 @@ export default function MyCoachesSection({ presenceById }: Props) {
     );
   }, [trainerClientIds, reload]);
 
-  const openSendProgram = useCallback((trainer: AssignedPT) => {
-    setMenuFor(null);
-    if (myPrograms.length === 0) {
-      Alert.alert("No programs", "Build a program before sending one.");
+  /** On to which of my programs, with one to pick. */
+  const pickProgram = (to: "send" | "review") => {
+    if (myPrograms.length > 0) {
+      goTo(to);
       return;
     }
-    setSendTo(trainer);
-  }, [myPrograms]);
+    setMenuFor(null);
+    Alert.alert("No programs", to === "send" ? "Build a program before sending one." : "Build a program before sending one for review.");
+  };
 
   /** Ask this trainer to review one of my programs, as a gym user asks theirs
-   *  (SendForReviewSheet, the same sheet). It comes back on my Programs page. */
-  const openSendForReview = useCallback((trainer: AssignedPT) => {
-    setMenuFor(null);
-    if (myPrograms.length === 0) {
-      Alert.alert("No programs", "Build a program before sending one for review.");
-      return;
-    }
-    setReviewWith(trainer);
-  }, [myPrograms]);
+   *  (SendForReviewSheet, the same sending). It comes back on my Programs page,
+   *  which re-reads on its way in, so nothing here needs the new list. */
+  const sendForReview = useSendForReview(menuFor);
 
   // Send one program to one trainer. Same cloud path PTHome's send uses, so it
   // lands in their library exactly like any other share.
-  const handleSendProgram = useCallback(async (program: SavedProgram) => {
-    const target = sendTo;
-    setSendTo(null);
-    if (!target) return;
+  const sendProgram = async (target: AssignedPT, program: SavedProgram) => {
     const entry: SharedProgram = {
       id: `share_${Date.now()}_0`,
       clientId: target.id,
@@ -181,7 +175,15 @@ export default function MyCoachesSection({ presenceById }: Props) {
       return;
     }
     Alert.alert("Program Sent", `"${program.name}" was sent to ${target.name}.`);
-  }, [sendTo]);
+  };
+
+  const onPickProgram = (program: SavedProgram) => {
+    const trainer = menuFor;
+    setMenuFor(null);
+    if (!trainer) return;
+    if (step === "review") void sendForReview(program);
+    else void sendProgram(trainer, program);
+  };
 
   const handleRemoveTrainer = useCallback((trainer: AssignedPT) => {
     // Also my client: removing them as a trainer keeps them as a client and
@@ -262,11 +264,9 @@ export default function MyCoachesSection({ presenceById }: Props) {
             <Text style={[styles.emptyBody, { color: t.ts }]}>
               Anyone you connect with who has a trainer account shows up here, so you can receive programs to adapt and pass on to your own clients.
             </Text>
-            <BounceButton style={{ marginTop: 8 }} onPress={handleConnect}>
-              <View style={[styles.cta, { backgroundColor: ACCT, shadowColor: ACCT }, darkGlow(styles.cta, isDark)]}>
-                <Text style={styles.ctaText}>Connect</Text>
-              </View>
-            </BounceButton>
+            <GlassButton brand pill grow size={PILL_H_SM} style={{ marginTop: 8 }} contentStyle={styles.ctaContent} onPress={handleConnect}>
+              <Text style={styles.ctaText}>Connect</Text>
+            </GlassButton>
           </View>
         </NeuCard>
       ) : (
@@ -338,68 +338,71 @@ export default function MyCoachesSection({ presenceById }: Props) {
       {/* Tapping a trainer's card. Sending a program works whether or not they
           are also your client — the connection is what allows it, not the
           filing. */}
-      <SimpleSheet visible={menuFor !== null} onClose={() => setMenuFor(null)}>
-        <Text style={[styles.menuName, { color: t.tp }]} numberOfLines={1}>{menuFor?.name || "Trainer"}</Text>
-        <View style={styles.menu}>
-          <SheetPill
-            label="Send a program"
-            icon={c => <SendIcon size={18} color={c} />}
-            onPress={() => menuFor && openSendProgram(menuFor)}
-          />
-          <SheetPill
-            label="Send for review"
-            icon={c => <Ionicons name="clipboard-outline" size={18} color={c} />}
-            onPress={() => menuFor && openSendForReview(menuFor)}
-          />
-          <SheetPill
-            label="Message"
-            icon={c => <Ionicons name="chatbubble-outline" size={18} color={c} />}
-            // Close before navigating: the sheet is a Modal, so leaving it open
-            // parks it on top of the chat screen you just pushed.
-            onPress={() => {
-              const c = menuFor;
-              setMenuFor(null);
-              if (c) router.navigate({ pathname: "/trainer/chat/[id]", params: { id: c.id, name: c.name, initials: c.initials, photo: c.photoUri ?? "" } });
-            }}
-          />
-          <SheetPill
-            label={menuFor && trainerClientIds.has(menuFor.id) ? "Remove from my clients" : "Add as my client"}
-            icon={c => menuFor && trainerClientIds.has(menuFor.id)
-              ? <UserRoundMinusIcon size={18} color={c} />
-              : <UserRoundPlusIcon size={18} color={c} />}
-            onPress={() => menuFor && toggleAsClient(menuFor)}
-          />
-          <SheetPill
-            label="Remove trainer"
-            variant="danger"
-            icon={c => <UserRoundMinusIcon size={18} color={c} />}
-            onPress={() => { const c = menuFor; setMenuFor(null); if (c) handleRemoveTrainer(c); }}
-          />
-        </View>
+      <SimpleSheet
+        visible={menuFor !== null}
+        onClose={() => setMenuFor(null)}
+        stepKey={step}
+        onStepBack={step === "menu" ? undefined : () => goTo("menu")}
+        footer={step === "menu" ? undefined : close => (
+          <View style={styles.menuFoot}>
+            <SheetPill label="Cancel" variant="cancel" onPress={close} />
+          </View>
+        )}
+      >
+        <Reanimated.View key={step} entering={entering}>
+          {step === "menu" ? (
+            <>
+              <Text style={[styles.menuName, { color: t.tp }]} numberOfLines={1}>{menuFor?.name || "Trainer"}</Text>
+              <View style={styles.menu}>
+                <SheetPill
+                  label="Send a program"
+                  icon={c => <SendIcon size={18} color={c} />}
+                  onPress={() => pickProgram("send")}
+                />
+                <SheetPill
+                  label="Send for review"
+                  icon={c => <Ionicons name="clipboard-outline" size={18} color={c} />}
+                  onPress={() => pickProgram("review")}
+                />
+                <SheetPill
+                  label="Message"
+                  icon={c => <Ionicons name="chatbubble-outline" size={18} color={c} />}
+                  // Close before navigating: the sheet is a Modal, so leaving it open
+                  // parks it on top of the chat screen you just pushed.
+                  onPress={() => {
+                    const c = menuFor;
+                    setMenuFor(null);
+                    if (c) router.navigate({ pathname: "/trainer/chat/[id]", params: { id: c.id, name: c.name, initials: c.initials, photo: c.photoUri ?? "" } });
+                  }}
+                />
+                <SheetPill
+                  label={menuFor && trainerClientIds.has(menuFor.id) ? "Remove from my clients" : "Add as my client"}
+                  icon={c => menuFor && trainerClientIds.has(menuFor.id)
+                    ? <UserRoundMinusIcon size={18} color={c} />
+                    : <UserRoundPlusIcon size={18} color={c} />}
+                  onPress={() => menuFor && toggleAsClient(menuFor)}
+                />
+                <SheetPill
+                  label="Remove trainer"
+                  variant="danger"
+                  icon={c => <UserRoundMinusIcon size={18} color={c} />}
+                  onPress={() => { const c = menuFor; setMenuFor(null); if (c) handleRemoveTrainer(c); }}
+                />
+              </View>
+            </>
+          ) : (
+            <ProgramPickerList
+              title={step === "review" ? "Send for Review" : `Send to ${menuFor?.name ?? ""}`}
+              subtitle={step === "review" ? `Pick a program to send to ${menuFor?.name ?? ""} for review.` : "Pick a program to send."}
+              programs={myPrograms}
+              onPick={onPickProgram}
+            />
+          )}
+        </Reanimated.View>
       </SimpleSheet>
-
-      <ProgramPickerSheet
-        visible={sendTo !== null}
-        title={`Send to ${sendTo?.name ?? ""}`}
-        subtitle="Pick a program to send."
-        programs={myPrograms}
-        onPick={handleSendProgram}
-        onClose={() => setSendTo(null)}
-      />
-
-      {/* What I've sent for review shows on my Programs page, which re-reads
-          on its way in, so nothing here needs the new list. */}
-      <SendForReviewSheet
-        visible={reviewWith !== null}
-        trainer={reviewWith}
-        onClose={() => setReviewWith(null)}
-        onSent={NO_OP}
-      />
     </View>
   );
 }
-
-const NO_OP = () => {};
 
 const styles = StyleSheet.create({
   wrap:         { marginBottom: 8 },
@@ -412,8 +415,8 @@ const styles = StyleSheet.create({
   emptyIcon:    { width: 56, height: 56, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   emptyTitle:   { fontFamily: FontFamily.bold, fontSize: 16, textAlign: "center" },
   emptyBody:    { fontFamily: FontFamily.regular, fontSize: 13, textAlign: "center", lineHeight: 19 },
-  cta:          { ...pill(PILL_H_SM), paddingHorizontal: 22, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 10 },
-  ctaText:      { fontFamily: FontFamily.bold, fontSize: 14, color: "#fff" },
+  ctaContent:   { paddingHorizontal: 22 },
+  ctaText:      { fontFamily: FontFamily.bold, fontSize: 14, color: ON_FILL },
 
   coachCard:    { flexDirection: "row", alignItems: "center", gap: 12, padding: 14 },
   avatarText:   { fontFamily: FontFamily.bold, fontSize: 16 },
@@ -424,6 +427,7 @@ const styles = StyleSheet.create({
 
   menuName:     { fontFamily: FontFamily.bold, fontSize: 18, textAlign: "center", paddingHorizontal: 24, paddingBottom: 6 },
   menu:         { paddingHorizontal: 20, paddingTop: 10, gap: 12 },
+  menuFoot:     { paddingHorizontal: 20, paddingTop: 8 },
   coachName:    { fontFamily: FontFamily.bold, fontSize: 16, marginTop: 2 },
   presenceRow:  { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 },
   presenceDot:  { width: 6, height: 6, borderRadius: 3 },

@@ -18,10 +18,12 @@ import SheetPill from "./SheetPill";
 import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "./SheetChrome";
 import { PILL_H_XS, PILL_SHADOW } from "../constants/buttons";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily } from "../constants/theme";
+import { useAuth } from "../contexts/AuthContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { useSheetDrag } from "../hooks/useSheetDrag";
 import type { CompletedWorkout, SavedProgram } from "../constants/programs";
 import type { ProgramScope } from "../constants/progress";
+import { timeLabel, timeThrough } from "../utils/programCopies";
 import { CUSTOM_WORKOUTS_NAME, currentScopeProgram } from "../utils/progressStats";
 
 interface Props {
@@ -68,6 +70,7 @@ export default function ProgramScopePicker({ scope, programs, history, onChange,
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
+  const { userId } = useAuth();
   const [ownOpen, setOwnOpen] = useState(false);
   const open = openProp ?? ownOpen;
   const setOpen = (next: boolean) => (onOpenChange ? onOpenChange(next) : setOwnOpen(next));
@@ -262,11 +265,14 @@ export default function ProgramScopePicker({ scope, programs, history, onChange,
                       : p.status === "paused"
                       ? "Paused"
                       : "Not started";
+                  // One done again goes by the finished one's name, so it says
+                  // which time through it is, as its card does (My Programs).
+                  const time = timeLabel(timeThrough(p, programs, userId ?? null));
                   return (
                     <ScopeCardRow
                       key={p.id}
                       label={p.name}
-                      sublabel={sub}
+                      sublabel={time ? `${sub} · ${time}` : sub}
                       showActiveDot={p.status === "active"}
                       selected={sel}
                       onPress={() => choose({ kind: "program", programId: p.id })}

@@ -36,6 +36,7 @@ import { Ionicons } from "@expo/vector-icons";
 import SimpleSheet from "./SimpleSheet";
 import { ReportReasonList } from "./ReportReasonSheet";
 import SheetPill from "../SheetPill";
+import { useSheetGlide } from "../SheetSteps";
 import FavouriteStar, { useFavouriteGold } from "../FavouriteStar";
 import FlagIcon from "../icons/FlagIcon";
 import UserRoundMinusIcon from "../icons/UserRoundMinusIcon";
@@ -88,6 +89,7 @@ function MemberActions({ member, onClose, starred, onToggleFavourite, muted, onT
   // The label beside the star must match it exactly.
   const favouriteGold = useFavouriteGold();
   const [reporting, setReporting] = useState(false);
+  const glide = useSheetGlide();
 
   const run = (action: (m: GroupMember) => void) => () => {
     onClose();
@@ -165,7 +167,7 @@ function MemberActions({ member, onClose, starred, onToggleFavourite, muted, onT
             needsConnection
           />
         )}
-        <SheetPill label="Report" icon={c => <FlagIcon size={18} color={c} />} onPress={() => setReporting(true)} />
+        <SheetPill label="Report" icon={c => <FlagIcon size={18} color={c} />} onPress={() => { glide(); setReporting(true); }} />
         {onRemove && (
           <SheetPill
             label={member.accepted ? "Remove from group" : "Cancel invite"}

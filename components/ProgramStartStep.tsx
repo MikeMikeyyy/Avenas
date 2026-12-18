@@ -13,6 +13,7 @@ import DateTimePicker, { type DateTimePickerEvent } from "@react-native-communit
 import { Ionicons } from "@expo/vector-icons";
 
 import SheetPill from "./SheetPill";
+import { useSheetGlide } from "./SheetSteps";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily } from "../constants/theme";
 import type { CompletedWorkout } from "../constants/programs";
 import { useTheme } from "../contexts/ThemeContext";
@@ -36,6 +37,9 @@ export default function ProgramStartStep({ programName, today, history, current,
   const earliest = earliestStart(today, history);
   const trainedToday = earliest !== today;
   const [picking, setPicking] = useState(false);
+  // The calendar is another step of the sheet this is on, which glides to it.
+  const glide = useSheetGlide();
+  const showCalendar = (on: boolean) => { glide(); setPicking(on); };
   const [picked, setPicked] = useState<Date>(() => fromYMD(current && current >= earliest ? current : earliest) ?? new Date());
 
   if (picking) {
@@ -43,7 +47,7 @@ export default function ProgramStartStep({ programName, today, history, current,
       // Android's is a dialog: picked or dismissed, it's done.
       if (Platform.OS === "android") {
         if (e.type === "set" && d) onPick(toYMD(d));
-        else setPicking(false);
+        else showCalendar(false);
         return;
       }
       if (d) setPicked(d);
@@ -64,7 +68,7 @@ export default function ProgramStartStep({ programName, today, history, current,
         {Platform.OS === "ios" ? (
           <SheetPill label={`Start ${startDay(toYMD(picked))}`} variant="primary" onPress={() => onPick(toYMD(picked))} />
         ) : null}
-        <SheetPill label="Cancel" variant="cancel" onPress={() => setPicking(false)} />
+        <SheetPill label="Cancel" variant="cancel" onPress={() => showCalendar(false)} />
       </Reanimated.View>
     );
   }
@@ -93,7 +97,7 @@ export default function ProgramStartStep({ programName, today, history, current,
         sub={current && !options.some(o => o.ymd === current) ? `Now ${startDay(current)}` : undefined}
         selected={!!current && !options.some(o => o.ymd === current)}
         icon={c => <Ionicons name="calendar-number-outline" size={18} color={c} />}
-        onPress={() => setPicking(true)}
+        onPress={() => showCalendar(true)}
       />
       <SheetPill label="Cancel" variant="cancel" onPress={onCancel} />
     </Reanimated.View>

@@ -22,6 +22,7 @@ import { syncBlocks } from "../utils/moderation";
 import { hasAcceptedCommunityTerms } from "../utils/agreements";
 import { prefetchTrainerHub } from "../utils/trainerHub";
 import { flushPendingShareUnlinks } from "../utils/trainerStore";
+import { flushPendingBoardLeaves } from "../utils/boardPresence";
 import { importLegacyTrainerClients } from "../lib/connectionRoles";
 import { promptUndecidedConnectionRoles } from "../utils/connectionRolePrompt";
 import { warmUnreadMessages } from "./useUnreadMessages";
@@ -46,6 +47,9 @@ export function useTrainerHubPrefetch(): void {
           warmUnreadMessages(accountType, owner),
           warmConnectionPresence(owner),
           syncBlocks(),
+          // A group's program deleted or switched with no signal, the app
+          // closed before it came back: the group hears who's doing it.
+          flushPendingBoardLeaves(),
           // This phone's old "also my client" list, carried to the server once
           // (lib/connectionRoles.ts). Before the question below, so a trainer
           // already filed that way isn't asked about.
@@ -67,9 +71,10 @@ export function useTrainerHubPrefetch(): void {
 
   // Back online: whatever waited to reach the server goes now (a copy of a
   // trainer's program deleted with no signal, so the trainer's page stops
-  // calling it accepted; a block made with no signal, so it severs and takes
-  // them out of my groups). Only on the change back, never at launch: the
-  // prefetch above does both then.
+  // calling it accepted, and a group's board stops saying I'm doing it; a
+  // block made with no signal, so it severs and takes them out of my groups).
+  // Only on the change back, never at launch: the prefetch above does them
+  // all then.
   const offline = useOffline();
   const wasOffline = useRef(offline);
   useEffect(() => {
@@ -77,6 +82,7 @@ export function useTrainerHubPrefetch(): void {
       flushPendingShareUnlinks().catch(err => {
         if (__DEV__) console.warn("[avenas] send waiting share notices", err);
       });
+      void flushPendingBoardLeaves();
       void syncBlocks();
     }
     wasOffline.current = offline;

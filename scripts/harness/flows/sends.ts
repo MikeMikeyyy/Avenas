@@ -246,7 +246,7 @@ function clientActions(c: Person): Action<Model>[] {
         const { programs, copy } = await myCopy();
         if (!copy) return OK;
         await setJSON(PROGRAMS_KEY, programs.filter(p => p.id !== copy.id));
-        await c.app.removeSharedProgramByLocalId(copy.id);
+        await c.app.tellSendersDeleted(copy);
         return OK;
       }),
       apply: m => {

@@ -20,6 +20,11 @@
 // fade between the two colours instead of switching at the joint, so the gap
 // reads as a dip in the run rather than as a gap in the rail.
 //
+// The colour stops AT the last session that's come round, never on the line
+// past it: that line starts a faint grey and is the rail a little after the dot
+// (user requests, 2026-12-17, the green used to run halfway to the next dot,
+// and 2026-12-18, the grey that took its place stood out too much).
+//
 // Shared: this was duplicated verbatim in app/(tabs)/home.tsx and app/journal.tsx,
 // which render the same card.
 
@@ -35,11 +40,20 @@ const MAX_DOTS = 12;
 
 /** A connector touching a missed (or replaced) dot, measured from THAT end:
  *  solid grey (or orange) up to the first stop, fully the neighbour's colour by
- *  the second. The blend is centred on 0.3, so the line reads as 30% grey and
- *  70% the neighbour's green. It was [0.4, 0.6], centred on the middle: an even
- *  split that still looked like too much grey. Kept short so the logged session
- *  either side keeps a run of its own green. */
-const MISSED_FADE = [0.2, 0.4] as const;
+ *  the second. */
+const OFF_FADE = [0.2, 0.4] as const;
+/** The same between a missed dot and a session logged: the grey goes a little
+ *  short of halfway (user request, 2026-12-18: a third of the way read as too
+ *  little). Centred on the middle, [0.4, 0.6], it had looked like too much. */
+const MISSED_FADE = [0.33, 0.55] as const;
+
+/** The line to the first session still to come: the missed grey at this
+ *  strength (an alpha on its hex) at the dot, the rail by the stop. */
+const AHEAD_ALPHA = "59";
+const AHEAD_FADE = [0, 0.3] as const;
+
+/** The line from one still to come to one logged early, past it. */
+const INTO_LOGGED_FADE = [0, 0.55] as const;
 
 interface Props {
   /** Which session this card is, 1-based. */
@@ -58,17 +72,22 @@ interface Props {
   accent: string;
   /** The rail's own colour: future dots' ring, and the unfilled bar. */
   track: string;
-  /** Missed dots and the fade towards them. Defaults to `track`; pass the
-   *  theme's secondary text colour for a grey that reads on both themes. */
-  missedColor?: string;
+  /** Missed dots and the fade towards them, and the grey the line ahead starts
+   *  in: the theme's secondary text colour, which reads on both themes. A
+   *  #rrggbb, as an alpha goes on it. */
+  missedColor: string;
 }
 
 /** A dot the day came round for and didn't get: missed or replaced. Both are
  *  drawn with the held-close fade on their connectors. */
 const isOff = (s: TrackDot) => s === "missed" || s === "replaced";
+const isLogged = (s: TrackDot) => s === "done" || s === "current";
+
+/** Where the colour of one that's off ends on its line to `next`. */
+const offFade = (off: TrackDot, next: TrackDot) => (off === "missed" && isLogged(next) ? MISSED_FADE : OFF_FADE);
 
 export default function SessionTrack({ current, total, missed, replaced, done, accent, track, missedColor }: Props) {
-  const grey = missedColor ?? track;
+  const grey = missedColor;
 
   // Never fewer dots than the session being shown: a program can end up with one
   // more occurrence than it scheduled (a pushed day extends it), and a rail whose
@@ -92,6 +111,15 @@ export default function SessionTrack({ current, total, missed, replaced, done, a
           const isMissed  = state === "missed";
           const from = i > 0 ? colorAt(i - 1) : null;
           const to = colorAt(i);
+          // On to what's still to come. A missed dot's own grey already fades
+          // out that way.
+          const before: TrackDot | null = i > 0 ? stateAt(i - 1) : null;
+          const ahead = isFuture && before !== null && before !== "future" && before !== "missed";
+          const fade =
+            ahead || before === null ? AHEAD_FADE
+            : isOff(before) ? offFade(before, state)
+            : isOff(state) ? [1 - offFade(state, before)[1], 1 - offFade(state, before)[0]] as const
+            : INTO_LOGGED_FADE;
           // The dot's own fill, which is also the colour its glow is in.
           const fill = isFuture ? "transparent" : to;
           return (
@@ -110,15 +138,11 @@ export default function SessionTrack({ current, total, missed, replaced, done, a
                   // Between two states: fade rather than switch, so a missed or
                   // replaced dot sits in a dip in the rail instead of behind a
                   // hard joint. Beside one, its grey (or orange) is held close
-                  // to it (`MISSED_FADE`), so it reads as the line going out AT
+                  // to it (`offFade`), so it reads as the line going out AT
                   // the circle rather than the whole segment washing over.
                   <LinearGradient
-                    colors={[from, to]}
-                    locations={
-                      isOff(stateAt(i - 1)) ? [MISSED_FADE[0], MISSED_FADE[1]]
-                      : isOff(state) ? [1 - MISSED_FADE[1], 1 - MISSED_FADE[0]]
-                      : [0, 0.55]
-                    }
+                    colors={[ahead ? `${grey}${AHEAD_ALPHA}` : from, to]}
+                    locations={[fade[0], fade[1]]}
                     start={{ x: 0, y: 0.5 }}
                     end={{ x: 1, y: 0.5 }}
                     style={{ flex: 1, height: 2 }}

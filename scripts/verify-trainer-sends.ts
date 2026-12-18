@@ -21,6 +21,12 @@
 //      one, and the group: it's on the group's page, sent to all three.
 //   5. Cole passes Tara's program on to the group, from ADDED (he coaches it).
 //   6. Every client: a row each in the database, nothing left on Tara's phone.
+//   7. Cara finishes a program Tara sent, then Tara updates it, and sends it
+//      again (user decision, 2026-12-17): each is a new copy to start, the
+//      finished ones exactly as they were, one in the archive left there. With
+//      nothing here but finished ones, a restore links the send to the last of
+//      them. Tara hears nothing as Cara clears those away, only when she deletes
+//      the one she was still to do (every way round: verify:flows' re-sends).
 //
 // The rows are built as the Programs page builds them (utils/trainerLists.ts
 // shareEntriesFor) and sent through each phone's own copy of the app.
@@ -31,7 +37,9 @@ import { on, warnings } from "./harness/app";
 import { CARA, CODY, COLE, GROUP, TARA, closeWorld, db, resetWorld, setupWorld, type Person } from "./harness/world";
 import { batchKeyOf, programsSummary, sendBatches, shareEntriesFor, trainerReceivedLists, type RecipientChoice } from "../utils/trainerLists";
 import { groupProgramLists } from "../utils/groupPrograms";
-import { getJSON } from "../utils/storage";
+import { archiveProgram } from "../utils/programArchive";
+import { completeProgram } from "../utils/programLifecycle";
+import { getJSON, setJSON } from "../utils/storage";
 import { PROGRAMS_KEY, type SavedProgram } from "../constants/programs";
 import { SHARED_PROGRAMS_KEY, type SharedProgram } from "../utils/trainerStore";
 
@@ -225,6 +233,60 @@ async function main() {
   await send(TARA, BLOCK, { all: true, groupIds: [], clientIds: [] }, [CARA.uid, CODY.uid]);
   eq(await rows(), ["Tara→Cara: Block", "Tara→Cody: Block"], "6: every client gets a row in the database");
   eq(await on(TARA, async () => getJSON<unknown[]>(SHARED_PROGRAMS_KEY, [])), [], "6: nothing is left on Tara's phone alone");
+
+  // ── 7. Finished, then updated, then sent again ──
+  const at = (weightKg: string): SavedProgram =>
+    ({ ...BLOCK, workouts: { "0:Upper": [{ id: "e1", name: "Barbell Bench Press", sets: [{ type: "working", weightKg, reps: "5" }] }] } });
+  const toCara: RecipientChoice = { all: false, groupIds: [], clientIds: [CARA.uid] };
+  const caras = () => on(CARA, () => getJSON<SavedProgram[]>(PROGRAMS_KEY, []));
+  const save = (list: SavedProgram[]) => on(CARA, () => setJSON(PROGRAMS_KEY, list));
+  /** Cara's programs as she has them: where each is, and its bench. */
+  const shelf = async () => (await caras()).map(p => [p.status, !!p.archivedAt, p.workouts["0:Upper"][0].sets[0].weightKg]);
+  /** Her last copy, marked complete. */
+  const finish = async (day: string) => {
+    const list = await caras();
+    await save(completeProgram(list, list[list.length - 1].id, day).programs);
+    return (await caras())[list.length - 1];
+  };
+  const deleteCopy = async (p: SavedProgram) => {
+    await save((await caras()).filter(x => x.id !== p.id));
+    await on(CARA, () => CARA.app.tellSendersDeleted(p));
+  };
+  const taken = async () => (await sent(TARA)).map(b => b.accepted);
+
+  CARA.programs = [];
+  await resetWorld();
+  const [first] = await send(TARA, at("100"), toCara, taraClients);
+  const accept = () => on(CARA, () => CARA.app.acceptSharedProgramBatch(batchKeyOf(first)));
+  const update = (weight: string) => on(TARA, () => TARA.app.updateSharedProgramBatch(batchKeyOf(first), {
+    programSnapshot: at(weight), lastEditedAtISO: new Date().toISOString(), acceptedAtISO: undefined,
+  }));
+  eq([(await accept()).again, await shelf()], [false, [["created", false, "100"]]], "7: the first time, it's only added");
+  const done1 = await finish("01 Dec 2026");
+  await update("110");
+  const second = await accept();
+  const [was, now] = await caras();
+  eq([second.again, was, now.id === second.programId, now.id !== done1.id, now.status, now.completedDate, now.shareOrigin, await shelf()],
+    [true, done1, true, true, "created", undefined, done1.shareOrigin, [["completed", false, "100"], ["created", false, "110"]]],
+    "7: updated once she's finished it, a new copy to start, and the finished one exactly as it was");
+  await update("115");
+  eq([await accept(), await shelf()], [{ programId: second.programId, again: false }, [["completed", false, "100"], ["created", false, "115"]]],
+    "7: the next update goes into that one");
+  const done2 = await finish("05 Dec 2026");
+  await save(archiveProgram(await caras(), done2.id));
+  // A restore clears the phone's own record of which send made which copy.
+  CARA.store.delete("@avenas/pt/cloud_share_meta");
+  const opens = (await on(CARA, () => CARA.app.loadSharedPrograms())).map(s => s.acceptedProgramId);
+  eq(opens, [done2.id], "7: only finished ones here, the send's View opens the one finished last again after a restore");
+  const [sentAgain] = await send(TARA, at("120"), toCara, taraClients);
+  const third = await on(CARA, () => CARA.app.acceptSharedProgram(sentAgain.id));
+  eq([third.again, await shelf()], [true, [["completed", false, "100"], ["completed", true, "115"], ["created", false, "120"]]],
+    "7: sent again and taken on its page, a third, the one she'd archived still in the archive");
+  await deleteCopy(done1);
+  await deleteCopy(done2);
+  eq([await taken(), await shelf()], [[1, 1], [["created", false, "120"]]], "7: the finished ones cleared away, Tara still reads both sends accepted");
+  await deleteCopy((await caras())[0]);
+  eq(await taken(), [0, 0], "7: and neither, once the one she was to do has gone too");
 
   eq(warnings, [], "no phone logged a swallowed error");
   await closeWorld();

@@ -361,20 +361,20 @@ async function storeChecks() {
   write(K.programs, [{ ...program, workouts: { "0:Upper": [ex("e1", "Barbell Bench Press"), ex("e3", "Landmine Twist", { customId: "cxB" }), trainerRow, ex("e4", "cable twist")] } }]);
   write(K.draft, { name: "Draft", workouts: { "0:Push": [ex("d3", "Landmine Twist", { customId: "cxB" })] } });
   write(K.favourites, ["Landmine Twist", "Cable Twist"]);
-  await store.renameCustomExercise(B2, "Landmine Spin");
+  await store.carryRenameInTurn(B2, "Landmine Spin");
   eq(read<SavedProgram[]>(K.programs)[0].workouts["0:Upper"].map(e => e.name),
     ["Barbell Bench Press", "Landmine Spin", "Landmine Twist", "cable twist"], "store rename: its rows, never a trainer's of its old name");
   eq(read<{ workouts: WorkoutMap }>(K.draft).workouts["0:Push"].map(e => e.name), ["Landmine Spin"], "store rename: the builder's draft too");
   eq(read<string[]>(K.favourites), ["Cable Twist", "Landmine Spin"], "store rename: its star moves with it");
-  await store.renameCustomExercise(L, "Cable Spin");
+  await store.carryRenameInTurn(L, "Cable Spin");
   eq(read<SavedProgram[]>(K.programs)[0].workouts["0:Upper"].map(e => e.name),
     ["Barbell Bench Press", "Landmine Spin", "Landmine Twist", "Cable Spin"], "store rename: one made before ids, by its name, any case");
   eq(read<string[]>(K.favourites), ["Landmine Spin", "Cable Spin"], "store rename: ...and its star");
-  await store.renameCustomExercise({ ...L, name: "Cable Spin" }, "cable spin");
+  await store.carryRenameInTurn({ ...L, name: "Cable Spin" }, "cable spin");
   eq(read<string[]>(K.favourites), ["Landmine Spin", "Cable Spin"], "store rename: a change of case keeps one star");
   // A name can already be starred (a trainer's exercise of that name): one star.
   write(K.favourites, ["Landmine Spin", "Sled Push"]);
-  await store.renameCustomExercise({ ...B2, name: "Landmine Spin" }, "Sled Push");
+  await store.carryRenameInTurn({ ...B2, name: "Landmine Spin" }, "Sled Push");
   eq(read<string[]>(K.favourites), ["Sled Push"], "store rename: onto a name already starred, one star");
   eq(pushes, 2, "store rename: the backup is the caller's (create-custom-exercise saves the list, then pushes once)");
 }

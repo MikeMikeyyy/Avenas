@@ -425,6 +425,69 @@ async function storeChecks() {
   const finished: CompletedWorkout = { ...OLD, id: "finish_1", date: "2026-10-15", completedAt: iso(oct(15, 19, 0)) };
   const after = await store.saveSessionToHistory(finished, true);
   eq([after.map(w => w.id), read<string[]>(K.dates), pushes], [["finish_1", "old"], ["2026-10-10", "2026-10-15"], 1], "Finish: history, dates and a backup, as before");
+
+  // A finish cut short (WorkoutDraft.finishing): the draft became the session
+  // as it was finished, and the app closed before the history had it.
+  const done: CompletedWorkout = {
+    id: "workout_done", date: "2026-10-14", completedAt: iso(oct(14, 19, 30)), workoutName: "Push",
+    programId: "p1", dayId: "d0", durationSeconds: 90 * 60, sessionNotes: "Heavy day",
+    exercises: [{ name: "Bench Press", notes: "", sets: [{ type: "working", weight: "80", reps: "8", done: true }] }],
+  };
+  const finishingDraft = (over: Partial<WorkoutDraft> = {}): WorkoutDraft => ({ ...pushDraft(), finishing: done, ...over });
+  fresh(finishingDraft());
+  disk.delete(K.notice);
+  eq(await store.loadDraft(), null, "being finished: no workout under way, so nothing asks to replace or finish it");
+  const cut = await store.fileStaleDraft(oct(14, 19, 31));
+  const kept = read<CompletedWorkout[]>(K.history) ?? [];
+  eq([cut.stale, cut.filed], [true, null], "cut short on its own day: completed at once, nothing filed as unfinished");
+  eq(kept.map(w => w.id), ["workout_done", "old"], "the session heads the history");
+  eq([kept[0]?.completedAt, kept[0]?.sessionNotes, kept[0]?.exercises[0].sets[0]], [done.completedAt, "Heavy day", { type: "working", weight: "80", reps: "8", done: true }],
+    "as it was finished: its times, its note, its numbers");
+  eq(read<string[]>(K.dates), ["2026-10-10", "2026-10-14"], "its day is a workout day");
+  eq([disk.has(K.draft), disk.has(K.start), disk.has(K.notice)], [false, false, false], "the draft goes and its clock with it, with no notice");
+  eq([pushes, awarded.map(a => a.id)], [1, ["workout_done"]], "backed up and checked for records");
+
+  // Cut short after the history had it, before the draft went: once.
+  disk.set(K.draft, JSON.stringify(finishingDraft()));
+  await store.fileStaleDraft(oct(14, 19, 32));
+  eq([(read<CompletedWorkout[]>(K.history) ?? []).map(w => w.id), disk.has(K.draft)], [["workout_done", "old"], false], "already in the history: not saved twice, and the draft goes");
+
+  // Whatever its day: opened a week later, it's still the 14th's.
+  fresh(finishingDraft());
+  disk.delete(K.notice);
+  const late2 = await store.fileStaleDraft(oct(21, 9, 0));
+  eq([late2.filed, read<CompletedWorkout[]>(K.history)?.[0]?.date, disk.has(K.notice)], [null, "2026-10-14", false], "a week later: saved under its own day, no notice");
+
+  // A clock started after it finished is another workout's: left going.
+  fresh(finishingDraft());
+  disk.set(K.start, String(oct(14, 20, 0).getTime()));
+  const newer = await store.fileStaleDraft(oct(14, 20, 5));
+  eq([newer.stale, disk.has(K.draft), disk.has(K.start), (read<CompletedWorkout[]>(K.history) ?? []).length], [false, false, true, 2],
+    "a clock started since: saved, its draft gone, the new clock left alone");
+
+  // A custom workout set to be added to the program, finished: added once.
+  fresh(finishingDraft({ ...customBegun(), planned: undefined, isFreeWorkout: true, freeWorkoutAddToProgram: true, finishing: { ...done, workoutName: "Arms", programId: "" } }));
+  eq(await store.loadHeldCustomWorkout(), null, "a custom workout being finished isn't one a program made active replaces");
+  await store.fileStaleDraft(oct(14, 19, 31));
+  eq([read<SavedProgram[]>(K.programs)?.[0].extraWorkouts, read<CompletedWorkout[]>(K.history)?.[0]?.workoutName], [["Arms"], "Arms"],
+    "a custom workout being finished joins the program, as Finish does");
+
+  // Finish's own save and the watcher's look at once (the app back to the
+  // front as it saves): saved once, checked for records once.
+  fresh(finishingDraft());
+  const [savedNow] = await Promise.all([store.saveFinishedSession(done, true), store.fileStaleDraft(oct(14, 19, 31))]);
+  eq([savedNow.map(w => w.id), (read<CompletedWorkout[]>(K.history) ?? []).length, awarded.map(a => a.id), disk.has(K.draft)],
+    [["workout_done", "old"], 2, ["workout_done"], false], "Finish's save and a look at once: one save, one records check, the draft gone");
+
+  // A write that fails: the draft stays, and the next look saves it.
+  fresh(finishingDraft());
+  const realSet = storage.setItem;
+  storage.setItem = async (k: string, v: string) => { if (k === K.history) throw new Error("disk full"); disk.set(k, v); };
+  const failed = await store.fileStaleDraft(oct(14, 19, 31));
+  storage.setItem = realSet;
+  eq([failed.stale, disk.has(K.draft), (read<CompletedWorkout[]>(K.history) ?? []).length], [false, true, 1], "the history can't be written: the draft keeps the session, and it doesn't throw");
+  await store.fileStaleDraft(oct(14, 19, 40));
+  eq([(read<CompletedWorkout[]>(K.history) ?? []).map(w => w.id), disk.has(K.draft)], [["workout_done", "old"], false], "...and the next look saves it");
 }
 
 void (async () => {

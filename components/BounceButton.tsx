@@ -6,7 +6,11 @@ import { alertOffline, useOffline } from "../contexts/ConnectivityContext";
 interface BounceButtonProps {
   onPress?: () => void;
   style?: StyleProp<ViewStyle>;
-  children: React.ReactNode;
+  /** What's on it. A filled button (white words on red or slate) is a function,
+   *  told whether it's off (offline, with `needsConnection`), and draws that
+   *  itself, so nothing's faded here: its colour fades and its words don't
+   *  (`filledSurface`, `fillInk`), or they can't be read. */
+  children: React.ReactNode | ((off: boolean) => React.ReactNode);
   accessibilityLabel?: string;
   accessibilityRole?: AccessibilityRole;
   accessibilityState?: AccessibilityState;
@@ -14,7 +18,7 @@ interface BounceButtonProps {
    *  While the phone is offline the button dims, and a tap says so instead of
    *  starting something that can't finish. Never on a button that only
    *  touches this phone, and never around glass (it dims by opacity):
-   *  GlassButton has its own, which fades only what's on the glass. */
+   *  GlassButton has its own, which never fades the glass. */
   needsConnection?: boolean;
 }
 
@@ -39,6 +43,7 @@ export default function BounceButton({
   const [scale] = useState(() => new Animated.Value(1));
   const offline = useOffline();
   const blocked = !!needsConnection && offline;
+  const drawsOff = typeof children === "function";
 
   const onIn = () =>
     Animated.spring(scale, { toValue: 0.95, useNativeDriver: true, speed: 50, bounciness: 2 }).start();
@@ -68,11 +73,13 @@ export default function BounceButton({
       style={outerStyle as StyleProp<ViewStyle>}
       accessibilityLabel={accessibilityLabel}
       accessibilityRole={accessibilityRole}
-      accessibilityState={blocked ? { ...accessibilityState, disabled: true } : accessibilityState}
+      // Never `disabled` here for being offline: TouchableOpacity takes that as
+      // its own and drops the tap, so "You're offline" never came up.
+      accessibilityState={accessibilityState}
       accessibilityHint={blocked ? "Needs a connection" : undefined}
     >
-      <Animated.View style={[innerStyle as StyleProp<ViewStyle>, { transform: [{ scale }] }, blocked && { opacity: OFFLINE_OPACITY }]}>
-        {children}
+      <Animated.View style={[innerStyle as StyleProp<ViewStyle>, { transform: [{ scale }] }, blocked && !drawsOff && { opacity: OFFLINE_OPACITY }]}>
+        {drawsOff ? children(blocked) : children}
       </Animated.View>
     </TouchableOpacity>
   );

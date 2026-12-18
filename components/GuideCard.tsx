@@ -13,11 +13,10 @@ import type { ReactNode } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import Reanimated, { Easing, FadeIn, Keyframe } from "react-native-reanimated";
 import NeuCard from "./NeuCard";
-import BounceButton from "./BounceButton";
-import { GLASS } from "./GlassButton";
+import GlassButton, { GLASS } from "./GlassButton";
 import { SHEET_DIM, SheetCloseButton, SheetGlass } from "./SheetChrome";
-import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../constants/theme";
-import { darkGlow } from "../constants/buttons";
+import { APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../constants/theme";
+import { PILL_H } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 
 /** The glass card's corners, rounder than the raised card's 24. */
@@ -68,15 +67,10 @@ export function GuideDemo({ children }: { children: ReactNode }) {
 }
 
 export function GuideGotIt({ onPress }: { onPress: () => void }) {
-  const { isDark } = useTheme();
   return (
-    <BounceButton onPress={onPress} accessibilityLabel="Got it" accessibilityRole="button">
-      <View style={[styles.btnWrap, darkGlow(styles.btnWrap, isDark)]}>
-        <View style={styles.btn}>
-          <Text style={styles.btnText}>Got it</Text>
-        </View>
-      </View>
-    </BounceButton>
+    <GlassButton brand pill grow size={PILL_H} onPress={onPress} accessibilityLabel="Got it">
+      <Text style={styles.btnText}>Got it</Text>
+    </GlassButton>
   );
 }
 
@@ -88,7 +82,5 @@ const styles = StyleSheet.create({
   title:    { fontFamily: FontFamily.bold, fontSize: 19, textAlign: "center" },
   body:     { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 20, textAlign: "center", marginTop: 8 },
   demo:     { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, marginTop: 18, marginBottom: 22 },
-  btnWrap:  { borderRadius: 50, backgroundColor: ACCT, shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.6, shadowRadius: 12 },
-  btn:      { borderRadius: 50, backgroundColor: ACCT, paddingVertical: 15, alignItems: "center" },
   btnText:  { fontFamily: FontFamily.semibold, fontSize: 16, color: ON_FILL },
 });

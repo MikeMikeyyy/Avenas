@@ -11,16 +11,16 @@ import { Ionicons } from "@expo/vector-icons";
 // Aliased: `Animated` in this file is React Native's, used by the sheets' pan
 // responders. Reanimated drives the collapse transition and the actions
 // sheet's height between its steps.
-import Reanimated, { Easing as ReEasing, FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Reanimated, { FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { PROGRAMS_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_DRAFT_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram, getCurrentWeek, programFinishDate } from "../constants/programs";
+import { PROGRAMS_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram, getCurrentWeek, programFinishDate } from "../constants/programs";
 import { scheduleCloudPush } from "../lib/syncManager";
-import { noteDeleted } from "../utils/syncLocal";
+import { forgetDeleted, noteDeleted } from "../utils/syncLocal";
 import { useSyncedDataReload } from "../hooks/useSyncedDataReload";
 import { awardProgramAchievement } from "../utils/achievementStore";
 import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ACCT_DEEP, PAUSED_ORANGE, DANGER_BRIGHT } from "../constants/theme";
-import { cardButton, darkGlow, glowOpacity, pill, pillGlow, PILL_H_SM, PILL_RADIUS, PILL_SHADOW } from "../constants/buttons";
+import { cardButton, glowOpacity, PILL_H_SM, PILL_RADIUS, PILL_SHADOW, PILL_H } from "../constants/buttons";
 import { PROGRESS_ICON } from "../constants/tabIcons";
 import DrawnIcon from "../components/DrawnIcon";
 import { programIdsWithSessions } from "../utils/progressStats";
@@ -29,11 +29,12 @@ import { useHoldProgressReturn } from "../hooks/useProgressReturn";
 import { useSheetDrag } from "../hooks/useSheetDrag";
 import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
-import GlassButton from "../components/GlassButton";
+import GlassButton, { GlassWaits } from "../components/GlassButton";
 import AiEntryCard from "../components/AiEntryCard";
 import BuilderMark from "../components/icons/BuilderMark";
 import SheetPill from "../components/SheetPill";
 import { SHEET_DIM, SHEET_TOP_GAP, SHEET_TOP_ROW, SHEET_TOP_ROW_H, SheetBackButton, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "../components/SheetChrome";
+import { STEP_GLIDE_EASING, STEP_GLIDE_MS } from "../components/SheetSteps";
 import SquarePenIcon from "../components/SquarePenIcon";
 import ChevronToggle from "../components/ChevronToggle";
 import AuroraBackdrop from "../components/AuroraBackdrop";
@@ -41,21 +42,23 @@ import ActiveBadge from "../components/ActiveBadge";
 import { Image } from "expo-image";
 import { PROGRAM_DONE_ICON } from "../constants/icons";
 import { formatStoredDate, todayYMD } from "../utils/dates";
-import { replaceMessage, startsLabel, startsLater, storedStart, withStartDate } from "../utils/programStart";
-import { customWorkoutGoes } from "../utils/customWorkout";
-import { loadHeldCustomWorkout } from "../utils/unfinishedSessionStore";
+import { startsLabel, startsLater, withStartDate } from "../utils/programStart";
+import { askToMakeActive, makeActive } from "../utils/makeActive";
+import { leaveBoardsOf, tellBoardsOfSwitch } from "../utils/boardPresence";
 import ProgramStartStep from "../components/ProgramStartStep";
-import { getJSON } from "../utils/storage";
+import { getJSON, inTurn, readList, writeList } from "../utils/storage";
+import { sayNotSaved } from "../utils/saveFailed";
+import { loadDraft } from "../utils/unfinishedSessionStore";
 import { dayIdAt } from "../utils/programDays";
 import { getEffectiveToday, normalizeDriftDates } from "../utils/workout";
 import { pauseProgram, resumeWithPrompt } from "../utils/programPause";
 import { completeIfFinished, dropRunPick } from "../utils/programFinish";
 import { runStartDate, runStartYMD } from "../utils/programHolds";
-import { activateProgram, completeProgram, deactivateProgram, setWorkoutDay } from "../utils/programLifecycle";
+import { completeProgram, deactivateProgram, setWorkoutDay } from "../utils/programLifecycle";
 import { useTheme } from "../contexts/ThemeContext";
 import { useWorkoutTimer } from "../contexts/WorkoutTimerContext";
 import { useAccountType } from "../contexts/AccountTypeContext";
-import { loadAssignedPT, newLocalProgramId, removeSharedProgramByLocalId } from "../utils/trainerStore";
+import { loadAssignedPT, newLocalProgramId, tellSendersDeleted } from "../utils/trainerStore";
 import { requestReview, reviewSentWords, type ReviewTo } from "../utils/reviewRequest";
 import { reviewTargets, type ReviewTargets } from "../utils/trainerLists";
 import { fetchGymHub, fetchPTHub, hubKindFor, hydrateTrainerHub, peekGymHub, peekPTHub } from "../utils/trainerHub";
@@ -67,6 +70,7 @@ import GroupAvatar from "../components/trainer/GroupAvatar";
 import SendIcon from "../components/icons/SendIcon";
 import { alertMessage } from "../utils/errors";
 import { archiveProgram } from "../utils/programArchive";
+import { timeLabel, timeThrough } from "../utils/programCopies";
 import { keepDeletedProgramName } from "../utils/programDelete";
 import { askArchiveOrDelete } from "../utils/archiveChoice";
 import { programStatus } from "../utils/programStatus";
@@ -222,16 +226,16 @@ function SetWorkoutPicker({ visible, program, isDark, onConfirm, onClose }: SetW
           </ScrollView>
           {/* Confirm button */}
           <View style={[styles.swFooter, { paddingBottom: sheetFootGap(insets.bottom) + 12, borderTopColor: t.sheetLine }]}>
-            <BounceButton onPress={selected !== null ? handleConfirm : undefined}>
-              <View style={[styles.swConfirmWrap, darkGlow(styles.swConfirmWrap, isDark), { opacity: selected === null ? 0.45 : 1 }]}>
-                <View style={styles.swConfirmBtn}>
-                  <Ionicons name="calendar-outline" size={16} color="#fff" />
-                  <Text style={styles.swConfirmText}>
+            <GlassButton brand pill grow size={PILL_H} onPress={handleConfirm} disabled={selected === null} contentStyle={styles.swConfirmContent}>
+              {ink => (
+                <>
+                  <Ionicons name="calendar-outline" size={16} color={ink} />
+                  <Text style={[styles.swConfirmText, { color: ink }]}>
                     {selected !== null ? `Set as Day ${selected + 1}` : "Select a day"}
                   </Text>
-                </View>
-              </View>
-            </BounceButton>
+                </>
+              )}
+            </GlassButton>
           </View>
           {/* Closes out to the programs list; the back chevron and a drag
               down return to the program's menu. */}
@@ -254,6 +258,23 @@ function DateChip({ icon, label, isDark, accent }: { icon: "calendar" | "flag"; 
     <View style={[styles.dateChip, { backgroundColor: accent ? `${ACCT}26` : t.div }]}>
       <Ionicons name={icon} size={11} color={ink} />
       <Text style={[styles.dateChipText, { color: ink }]}>{label}</Text>
+    </View>
+  );
+}
+
+// ─── Which time through it ─────────────────────────────────────────────────────
+
+/** Under a program's name, which time through it is ("2nd time"), when it's
+ *  been finished before: one finished and started again are two cards of one
+ *  name (utils/programCopies.ts). With the name, not the dates, so a collapsed
+ *  card still says it, and the dates keep to their line. */
+function TimeThrough({ label, isDark }: { label: string | null; isDark: boolean }) {
+  const t = isDark ? APP_DARK : APP_LIGHT;
+  if (!label) return null;
+  return (
+    <View style={styles.timeRow}>
+      <Ionicons name="repeat" size={13} color={t.ts} />
+      <Text style={[styles.timeText, { color: t.ts }]}>{label}</Text>
     </View>
   );
 }
@@ -292,12 +313,14 @@ function viewProgressAction(onViewProgress: (() => void) | undefined) {
 
 interface ActiveProgramCardProps {
   program: SavedProgram;
+  /** "2nd time", null the first time through (TimeThrough). */
+  time: string | null;
   isDark: boolean;
   onOpenActions: () => void;
   onViewProgress: () => void;
 }
 
-const ActiveProgramCard = React.memo(function ActiveProgramCard({ program, isDark, onOpenActions, onViewProgress }: ActiveProgramCardProps) {
+const ActiveProgramCard = React.memo(function ActiveProgramCard({ program, time, isDark, onOpenActions, onViewProgress }: ActiveProgramCardProps) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   // A held program is still status "active", so everything here has to key off
   // pausedAt or it reads as running: green bars and an "Active" badge.
@@ -315,17 +338,20 @@ const ActiveProgramCard = React.memo(function ActiveProgramCard({ program, isDar
       <TouchableOpacity
         activeOpacity={0.8}
         onPress={onOpenActions}
-        accessibilityLabel={`${program.name} options`}
+        accessibilityLabel={`${time ? `${program.name}, ${time}` : program.name} options`}
         accessibilityRole="button"
         // VoiceOver reads the card as one element, the pill inside it too.
         {...viewProgressAction(onViewProgress)}
       >
         <View style={styles.activeProgramInner}>
           <View style={styles.rowBetween}>
-            {/* The whole name, wrapping, never "…" (user request, 2026-11-06). */}
-            <Text style={[styles.activeProgramName, { color: t.tp }]}>
-              {program.name}
-            </Text>
+            <View style={styles.nameColumn}>
+              {/* The whole name, wrapping, never "…" (user request, 2026-11-06). */}
+              <Text style={[styles.activeProgramName, { color: t.tp }]}>
+                {program.name}
+              </Text>
+              <TimeThrough label={time} isDark={isDark} />
+            </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               {paused ? (
                 <View style={[styles.statusBadge, { backgroundColor: isDark ? `${PAUSED_ORANGE}22` : `${PAUSED_ORANGE}18` }]}>
@@ -390,6 +416,8 @@ const ActiveProgramCard = React.memo(function ActiveProgramCard({ program, isDar
 
 interface ProgramCardProps {
   program: SavedProgram;
+  /** "2nd time", null the first time through (TimeThrough). */
+  time: string | null;
   isDark: boolean;
   /** Hide everything below the header row. The header itself stays mounted. */
   collapsed?: boolean;
@@ -403,7 +431,7 @@ interface ProgramCardProps {
 // shift position — only the detail beneath it is added and removed. An earlier
 // version rendered a separate compact card, and its slightly different paddings
 // and gaps made everything jump on every toggle.
-const ProgramCard = React.memo(function ProgramCard({ program, isDark, collapsed, onOpenActions, onViewProgress }: ProgramCardProps) {
+const ProgramCard = React.memo(function ProgramCard({ program, time, isDark, collapsed, onOpenActions, onViewProgress }: ProgramCardProps) {
   const t = isDark ? APP_DARK : APP_LIGHT;
 
   const computedWeek = getCurrentWeek(program);
@@ -426,13 +454,16 @@ const ProgramCard = React.memo(function ProgramCard({ program, isDark, collapsed
       <TouchableOpacity
         activeOpacity={0.8}
         onPress={onOpenActions}
-        accessibilityLabel={`${program.name} options`}
+        accessibilityLabel={`${time ? `${program.name}, ${time}` : program.name} options`}
         accessibilityRole="button"
         {...viewProgressAction(collapsed ? undefined : onViewProgress)}
       >
         <Reanimated.View style={styles.programCardInner} layout={CARD_LAYOUT}>
           <View style={styles.rowBetween}>
-            <Text style={[styles.programName, { color: t.tp }]}>{program.name}</Text>
+            <View style={styles.nameColumn}>
+              <Text style={[styles.programName, { color: t.tp }]}>{program.name}</Text>
+              <TimeThrough label={time} isDark={isDark} />
+            </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <View style={[styles.statusBadge, { backgroundColor: isDark ? `${statusColor}22` : `${statusColor}18` }]}>
                 {/* In the header row, so a collapsed card still shows it. */}
@@ -516,16 +547,19 @@ interface ProgramAction {
  *  Date's (components/ProgramStartStep.tsx). */
 type ActionStep = "send" | "summary" | "start";
 
-/** How long the sheet takes to grow or shrink to the next step's height. */
-const STEP_HEIGHT_MS = 320;
-/** The fade a step comes in with, once the sheet has moved on from its first. */
-const STEP_FADE = FadeIn.duration(220);
+/** The fade a step comes in with, once the sheet has moved on from its first,
+ *  and when the glass of the green buttons on it comes on: after that, since
+ *  glass can't be faded (components/GlassButton.tsx GlassWaits). */
+const STEP_FADE_MS = 220;
+const STEP_FADE = FadeIn.duration(STEP_FADE_MS);
+const GLASS_AFTER_FADE_MS = STEP_FADE_MS + 100;
 /** Program Summary's foot: Open in Builder and the room above it. */
 const SUMMARY_FOOT_GAP = 12;
 
 /** The sheet's steps, under its title, at the height of the step on show,
  *  moving to the next step's height on the UI thread rather than snapping to
- *  it (user report, 2026-11-12: Program Summary jumped straight to its height).
+ *  it (user report, 2026-11-12: Program Summary jumped straight to its height),
+ *  at the pace every sheet's does (components/SheetSteps.tsx).
  *
  *  As ExpandReveal does: the step is absolute inside, so its own height is
  *  measured, and the box tweens to it. The first height of an open is taken
@@ -547,11 +581,13 @@ function StepBody({ children }: { children: React.ReactNode }) {
       height.set(h);
       return;
     }
-    height.set(withTiming(h, { duration: STEP_HEIGHT_MS, easing: ReEasing.out(ReEasing.cubic) }));
+    height.set(withTiming(h, { duration: STEP_GLIDE_MS, easing: STEP_GLIDE_EASING }));
   };
   return (
     <Reanimated.View style={boxStyle}>
-      <View style={styles.stepContent} onLayout={onLayout}>{children}</View>
+      <View style={styles.stepContent} onLayout={onLayout}>
+        <GlassWaits.Provider value={GLASS_AFTER_FADE_MS}>{children}</GlassWaits.Provider>
+      </View>
     </Reanimated.View>
   );
 }
@@ -806,6 +842,11 @@ export default function ProgramsScreen() {
   // Progress. The actions read their own fresh copy when they need one.
   const [history, setHistory] = useState<CompletedWorkout[]>([]);
   const withSessions = useMemo(() => programIdsWithSessions(programs, history), [programs, history]);
+  /** Which time through each program is, by its id (TimeThrough). */
+  const times = useMemo(
+    () => new Map(programs.map(p => [p.id, timeLabel(timeThrough(p, programs, userId ?? null))])),
+    [programs, userId],
+  );
   const [setWorkoutOpen, setSetWorkoutOpen] = useState(false);
   const [actionsProgram, setActionsProgram] = useState<SavedProgram | null>(null);
   // Transient, like the trainer hub's collapsible sections — not persisted.
@@ -822,66 +863,49 @@ export default function ProgramsScreen() {
 
   const todayFormatted = () => formatStoredDate(new Date());
 
-  // Making a program active ends the current one's run: it's shelved where it
-  // stands, and making it active again later starts it over from week 1. So
-  // with another program active this asks first, in the builder's words for
-  // its own Set as Active (user request, 2026-10-14). The start is picked
-  // before it (the sheet's step, utils/programStart.ts), so it can say when.
-  // It replaces a custom workout on the Workout tab too (utils/customWorkout.ts;
-  // user request, 2026-11-21): one under way is asked about here, whatever way
-  // this page was reached, and one not started goes with today's pick.
-  const handleMakeActive = async (program: SavedProgram, startYMD: string) => {
-    const current = programs.find(p => p.status === "active" && p.id !== program.id);
-    const custom = await loadHeldCustomWorkout();
-    const started = custom?.started ? custom : null;
-    if (!current && !started) {
-      void makeActive(program, startYMD, false);
-      return;
+  // A change to the programs, drawn at once from the list the page holds, then
+  // made to them as they're stored now, in its turn with every other change to
+  // them (utils/storage.ts inTurn): written as the page held them, a change
+  // made since it read them (a workout ending the program, a group's program
+  // joined, the other phone's backup) was written away. One that can't be
+  // saved is taken back off the page and said so. The list as saved, or null.
+  const changePrograms = async (change: (list: SavedProgram[]) => SavedProgram[]): Promise<SavedProgram[] | null> => {
+    const before = programs;
+    setPrograms(change(before));
+    try {
+      const saved = await inTurn(async () => {
+        const next = change(await readList<SavedProgram>(PROGRAMS_KEY));
+        await writeList(PROGRAMS_KEY, next);
+        return next;
+      });
+      setPrograms(saved);
+      scheduleCloudPush();
+      return saved;
+    } catch (e) {
+      if (__DEV__) console.warn("[avenas]", "changePrograms", PROGRAMS_KEY, e);
+      setPrograms(before);
+      sayNotSaved("that change");
+      return null;
     }
-    Alert.alert(
-      current ? "Replace your active program?" : "Replace your custom workout?",
-      current
-        ? `${replaceMessage(current, program.name, startYMD)}${started ? `\n\n${customWorkoutGoes(started.name, program.name, true)}` : ""}`
-        : customWorkoutGoes(started!.name, program.name, false),
-      [
-        { text: "Replace", style: "destructive", onPress: () => void makeActive(program, startYMD, !!started) },
-        { text: "Cancel", style: "cancel" },
-      ],
-    );
   };
 
-  // `replaceStarted`: a custom workout under way on the Workout tab, which the
-  // prompt said goes.
-  const makeActive = async (program: SavedProgram, startYMD: string, replaceStarted: boolean) => {
-    // A fresh run from the day picked, the outgoing program demoted by the
-    // week it reached today (utils/programLifecycle.ts, shared with the
-    // builder's "set it as your active program"). The history says whether a
-    // run in its first week has anything in it to keep.
-    const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
-    const { programs: updated, finished } = activateProgram(programs, program.id, todayFormatted(), Array.isArray(history) ? history : [], storedStart(startYMD));
-    setPrograms(updated);
-    await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
-    // A same-day change-day override belongs to the PREVIOUS active program —
-    // without this the workout tab keeps showing that program's day until the
-    // date rolls over. A custom workout's pick goes the same way, and the
-    // custom workout with it while it isn't started (utils/heldSession.ts).
-    await AsyncStorage.removeItem(WORKOUT_DAY_OVERRIDE_KEY).catch(() => {});
-    // Under way, the tab keeps it, so it's told to let it go: after the pick,
-    // or reading the day again it would find the custom workout still picked.
-    if (replaceStarted) replaceWorkout();
-    scheduleCloudPush();
-    // Starting a new program after running the old one to its end finishes the
-    // old one just as Mark Complete would, so it earns the same achievement.
-    if (finished) void awardProgramAchievement(finished.program, finished.week);
+  // Asks first when another program, or a custom workout under way, goes for
+  // it (utils/makeActive.ts, shared with joining a program on a group's board).
+  const handleMakeActive = async (program: SavedProgram, startYMD: string) => {
+    const go = await askToMakeActive(programs, program, startYMD);
+    if (!go) return;
+    try {
+      await makeActive(programs, program.id, startYMD, go, replaceWorkout, setPrograms);
+    } catch (e) {
+      if (__DEV__) console.warn("[avenas]", "makeActive", PROGRAMS_KEY, e);
+      sayNotSaved("that change");
+    }
   };
 
   // Change Start Date: the active program, before the day it was set to start,
   // moved to another (utils/programStart.ts withStartDate).
   const changeStart = async (program: SavedProgram, startYMD: string) => {
-    const updated = programs.map(p => (p.id === program.id ? normalizeDriftDates(withStartDate(p, startYMD)) : p));
-    setPrograms(updated);
-    await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
-    scheduleCloudPush();
+    await changePrograms(list => list.map(p => (p.id === program.id ? normalizeDriftDates(withStartDate(p, startYMD)) : p)));
   };
 
   // The start step's pick: the active program's is Change Start Date, any
@@ -900,15 +924,15 @@ export default function ProgramsScreen() {
   // meaningless, and activating it later must give a clean run.
   const handleMakeInactive = async (program: SavedProgram) => {
     const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
-    const updated = deactivateProgram(programs, program.id, Array.isArray(history) ? history : []);
-    setPrograms(updated);
-    await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
+    const before = programs;
+    const updated = await changePrograms(list => deactivateProgram(list, program.id, Array.isArray(history) ? history : []));
+    if (!updated) return;
     // A day picked for today belonged to the run that just stopped. Left
     // behind, Home's Today's Workout card kept offering it (Home resolves a pick
     // with or without an active program) while the Workout tab said No Active
     // Program. A custom workout's stays (dropRunPick).
     void dropRunPick();
-    scheduleCloudPush();
+    void tellBoardsOfSwitch(before, updated);
   };
 
   // Put the active program on hold. Unlike Make Inactive it keeps the active
@@ -921,13 +945,11 @@ export default function ProgramsScreen() {
     const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
     const logged = Array.isArray(history) ? history : [];
     // From the day after, once today's workout is logged (holdStartsOn).
-    const updated = pauseProgram(programs, program.id, getEffectiveToday(program, logged), logged);
-    setPrograms(updated);
-    await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
+    const today = getEffectiveToday(program, logged);
+    if (!await changePrograms(list => pauseProgram(list, program.id, today, logged))) return;
     // A change-day override belongs to a running program; it would resurface a
     // workout on the day the hold starts. A custom workout's stays (dropRunPick).
     void dropRunPick();
-    scheduleCloudPush();
     Alert.alert(
       "Program Paused",
       `"${program.name}" is on hold. No workouts are scheduled and the weeks stop counting until you resume.`,
@@ -953,12 +975,16 @@ export default function ProgramsScreen() {
         text: "Complete",
         style: "destructive",
         onPress: async () => {
-          const { programs: updated, weekReached } = completeProgram(programs, activeProgram.id, todayFormatted());
-          setPrograms(updated);
-          await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
+          const completedOn = todayFormatted();
+          let weekReached = 0;
+          const updated = await changePrograms(list => {
+            const done = completeProgram(list, activeProgram.id, completedOn);
+            weekReached = done.weekReached;
+            return done.programs;
+          });
+          if (!updated) return;
           // Today's pick goes with the run, as with Make Inactive.
           void dropRunPick();
-          scheduleCloudPush();
           // Only an achievement if it ran its full length (checked inside).
           void awardProgramAchievement(activeProgram, weekReached);
         },
@@ -992,10 +1018,7 @@ export default function ProgramsScreen() {
       runs: undefined,
       cycles: undefined,
     };
-    const updated = [...programs, copy];
-    setPrograms(updated);
-    await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
-    scheduleCloudPush();
+    if (!await changePrograms(list => [...list, copy])) return;
     Alert.alert("Program Duplicated", `"${program.name}" has been duplicated. Find it in your program list to start or edit.`);
   };
 
@@ -1008,10 +1031,7 @@ export default function ProgramsScreen() {
       title: "Remove Program",
       body: `Archive "${program.name}" to take it off your list until you restore it, or delete it for good. Deleting can't be undone.`,
       onArchive: async () => {
-        const updated = archiveProgram(programs, program.id);
-        setPrograms(updated);
-        await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
-        scheduleCloudPush();
+        await changePrograms(list => archiveProgram(list, program.id));
       },
       onDelete: async () => {
         // Its sessions keep its name, to say whose they were (utils/programDelete.ts).
@@ -1019,13 +1039,16 @@ export default function ProgramsScreen() {
         // Recorded before it goes, so the delete reaches the account's other
         // phone and no merge brings it back (utils/syncLocal.ts).
         await noteDeleted("programs", [program]);
-        const updated = programs.filter(p => p.id !== program.id);
-        setPrograms(updated);
-        await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
-        scheduleCloudPush();
-        // Clear any SharedProgram entries that pointed at this local program
-        // so the gym user's My Trainer page doesn't keep stale "received" cards.
-        await removeSharedProgramByLocalId(program.id);
+        if (!await changePrograms(list => list.filter(p => p.id !== program.id))) {
+          // Not deleted: nothing for the other phone to drop.
+          await forgetDeleted("programs", [program]);
+          return;
+        }
+        // Whoever sent it hears I deleted it, and its card on the From page
+        // stops pointing at a copy that's gone.
+        await tellSendersDeleted(program);
+        // A group doing it stops counting me (utils/boardPresence.ts).
+        void leaveBoardsOf(program);
       },
     });
   };
@@ -1052,8 +1075,10 @@ export default function ProgramsScreen() {
     // already the day being set. A session only SHAPED before starting
     // (`planned`: reordered, swapped, sets added) isn't under way: the tab lets
     // it go by itself once today schedules another day (utils/heldSession.ts).
-    const draft = await getJSON<{ date?: string; planned?: boolean; workoutInfo?: { name?: string; programId?: string; dayId?: string } } | null>(WORKOUT_DRAFT_KEY, null);
-    const started = draft?.date === today && !draft.planned ? draft.workoutInfo ?? null : null;
+    // Through loadDraft: a workout being finished isn't under way, and its
+    // Replace would take the draft that's saving it (WorkoutDraft.finishing).
+    const draft = await loadDraft().catch(() => null);
+    const started = draft?.date === today && !draft.planned ? draft.workoutInfo : null;
     const underWay = isRunning || isPaused || started !== null;
     const alreadyOnIt = !!started && started.programId === activeProgram.id && started.dayId === dayIdAt(activeProgram, targetDayIndex);
     const replaceStarted = underWay && !alreadyOnIt;
@@ -1066,9 +1091,9 @@ export default function ProgramsScreen() {
       if (!ok) return false;
     }
 
-    const updated = programs.map(p => (p.id === activeProgram.id ? realigned : p));
-    setPrograms(updated);
-    await AsyncStorage.setItem(PROGRAMS_KEY, JSON.stringify(updated));
+    // Set on the program as it's stored now, worked out again from it.
+    const saved = await changePrograms(list => list.map(p => (p.id === activeProgram.id ? setWorkoutDay(p, targetDayIndex, today) ?? p : p)));
+    if (!saved) return false;
     // Picking today's workout by hand is the most explicit statement there is
     // about what today should be, so a leftover same-day override has to go —
     // otherwise the Workout tab keeps honouring it (a stale "Rest", say) while
@@ -1080,7 +1105,6 @@ export default function ProgramsScreen() {
     // replace, not the workout bar's discard, which keeps a custom workout's
     // exercises.
     if (replaceStarted) replaceWorkout();
-    scheduleCloudPush();
     return true;
   };
 
@@ -1120,9 +1144,9 @@ export default function ProgramsScreen() {
     return () => { cancelled = true; clearTimeout(t); };
   }, [focus, programs, insets.top, router]);
 
-  // Every action here saves the list this page holds, so it must hold the
-  // latest: read on focus, and again when the account's other phone's changes
-  // merge in while it's open (or the next save writes them away).
+  // The page's actions are made to the programs as stored (changePrograms),
+  // and what it offers them from is the latest: read on focus, and again when
+  // the account's other phone's changes merge in while it's open.
   const loadPrograms = useCallback(() => {
     void (async () => {
       // A run that ended by itself since the app last came to the front (its
@@ -1361,6 +1385,7 @@ export default function ProgramsScreen() {
             <View onLayout={e => { cardOffsets.current[activeProgram.id] = e.nativeEvent.layout.y; }}>
               <ActiveProgramCard
                 program={activeProgram}
+                time={times.get(activeProgram.id) ?? null}
                 isDark={isDark}
                 onOpenActions={() => setActionsProgram(activeProgram)}
                 onViewProgress={() => viewProgress(activeProgram)}
@@ -1419,6 +1444,7 @@ export default function ProgramsScreen() {
             >
               <ProgramCard
                 program={p}
+                time={times.get(p.id) ?? null}
                 isDark={isDark}
                 collapsed={collapsedAll}
                 onOpenActions={() => setActionsProgram(p)}
@@ -1481,14 +1507,18 @@ const styles = StyleSheet.create({
 
   activeProgramCard:  { marginBottom: 20, borderRadius: 20 },
   activeProgramInner: { padding: 20, gap: 14 },
-  activeProgramName:  { fontFamily: FontFamily.bold, fontSize: 18, flex: 1, marginRight: 8 },
+  activeProgramName:  { fontFamily: FontFamily.bold, fontSize: 18 },
   activeBtnRow:           { flexDirection: "row", gap: 10 },
   activeSecondaryBtnInner: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingVertical: 12 },
   activeSecondaryBtnText:  { fontFamily: FontFamily.bold, fontSize: 14, letterSpacing: 0.2, lineHeight: 20 },
 
   programCard:        { marginBottom: 12, borderRadius: 20 },
   programCardInner:   { padding: 16, gap: 10 },
-  programName:        { fontFamily: FontFamily.semibold, fontSize: 15, flex: 1, marginRight: 8 },
+  programName:        { fontFamily: FontFamily.semibold, fontSize: 15 },
+  // A card's name, with which time through it is under it.
+  nameColumn:         { flex: 1, marginRight: 8, gap: 3 },
+  timeRow:            { flexDirection: "row", alignItems: "center", gap: 4 },
+  timeText:           { fontFamily: FontFamily.semibold, fontSize: 12.5 },
   statusBadge:        { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 4 },
   statusBadgeText:    { fontFamily: FontFamily.semibold, fontSize: 12 },
   // The finished program's clipboard in a Completed badge: full-colour
@@ -1570,7 +1600,6 @@ const styles = StyleSheet.create({
   swDayName:          { fontFamily: FontFamily.semibold, fontSize: 15 },
   swRestLabel:        { fontFamily: FontFamily.regular, fontSize: 12, marginTop: 1 },
   swFooter:           { paddingHorizontal: 20, paddingTop: 16, borderTopWidth: StyleSheet.hairlineWidth },
-  swConfirmWrap:      { borderRadius: PILL_RADIUS, backgroundColor: ACCT, ...pillGlow(ACCT, 0.4) },
-  swConfirmBtn:       { ...pill(), backgroundColor: ACCT, gap: 8 },
-  swConfirmText:      { fontFamily: FontFamily.bold, fontSize: 16, color: "#fff", letterSpacing: 0.2 },
+  swConfirmContent:   { gap: 8 },
+  swConfirmText:      { fontFamily: FontFamily.bold, fontSize: 16, letterSpacing: 0.2 },
 });

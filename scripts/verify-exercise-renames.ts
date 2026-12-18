@@ -59,6 +59,8 @@ eq(exerciseIdByName("Dumbbell Lateral Raise"), exerciseIdByName("Lateral Raise")
 eq(musclesForExercise({ name: "Dumbbell Lateral Raise" }, []), ["Shoulders"], "a former name keeps its muscle on the radar");
 eq(musclesForExercise({ name: "Cuban Press" }, []), ["Shoulders"], "a retired exercise still counts toward its muscle");
 ok(exerciseByName("Cuban Press")?.hidden === true, "a retired exercise is kept, hidden");
+eq(exerciseKey("Pec Deck"), "pec deck fly", "Pec Deck, listed twice, is one exercise: Pec Deck Fly");
+eq(currentExerciseName("Hammer Strength Chest Press"), "Machine Chest Press", "a press's old name is a press, never the fly it was once renamed to");
 
 // ─── history logged under the old name ───────────────────────────────────────
 

@@ -17,16 +17,16 @@ import MaskedView from "../../../components/MaskedView";
 import Svg, { Path } from "react-native-svg";
 
 import BounceButton from "../../../components/BounceButton";
+import GlassButton from "../../../components/GlassButton";
 import OfflineBanner from "../../../components/OfflineBanner";
 import { alertOffline, useOffline } from "../../../contexts/ConnectivityContext";
 import ProgramHeaderCard from "../../../components/ProgramHeaderCard";
 import ProgramSnapshotView from "../../../components/ProgramSnapshotView";
-import ProgramActionFabs from "../../../components/ProgramActionFabs";
-import ProgramSummarySheet from "../../../components/ProgramSummarySheet";
+import OpenInBuilderFab from "../../../components/ProgramActionFabs";
 import SendBackSheet, { type SendBackMode } from "../../../components/trainer/SendBackSheet";
 import { TrainerNote } from "../../../components/trainer/ReviewNote";
-import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../../constants/theme";
-import { darkGlow, PILL_RADIUS, PILL_SHADOW } from "../../../constants/buttons";
+import { APP_DARK, APP_LIGHT, FontFamily, ACCT, ON_FILL } from "../../../constants/theme";
+import { PILL_SHADOW, PILL_H, pill } from "../../../constants/buttons";
 import { useTheme } from "../../../contexts/ThemeContext";
 import { useAuth } from "../../../contexts/AuthContext";
 import { loadGroupReviewPrograms, loadSentPrograms, returnReview, reviewTakenBack, ReviewWithdrawnError, type SentProgram } from "../../../utils/trainerStore";
@@ -79,7 +79,6 @@ export default function ReviewScreen() {
   const [entry, setEntry] = useState<SentProgram | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [kbHeight, setKbHeight] = useState(0);
-  const [summaryOpen, setSummaryOpen] = useState(false);
 
   useEffect(() => {
     const show = Keyboard.addListener("keyboardWillShow", e => setKbHeight(e.endCoordinates.height));
@@ -216,11 +215,9 @@ export default function ReviewScreen() {
     return (
       <View style={{ flex: 1, backgroundColor: t.bg, justifyContent: "center", alignItems: "center", padding: 32 }}>
         <Text style={{ fontFamily: FontFamily.semibold, fontSize: 16, color: t.tp }}>Review not found</Text>
-        <BounceButton style={{ marginTop: 16 }} onPress={() => router.back()}>
-          <View style={{ paddingHorizontal: 20, paddingVertical: 10, borderRadius: 12, backgroundColor: ACCT }}>
-            <Text style={{ color: "#fff", fontFamily: FontFamily.bold }}>Back</Text>
-          </View>
-        </BounceButton>
+        <GlassButton brand pill grow style={{ marginTop: 16 }} contentStyle={{ paddingHorizontal: 20 }} onPress={() => router.back()}>
+          <Text style={{ color: ON_FILL, fontFamily: FontFamily.bold }}>Back</Text>
+        </GlassButton>
       </View>
     );
   }
@@ -286,19 +283,31 @@ export default function ReviewScreen() {
           {/* Send Back sits UNDER THE TITLE, where you land, not at the foot of
               the page. It used to follow the whole program, and once this
               screen started showing every day in full — sets, reps, weights —
-              it ended up a long scroll down, below the floating Builder and
-              Summary pills, and read as missing. The decision is "is this ready
+              it ended up a long scroll down, below the floating Open in
+              Builder, and read as missing. The decision is "is this ready
               to go back?", and that button belongs next to the name of the
               thing you're deciding about. */}
           {!isReturned ? (
             // With nothing changed it goes back as it came, reviewed, with the
             // comments: an answer that isn't removing it.
-            <BounceButton style={{ marginTop: 14 }} onPress={() => openSend(hasEdits ? "back" : "back-unchanged")} needsConnection accessibilityLabel={`Send back to ${asker.the}`}>
-              <View style={[styles.sendBtn, { backgroundColor: ACCT, shadowColor: ACCT }, darkGlow(styles.sendBtn, isDark)]}>
-                <Ionicons name="paper-plane-outline" size={16} color="#fff" />
-                <Text style={styles.sendBtnText}>{`Send Back to ${asker.To}`}</Text>
-              </View>
-            </BounceButton>
+            <GlassButton
+              brand
+              pill
+              grow
+              size={PILL_H}
+              style={{ marginTop: 14 }}
+              contentStyle={styles.sendContent}
+              onPress={() => openSend(hasEdits ? "back" : "back-unchanged")}
+              needsConnection
+              accessibilityLabel={`Send back to ${asker.the}`}
+            >
+              {ink => (
+                <>
+                  <Ionicons name="paper-plane-outline" size={16} color={ink} />
+                  <Text style={[styles.sendBtnText, { color: ink }]}>{`Send Back to ${asker.To}`}</Text>
+                </>
+              )}
+            </GlassButton>
           ) : hasUnsentEdits ? (
             <>
               <View style={[styles.returnedBanner, { backgroundColor: `${ACCT}1a` }]}>
@@ -306,12 +315,24 @@ export default function ReviewScreen() {
                 <Text style={[styles.returnedText, { color: ACCT }]}>{returnedLine}</Text>
               </View>
               {sentComments}
-              <BounceButton style={{ marginTop: 12 }} onPress={handleSendUpdate} needsConnection accessibilityLabel={`Send your latest edits to ${asker.the}`}>
-                <View style={[styles.sendBtn, { backgroundColor: ACCT, shadowColor: ACCT }, darkGlow(styles.sendBtn, isDark)]}>
-                  <Ionicons name="paper-plane-outline" size={16} color="#fff" />
-                  <Text style={styles.sendBtnText}>{`Send Update to ${asker.To}`}</Text>
-                </View>
-              </BounceButton>
+              <GlassButton
+                brand
+                pill
+                grow
+                size={PILL_H}
+                style={{ marginTop: 12 }}
+                contentStyle={styles.sendContent}
+                onPress={handleSendUpdate}
+                needsConnection
+                accessibilityLabel={`Send your latest edits to ${asker.the}`}
+              >
+                {ink => (
+                  <>
+                    <Ionicons name="paper-plane-outline" size={16} color={ink} />
+                    <Text style={[styles.sendBtnText, { color: ink }]}>{`Send Update to ${asker.To}`}</Text>
+                  </>
+                )}
+              </GlassButton>
             </>
           ) : (
             <>
@@ -323,7 +344,7 @@ export default function ReviewScreen() {
               {/* Nothing new to send but words: the page's white button, the
                   green one being for changes. */}
               <BounceButton style={{ marginTop: 12 }} onPress={handleSendComment} needsConnection accessibilityLabel={`Send ${asker.the} a comment`}>
-                <View style={[styles.sendBtn, PILL_SHADOW, { backgroundColor: t.ctrl }]}>
+                <View style={[styles.sendBtn, { backgroundColor: t.ctrl }]}>
                   <Ionicons name="chatbubble-outline" size={16} color={t.tp} />
                   <Text style={[styles.sendBtnText, { color: t.tp }]}>{`Send a Comment to ${asker.To}`}</Text>
                 </View>
@@ -343,38 +364,27 @@ export default function ReviewScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* Builder + Summary. The builder carries the groupId: a group review is
-          addressed to the group's owner and can't be found in a coach's own
-          inbox, so without it the builder opens blank and saves into nothing.
-          Both hide while the keyboard is up, like every other floating control
+      {/* The builder carries the groupId: a group review is addressed to the
+          group's owner and can't be found in a coach's own inbox, so without it
+          the builder opens blank and saves into nothing.
+          It hides while the keyboard is up, like every other floating control
           in the app. */}
       {snap && kbHeight === 0 && (
-        <ProgramActionFabs
+        <OpenInBuilderFab
           bottom={insets.bottom + 24}
           liftStyle={pinnedStyle}
           isDark={isDark}
           // The builder saves this review to the server as you go, so with no
           // signal it says why rather than opening onto edits it can't keep.
-          onOpenBuilder={offline ? alertOffline : () => router.navigate({
+          onPress={offline ? alertOffline : () => router.navigate({
             pathname: "/new-program",
             params: groupId ? { reviewId: entry.id, groupId } : { reviewId: entry.id },
           })}
-          onOpenSummary={() => setSummaryOpen(true)}
         />
       )}
 
-      {summaryOpen && snap && (
-        <ProgramSummarySheet
-          visible
-          snapshot={snap}
-          isDark={isDark}
-          onClose={() => setSummaryOpen(false)}
-        />
-      )}
-
-      {/* Mounted only while open, and never with the Summary up: one RN
-          Modal at a time. */}
-      {sendMode && !summaryOpen && (
+      {/* Mounted only while open. */}
+      {sendMode && (
         <SendBackSheet
           review={entry}
           mode={sendMode}
@@ -409,10 +419,11 @@ const styles = StyleSheet.create({
   // The name card is components/ProgramHeaderCard.tsx, and the cycle strip and
   // the day-by-day breakdown are components/ProgramSnapshotView.tsx; each owns
   // its styles, shared with /program-view.
-  // Opening the builder moved out of this card and onto the floating pair at
-  // the bottom (components/ProgramActionFabs.tsx), beside Summary.
-  sendBtn:        { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, borderRadius: PILL_RADIUS, paddingVertical: 14, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 10 },
-  sendBtnText:    { fontFamily: FontFamily.bold, fontSize: 15, color: "#fff" },
+  // Opening the builder moved out of this card and onto the floating button at
+  // the bottom (components/ProgramActionFabs.tsx).
+  sendContent:    { gap: 10 },
+  sendBtn:        { ...pill(), gap: 10, ...PILL_SHADOW },
+  sendBtnText:    { fontFamily: FontFamily.bold, fontSize: 15 },
   returnedBanner: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 16, padding: 14, borderRadius: 14 },
   returnedText:   { fontFamily: FontFamily.semibold, fontSize: 13 },
   sentComments:   { marginTop: 12 },
