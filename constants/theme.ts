@@ -362,6 +362,27 @@ export function boardSkyText(isDark: boolean): string {
   return isDark ? BOARD_SKY_INK_DARK : BOARD_SKY_INK;
 }
 
+// ─── Last time's note ─────────────────────────────────────────────────────────
+// The card over an exercise's notes box holding the note from last time
+// (components/ExerciseNotesField.tsx; user pick, 2026-12-20, of four looks
+// tried on the phone, in the sky: as a grey placeholder at the card's foot it
+// blended in and was forgotten). A pale wash of the sky, a dot of it beside
+// "Last time", the words in the board's sky ink, the note in the page's own.
+// The wash is the sky laid over the card's own colour, solid, so the session's
+// card on the page (the Workout tab's "Last session") is the same colour as
+// an exercise's on its card.
+export const PREV_NOTE_SHARE      = 0.10;  // of BOARD_SKY over the card
+export const PREV_NOTE_SHARE_DARK = 0.15;  // stronger on the charcoal card
+
+/** Last time's note's card: its wash, its dot and its words. */
+export function prevNoteColors(isDark: boolean): { wash: string; mark: string; ink: string } {
+  return {
+    wash: isDark ? washOver(NEU_BG_DARK, BOARD_SKY, PREV_NOTE_SHARE_DARK) : washOver(NEU_BG, BOARD_SKY, PREV_NOTE_SHARE),
+    mark: BOARD_SKY,
+    ink: boardSkyText(isDark),
+  };
+}
+
 // ─── A person's or group's own colour ─────────────────────────────────────────
 // What stands in for a photo (components/Avatar.tsx, trainer/GroupAvatar.tsx):
 // a pale circle in one of these, with the initials or the group's people icon
@@ -702,6 +723,14 @@ export const SET_INPUT_RING_DARK = "rgba(255,255,255,0.45)";
 // drawn half under the tip's edge is exactly its colour where the two overlap.
 export function tipFill(isDark: boolean): string {
   return washOver(isDark ? NEU_BG_DARK : NEU_BG, ACCT, isDark ? 0.14 : 0.12);
+}
+
+// ─── A logged session's times ─────────────────────────────────────────────────
+// The green section they stand in with their tick (components/LoggedSection.tsx):
+// the Workout tab's once today's is done, and a workout's page in the Journal's.
+// The accent laid faintly over the page, with an edge of it.
+export function loggedColors(isDark: boolean): { fill: string; edge: string } {
+  return { fill: isDark ? "rgba(29,236,160,0.08)" : "rgba(29,236,160,0.07)", edge: `${ACCT}40` };
 }
 
 // ─── The Journal's calendar ───────────────────────────────────────────────────

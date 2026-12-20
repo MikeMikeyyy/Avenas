@@ -63,6 +63,7 @@ import PeopleIcon from "../../../../components/icons/PeopleIcon";
 import FavouriteStar, { useFavouriteGold } from "../../../../components/FavouriteStar";
 import MutedBell from "../../../../components/MutedBell";
 import SheetPill from "../../../../components/SheetPill";
+import SquarePenIcon from "../../../../components/SquarePenIcon";
 import SearchField from "../../../../components/SearchField";
 import BackButton, { BACK_LEFT, BACK_SIZE, BACK_TOP } from "../../../../components/BackButton";
 import {
@@ -999,7 +1000,7 @@ export default function GroupPageScreen() {
               and deletes it; anyone else's lists the members. */}
           <SheetPill
             label={group?.isOwner ? "Manage group" : "View members"}
-            icon={c => <Ionicons name={group?.isOwner ? "create-outline" : "people-outline"} size={18} color={c} />}
+            icon={c => (group?.isOwner ? <SquarePenIcon size={18} color={c} /> : <Ionicons name="people-outline" size={18} color={c} />)}
             onPress={openManage}
           />
           {!group?.isOwner && (

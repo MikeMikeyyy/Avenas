@@ -1,7 +1,10 @@
-// A pen over a square: Lucide's "square-pen", for writing something of your own:
-// a Custom Workout, and editing a program (Edit Program, Open in Builder, the
-// program view's edit button). The bare pen that marks an editable name is
-// PenIcon.
+// A pen over a square: Lucide's "square-pen". Every edit button wears it: a
+// program, a logged workout, its time and its session notes, a group, a post on
+// its Board; and so does writing something of your own, a Custom Workout. There
+// were three for the one thing, Ionicons' bare pencil and its thinner square
+// and pen beside this one (user report, 2026-12-20: a logged workout's notes
+// weren't "the same as our other edit icons"). The bare pen that marks an
+// editable name is PenIcon.
 
 import Svg, { Path } from "react-native-svg";
 

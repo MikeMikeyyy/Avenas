@@ -20,7 +20,7 @@ import { useTheme } from "../contexts/ThemeContext";
 export const CHIP_H = 32;
 
 export default function FilterChip({
-  label, picked, onPress, color = ACCT, pickedInk = "#fff", glowOpacity = 0.5, icon, count, accessibilityLabel,
+  label, picked, onPress, color = ACCT, pickedInk = "#fff", ownInk, glowOpacity = 0.5, icon, count, accessibilityLabel,
 }: {
   label: string;
   picked: boolean;
@@ -30,6 +30,10 @@ export default function FilterChip({
   /** The words on a picked chip: white, or a dark ink on a light colour (the
    *  Favourites gold, where white sits at about 1.9:1). */
   pickedInk?: string;
+  /** The words' own colour while it isn't picked, for a chip whose words say
+   *  something by it (Failure, red in an exercise's Rate step). The app's ink
+   *  without it. */
+  ownInk?: string;
   /** How strong the solid picked chip's glow is. */
   glowOpacity?: number;
   /** Drawn before the words, in their colour (the Favourites star). */
@@ -43,7 +47,7 @@ export default function FilterChip({
   const t = isDark ? APP_DARK : APP_LIGHT;
   // The page's ink on glass, so an unpicked chip reads as a button rather than
   // greyed out; the quieter grey on the solid chip's grey, as it always was.
-  const ink = picked ? pickedInk : GLASS ? t.tp : t.ts;
+  const ink = picked ? pickedInk : ownInk ?? (GLASS ? t.tp : t.ts);
   const counted = count !== undefined;
   return (
     <GlassButton

@@ -1,8 +1,8 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import Reanimated, { useSharedValue, useAnimatedStyle, useAnimatedReaction, withSpring, withTiming, withRepeat, withDelay, Easing as ReEasing } from "react-native-reanimated";
+import Reanimated, { useSharedValue, useAnimatedStyle, useAnimatedReaction, withSpring, withTiming, Easing as ReEasing } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import {
-  View, Text, StyleSheet, ScrollView, TextInput, Pressable,
+  View, Text, StyleSheet, ScrollView, TextInput,
   TouchableOpacity, KeyboardAvoidingView, Platform,
   Alert, Animated, AppState, Keyboard, useWindowDimensions,
   type ScrollViewInstance, type TextInputInstance,
@@ -21,17 +21,21 @@ import CollapsibleCard from "../../components/CollapsibleCard";
 import FadeScreen from "../../components/FadeScreen";
 import OfflineBanner from "../../components/OfflineBanner";
 import BounceButton from "../../components/BounceButton";
-import GlassButton, { GlassSurface } from "../../components/GlassButton";
-import GlassMenu, { type MenuOption } from "../../components/GlassMenu";
+import GlassButton, { GlassSurface, GlassWaits } from "../../components/GlassButton";
+import type { MenuOption } from "../../components/GlassMenu";
+import WorkoutPlusMenu, { PLUS_ICON } from "../../components/WorkoutPlusMenu";
+import { FOCUS_NAV_GAP, FOCUS_STACK_GAP, FocusNavButtons, FocusProgress } from "../../components/FocusMode";
 import NotesSaveKey from "../../components/NotesSaveKey";
 import ExercisePicker from "../../components/ExercisePicker";
-import ExerciseSheet from "../../components/ExerciseSheet";
+import ExerciseSheet, { type SheetSet } from "../../components/ExerciseSheet";
 import NumberBadge from "../../components/NumberBadge";
 import ReorderExercisesSheet from "../../components/ReorderExercisesSheet";
 import SupersetLink from "../../components/SupersetLink";
 import TrashIcon from "../../components/TrashIcon";
-import ExerciseNotesField, { PrevNoteTag, ReuseNoteChip, prevNotePlaceholder } from "../../components/ExerciseNotesField";
+import ExerciseNotesField, { LastNoteCard, PrevNoteTag, ReuseNoteChip, prevNotePlaceholder, useLastNote } from "../../components/ExerciseNotesField";
+import UndoToast from "../../components/UndoToast";
 import DumbbellIcon from "../../components/DumbbellIcon";
+import SquarePenIcon from "../../components/SquarePenIcon";
 import StopwatchIcon from "../../components/StopwatchIcon";
 import TimeEditSheet from "../../components/TimeEditSheet";
 import WorkoutSummarySheet from "../../components/WorkoutSummarySheet";
@@ -81,6 +85,7 @@ import { applyRestDay, clearRestDay, isDateSkipped } from "../../utils/restDay";
 import { missedCard, missedPickQuestion, type MissedDismissal } from "../../utils/missedWorkouts";
 import { askMissedPick, catchUpMissed, dismissMissed, loadMissedDismissal, makeMissedRestDays } from "../../utils/missedWorkoutsStore";
 import MissedWorkoutsCard from "../../components/MissedWorkoutsCard";
+import LoggedSection from "../../components/LoggedSection";
 import { startDay, startsLabel, startsLater } from "../../utils/programStart";
 import { takesSessionOn } from "../../utils/programRuns";
 import { formatWeightForDisplay, formatPrevHint, loggedKg, reinterpretWeightUnit, prescribedPlaceholder, prescribedWeight, parseWeightToKg, typedNumber } from "../../utils/units";
@@ -149,10 +154,6 @@ function fmtTime(secs: number): string {
  *  big gap on notched phones and nearly touched the bar on others. */
 const LIST_CLUSTER_GAP = 8;
 
-/** The gap between focus mode's round ‹ › buttons (FOCUS_NAV_BTN,
- *  constants/floatingBars.ts), or ‹ and Complete Workout. */
-const FOCUS_NAV_GAP = 16;
-
 /** With the tab bar tucked away on a scroll down (hooks/useTabBarCollapse.ts)
  *  the pinned buttons come down into a row with the round button left in its
  *  place, which has the row's left end and they its right: how far list
@@ -163,23 +164,9 @@ const FOCUS_NAV_GAP = 16;
 const CLUSTER_DROP = dropToCollapsedRow(LIST_CLUSTER_GAP, WORKOUT_PLUS_BTN);
 const FOCUS_NAV_DROP = dropToCollapsedRow(TAB_BAR_GAP, FOCUS_NAV_BTN);
 
-/** Focus mode's spacing under its one card: card to the +, and that to the
- *  ‹ › row once the page is scrolled to its end. The end used to leave 22
- *  there, under 24 between card and buttons, so the page scrolled on well past
- *  the card. */
-const FOCUS_STACK_GAP = 12;
-
-/** The gap between the + and the menu it opens, which stands on it
- *  (components/GlassMenu.tsx). */
-const MENU_GAP = 8;
-
-/** Where that menu shrinks to as it's shut, from its bottom right corner: the
- *  middle of the +, under it. */
-const MENU_INTO = { x: -WORKOUT_PLUS_BTN / 2, y: MENU_GAP + WORKOUT_PLUS_BTN / 2 };
-
-/** The + on its button (WORKOUT_PLUS_BTN, constants/floatingBars.ts): the 22
- *  it had on a 40pt button, grown with it. */
-const PLUS_ICON = 26;
+// Focus mode's gaps (FOCUS_NAV_GAP between ‹ and ›, FOCUS_STACK_GAP under its
+// card) are components/FocusMode.tsx's, and the + and its menu
+// components/WorkoutPlusMenu.tsx's, Log Workout having the same.
 
 /** The session notes card opening on its own (no keyboard rising to follow):
  *  decelerating as it grows out of the +. */
@@ -299,26 +286,6 @@ function SetRow({ isActive, children }: { isActive: boolean; children: React.Rea
   );
 }
 
-// ─── AnimatedProgressBar ───────────────────────────────────────────────────────
-
-function AnimatedProgressBar({ pct, trackColor }: { pct: number; trackColor: string }) {
-  const progress = useSharedValue(pct);
-  useEffect(() => {
-    progress.value = withTiming(pct, { duration: 450, easing: ReEasing.out(ReEasing.cubic) });
-  }, [pct]);
-  const fillStyle = useAnimatedStyle(() => ({ width: `${progress.value}%` }));
-  return (
-    <View style={{ height: 4, borderRadius: 2, backgroundColor: trackColor }}>
-      <Reanimated.View
-        style={[
-          { height: "100%", borderRadius: 2, backgroundColor: ACCT, shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.4, shadowRadius: 3, elevation: 2 },
-          fillStyle,
-        ]}
-      />
-    </View>
-  );
-}
-
 // ─── KeyboardDismissIcon ───────────────────────────────────────────────────────
 
 function KeyboardDismissIcon({ color }: { color: string }) {
@@ -380,7 +347,7 @@ function CheckboxCell({ done, isDark, isActive, onToggle }: { done: boolean; isD
 // React.memo below (every card would re-render on every parent keystroke).
 const EMPTY_PREV: string[] = [];
 // The same for the exercise sheet's sets while it's open on nothing.
-const NO_SETS: SetLog[] = [];
+const NO_SETS: readonly SheetSet[] = [];
 const NO_FAILURE: readonly boolean[] = [];
 // A set row on the card never closes itself: sets go from the exercise sheet.
 const NOOP = () => {};
@@ -804,8 +771,8 @@ function ExerciseCard({ exercise, exIndex, totalExercises, exLog, isDark, onUpda
 
         {/* ── Exercise notes ── */}
         <View style={[styles.exNotesRow, { borderTopColor: divider }]}>
-          {/* Last time's note shows as the empty box's placeholder, "Previous"
-              beside the heading, with a Reuse chip, and Undo once reused
+          {/* Last time's note in its tinted card over the box, with Reuse,
+              and Undo beside the box once reused
               (components/ExerciseNotesField).
               Shared with log-workout so the two can't drift. */}
           <ExerciseNotesField
@@ -897,47 +864,6 @@ function incompleteSetsMessage(exercises: Exercise[], log: WorkoutLog): string {
 function upToFocusIndex(target: string, exercises: Exercise[]): number {
   if (target === UP_TO_END) return Math.max(0, exercises.length - 1);
   return Math.max(0, exercises.findIndex(ex => ex.id === target));
-}
-
-// Speech-bubble hint that floats above the round "+" when a workout has no
-// exercises yet (Add Exercise is in the menu it opens). Animates up + fades in
-// on mount, then bobs gently to draw the eye. Purely decorative (pointerEvents
-// none) — the + button stays tappable. Its right edge is the button's, the
-// page's edge being right beside it, and its tail is over the button's middle.
-function AddExerciseHint() {
-  const rise = useSharedValue(10);
-  const op = useSharedValue(0);
-  const bob = useSharedValue(0);
-
-  useEffect(() => {
-    op.value = withTiming(1, { duration: 260, easing: ReEasing.out(ReEasing.cubic) });
-    rise.value = withSpring(0, { damping: 12, stiffness: 150 });
-    // Seamless ping-pong bob: reverse=true plays the timing forward then backward,
-    // so it eases smoothly up and down forever with no jump/reset at the loop point.
-    // sin easing makes it a natural, continuous hover.
-    bob.value = withDelay(
-      360,
-      withRepeat(
-        withTiming(-5, { duration: 1100, easing: ReEasing.inOut(ReEasing.sin) }),
-        -1,
-        true,
-      ),
-    );
-  }, []);
-
-  const style = useAnimatedStyle(() => ({
-    opacity: op.value,
-    transform: [{ translateY: rise.value + bob.value }],
-  }));
-
-  return (
-    <Reanimated.View style={[styles.addHintWrap, style]} pointerEvents="none">
-      <View style={styles.addHintBubble}>
-        <Text style={styles.addHintText} numberOfLines={1}>Add Exercises</Text>
-      </View>
-      <View style={styles.addHintTail} />
-    </Reanimated.View>
-  );
 }
 
 // ─── Screen ────────────────────────────────────────────────────────────────────
@@ -1196,6 +1122,9 @@ function WorkoutScreen() {
     });
     return { exercises, log: lockedLog };
   }, [todaysCompletedWorkout, isKg]);
+  // When it started and finished, both always (utils/dates.ts): one that ended
+  // in the minute it began used to read a bare "Logged".
+  const loggedAt = todaysCompletedWorkout && sessionTimeRange(todaysCompletedWorkout.completedAt, todaysCompletedWorkout.durationSeconds);
   // What today's finished session did with its plan, read the way its Journal
   // page reads it (utils/exerciseChanges.ts): a line under each card it moved,
   // swapped or added, and a Skipped slot where it left an exercise out (user
@@ -2026,6 +1955,12 @@ function WorkoutScreen() {
   const reorderLines = useMemo(() => supersetLines(workoutInfo?.exercises ?? [], e => e.id), [workoutInfo]);
   const sheetExercise = sheetExId ? workoutInfo?.exercises.find(e => e.id === sheetExId) : undefined;
   const sheetLog = sheetExId ? log[sheetExId] : undefined;
+  // Its sets in one list, as its card has them: the warm-ups, then the
+  // working sets.
+  const sheetSets = useMemo((): readonly SheetSet[] => (sheetLog ? [
+    ...sheetLog.warmup.map(s => ({ ...s, type: "warmup" as const })),
+    ...sheetLog.working.map(s => ({ ...s, type: "working" as const })),
+  ] : NO_SETS), [sheetLog]);
   // Which of its working sets its program says to take to failure
   // (ProgramSet.failure, by kind and number: utils/setMarks.ts
   // programSetsForRows): the sheet's F on them.
@@ -2747,11 +2682,17 @@ function WorkoutScreen() {
     }
     return out;
   }, [workoutInfo, prevSetsOf, prevNoteOf, allPrograms]);
-  // And last time's session note, for the Session Notes card's "Previous:".
+  // And last time's session note: the Previous Session Notes card at the page's top,
+  // and the Session Notes card's "Previous:" (components/ExerciseNotesField).
   const prevSessionNote = useMemo(
     () => buildPrevSessionNote(prevHistory, undefined, prevDayScope),
     [prevHistory, prevDayScope],
   );
+  const sessionLast = useLastNote(notes, setNotes, prevSessionNote, !todaysCompletedWorkout);
+  // "Added to your Session Notes", with Undo, once the Previous Session Notes card's
+  // Reuse is tapped: the box it went into is out of sight. Its key starts
+  // each one afresh.
+  const [noteAdded, setNoteAdded] = useState<number | null>(null);
   // What that same last session did with each of today's exercises: one line
   // under the name of each card it moved, swapped or skipped ("Last session:
   // done 1st"), by session exercise id (utils/exerciseChanges.ts). Read against
@@ -3436,36 +3377,19 @@ function WorkoutScreen() {
   const notesCardThere = notesMounted && !todaysCompletedWorkout && !!workoutInfo;
 
   // The + at the bottom right, and the menu it opens (user request,
-  // 2026-12-08). One button for the three that were here and in the top bar:
-  // Workout Options (the + beside Start), the session notes button and the
-  // green + for an exercise. A tap brings a small glass panel up over it
-  // (components/GlassMenu.tsx), a line each, which opens what that button
-  // did; a tap anywhere else, or on the + again, shuts it. All three lines
-  // with a workout under way as well: Workout Options went from a program's
-  // workout once it had started, and now asks before it replaces one
-  // (handleSelectDay, startCustomWorkout).
+  // 2026-12-08; components/WorkoutPlusMenu.tsx, Log Workout's too). One button
+  // for the three that were here and in the top bar: Workout Options (the +
+  // beside Start), the session notes button and the green + for an exercise.
+  // All three lines with a workout under way as well: Workout Options went
+  // from a program's workout once it had started, and now asks before it
+  // replaces one (handleSelectDay, startCustomWorkout).
   //
   // Rendered in-scroll below the card in focus mode, and pinned above the nav
   // bar in list mode (see the two call sites), the same in both. At the right
   // since the tab bar, tucked away, leaves its button at the bottom left, and
   // at the page's edge, where the session notes card that grows out of it has
-  // its corner.
-  //
-  // The menu and the layer that shuts it are the +'s own children, hung off
-  // its box in points, so they're wherever it is with nothing measured: on a
-  // rest timer, down in the row with the tab bar tucked away, or part-way
-  // down a scrolled page in focus mode. The layer reaches a screen out every
-  // way, so it covers the page from anywhere the + can be, and the menu's room
-  // is the page's width, since a child placed by its edges alone is laid out
-  // no wider than its parent, the button. While it's open the page doesn't
-  // scroll and the top bar and ‹ › let taps through to that layer.
-  //
-  // The + is the size of the round button the tab bar leaves at the bottom
-  // left (WORKOUT_PLUS_BTN; user request, 2026-12-08: at 40 it was a size
-  // under it), so with the bar tucked away the row's two ends match. Shut,
-  // the menu shrinks away into the + (GlassMenu `open`; same request: it
-  // vanished at once): the layer goes with the tap, so the page is live
-  // again straight away, and the menu's room stays, empty, for it to go in.
+  // its corner. While its menu's open the page doesn't scroll and the top bar
+  // and ‹ › let taps through to the layer that shuts it.
   const clusterShown = !todaysCompletedWorkout && !!workoutInfo;
   // Shut with what it stands on: the workout gone or finished, the timer
   // opened over it. Set in render, as state following state is.
@@ -3475,53 +3399,17 @@ function WorkoutScreen() {
     { key: "notes", label: "Add Session Notes", onPress: openNotes },
     { key: "exercise", label: "Add Exercise", onPress: () => setAddingExercise(true) },
   ];
-  const toggleMenu = () => {
-    // The keyboard's own tools float where the menu opens.
-    if (!menuOpen) Keyboard.dismiss();
-    setMenuOpen(open => !open);
-  };
   const renderActionCluster = () => (
-    // A view of its own always (collapsable), so the button isn't moved to
-    // another parent as the menu comes and goes.
-    <View style={styles.menuAnchor} collapsable={false} accessibilityViewIsModal={menuOpen}>
+    <WorkoutPlusMenu
+      open={menuOpen}
+      onOpenChange={setMenuOpen}
+      options={menuOptions}
+      // The Add Exercises bubble, only while the workout has no exercises yet.
+      hint={(workoutInfo?.exercises.length ?? 0) === 0}
+      roomStyle={menuRoomStyle}
+    >
       <TourMark id="workout.plus" />
-      {menuOpen && (
-        <Pressable
-          style={[styles.menuBackdrop, { top: -winH, bottom: -winH, left: -winW, right: -winW }]}
-          onPress={() => setMenuOpen(false)}
-          accessibilityRole="button"
-          accessibilityLabel="Close menu"
-        />
-      )}
-      {/* Always here, empty till the menu's opened: shut, the menu is still
-          drawn in it while it shrinks away. */}
-      <Reanimated.View pointerEvents="box-none" style={[styles.menuRoom, { width: winW - BAR_INSET_X * 2 }, menuRoomStyle]}>
-        <GlassMenu
-          open={menuOpen}
-          options={menuOptions}
-          onClose={() => setMenuOpen(false)}
-          style={styles.menuPanel}
-          into={MENU_INTO}
-        />
-      </Reanimated.View>
-      {/* Speech-bubble hint: only while the workout has no exercises yet, nudging
-          the user toward the +, where Add Exercise is. Unmounts once the first
-          is added, and while the menu stands in its place. */}
-      {!menuOpen && (workoutInfo?.exercises.length ?? 0) === 0 && <AddExerciseHint />}
-      {/* The app's green button, green to light blue behind clear glass
-          (user request, 2026-12-18; it was plain glass, as the + beside Start
-          had been). Last, so it's over the layer and a tap on it shuts the
-          menu, and over the menu, which goes in under it. */}
-      <GlassButton
-        brand
-        onPress={toggleMenu}
-        size={WORKOUT_PLUS_BTN}
-        accessibilityLabel="Workout menu"
-        accessibilityState={{ expanded: menuOpen }}
-      >
-        <Ionicons name="add" size={PLUS_ICON} color={ON_FILL} />
-      </GlassButton>
-    </View>
+    </WorkoutPlusMenu>
   );
   useEffect(() => {
     const show = Keyboard.addListener("keyboardWillShow", e => setKbHeight(e.endCoordinates.height));
@@ -3988,38 +3876,37 @@ function WorkoutScreen() {
           />
         )}
 
-        {/* Focus mode: inline progress under header */}
-        {focusMode && !todaysCompletedWorkout && workoutInfo && workoutInfo.exercises.length > 0 && (() => {
-          const total = workoutInfo.exercises.length;
-          // A superset is one step, its exercises together (utils/supersets.ts).
-          const block = focusBlock;
-          const pct = (((block[block.length - 1] ?? 0) + 1) / total) * 100;
-          return (
-            <View style={{ marginBottom: 16 }}>
-              <Text style={{ fontFamily: FontFamily.semibold, fontSize: 13, color: t.tp, marginBottom: 8 }}>
-                {block.length > 1
-                  ? `Superset, exercises ${block[0] + 1} to ${block[block.length - 1] + 1} of ${total}`
-                  : `Exercise ${(block[0] ?? 0) + 1} of ${total}`}
-              </Text>
-              <AnimatedProgressBar pct={pct} trackColor={t.div} />
-            </View>
-          );
-        })()}
+        {/* Last session's note, at the top where it's seen before the sets
+            (user request, 2026-12-20: like an exercise's, over its box, but
+            the Session Notes box is out of sight under the +). Its Reuse puts
+            it in that box, says so with Undo, and the card closes; Undo, here
+            or in the box, brings it back (components/ExerciseNotesField). */}
+        {!todaysCompletedWorkout && workoutInfo && sessionLast.cardNote ? (
+          <LastNoteCard
+            shown={sessionLast.cardShown}
+            note={sessionLast.cardNote}
+            label={`Previous ${workoutInfo.name} Session Notes`}
+            canReuse={sessionLast.canReuse}
+            onReuse={() => {
+              sessionLast.reuse();
+              setNoteAdded(Date.now());
+            }}
+            gap={16}
+            radius={20}
+            isDark={isDark}
+          />
+        ) : null}
+
+        {/* Focus mode: where in the workout it is, under the header. A
+            superset is one step, its exercises together (utils/supersets.ts). */}
+        {focusMode && !todaysCompletedWorkout && workoutInfo && workoutInfo.exercises.length > 0 && (
+          <FocusProgress block={focusBlock} total={workoutInfo.exercises.length} isDark={isDark} />
+        )}
 
         {todaysCompletedWorkout && lockedData ? (
           <>
-            {/* Completed banner */}
-            <View style={[styles.completedBanner, { backgroundColor: isDark ? "rgba(29,236,160,0.08)" : "rgba(29,236,160,0.07)", borderColor: `${ACCT}40` }]}>
-              <Ionicons name="checkmark-circle" size={16} color={ACCT} />
-              <Text style={[styles.completedBannerText, { color: t.tp }]}>
-                {(() => {
-                  // When it started and finished, always (utils/dates.ts): a
-                  // session that ended in the minute it began used to read a
-                  // bare "Logged".
-                  const times = sessionTimeRange(todaysCompletedWorkout.completedAt, todaysCompletedWorkout.durationSeconds);
-                  return times ? `Logged · ${times}` : "Logged";
-                })()}
-              </Text>
+            <View style={styles.completedBanner}>
+              <LoggedSection title={loggedAt ? `Logged · ${loggedAt}` : "Logged"} isDark={isDark} />
             </View>
 
             {/* Edit in Journal + Discard row. Pills, not the chunky neumorphic
@@ -4041,7 +3928,7 @@ function WorkoutScreen() {
                 solidStyle={PILL_SHADOW}
                 accessibilityLabel="Edit workout"
               >
-                <Ionicons name="create-outline" size={17} color={t.tp} />
+                <SquarePenIcon size={17} color={t.tp} />
                 <Text style={[styles.completedActionText, { color: t.tp }]} numberOfLines={1}>Edit Workout</Text>
               </GlassButton>
               <GlassButton
@@ -4251,9 +4138,20 @@ function WorkoutScreen() {
                 <PrevNoteTag value={notes} prevNote={prevSessionNote} isDark={isDark} />
               </View>
               <View style={styles.notesHeaderActions}>
-                {/* Last time's session note, offered as the exercise notes
-                    offer theirs: the empty box's placeholder, never its value. */}
-                <ReuseNoteChip value={notes} onChange={setNotes} prevNote={prevSessionNote} isDark={isDark} />
+                {/* Last session's note: the empty box's placeholder, never its
+                    value, with a glass Reuse, Undo once reused. Its glass comes
+                    on once the card has faded in, and dissolves as it goes:
+                    glass can't be faded. */}
+                <GlassWaits.Provider value={NOTES_OPEN.duration}>
+                  <ReuseNoteChip
+                    value={notes}
+                    onChange={setNotes}
+                    prevNote={prevSessionNote}
+                    onReuse={sessionLast.reuse}
+                    shown={showNotes}
+                    isDark={isDark}
+                  />
+                </GlassWaits.Provider>
               </View>
             </View>
             <TextInput
@@ -4300,42 +4198,29 @@ function WorkoutScreen() {
                 focusRowStyle,
               ]}
             >
-              {/* Solid, it's the app's white control button (the pills' surface
-                  + soft shadow), not the grey neumorphic circle it was, and
-                  dark stays opaque: it floats over the exercise cards, and the
-                  translucent `ctrl` would let them show through. */}
-              <GlassButton
-                onPress={goPrev}
-                disabled={isFirst}
-                size={FOCUS_NAV_BTN}
-                solidStyle={[PILL_SHADOW, isDark && { backgroundColor: NEU_BG_DARK }]}
-                accessibilityLabel="Previous exercise"
-              >
-                <Ionicons name="chevron-back" size={22} color={t.tp} />
-              </GlassButton>
-              {isLast ? (
-                <GlassButton
-                  pill
-                  size={PILL_H}
-                  brand
-                  onPress={handleFinish}
-                  style={{ flex: 1 }}
-                  contentStyle={styles.finishContent}
-                  accessibilityLabel="Complete workout"
-                >
-                  <Ionicons name="checkmark-circle" size={18} color={ON_FILL} />
-                  <Text style={[styles.finishBtnText, { color: ON_FILL }]}>Complete Workout</Text>
-                </GlassButton>
-              ) : (
-                <GlassButton
-                  brand
-                  onPress={goNext}
-                  size={FOCUS_NAV_BTN}
-                  accessibilityLabel="Next exercise"
-                >
-                  <Ionicons name="chevron-forward" size={22} color={ON_FILL} />
-                </GlassButton>
-              )}
+              {/* ‹ and ›, Complete Workout in the place of › on the last
+                  (components/FocusMode.tsx, Log Workout's too). */}
+              <FocusNavButtons
+                isFirst={isFirst}
+                isLast={isLast}
+                onPrev={goPrev}
+                onNext={goNext}
+                isDark={isDark}
+                end={
+                  <GlassButton
+                    pill
+                    size={PILL_H}
+                    brand
+                    onPress={handleFinish}
+                    style={{ flex: 1 }}
+                    contentStyle={styles.finishContent}
+                    accessibilityLabel="Complete workout"
+                  >
+                    <Ionicons name="checkmark-circle" size={18} color={ON_FILL} />
+                    <Text style={[styles.finishBtnText, { color: ON_FILL }]}>Complete Workout</Text>
+                  </GlassButton>
+                }
+              />
             </Reanimated.View>
           </Reanimated.View>
         );
@@ -4435,8 +4320,7 @@ function WorkoutScreen() {
         onClose={closeExerciseSheet}
         name={sheetExercise?.name ?? ""}
         position={sheetPosition}
-        warmup={sheetLog?.warmup ?? NO_SETS}
-        working={sheetLog?.working ?? NO_SETS}
+        sets={sheetSets}
         isHold={!!sheetExId && isometricExIds.has(sheetExId)}
         onAddSet={sheetAddSet}
         canAddDrop={sheetDropFits}
@@ -4640,6 +4524,21 @@ function WorkoutScreen() {
         riding the keyboard: the row above fades, and glass can't. */}
     {notesCardThere && <NotesSaveKey open={showNotes} onPress={closeNotes} />}
 
+    {/* Last session's note just put in the Session Notes, out of sight under
+        the +: said, with Undo, over everything (components/UndoToast). Undo
+        empties the box only while it still holds the note as it was put in,
+        never something typed since. */}
+    {noteAdded !== null ? (
+      <View style={styles.toastLayer} pointerEvents="box-none">
+        <UndoToast
+          key={noteAdded}
+          message="Added to your Session Notes."
+          onUndo={() => { if (notes === prevSessionNote) sessionLast.undo(); }}
+          onHidden={() => setNoteAdded(cur => (cur === noteAdded ? null : cur))}
+        />
+      </View>
+    ) : null}
+
     </FadeScreen>
   );
 }
@@ -4651,8 +4550,7 @@ const styles = StyleSheet.create({
   topGradient: { position: "absolute", left: 0, right: 0, zIndex: 5 },
 
   // Completed / locked banner
-  completedBanner:     { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 14, borderWidth: 1, marginBottom: 14 },
-  completedBannerText: { fontFamily: FontFamily.semibold, fontSize: 14 },
+  completedBanner: { marginBottom: 14 },
 
   // Header
   header:       { paddingBottom: 14, gap: 2, marginBottom: 4 },
@@ -4715,27 +4613,6 @@ const styles = StyleSheet.create({
   notesTitleRow:  { flexDirection: "row", alignItems: "baseline", gap: 6, flexShrink: 1 },
   notesFloatCard: { position: "absolute", left: 20, right: 20, borderRadius: 16, padding: 16, zIndex: 21, transformOrigin: "right bottom", shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.3, shadowRadius: 18 },
 
-  // The + at the bottom right and the menu it opens (renderActionCluster). The
-  // anchor is the button's own box; the menu's room and the layer that shuts
-  // it hang off it, each placed in points.
-  menuAnchor:         { width: WORKOUT_PLUS_BTN, height: WORKOUT_PLUS_BTN },
-  menuBackdrop:       { position: "absolute" },
-  // Its right edge the button's, MENU_GAP above it, the panel as wide as its
-  // words at the room's right end.
-  menuRoom:           { position: "absolute", right: 0, bottom: WORKOUT_PLUS_BTN + MENU_GAP, alignItems: "flex-end" },
-  // It grows from the corner the + is under, and shrinks back through it
-  // into the + (MENU_INTO).
-  menuPanel:          { transformOrigin: "right bottom" },
-  // The Add Exercises bubble over the +, its right edge the button's (the
-  // page's edge is right beside it) and 200 wide, room for its words on one
-  // line: placed by its edges alone it would be laid out the button's width.
-  // The tail is 12 wide with its point over the button's middle. bottom
-  // clears the button by 12.
-  addHintWrap:        { position: "absolute", bottom: WORKOUT_PLUS_BTN + 12, right: 0, width: 200, alignItems: "flex-end" },
-  addHintBubble:      { backgroundColor: ACCT, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 12, shadowColor: ACCT, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.45, shadowRadius: 8 },
-  addHintText:        { color: "#fff", fontFamily: FontFamily.semibold, fontSize: 13 },
-  addHintTail:        { width: 0, height: 0, marginTop: -0.5, marginRight: WORKOUT_PLUS_BTN / 2 - 6, borderLeftWidth: 6, borderRightWidth: 6, borderTopWidth: 7, borderLeftColor: "transparent", borderRightColor: "transparent", borderTopColor: ACCT },
-
   // Complete Workout, on the list and pinned in focus mode: the app's green
   // button, green to light blue behind clear glass, with nothing round it
   // (user request, 2026-12-18: it was the slate in the list, both with the
@@ -4763,6 +4640,8 @@ const styles = StyleSheet.create({
   // workout screen's cards (its 20pt sides), under the words.
   missedOnRest:   { alignSelf: "stretch", marginHorizontal: -20, marginTop: 10 },
   missedOnWorkout: { marginBottom: 16 },
+  // Over everything on the page: the Session Notes' Undo banner.
+  toastLayer: { ...StyleSheet.absoluteFill, zIndex: 30 },
   emptyIconInner: { width: 80, height: 80, alignItems: "center", justifyContent: "center" },
   emptyTitle:     { fontFamily: FontFamily.bold, fontSize: 22, textAlign: "center" },
   emptySub:       { fontFamily: FontFamily.regular, fontSize: 15, textAlign: "center", lineHeight: 22 },

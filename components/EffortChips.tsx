@@ -19,9 +19,10 @@
 // rating (an untick keeps it), and a tap on that same 8 is the set rated 8
 // again (user report, 2026-12-09: "if i click 8 or any of the same number
 // again it should log that"; it read as Skip). Done keeps it as well.
-// Changing one is an untick and a tick, which opens them again; clearing one
-// is the Journal's workout page (SetMarksSheet, Clear Rating). The exercise's
-// ··· sheet only shows it (user request, 2026-12-17).
+// Changing one is an untick and a tick, which opens them again. The exercise's
+// ··· sheet only shows it there (user request, 2026-12-17); on a logged workout
+// being edited the same sheet rates a set and clears it, since nothing is
+// ticked on that page (user request, 2026-12-20; components/ExerciseSheet.tsx).
 
 import { memo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View, type ScrollViewInstance } from "react-native";

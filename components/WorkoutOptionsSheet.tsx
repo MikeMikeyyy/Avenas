@@ -9,6 +9,12 @@
 // What leaves it (a day picked, a custom workout begun or renamed, Reset,
 // Delete, Choose a Program, a save) runs once it has slid away, for the prompt
 // or the page it opens (`leave`).
+//
+// Log Workout's too, the Journal's page for a workout done on an earlier day
+// (user request, 2026-12-20: "the workout options should also be the same"):
+// Change Workout Day with that date's days (ChangeDay `on`) and no Rest Day,
+// Custom Workout, Focus Mode. It has no custom workout's own options (`custom`
+// null): what it enters is saved by its Save Workout, nothing in between.
 
 import { useCallback, useRef, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
@@ -69,7 +75,18 @@ export interface ChangeDay {
    *  same name twice. */
   dayId?: string;
   onPick: (day: ProgramDayRef | "Rest", from?: SavedProgram) => void;
+  /** The date the day is picked for, when it isn't the training day (`today`):
+   *  Log Workout's, the day it's logging (user request, 2026-12-20). Only the
+   *  programs that take a session then are offered. */
+  on?: string;
+  /** Rest Day among the days (the Workout tab's). Log Workout's has none: it's
+   *  for entering a workout, and the Journal's Log a Workout offers a date's
+   *  Rest Day itself. */
+  restDay?: boolean;
 }
+
+/** The date a ChangeDay's days are for. */
+const dayOf = (changeDay: ChangeDay, today: string) => changeDay.on ?? today;
 
 type Step =
   | { kind: "options" }
@@ -129,8 +146,11 @@ function DayPill({ day, selected, onPress }: { day: ProgramDayRef; selected?: bo
 
 /** The programs Change Workout Day offers besides the active one. Archived
  *  ones stay out of the way here as on My Programs (utils/programArchive.ts). */
-const otherPrograms = ({ program, programs }: ChangeDay, today: string) =>
-  programs.filter(p => p.id !== program.id && !p.archivedAt && takesSessionOn(p, today));
+const otherPrograms = (changeDay: ChangeDay, today: string) => {
+  const { program, programs } = changeDay;
+  const on = dayOf(changeDay, today);
+  return programs.filter(p => p.id !== program.id && !p.archivedAt && takesSessionOn(p, on));
+};
 
 /** The active program's days, Rest, and the way to the other programs. */
 function DaysStep({ changeDay, today, onPick, onOthers }: {
@@ -143,11 +163,11 @@ function DaysStep({ changeDay, today, onPick, onOthers }: {
   // Every training slot, NOT deduped by name: a cycle that schedules "Upper"
   // twice has two distinct days with their own exercises, and collapsing them
   // made the second one unreachable (and resolved a tap onto the first).
-  // Only days of programs that take a session today (utils/programRuns.ts
+  // Only days of programs that take a session on the day (utils/programRuns.ts
   // takesSessionOn): before the active program starts its days aren't offered
   // ("Until then, your days are rest days"), since a session from before its
   // start read as a finished run of it on Compare.
-  const days = takesSessionOn(program, today) ? programDays(program) : [];
+  const days = takesSessionOn(program, dayOf(changeDay, today)) ? programDays(program) : [];
   return (
     <>
       {days.map(day => (
@@ -162,12 +182,14 @@ function DaysStep({ changeDay, today, onPick, onOthers }: {
         />
       ))}
       {/* Rest is no program's: one option that puts recovery on today. */}
-      <SheetPill
-        label="Rest Day"
-        icon={c => <Ionicons name="moon-outline" size={18} color={c} />}
-        selected={name === "Rest"}
-        onPress={() => onPick("Rest")}
-      />
+      {changeDay.restDay !== false ? (
+        <SheetPill
+          label="Rest Day"
+          icon={c => <Ionicons name="moon-outline" size={18} color={c} />}
+          selected={name === "Rest"}
+          onPress={() => onPick("Rest")}
+        />
+      ) : null}
       {otherPrograms(changeDay, today).length > 0 ? (
         <SheetPill
           label="Other Programs"

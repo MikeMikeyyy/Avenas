@@ -203,18 +203,62 @@ export function fmtDuration(secs: number): string {
  * (`completedAt`) and how long it ran (`durationSeconds`), so the start is the
  * finish less that. Both always show: one that ended in the minute it began
  * (no duration) reads that minute twice rather than losing its times. Null
- * when the finish can't be read.
+ * when the finish can't be read, or no time was given (hasNoTime).
  *
- * The Workout tab's Logged banner and Home's Today's Workout card use this;
- * the Journal card, workout detail and program page keep their own copies,
- * which show the finish alone when there's no duration.
+ * The Workout tab's Logged and Home's Today's Workout card use this; the
+ * Journal's card, the workout's own page and the program page say how long it
+ * took as well (sessionTimes, sessionWhen).
  */
 export function sessionTimeRange(completedAt: string, durationSeconds: number): string | null {
   const end = new Date(completedAt);
-  if (Number.isNaN(end.getTime())) return null;
+  if (Number.isNaN(end.getTime()) || hasNoTime(completedAt, durationSeconds)) return null;
   const secs = Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 0;
   const start = new Date(end.getTime() - secs * 1000);
   return `${fmtClock(start)} – ${fmtClock(end)}`;
+}
+
+/** When a logged session ran, and how long it took. */
+export type SessionTimes = {
+  /** "6:02 pm – 7:15 pm", or its finish alone ("7:15 pm") when it took no time. */
+  times: string;
+  /** "1h 13m", or null when it took none. */
+  length: string | null;
+};
+
+/**
+ * When a logged session ran and how long it took, as the top of its page has
+ * them, read and while it's being logged (components/SessionHeader.tsx). Null
+ * when no time was given (hasNoTime) or the finish can't be read.
+ */
+export function sessionTimes(completedAt: string, durationSeconds: number): SessionTimes | null {
+  const times = sessionTimeRange(completedAt, durationSeconds);
+  if (times === null) return null;
+  return durationSeconds > 0
+    ? { times, length: fmtDuration(durationSeconds) }
+    : { times: fmtClock(new Date(completedAt)), length: null };
+}
+
+/**
+ * The two in one line, "6:02 pm – 7:15 pm  ·  1h 13m": the Journal's card and
+ * the program page. Those, the workout's own page and Log Workout each had a
+ * copy of this, and Log Workout's read "6:02 PM" where theirs read "6:02 pm".
+ */
+export function sessionWhen(completedAt: string, durationSeconds: number): string | null {
+  const s = sessionTimes(completedAt, durationSeconds);
+  return s && (s.length ? `${s.times}  ·  ${s.length}` : s.times);
+}
+
+/**
+ * Whether a session was logged with no time. It's saved at midday on its day
+ * having taken none (Log Workout's doSave, and a session left unfinished with
+ * no clock to go on, utils/unfinishedSession.ts), so it read "12:00 pm" on
+ * every page that shows a session's times, a time nobody gave. Told by the
+ * minute, since one put back after its delete finishes 1ms on
+ * (utils/importStore.ts broughtBack).
+ */
+export function hasNoTime(completedAt: string, durationSeconds: number): boolean {
+  const end = new Date(completedAt);
+  return !(durationSeconds > 0) && end.getHours() === 12 && end.getMinutes() === 0;
 }
 
 /** A time of day the way sessions show one: "6:02 pm". */

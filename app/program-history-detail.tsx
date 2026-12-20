@@ -64,7 +64,7 @@ import {
   type CompletedWorkout,
   type SavedProgram,
 } from "../constants/programs";
-import { fmtDuration, fromYMD, MONTH_NAMES, parseStoredDate, todayYMD, toYMD } from "../utils/dates";
+import { fmtDuration, fromYMD, MONTH_NAMES, parseStoredDate, sessionWhen, todayYMD, toYMD } from "../utils/dates";
 import { displayWorkoutName } from "../utils/programDays";
 import { getJSON } from "../utils/storage";
 import { toDisplayWeight } from "../utils/units";
@@ -99,15 +99,6 @@ function shortDate(d: Date): string {
 function formatVolume(n: number): string {
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
   return Math.round(n).toString();
-}
-
-/** "6:02 – 7:10pm · 1h 8m", or just the finish time when there's no duration. */
-function timeLine(w: CompletedWorkout): string {
-  const end = new Date(w.completedAt);
-  const fmt = (d: Date) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).toLowerCase();
-  if (!(w.durationSeconds > 0)) return fmt(end);
-  const start = new Date(end.getTime() - w.durationSeconds * 1000);
-  return `${fmt(start)} – ${fmt(end)}  ·  ${fmtDuration(w.durationSeconds)}`;
 }
 
 // ─── The program at a glance ─────────────────────────────────────────────────
@@ -350,6 +341,8 @@ function SessionRow({ workout, info, earned, isDark, isKg, onPress }: {
   // A session with no weight PR can have rep PRs (utils/repPrs.ts).
   const repPrs = earned.flatMap(a => (a.category === "reps" ? a.repPrs : []));
   const milestone = earned.find(a => a.category === "workouts");
+  // "6:02 pm – 7:10 pm  ·  1h 8m"; none when it was logged with no time.
+  const when = sessionWhen(workout.completedAt, workout.durationSeconds);
 
   const statsLine = [
     `${stats.exercises} ${stats.exercises === 1 ? "exercise" : "exercises"}`,
@@ -381,7 +374,7 @@ function SessionRow({ workout, info, earned, isDark, isKg, onPress }: {
             </View>
           ) : null}
         </View>
-        <Text style={[styles.sessionMeta, { color: t.ts }]} numberOfLines={1}>{timeLine(workout)}</Text>
+        {when ? <Text style={[styles.sessionMeta, { color: t.ts }]} numberOfLines={1}>{when}</Text> : null}
         <Text style={[styles.sessionMeta, { color: t.ts }]} numberOfLines={1}>{statsLine}</Text>
         {/* In the orange of the dot it explains (its text shade), as on the
             Journal. */}

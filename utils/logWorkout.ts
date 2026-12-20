@@ -10,11 +10,70 @@
 // exercises for this log alone, like a swap: the program keeps its own. There's
 // no rest or round order here, only the numbers after the fact, so a superset
 // is the pairing saved.
+//
+// Its workout can change on the page (user request, 2026-12-20: Workout
+// Options as on the Workout tab): another of the date's program days, or a
+// custom workout, new or one of the saved ones (LogDay). What was entered for
+// the one it leaves is asked about first (logHasEntries, logGoesMessage) and
+// goes; the time picked stays, being when the workout was done, whichever it
+// was.
 
-import { normaliseSets, type CompletedExercise, type Exercise, type ProgramSet } from "../constants/programs";
+import { normaliseSets, type CompletedExercise, type Exercise, type ProgramSet, type SavedProgram } from "../constants/programs";
 import { parseWeightToKg } from "./units";
 import { cleanSupersets, supersetIdsOf } from "./supersets";
 import { marksFor } from "./setMarks";
+import { indexOfDayId, workoutKey } from "./programDays";
+import { withFreshIds } from "./savedWorkouts";
+
+/** The workout Log Workout is entering: the day the Journal's Log a Workout
+ *  picked, or what its Workout Options put in its place. */
+export type LogDay = {
+  /** Its name, as the page heads it and the session is saved under. */
+  workoutName: string;
+  /** The program whose day it is, "" for a custom workout. */
+  programId: string;
+  /** Its slot in that program (ProgramDayRef.dayId), "" for a custom workout
+   *  (or a link that gave none, which goes by its name). */
+  dayId: string;
+  /** The program a custom workout is added to ("Add to"), "" for none. */
+  addToProgramId: string;
+  /** The saved workout a custom one was begun from (CompletedWorkout.savedId). */
+  savedId?: string;
+};
+
+/** What the page opens: the day, and a saved workout's exercises when one is
+ *  begun there (its own are read from the program). */
+export type LogOpening = { day: LogDay; saved?: readonly Exercise[] };
+
+/** A program's day picked again: nothing to change, and nothing to lose. A
+ *  custom workout is never the same one twice: begun again, it starts afresh,
+ *  as on the Workout tab (utils/heldSession.ts dayPickOver). */
+export function sameLogDay(now: LogDay, picked: LogDay): boolean {
+  return !!now.programId && !!now.dayId && now.programId === picked.programId && now.dayId === picked.dayId;
+}
+
+/** Whether anything's been entered: a set typed or ticked, or a note (an
+ *  exercise's or the session's). What its draft keeps, and what changing the
+ *  workout asks about before it goes. The time picked isn't: it stays. */
+export function logHasEntries(exercises: readonly LogExercise[], notes: string): boolean {
+  return notes.trim().length > 0 || exercises.some(ex =>
+    ex.notes.trim().length > 0 ||
+    ex.sets.some(s => s.weight.trim().length > 0 || s.reps.trim().length > 0 || s.done),
+  );
+}
+
+/** What Log Workout asks before another workout takes the place of the one
+ *  it's entering, everything typed for it going (the time picked stays). */
+export function logGoesMessage(name: string): string {
+  return `The sets and notes you've entered for "${name}" will be cleared. Do you want to continue?`;
+}
+
+/** Where Focus Mode opens: the first exercise with a set still to tick, or the
+ *  last when every one is. */
+export function firstOpenExercise(exercises: readonly LogExercise[]): number {
+  const i = exercises.findIndex(ex => ex.sets.some(s => !s.done));
+  return i === -1 ? Math.max(0, exercises.length - 1) : i;
+}
 
 /** A set as a card holds it: the numbers as typed, in the log's unit, and the
  *  program's target, shown as its placeholders. A drop set the program
@@ -65,6 +124,34 @@ export function logExercisesFor(template: readonly Exercise[], makeId: () => str
     programExerciseId: ex.id,
     ...(ex.supersetId ? { supersetId: ex.supersetId } : {}),
   })));
+}
+
+/** A day's exercises as Log Workout opens it with nothing entered yet: a
+ *  program day's (its slot, by its id: a name lookup matches the FIRST day
+ *  called "Upper", which loads the wrong one when the cycle has two; by its
+ *  name for a link that gave no slot), a saved workout's begun here, copied
+ *  (utils/savedWorkouts.ts withFreshIds) and none of them a program's, or none
+ *  for a new custom workout, its exercises added as it's entered. */
+export function logExercisesOfDay(
+  { day, saved }: LogOpening,
+  programs: readonly SavedProgram[],
+  makeId: () => string = makeLogId,
+): LogExercise[] {
+  if (saved) {
+    return logExercisesFor(withFreshIds(saved, `log_${Date.now()}`), makeId)
+      .map(({ programExerciseId: _notTheProgram, ...ex }) => ex);
+  }
+  const prog = day.programId ? programs.find(p => p.id === day.programId) : undefined;
+  if (!prog || !day.workoutName) return [];
+  const slot = day.dayId ? indexOfDayId(prog, day.dayId) : -1;
+  const template = slot >= 0
+    ? prog.workouts[workoutKey(slot, prog.cyclePattern[slot] ?? day.workoutName)]
+    : Object.entries(prog.workouts).find(([key]) =>
+        key === day.workoutName || key.endsWith(`:${day.workoutName}`)
+      )?.[1];
+  // Each set empty with the program's target as its placeholder, and the
+  // day's supersets with it.
+  return template ? logExercisesFor(template, makeId) : [];
 }
 
 /** What Save writes: every set as it stands, the weights typed in the log's

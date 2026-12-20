@@ -16,7 +16,7 @@ import { ChangesSummaryLine } from "../ChangeCue";
 import { changesSummary, sessionChanges } from "../../utils/exerciseChanges";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily, replacedTextColor } from "../../constants/theme";
 import type { CompletedWorkout, SavedProgram } from "../../constants/programs";
-import { fmtDuration, fromYMD } from "../../utils/dates";
+import { fromYMD, sessionWhen } from "../../utils/dates";
 import { displayWorkoutName } from "../../utils/programDays";
 import { workoutBelongsToProgram } from "../../utils/progressStats";
 import { buildSessionTracks } from "../../utils/sessionTrack";
@@ -30,16 +30,10 @@ const DAY_FULL    = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday"
  *  session finished after midnight is the day before's, and completedAt is
  *  the real finish (utils/sessionTime.ts). */
 function formatWorkoutDate(dateYMD: string, completedIso: string, durationSeconds: number): string {
-  const d = new Date(completedIso);
-  const day = fromYMD(dateYMD) ?? d;
+  const day = fromYMD(dateYMD) ?? new Date(completedIso);
   const dateStr = `${DAY_FULL[day.getDay()]} ${day.getDate()} ${MONTH_SHORT[day.getMonth()]}`;
-  const endTime = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).toLowerCase();
-  if (durationSeconds > 0) {
-    const startTime = new Date(d.getTime() - durationSeconds * 1000)
-      .toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).toLowerCase();
-    return `${dateStr}  ·  ${startTime} – ${endTime}  ·  ${fmtDuration(durationSeconds)}`;
-  }
-  return `${dateStr}  ·  ${endTime}`;
+  const when = sessionWhen(completedIso, durationSeconds);
+  return when ? `${dateStr}  ·  ${when}` : dateStr;
 }
 
 /** What a workout card says beyond its name and date. */

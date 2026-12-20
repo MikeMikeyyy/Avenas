@@ -304,8 +304,7 @@ export default function ReorderExercisesSheet<T>({ visible, subtitle, closeOnRem
   const [dragging, setDragging] = useState(false);
   // What a row asked for that has to wait for the sheet to go: Change opens
   // the page's picker, a second RN Modal, which can't present over this one.
-  // It runs before onClose, so a page can tell a close that continues an edit
-  // from a plain one (the Journal's workout page saves a move on a plain one).
+  // It runs before onClose.
   const after = useRef<(() => void) | null>(null);
   const closed = () => {
     setDragging(false);

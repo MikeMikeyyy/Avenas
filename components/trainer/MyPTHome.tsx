@@ -68,7 +68,7 @@ import {
   replacedTextColor,
   dangerTextColor, ON_FILL,
 } from "../../constants/theme";
-import { cardButton, pill, PILL_H_SM } from "../../constants/buttons";
+import { cardButton, PILL_H_SM } from "../../constants/buttons";
 import { CARD_META, CARD_TITLE, SUMMARY_ROW } from "../../constants/cards";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useAuth } from "../../contexts/AuthContext";
@@ -459,19 +459,20 @@ export default function MyPTHome() {
                 );
               })()}
               <View style={styles.heroActions}>
-                <BounceButton
+                <GlassButton
+                  under={t.cardCtrl}
+                  pill
+                  size={PILL_H_SM}
                   style={{ flex: 1 }}
+                  contentStyle={styles.heroContent}
+                  solidStyle={cardButton(t)}
                   onPress={openChat}
+                  badge={<UnreadBadge count={unreadFromTrainer} style={styles.heroBadge} />}
                   accessibilityLabel={unreadFromTrainer > 0 ? `Message ${pt.name}, ${unreadFromTrainer} unread` : `Message ${pt.name}`}
                 >
-                  <View>
-                    <View style={[styles.heroBtn, cardButton(t)]}>
-                      <ChatIcon size={17} color={t.tp} />
-                      <Text style={[styles.heroBtnText, { color: t.tp }]}>Message</Text>
-                    </View>
-                    <UnreadBadge count={unreadFromTrainer} style={styles.heroBadge} />
-                  </View>
-                </BounceButton>
+                  <ChatIcon size={17} color={t.tp} />
+                  <Text style={[styles.heroBtnText, { color: t.tp }]}>Message</Text>
+                </GlassButton>
                 <GlassButton
                   brand
                   pill
@@ -606,9 +607,8 @@ const styles = StyleSheet.create({
   presenceDot: { width: 7, height: 7, borderRadius: 4 },
   presenceText: { fontFamily: FontFamily.semibold, fontSize: 12 },
   heroActions: { alignSelf: "stretch", flexDirection: "row", gap: 10, marginTop: 16 },
-  // Inside the trainer's card: Message is the card's button (cardButton),
-  // Send for Review glows green.
-  heroBtn: { ...pill(PILL_H_SM), gap: 8 },
+  // Inside the trainer's card, both glass: Message on the card's pale button
+  // colour (cardButton's, its hairline too below iOS 26), Send for Review green.
   heroContent: { gap: 8 },
   heroBtnText: { fontFamily: FontFamily.bold, fontSize: 14 },
   heroBadge: { position: "absolute", top: -5, right: -3 },

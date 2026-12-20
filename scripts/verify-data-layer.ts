@@ -27,7 +27,7 @@ import {
   type PrevSource,
 } from "../utils/workout";
 import { exerciseKey } from "../utils/exerciseNames";
-import { parseStoredDate, formatStoredDate, todayYMD, sessionTimeRange, fmtAgo, fmtDayDate } from "../utils/dates";
+import { parseStoredDate, formatStoredDate, todayYMD, sessionTimeRange, sessionTimes, sessionWhen, fmtAgo, fmtDayDate } from "../utils/dates";
 import { LONG_SESSION_MINS, sessionTimesWarning, stampSession, timeValFromDate } from "../utils/sessionTime";
 import { fillDownRows } from "../utils/setRows";
 import {
@@ -150,6 +150,26 @@ check(parseStoredDate("01 Jan 2026") instanceof Date, "parseStoredDate valid -> 
   eq(sessionTimeRange(new Date(end).toISOString(), NaN), `${clock(end)} – ${clock(end)}`,
     "times: an unreadable duration counts as none");
   eq(sessionTimeRange("garbage", 3600), null, "times: an unreadable finish shows none");
+
+  // The top of its page (sessionTimes) and the one line of it (sessionWhen)
+  // say how long it took as well.
+  const at = (h: number, m: number, ms = 0) => new Date(2026, 9, 5, h, m, 0, ms).toISOString();
+  const ran = `${clock(end - 73 * 60_000)} – ${clock(end)}`;
+  eq(sessionTimes(at(19, 15), 73 * 60), { times: ran, length: "1h 13m" }, "times: its page has how long it took beside them");
+  eq(sessionWhen(at(19, 15), 73 * 60), `${ran}  ·  1h 13m`, "times: ...and the Journal's card, in one line");
+  eq(sessionTimes(at(19, 15), 0), { times: clock(end), length: null }, "times: one that took no time has its finish alone on its page");
+  eq(sessionWhen(at(19, 15), 0), clock(end), "times: ...and on the Journal's card");
+  eq(sessionTimes("garbage", 3600), null, "times: an unreadable finish shows none on its page");
+
+  // One logged with no time is saved at midday on its day, having taken none:
+  // it read "12:00 pm", a time nobody gave (found 2026-12-20).
+  eq(sessionTimes(at(12, 0), 0), null, "times: one logged with no time has none on its page");
+  eq(sessionWhen(at(12, 0), 0), null, "times: ...nor on the Journal's card");
+  eq(sessionTimeRange(at(12, 0), 0), null, "times: ...nor on the Workout tab and Home");
+  eq(sessionTimes(at(12, 0, 1), 0), null, "times: ...nor once it's put back after its delete, finishing 1ms on");
+  eq(sessionTimes(at(12, 0), 3600), { times: `${clock(Date.parse(at(11, 0)))} – ${clock(Date.parse(at(12, 0)))}`, length: "1h" },
+    "times: an hour that ended at midday is a time given");
+  eq(sessionTimes(at(12, 1), 0)?.times, clock(Date.parse(at(12, 1))), "times: ...and so is a finish a minute after it");
 }
 
 // ── fmtAgo: how long ago, hours for the first day ─────────────────────────────

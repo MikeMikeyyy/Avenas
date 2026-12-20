@@ -15,10 +15,13 @@
 // `fade` is optional. A reveal holding Liquid Glass (the Journal's session
 // chips) leaves it out and opens by its height alone: glass draws wrongly
 // under any fading parent (components/GlassButton.tsx).
+//
+// RevealWhen, at the foot, is for what comes and goes with something other than
+// a tap on its own header: a logged workout's notes rows, there as it's edited.
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
-import Reanimated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
+import Reanimated, { Easing, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 
 export const REVEAL_HEIGHT_MS = 280;
 export const REVEAL_FADE_MS = 200;
@@ -122,6 +125,94 @@ export default function ExpandReveal({
       >
         {children}
       </View>
+    </Reanimated.View>
+  );
+}
+
+/** RevealWhen's glide: fast at first, so a new line typed in it is never cut
+ *  off at its foot. */
+const GLIDE = { duration: REVEAL_HEIGHT_MS, easing: Easing.out(Easing.cubic) };
+
+/**
+ * A part of a page that's there only while `open`, or that changes size by
+ * itself (a row whose button takes a line of its own): it glides to its new
+ * height, the page under it moving along, where it used to jump. A logged
+ * workout's as Edit is tapped (app/workout-detail.tsx; user request,
+ * 2026-12-20): each exercise's notes row, what the session earned and its
+ * skipped exercises.
+ *
+ * Open from the start, it's there at its height from its first frame. It's in
+ * the page like anything else till that height is known, and from then on its
+ * height is always set and what's in it is laid out on its own (absolute): in a
+ * view of a set height it would measure as that height, not its own (CLAUDE.md).
+ *
+ * What it holds stays while it shuts, so a caller keeps drawing it; with
+ * nothing in it, it's 0 high, and what comes later glides in. It fades as it
+ * opens and shuts. One with glass in it takes `fade={false}`, and opens by its
+ * height alone, what's round the glass fading by itself (a workout's times,
+ * components/SessionHeader.tsx). One always open never fades.
+ */
+export function RevealWhen({ open = true, fade = true, bleed = 0, children }: {
+  open?: boolean;
+  fade?: boolean;
+  /** Room kept round it, all round, for what's drawn outside its own box: a
+   *  card's shadow, a button's glass. None of it counts in the page. */
+  bleed?: number;
+  children: ReactNode;
+}) {
+  // How tall what's in it is, once it's been laid out.
+  const [own, setOwn] = useState<number | null>(null);
+  const wanted = open ? own : 0;
+  const [placed, setPlaced] = useState(!open);
+  if (own !== null && !placed) setPlaced(true);
+
+  const height = useSharedValue(open ? -1 : 0);
+  const shown = useSharedValue(open ? 1 : 0);
+  // The first height of one open from the start is taken as it is.
+  const started = useRef(!open);
+  useEffect(() => {
+    if (wanted === null) return;
+    height.set(started.current ? withTiming(wanted, GLIDE) : wanted);
+    started.current = true;
+  }, [wanted, height]);
+  useEffect(() => {
+    shown.set(withTiming(open ? 1 : 0, { duration: REVEAL_FADE_MS }));
+  }, [open, shown]);
+
+  const boxStyle = useAnimatedStyle(() => {
+    const h = height.get();
+    const opacity = fade ? shown.get() : 1;
+    if (h < 0) return { opacity };
+    const room = Math.min(bleed, h);
+    return { height: h + 2 * room, marginVertical: -room, opacity };
+  });
+  // The room over it closes with it at the end, so what's in it is moved up by
+  // as much, and stays where it is: it slid down the page as it went.
+  const stayStyle = useAnimatedStyle(() => {
+    const h = height.get();
+    return { transform: [{ translateY: h < 0 ? 0 : Math.min(bleed, h) - bleed }] };
+  });
+
+  // Until the height above is set, by React alone.
+  const still = wanted === null ? 0 : wanted;
+  const stillRoom = Math.min(bleed, still);
+  return (
+    <Reanimated.View
+      style={[
+        styles.clip,
+        { marginHorizontal: -bleed },
+        placed ? { height: still + 2 * stillRoom, marginVertical: -stillRoom } : { marginVertical: -bleed },
+        boxStyle,
+      ]}
+      pointerEvents={open ? "box-none" : "none"}
+      accessibilityElementsHidden={!open}
+      importantForAccessibility={open ? "auto" : "no-hide-descendants"}
+    >
+      <Reanimated.View style={[placed && styles.content, { padding: bleed }, stayStyle]} pointerEvents="box-none">
+        <View onLayout={e => setOwn(e.nativeEvent.layout.height)} pointerEvents="box-none">
+          {children}
+        </View>
+      </Reanimated.View>
     </Reanimated.View>
   );
 }
