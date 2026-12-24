@@ -2,21 +2,30 @@
 // decisions, 2026-10-22, the Group Page canvas, option B). They were sections
 // down the group's page under its banner, above every member; here they're
 // the trainer's Programs page for one group (app/trainer/programs.tsx): the
-// send button at the top, then one-line rows in one card per section, each
-// opening in place on its cycle and what can be done with it.
+// send button at the top, then each program on a card of its own
+// (components/trainer/ProgramRow.tsx; user request, 2026-12-24, when they were
+// rows in one card per section). One sent to me, waiting on me or taken, and
+// my own back from a review, are always open, with a bin at the top right and
+// View Program and the green Accept along the foot; the rest open in place on
+// a tap, on their cycle and what can be done with them.
 //
 // The sections, from where the reader stands (utils/groupPrograms.ts): a
 // coach's To Review, To Accept, Reviewed, Group Programs and Sent for Review;
 // a member's To Accept, Added and Sent for Review. The group's archive is top
 // right, for its trainers, as the trainer's own archive is on their Programs
-// page; a member's Remove is a hide on their phone, with nothing to restore.
+// page, with the search beside it (components/PageSearch.tsx; a member's in
+// the corner alone); a member's Remove is a hide on their phone, with nothing
+// to restore.
 //
 // It reads and saves the same copy as the group's page (utils/groupPage.ts),
 // so it opens at once on what that page last saw, and what's done here shows
 // there on the way back.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, Text, View,
+  type ScrollViewInstance,
+} from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BlurView } from "expo-blur";
@@ -31,18 +40,24 @@ import GlassButton from "../../../../components/GlassButton";
 import BackButton, { BACK_SIZE, BACK_TOP } from "../../../../components/BackButton";
 import ArchiveButton from "../../../../components/ArchiveButton";
 import OfflineBanner from "../../../../components/OfflineBanner";
+import KeyboardDismissButton from "../../../../components/KeyboardDismissButton";
+import { PageSearchButton, PageSearchField, cornerRoom, usePageSearch } from "../../../../components/PageSearch";
 import Avatar from "../../../../components/Avatar";
 import SendIcon from "../../../../components/icons/SendIcon";
 import ProgramsIcon from "../../../../components/icons/ProgramsIcon";
-import ProgramRow, { AcceptButton, CycleStrip, RecipientList, RowActions, StatusPill, rowButtonStyles } from "../../../../components/trainer/ProgramRow";
+import ProgramRow, {
+  CycleStrip, ProgramCard, ProgramList, RecipientList, RowActions, StatusPill,
+} from "../../../../components/trainer/ProgramRow";
 import ReviewStatusPill, { reviewStage, reviewStatusLabel } from "../../../../components/trainer/ReviewStatusPill";
 import GroupSendSheet, { type GroupSendMode } from "../../../../components/trainer/GroupSendSheet";
 import RemoveReviewSheet from "../../../../components/trainer/RemoveReviewSheet";
+import { SectionHeading, SectionSearchField, useSectionSearch } from "../../../../components/trainer/SectionSearch";
 import ReviewNote from "../../../../components/trainer/ReviewNote";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily } from "../../../../constants/theme";
-import { cardButton, pill, PILL_H_SM, PILL_SHADOW } from "../../../../constants/buttons";
+import { pill, PILL_H_SM, PILL_SHADOW } from "../../../../constants/buttons";
 import { scrollEndPadding } from "../../../../constants/floatingBars";
 import { useFloatingBarsReach } from "../../../../hooks/useFloatingBars";
+import { useOffersSeen } from "../../../../hooks/useOffersSeen";
 import { useTheme } from "../../../../contexts/ThemeContext";
 import { useAuth } from "../../../../contexts/AuthContext";
 import { canCoachGroup, type GroupMember, type GroupRole } from "../../../../constants/groups";
@@ -72,7 +87,7 @@ import {
   type SentProgram,
 } from "../../../../utils/trainerStore";
 import { takeFailedTitle, takeReturnedReview, type TakenReview } from "../../../../utils/reviewAccept";
-import { firstName } from "../../../../utils/trainerLists";
+import { firstName, nameMatches, textsMatch } from "../../../../utils/trainerLists";
 import { confirmTakeBack, removeReviewForTrainer } from "../../../../utils/reviewRemoval";
 import { scheduleCloudPush } from "../../../../lib/syncManager";
 import { getJSON } from "../../../../utils/storage";
@@ -98,40 +113,28 @@ function MemberFace({ member }: { member: GroupMember | undefined }) {
 }
 
 /** Someone's request for a review, to a coach: the trainer's Programs page's
- *  row. Still waiting, its white Review (hidden once open, where the bigger
- *  one shows beside Remove); otherwise where it stands. */
-function ReviewRequestRow({ review, sender, from, first, open, onToggle, onOpen, onRemove }: {
+ *  row. Still waiting, its glass Review (shrunk away once open, where the
+ *  bigger one shows beside Decline); otherwise where it stands. */
+function ReviewRequestRow({ review, sender, from, open, onToggle, onOpen, onRemove }: {
   review: SentProgram;
   sender: GroupMember | undefined;
   from: string;
-  first: boolean;
   open: boolean;
   onToggle: () => void;
   onOpen: () => void;
   onRemove: () => void;
 }) {
-  const { isDark } = useTheme();
-  const t = isDark ? APP_DARK : APP_LIGHT;
   const awaiting = reviewStage(review) === "awaiting";
   return (
     <ProgramRow
-      first={first}
       open={open}
       onToggle={onToggle}
       accessibilityLabel={`${review.programName}, ${from}, ${reviewStatusLabel(review).toLowerCase()}`}
       leading={<MemberFace member={sender} />}
       title={review.programName}
       meta={`${from} · ${fmtAgo(review.sentAtISO)}`}
-      trailing={awaiting ? (
-        <BounceButton onPress={onOpen} accessibilityLabel={`Review ${review.programName}`}>
-          <View style={[rowButtonStyles.pill, cardButton(t)]}>
-            <Text style={[rowButtonStyles.text, { color: t.tp }]}>Review</Text>
-          </View>
-        </BounceButton>
-      ) : (
-        <ReviewStatusPill review={review} />
-      )}
-      hideTrailingWhenOpen={awaiting}
+      button={awaiting ? { label: "Review", onPress: onOpen, accessibilityLabel: `Review ${review.programName}` } : undefined}
+      trailing={awaiting ? undefined : <ReviewStatusPill review={review} />}
     >
       <CycleStrip cycle={review.programSnapshot?.cyclePattern ?? []} />
       <RowActions
@@ -139,25 +142,44 @@ function ReviewRequestRow({ review, sender, from, first, open, onToggle, onOpen,
         onOpen={onOpen}
         onRemove={onRemove}
         accessibilityLabel={awaiting ? `Review ${review.programName}` : `Review ${review.programName}, already sent back`}
-        removeLabel={`Remove ${review.programName}`}
+        // As on the trainer's own page: Decline while it waits (user request,
+        // 2026-12-24).
+        decline={awaiting}
+        removeLabel={`${awaiting ? "Decline" : "Remove"} ${review.programName}`}
       />
     </ProgramRow>
   );
 }
 
-/** One send to the group, three ways: waiting on me (the green Accept), a
- *  coach's view of it (who's accepted it), or one a member has taken. */
-function BatchRow({ batch, kind, myUid, iCoachGroup, from, nameFor, first, open, onToggle, onView, onAccept, onRemove, onDismiss }: {
+/** Whether my Remove on a send takes it out of the group for everyone, and
+ *  what it says. The sender can always take their own send back out of the
+ *  group, trainer role or not; anyone else who isn't a coach takes it off their
+ *  own list. */
+function batchRemoval(batch: GroupBatch, myUid: string | null, iCoachGroup: boolean) {
+  const iSent = !!myUid && batch.entries.some(e => e.senderId === myUid);
+  const forAll = iCoachGroup || iSent;
+  return {
+    forAll,
+    label: forAll ? `Remove ${batch.programName} from the group` : `Remove ${batch.programName} from your list`,
+    // Taking one I haven't accepted off my list turns it down, which the
+    // server has to hear (removeReceivedShare); one I have is a hide here.
+    needsConnection: forAll || !myEntry(batch, myUid)?.acceptedAtISO,
+  };
+}
+
+/** A send to the group waiting on me (the green Accept, and Decline) or one a
+ *  member has taken (ADDED, the bin), always open
+ *  (components/trainer/ProgramRow.tsx ProgramCard). Decline turns down my own
+ *  copy alone, a trainer's of the group too (user request, 2026-12-24): their
+ *  bin here took the send out of the group for everyone, where the same card
+ *  on their own Programs page turned it down. */
+function BatchCard({ batch, kind, myUid, iCoachGroup, from, onView, onAccept, onRemove, onDismiss }: {
   batch: GroupBatch;
-  kind: "accept" | "sent" | "added";
+  kind: "accept" | "added";
   myUid: string | null;
   iCoachGroup: boolean;
   /** Who sent it ("From Jordan"). */
   from: string;
-  nameFor: (userId: string) => string;
-  first: boolean;
-  open: boolean;
-  onToggle: () => void;
   onView: (sharedId: string) => void;
   onAccept: () => void;
   /** Takes the send out of the group, for everyone (members who accepted
@@ -167,10 +189,51 @@ function BatchRow({ batch, kind, myUid, iCoachGroup, from, nameFor, first, open,
   onDismiss: () => void;
 }) {
   const mine = myEntry(batch, myUid);
-  // The sender can always take their own send back out of the group, trainer
-  // role or not; anyone else who isn't a coach takes it off their own list.
-  const iSent = !!myUid && batch.entries.some(e => e.senderId === myUid);
-  const canRemoveForAll = iCoachGroup || iSent;
+  const removal = batchRemoval(batch, myUid, iCoachGroup);
+  const waiting = kind === "accept";
+  const meta = `${from} · ${fmtAgo(batch.sentAtISO)}`;
+  return (
+    <ProgramCard
+      accessibilityLabel={`${batch.programName}, ${waiting ? "to accept" : "accepted"}, ${meta}`}
+      title={batch.programName}
+      meta={meta}
+      onRemove={waiting || !removal.forAll ? onDismiss : onRemove}
+      removeLabel={waiting ? `Decline ${batch.programName}` : removal.label}
+      // Turning it down is the server's to hear (removeReceivedShare).
+      removeNeedsConnection={waiting || removal.needsConnection}
+      decline={waiting}
+    >
+      <CycleStrip cycle={batch.entries[0]?.programSnapshot?.cyclePattern ?? []} />
+      <RowActions
+        onOpen={() => onView((mine ?? batch.entries[0]).id)}
+        accessibilityLabel={`View ${batch.programName}`}
+        accept={kind === "accept" ? { onPress: onAccept, accessibilityLabel: `Accept ${batch.programName}` } : undefined}
+      />
+    </ProgramCard>
+  );
+}
+
+/** One send in a coach's Group Programs: who's accepted it, opening on who has
+ *  it, who turned it down and who hasn't answered (a coach is served the whole
+ *  send). One sent to me that I've taken reads Accepted. */
+function BatchRow({ batch, myUid, iCoachGroup, from, nameFor, open, onToggle, onView, onRemove, onDismiss }: {
+  batch: GroupBatch;
+  myUid: string | null;
+  iCoachGroup: boolean;
+  /** Who sent it ("From Jordan"). */
+  from: string;
+  nameFor: (userId: string) => string;
+  open: boolean;
+  onToggle: () => void;
+  onView: (sharedId: string) => void;
+  /** Takes the send out of the group, for everyone (members who accepted
+   *  keep their copy). */
+  onRemove: () => void;
+  /** Off MY list only: never My Programs, the group, or anyone else's view. */
+  onDismiss: () => void;
+}) {
+  const mine = myEntry(batch, myUid);
+  const removal = batchRemoval(batch, myUid, iCoachGroup);
   const allAccepted = batch.acceptedCount === batch.entries.length;
   // A coach's one member who turned it down: Rejected, in red (user request,
   // 2026-11-06); with more, the red circles inside say who.
@@ -183,94 +246,102 @@ function BatchRow({ batch, kind, myUid, iCoachGroup, from, nameFor, first, open,
       ? (allAccepted ? "Accepted" : rejected ? "Rejected" : `${batch.acceptedCount}/${batch.entries.length} accepted`)
       : "Shared";
   const done = !!mine?.acceptedAtISO || (iCoachGroup && allAccepted);
-  const meta = kind === "sent"
-    ? `${from} · Sent ${fmtAgo(batch.sentAtISO)} · ${plural(batch.entries.length, "member")}`
-    : `${from} · ${fmtAgo(batch.sentAtISO)}`;
 
   return (
     <ProgramRow
-      first={first}
       open={open}
       onToggle={onToggle}
-      accessibilityLabel={`${batch.programName}, ${kind === "accept" ? "to accept" : status.toLowerCase()}`}
+      accessibilityLabel={`${batch.programName}, ${status.toLowerCase()}`}
       title={batch.programName}
-      meta={meta}
-      trailing={kind === "accept" ? (
-        <AcceptButton onPress={onAccept} accessibilityLabel={`Accept ${batch.programName}`} />
-      ) : (
-        <StatusPill label={status} done={done} alert={rejected} />
-      )}
+      meta={`${from} · Sent ${fmtAgo(batch.sentAtISO)} · ${plural(batch.entries.length, "member")}`}
+      trailing={<StatusPill label={status} done={done} alert={rejected} />}
     >
       <CycleStrip cycle={batch.entries[0]?.programSnapshot?.cyclePattern ?? []} />
-      {/* Who has it, who turned it down and who hasn't answered: a coach is
-          served the whole send. */}
-      {kind === "sent" ? <RecipientList entries={batch.entries} nameFor={nameFor} /> : null}
+      <RecipientList entries={batch.entries} nameFor={nameFor} />
       <RowActions
-        label="View"
         onOpen={() => onView((mine ?? batch.entries[0]).id)}
-        onRemove={canRemoveForAll ? onRemove : onDismiss}
-        // Taking one I haven't accepted off my list turns it down, which the
-        // server has to hear (removeReceivedShare); one I have is a hide here.
-        removeNeedsConnection={canRemoveForAll || !mine?.acceptedAtISO}
+        onRemove={removal.forAll ? onRemove : onDismiss}
+        removeNeedsConnection={removal.needsConnection}
         accessibilityLabel={`View ${batch.programName}`}
-        removeLabel={canRemoveForAll ? `Remove ${batch.programName} from the group` : `Remove ${batch.programName} from your list`}
+        removeLabel={removal.label}
       />
     </ProgramRow>
   );
 }
 
-/** My own request: back with changes (the green Accept), still waiting, taken
- *  up, or removed by a coach without being sent back (Not reviewed, in red,
- *  with when; user request, 2026-10-29: it used to vanish from here). One
- *  still waiting has View and Remove, which takes it back (user request,
- *  2026-11-22: there was no undoing one sent; utils/reviewRemoval.ts
- *  confirmTakeBack); Remove on one not reviewed clears it. */
-function MyRequestRow({ review, first, open, onToggle, onAccept, onView, onRemove }: {
+/** My own request back from a coach, always open: the comments it came back
+ *  with, See Changes and the green Accept, which takes them (Got it, sent back
+ *  with none). Remove takes it off this list. */
+function ReturnedCard({ review, onAccept, onView, onRemove }: {
   review: SentProgram;
-  first: boolean;
-  open: boolean;
-  onToggle: () => void;
   onAccept: () => void;
   onView: () => void;
   onRemove: () => void;
 }) {
-  const stage = reviewStage(review);
-  const back = stage === "returned";
-  const removed = stage === "removed";
   // Back with no changes, only reviewed (and maybe commented): Got it.
-  const asIs = back && !!review.noChanges;
+  const asIs = !!review.noChanges;
+  const meta = `Back from review${asIs ? ", no changes" : ""} · ${fmtAgo(review.returnedAtISO ?? review.sentAtISO)}`;
   return (
-    <ProgramRow
-      first={first}
-      open={open}
-      onToggle={onToggle}
-      accessibilityLabel={`${review.programName}, ${asIs ? "reviewed with no changes" : back ? "back from review, to accept" : reviewStatusLabel(review).toLowerCase()}`}
+    <ProgramCard
+      accessibilityLabel={`${review.programName}, ${asIs ? "reviewed with no changes" : "back from review, to accept"}, ${meta}`}
       title={review.programName}
-      meta={back ? `Back from review${asIs ? ", no changes" : ""} · ${fmtAgo(review.returnedAtISO ?? review.sentAtISO)}`
-        : removed ? `Removed without a review · ${fmtAgo(review.removedUnreviewedAtISO ?? review.sentAtISO)}`
-        : `Sent ${fmtAgo(review.sentAtISO)}`}
-      trailing={back ? (
-        <AcceptButton
-          label={asIs ? "Got it" : "Accept"}
-          onPress={onAccept}
-          accessibilityLabel={asIs ? `Got it: ${review.programName} was reviewed with no changes` : `Accept the trainer's changes to ${review.programName}`}
-        />
-      ) : (
-        <ReviewStatusPill review={review} />
-      )}
+      meta={meta}
+      onRemove={onRemove}
+      removeLabel={`Remove ${review.programName} from your list`}
+      // A hide on this phone.
+      removeNeedsConnection={false}
     >
-      {/* The comments it came back with, before it's taken and after, or why
-          it wasn't reviewed. */}
       <ReviewNote review={review} />
       <CycleStrip cycle={review.programSnapshot?.cyclePattern ?? []} />
       <RowActions
-        label={back && !asIs ? "See Changes" : "View"}
+        label={asIs ? undefined : "See Changes"}
+        onOpen={onView}
+        accessibilityLabel={asIs ? `View ${review.programName}` : `See the changes to ${review.programName}`}
+        accept={asIs
+          ? { label: "Got it", onPress: onAccept, accessibilityLabel: `Got it: ${review.programName} was reviewed with no changes` }
+          : { onPress: onAccept, accessibilityLabel: `Accept the trainer's changes to ${review.programName}` }}
+      />
+    </ProgramCard>
+  );
+}
+
+/** My own request in Sent for Review: still waiting, taken up, or removed by a
+ *  coach without being sent back (Not reviewed, in red, with when; user
+ *  request, 2026-10-29: it used to vanish from here). One back with changes is
+ *  in To Accept instead (ReturnedCard). One still waiting has View and Remove,
+ *  which takes it back (user request, 2026-11-22: there was no undoing one
+ *  sent; utils/reviewRemoval.ts confirmTakeBack); Remove on one not reviewed
+ *  clears it. */
+function MyRequestRow({ review, open, onToggle, onView, onRemove }: {
+  review: SentProgram;
+  open: boolean;
+  onToggle: () => void;
+  onView: () => void;
+  onRemove: () => void;
+}) {
+  const stage = reviewStage(review);
+  const removed = stage === "removed";
+  return (
+    <ProgramRow
+      open={open}
+      onToggle={onToggle}
+      accessibilityLabel={`${review.programName}, ${reviewStatusLabel(review).toLowerCase()}`}
+      title={review.programName}
+      meta={removed ? `Declined · ${fmtAgo(review.removedUnreviewedAtISO ?? review.sentAtISO)}`
+        : `Sent ${fmtAgo(review.sentAtISO)}`}
+      trailing={<ReviewStatusPill review={review} />}
+    >
+      {/* The comments it came back with once taken, or why it wasn't
+          reviewed. */}
+      <ReviewNote review={review} />
+      <CycleStrip cycle={review.programSnapshot?.cyclePattern ?? []} />
+      <RowActions
         onOpen={onView}
         onRemove={onRemove}
         // Taking one back, or clearing one not reviewed, deletes it (the
-        // server's); the others are a hide on this phone.
+        // server's); one taken up is a hide on this phone.
         removeNeedsConnection={removed || stage === "awaiting"}
-        accessibilityLabel={back && !asIs ? `See the changes to ${review.programName}` : `View ${review.programName}`}
+        accessibilityLabel={`View ${review.programName}`}
         removeLabel={stage === "awaiting" ? `Take ${review.programName} back` : `Remove ${review.programName} from your list`}
       />
     </ProgramRow>
@@ -293,6 +364,9 @@ export default function GroupProgramsScreen() {
   const [page, setPage] = useState<GroupPageData | null>(() => peekGroupPage(owner, groupId));
   const [settled, setSettled] = useState(false);
   const { group, members, groupShares, groupReviews, myUid } = page ?? EMPTY_GROUP_PAGE;
+  // What's sent to me here has been seen: it stops badging the group on the
+  // Trainer tab (utils/groupAlerts.ts), as on the group's page.
+  useOffersSeen(owner, groupId, groupShares, myUid);
   useEffect(() => {
     if (page) saveGroupPage(owner, groupId, page);
   }, [page, owner, groupId]);
@@ -399,7 +473,17 @@ export default function GroupProgramsScreen() {
    *  user decision, 2026-11-05), with a message to the member who asked while
    *  it hasn't been sent back. */
   const [removingReview, setRemovingReview] = useState<SentProgram | null>(null);
-  const handleCompleteReview = useCallback((entry: SentProgram) => setRemovingReview(entry), []);
+  // The keyboard goes first, before any sheet this page opens: a search left
+  // it up, and the sheet would open over it with the field behind still
+  // taking what's typed (the group page's member menu's way).
+  const handleCompleteReview = useCallback((entry: SentProgram) => {
+    Keyboard.dismiss();
+    setRemovingReview(entry);
+  }, []);
+  const openPicker = useCallback((mode: "send" | "review") => {
+    Keyboard.dismiss();
+    setPicker(mode);
+  }, []);
   const removeReview = useCallback(async (entry: SentProgram, note: string | null) => {
     if (!(await removeReviewForTrainer(entry, note))) return;
     setPage(p => p && { ...p, groupReviews: p.groupReviews.filter(r => r.id !== entry.id) });
@@ -421,14 +505,14 @@ export default function GroupProgramsScreen() {
     Alert.alert(words.title, words.body, [
       { text: "Cancel", style: "cancel" },
       {
-        text: "Remove",
+        text: words.action,
         style: "destructive",
         onPress: async () => {
           try {
             // Hides this version: a Send Update brings it back (dismissKeyOf).
             await removeReceivedShare(mine);
           } catch (e) {
-            Alert.alert("Couldn't remove it", alertMessage(e, "Check your connection and try again."));
+            Alert.alert(`Couldn't ${words.action.toLowerCase()} it`, alertMessage(e, "Check your connection and try again."));
             return;
           }
           await refreshPrograms();
@@ -568,43 +652,60 @@ export default function GroupProgramsScreen() {
     });
   }, []);
 
-  const batchRow = (b: GroupBatch, kind: "accept" | "sent" | "added", i: number) => (
-    <BatchRow
+  const batchCard = (b: GroupBatch, kind: "accept" | "added") => (
+    <BatchCard
       key={b.key}
       batch={b}
       kind={kind}
       myUid={myUid}
       iCoachGroup={iCoachGroup}
       from={fromFor(b)}
-      nameFor={memberNameFor}
-      first={i === 0}
-      open={openRows.has(`b:${b.key}`)}
-      onToggle={() => toggleRow(`b:${b.key}`)}
       onView={viewShared}
       onAccept={() => handleAcceptBatch(b)}
       onRemove={() => handleRemoveBatch(b)}
       onDismiss={() => handleDismissBatch(b)}
     />
   );
-  const myRequestRow = (r: SentProgram, i: number) => (
+  const batchRow = (b: GroupBatch) => (
+    <BatchRow
+      key={b.key}
+      batch={b}
+      myUid={myUid}
+      iCoachGroup={iCoachGroup}
+      from={fromFor(b)}
+      nameFor={memberNameFor}
+      open={openRows.has(`b:${b.key}`)}
+      onToggle={() => toggleRow(`b:${b.key}`)}
+      onView={viewShared}
+      onRemove={() => handleRemoveBatch(b)}
+      onDismiss={() => handleDismissBatch(b)}
+    />
+  );
+  const returnedCard = (r: SentProgram) => (
+    <ReturnedCard
+      key={r.id}
+      review={r}
+      onAccept={() => handleAcceptReturned(r)}
+      onView={() => viewReturned(r)}
+      onRemove={() => handleRemoveReturned(r)}
+    />
+  );
+  const myRequestRow = (r: SentProgram) => (
     <MyRequestRow
       key={r.id}
       review={r}
-      first={i === 0}
       open={openRows.has(`m:${r.id}`)}
       onToggle={() => toggleRow(`m:${r.id}`)}
-      onAccept={() => handleAcceptReturned(r)}
       onView={() => viewReturned(r)}
       onRemove={() => (reviewStage(r) === "removed" || reviewStage(r) === "awaiting" ? handleTakeBack(r) : handleRemoveReturned(r))}
     />
   );
-  const reviewRow = (r: SentProgram, i: number) => (
+  const reviewRow = (r: SentProgram) => (
     <ReviewRequestRow
       key={r.id}
       review={r}
       sender={members.find(m => m.id === r.senderId)}
       from={reviewFrom(r)}
-      first={i === 0}
       open={openRows.has(`r:${r.id}`)}
       onToggle={() => toggleRow(`r:${r.id}`)}
       onOpen={() => openReview(r)}
@@ -612,15 +713,50 @@ export default function GroupProgramsScreen() {
     />
   );
 
+  // The search at the top right: every list, by the program's name
+  // (components/PageSearch.tsx). It goes back to the page's top as it opens.
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const search = usePageSearch(scrollRef);
+  const { query } = search;
+  const shown = useMemo(() => {
+    const named = (name: string) => nameMatches(name, query);
+    return {
+      toReview: lists.toReview.filter(r => named(r.programName)),
+      toAccept: lists.toAccept.filter(item => named(item.kind === "returned" ? item.review.programName : item.batch.programName)),
+      reviewed: lists.reviewed.filter(r => named(r.programName)),
+      sent: lists.sent.filter(b => named(b.programName)),
+      added: lists.added.filter(b => named(b.programName)),
+      sentForReview: lists.sentForReview.filter(r => named(r.programName)),
+    };
+  }, [lists, query]);
+
+  // TO REVIEW's own search, from its heading, for the group's trainers
+  // (components/trainer/SectionSearch.tsx): who asked and the program, within
+  // what the page's search shows. The section stays while it's open.
+  const reviewSearch = useSectionSearch(scrollRef);
+  const reviewTyped = reviewSearch.query.trim();
+  const reviewsShown = useMemo(
+    () => shown.toReview.filter(r => textsMatch([r.programName, members.find(m => m.id === r.senderId)?.name], reviewTyped)),
+    [shown.toReview, reviewTyped, members],
+  );
+  const reviewSection = shown.toReview.length > 0 || (reviewSearch.open && lists.toReview.length > 0);
+  const reviewNoMatch = reviewTyped !== "" && reviewsShown.length === 0 ? `No programs to review match “${reviewTyped}”.` : null;
+
+  /** A section: its heading, then a card for each program in it. */
   const section = (label: string, rows: ReactNode[]) => rows.length === 0 ? null : (
     <>
       <Text style={[styles.sectionLabel, { color: t.ts }]}>{label}</Text>
-      <NeuCard dark={isDark} radius={16}>{rows}</NeuCard>
+      <ProgramList>{rows}</ProgramList>
     </>
   );
 
   const nothingYet = lists.toReview.length + lists.toAccept.length + lists.reviewed.length
     + lists.sent.length + lists.added.length + lists.sentForReview.length === 0;
+  // Something typed that no program's name has.
+  const noMatch = !nothingYet && query.trim() !== "" && Object.values(shown).every(list => list.length === 0);
+  // Back on the left; the search on the right, and the archive beside it for
+  // the group's trainers.
+  const corner = cornerRoom(iCoachGroup ? 2 : 1);
 
   return (
     <FadeScreen style={{ backgroundColor: t.bg }}>
@@ -645,22 +781,33 @@ export default function GroupProgramsScreen() {
           onPress={() => router.navigate({ pathname: "/program-archive", params: { scope: "group", groupId, groupName: displayName } })}
         />
       ) : null}
+      <PageSearchButton search={search} beside={iCoachGroup} disabled={page === null && !settled} />
 
       {page === null && !settled ? (
         <View style={styles.loading}><ActivityIndicator color={ACCT} /></View>
       ) : (
+        // Searching, the page ends at the keyboard, so every card is still in
+        // reach: a plain ScrollView, as its cards open in place
+        // (components/PageSearch.tsx).
+        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.fill}>
         <ScrollView
+          ref={scrollRef}
           showsVerticalScrollIndicator={false}
+          // A tap on a card's button lands while the search has the keyboard.
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingHorizontal: 20, paddingTop: insets.top + BACK_TOP, paddingBottom: scrollEndPadding(insets.bottom + 40, barsReach) }}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={ACCT} colors={[ACCT]} progressViewOffset={insets.top} />
           }
         >
-          {/* "Programs", and which group's, centred on the back button's line. */}
-          <View style={styles.header}>
+          {/* "Programs", and which group's, centred on the back button's line,
+              clear of the buttons either side. */}
+          <View style={[styles.header, { paddingHorizontal: corner + 8 }]}>
             <Text style={[styles.screenTitle, { color: t.tp }]} numberOfLines={1}>Programs</Text>
             <Text style={[styles.groupName, { color: t.ts }]} numberOfLines={1}>{displayName}</Text>
           </View>
+
+          <PageSearchField search={search} />
 
           <OfflineBanner />
 
@@ -669,7 +816,7 @@ export default function GroupProgramsScreen() {
               them here). A member asks for one. */}
           {iCoachGroup ? (
             <>
-              <GlassButton brand pill grow size={PILL_H_SM} contentStyle={styles.sendContent} onPress={() => setPicker("send")} needsConnection accessibilityLabel="Send a program to this group">
+              <GlassButton brand pill grow size={PILL_H_SM} contentStyle={styles.sendContent} onPress={() => openPicker("send")} needsConnection accessibilityLabel="Send a program to this group">
                 {ink => (
                   <>
                     <SendIcon size={18} color={ink} />
@@ -678,7 +825,7 @@ export default function GroupProgramsScreen() {
                 )}
               </GlassButton>
               {myRole !== "owner" ? (
-                <BounceButton style={styles.secondBtn} onPress={() => setPicker("review")} needsConnection accessibilityLabel="Send a program to this group for review">
+                <BounceButton style={styles.secondBtn} onPress={() => openPicker("review")} needsConnection accessibilityLabel="Send a program to this group for review">
                   <View style={[styles.reviewBtn, { backgroundColor: t.ctrl }]}>
                     <SendIcon size={17} color={t.tp} />
                     <Text style={[styles.reviewText, { color: t.tp }]}>Send a Program for Review</Text>
@@ -687,7 +834,7 @@ export default function GroupProgramsScreen() {
               ) : null}
             </>
           ) : (
-            <GlassButton brand pill grow size={PILL_H_SM} contentStyle={styles.sendContent} onPress={() => setPicker("review")} needsConnection accessibilityLabel="Send a program to this group for review">
+            <GlassButton brand pill grow size={PILL_H_SM} contentStyle={styles.sendContent} onPress={() => openPicker("review")} needsConnection accessibilityLabel="Send a program to this group for review">
               {ink => (
                 <>
                   <SendIcon size={18} color={ink} />
@@ -697,14 +844,24 @@ export default function GroupProgramsScreen() {
             </GlassButton>
           )}
 
-          {section("TO REVIEW", lists.toReview.map(reviewRow))}
-          {section("TO ACCEPT", lists.toAccept.map((item, i) => (
-            item.kind === "returned" ? myRequestRow(item.review, i) : batchRow(item.batch, "accept", i)
+          {reviewSection ? (
+            <>
+              <SectionHeading label="TO REVIEW" search={reviewSearch} searchLabel="Search programs to review" labelStyle={styles.sectionLabel} />
+              <SectionSearchField search={reviewSearch} placeholder="Search by person or program" noMatch={reviewNoMatch} />
+              <ProgramList>{reviewsShown.map(reviewRow)}</ProgramList>
+            </>
+          ) : null}
+          {section("TO ACCEPT", shown.toAccept.map(item => (
+            item.kind === "returned" ? returnedCard(item.review) : batchCard(item.batch, "accept")
           )))}
-          {section("REVIEWED", lists.reviewed.map(reviewRow))}
-          {section("GROUP PROGRAMS", lists.sent.map((b, i) => batchRow(b, "sent", i)))}
-          {section("ADDED", lists.added.map((b, i) => batchRow(b, "added", i)))}
-          {section("SENT FOR REVIEW", lists.sentForReview.map(myRequestRow))}
+          {section("REVIEWED", shown.reviewed.map(reviewRow))}
+          {section("GROUP PROGRAMS", shown.sent.map(batchRow))}
+          {section("ADDED", shown.added.map(b => batchCard(b, "added")))}
+          {section("SENT FOR REVIEW", shown.sentForReview.map(myRequestRow))}
+
+          {noMatch ? (
+            <Text style={[styles.noMatch, { color: t.ts }]}>{`No programs match “${query.trim()}”.`}</Text>
+          ) : null}
 
           {nothingYet ? (
             <NeuCard dark={isDark} radius={20} style={{ marginTop: 24 }}>
@@ -722,7 +879,14 @@ export default function GroupProgramsScreen() {
             </NeuCard>
           ) : null}
         </ScrollView>
+        </KeyboardAvoidingView>
       )}
+
+      {/* Down with nothing typed, the search shuts too, the page's or TO
+          REVIEW's, whichever has the keyboard. */}
+      <KeyboardDismissButton
+        onPress={() => (reviewSearch.inputRef.current?.isFocused() ? reviewSearch.onKeyboardDown() : search.onKeyboardDown())}
+      />
 
       <GroupSendSheet
         mode={picker}
@@ -747,8 +911,10 @@ export default function GroupProgramsScreen() {
 const styles = StyleSheet.create({
   topGradient: { position: "absolute", left: 0, right: 0, zIndex: 5 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center" },
-  // As tall as the back button and centred on it, the name a line under.
-  header: { minHeight: BACK_SIZE, alignItems: "center", justifyContent: "center", paddingHorizontal: 52, marginBottom: 18 },
+  fill: { flex: 1 },
+  // As tall as the back button and centred on it, the name a line under; its
+  // sides are the corner buttons' (cornerRoom).
+  header: { minHeight: BACK_SIZE, alignItems: "center", justifyContent: "center", marginBottom: 18 },
   screenTitle: { fontFamily: FontFamily.bold, fontSize: 22, lineHeight: 26, textAlign: "center" },
   groupName: { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 17, textAlign: "center" },
   sendContent: { gap: 10 },
@@ -758,6 +924,8 @@ const styles = StyleSheet.create({
   reviewText: { fontFamily: FontFamily.bold, fontSize: 15 },
   // The Programs page's section labels, value for value.
   sectionLabel: { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 0.6, marginTop: 24, marginBottom: 8, marginLeft: 4 },
+  // My Programs' words for a search that finds nothing, where the lists begin.
+  noMatch: { fontFamily: FontFamily.regular, fontSize: 14, textAlign: "center", marginTop: 32 },
   avatarText: { fontFamily: FontFamily.bold, fontSize: 13 },
   emptyInner: { padding: 28, alignItems: "center", gap: 10 },
   emptyIcon: { width: 64, height: 64, borderRadius: 20, alignItems: "center", justifyContent: "center", marginBottom: 4 },

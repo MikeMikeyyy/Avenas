@@ -11,7 +11,7 @@ import { useTheme } from "../contexts/ThemeContext";
 import { niceAxis } from "../utils/niceAxis";
 import { MONTH_NAMES, fmtDuration } from "../utils/dates";
 import type { MetricKey, VolumeBucket } from "../constants/progress";
-import { METRIC_OPTIONS } from "../constants/progress";
+import { BAR_GLOW_DIMMED_OPACITY, BAR_GLOW_OPACITY, BAR_GLOW_RADIUS, METRIC_OPTIONS } from "../constants/progress";
 
 interface Props {
   buckets: VolumeBucket[];
@@ -487,8 +487,9 @@ export default function VolumeBarChart({ buckets, unit, slotsCount, rangeText, m
         </Reanimated.View>
 
         {/* Metric selector — iOS-style segmented control with a sliding
-            thumb (Volume / Reps / Duration). */}
-        <SegmentedControl<MetricKey>
+            thumb (Volume / Reps / Duration), glass as the exercise chart's
+            (user request, 2026-12-23). */}
+        <SegmentedControl<MetricKey> glass
           options={METRIC_OPTIONS}
           value={metric}
           onChange={onMetricChange}
@@ -602,8 +603,8 @@ function GlowBar({
           borderTopRightRadius: 4,
           shadowColor: ACCT,
           shadowOffset: { width: 0, height: 0 },
-          shadowOpacity: isDimmed ? 0.55 : 0.7,
-          shadowRadius: 5,
+          shadowOpacity: isDimmed ? BAR_GLOW_DIMMED_OPACITY : BAR_GLOW_OPACITY,
+          shadowRadius: BAR_GLOW_RADIUS,
           elevation: 10,
         },
         animatedStyle,

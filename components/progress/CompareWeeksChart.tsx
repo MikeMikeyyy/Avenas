@@ -14,7 +14,8 @@
 // metric, as the Volume card's do (chartEntrance.ts).
 
 import { useMemo, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, useWindowDimensions } from "react-native";
+import { View, Text, StyleSheet, ScrollView, useWindowDimensions } from "react-native";
+import { TouchableOpacity } from "../Touchables";
 import Reanimated, { useAnimatedProps } from "react-native-reanimated";
 import Svg, { Line, Path } from "react-native-svg";
 import * as Haptics from "expo-haptics";
@@ -191,7 +192,7 @@ export default function CompareWeeksChart({ green, blue, averages, greenCurrentW
                   </Text>
                 ))}
                 {Array.from({ length: weeks }, (_, i) => (
-                  <TouchableOpacity
+                  <TouchableOpacity repeat
                     key={`t${i}`}
                     activeOpacity={1}
                     onPress={() => {
@@ -213,7 +214,7 @@ export default function CompareWeeksChart({ green, blue, averages, greenCurrentW
             paler green bar, and says "so far" when tapped. */}
         <Text style={[styles.caption, { color: t.ts }]}>Program week</Text>
 
-        <SegmentedControl<MetricKey> options={METRIC_OPTIONS} value={metric} onChange={m => { setFocus(null); onMetricChange(m); }} style={{ marginTop: 14 }} />
+        <SegmentedControl<MetricKey> glass options={METRIC_OPTIONS} value={metric} onChange={m => { setFocus(null); onMetricChange(m); }} style={{ marginTop: 14 }} />
       </View>
     </NeuCard>
   );

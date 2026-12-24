@@ -7,6 +7,12 @@
 // when it's in one) and takes its rest; one in another superset leaves that.
 // Supersets are made by hand only: the AI never suggests one (user decision,
 // the same day).
+//
+// It's what the sheet's Superset circle opens, in a superset or not (user pick
+// A, 2026-12-23, the Exercise menu canvas: the sheets' actions are one row of
+// circles, where Add to Superset and Remove from Superset were two buttons).
+// In one, it says who with, picks another to add to it, and has Remove from
+// Superset (`onLeave`).
 
 import { StyleSheet, Text, View } from "react-native";
 import Reanimated, { FadeIn } from "react-native-reanimated";
@@ -27,10 +33,14 @@ export type SupersetChoice = {
   with?: readonly string[];
 };
 
-export default function SupersetPickStep({ name, choices, onPick, onCancel }: {
+export default function SupersetPickStep({ name, choices, partners = [], onPick, onLeave, onCancel }: {
   name: string;
   choices: readonly SupersetChoice[];
+  /** Its superset's other members, by name; none when it's in none. */
+  partners?: readonly string[];
   onPick: (key: string) => void;
+  /** Takes it out of its superset: Remove from Superset, while it's in one. */
+  onLeave?: () => void;
   onCancel: () => void;
 }) {
   const { isDark } = useTheme();
@@ -40,7 +50,9 @@ export default function SupersetPickStep({ name, choices, onPick, onCancel }: {
       <View style={styles.head}>
         <Text style={[styles.title, { color: t.tp }]}>Superset With</Text>
         <Text style={[styles.message, { color: t.ts }]}>
-          {`A set of ${name}, then a set of the one you pick, round after round, resting after each round.`}
+          {partners.length > 0
+            ? `${name} is in a superset with ${namesList(partners)}. Pick another to add to it, or take it out.`
+            : `A set of ${name}, then a set of the one you pick, round after round, resting after each round.`}
         </Text>
       </View>
       {choices.length === 0 ? (
@@ -57,6 +69,13 @@ export default function SupersetPickStep({ name, choices, onPick, onCancel }: {
           />
         ))
       )}
+      {partners.length > 0 && onLeave ? (
+        <SheetPill
+          label="Remove from Superset"
+          icon={col => <Ionicons name="unlink-outline" size={18} color={col} />}
+          onPress={onLeave}
+        />
+      ) : null}
       <SheetPill label="Cancel" variant="cancel" onPress={onCancel} />
     </Reanimated.View>
   );

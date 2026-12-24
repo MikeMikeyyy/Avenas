@@ -144,3 +144,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 export function useTheme() {
   return useContext(ThemeContext);
 }
+
+/** What's inside draws as the app does in dark mode, whatever its Appearance:
+ *  for a page dark in both themes (a shared workout's story, app/trainer/
+ *  group/[id]/workout.tsx), so its glass buttons are the dark ones, never light
+ *  glass with dark words on it. Only what reads useTheme(): alerts, menus and
+ *  the keyboard keep the app's own. */
+export function DarkHere({ children }: { children: React.ReactNode }) {
+  const theme = useTheme();
+  const value = useMemo(() => ({ ...theme, isDark: true }), [theme]);
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}

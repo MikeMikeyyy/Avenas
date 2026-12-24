@@ -34,7 +34,7 @@ import { dropSetCount, effortTargetOf, effortTargetText, type EffortScale } from
 import { STREAK_GRACE_DAYS, isStreakRiskDay, missedStreakDays, type StreakRecord } from "./streak";
 import type { SavedClock, WorkoutDraft } from "./unfinishedSession";
 import { buildWeekSchedule, weekStartFor } from "./weekSchedule";
-import { LATE_NIGHT_GRACE_HOUR, getEffectiveToday, resolveWorkoutForDate, type DayOverride } from "./workout";
+import { LATE_NIGHT_GRACE_HOUR, getEffectiveToday, resolveWorkoutForDate, sessionShownOn, type DayOverride } from "./workout";
 
 /** A day of the week strip: trained, the day the app is on (trained, a
  *  workout still to do, or a rest day), a workout to come, one gone by
@@ -250,9 +250,8 @@ export function widgetEntryAt(inputs: WidgetInputs, at: Date): WidgetEntry {
   }
 
   // Done: the newest session logged on the day, as the Workout tab shows it.
-  const sessionsToday = history.filter(w => w.date === today);
-  if (sessionsToday.length > 0) {
-    const w = sessionsToday.reduce((a, b) => (b.completedAt > a.completedAt ? b : a));
+  const w = sessionShownOn(history, today);
+  if (w) {
     const mins = Math.max(1, Math.round((w.durationSeconds ?? 0) / 60));
     const sets = w.exercises.reduce((n, ex) => n + ex.sets.filter(s => s.done).length, 0);
     const next = nextWorkout(inputs, active, today);

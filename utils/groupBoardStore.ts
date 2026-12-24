@@ -16,20 +16,22 @@
 //   3. the server, so with no signal nothing happens and it says so;
 //   4. the copy, as an accepted send's is written (utils/trainerStore.ts). If
 //      the phone can't keep it, the join is taken back: the group is never told
-//      you're doing a program you don't have;
+//      you're doing a program you don't have, and a Decline it took away is
+//      put back (0085);
 //   5. made active from the day picked, when one was.
 //
-// Leaving says you're not doing it, and the copy stays yours. What the group's
-// told when the copy is deleted, or another program takes its place, is
-// utils/boardPresence.ts.
+// Leaving says you're not doing it, and the copy stays yours: it's stopping, as
+// another program made active is, so the copy made active again puts you back
+// (0086). What the group's told when the copy is deleted, or another program
+// takes its place, is utils/boardPresence.ts.
 //
 // scripts/verify-board-flows.ts plays it through on simulated phones.
 
 import { PROGRAMS_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
-import { fetchBoardPost, joinBoardPost, leaveBoardPost } from "../lib/groupBoard";
+import { declineBoardPost, fetchBoardPost, joinBoardPost, leaveBoardPost } from "../lib/groupBoard";
 import { scheduleCloudPush } from "../lib/syncManager";
 import { boardsTold, forgetLeave } from "./boardPresence";
-import { boardOrigin, myCopyOf, myFinishedOf, sameProgramming, type BoardPost } from "./groupBoard";
+import { boardOrigin, declinedIt, myCopyOf, myFinishedOf, sameProgramming, type BoardPost } from "./groupBoard";
 import { makeActive, type MakeActiveGo } from "./makeActive";
 import { restoreProgram } from "./programArchive";
 import { isFinished } from "./programCopies";
@@ -79,13 +81,24 @@ export async function lookAtJoin(post: BoardPost, uid: string): Promise<JoinLook
 /** What's said about a post whose program isn't one this app can read. */
 export const UNREADABLE_PROGRAM = "This program couldn't be opened. Ask whoever posted it to post it again.";
 
-/** A program of mine out of the archive, if that's where it is: joining it, or
- *  adding it, is asking for it. Throws when it can't be. */
-function bringBack(programId: string): Promise<void> {
+/** A program of mine out of the archive, if that's where it is: joining it,
+ *  adding it, or opening it in My Programs, is asking for it. True when it was
+ *  there. Throws when it can't be. */
+function bringBack(programId: string): Promise<boolean> {
   return inTurn(async () => {
     const saved = await readList<SavedProgram>(PROGRAMS_KEY);
-    if (saved.some(p => p.id === programId && p.archivedAt)) await writeList(PROGRAMS_KEY, restoreProgram(saved, programId));
+    if (!saved.some(p => p.id === programId && p.archivedAt)) return false;
+    await writeList(PROGRAMS_KEY, restoreProgram(saved, programId));
+    return true;
   });
+}
+
+/** My copy of a board's program, ready to open in My Programs: Joined's Open in
+ *  My Programs is always there (user request, 2026-12-24: "open in my programs
+ *  will always show"), an archived copy too, which comes back for it. Throws
+ *  when it can't. */
+export async function bringOutOfArchive(programId: string): Promise<void> {
+  if (await bringBack(programId)) scheduleCloudPush();
 }
 
 /** My Programs, once `programId` is in it: read back, as a write that fails
@@ -138,6 +151,7 @@ export async function joinProgram(post: BoardPost, uid: string, how: {
   const origin = boardOrigin(post);
   if (!origin) throw new Error("joinProgram: no program");
   const wasOnIt = post.program?.joined.includes(uid) ?? false;
+  const hadDeclined = declinedIt(post, uid);
   const joined = await joinBoardPost(post.id);
 
   let programId: string;
@@ -158,6 +172,12 @@ export async function joinProgram(post: BoardPost, uid: string, how: {
       await leaveBoardPost(post.id).catch(err => {
         if (__DEV__) console.warn("[avenas] take back a board join", err);
       });
+      // The join took my Decline away (0085): nothing happened, so it's back.
+      if (hadDeclined) {
+        await declineBoardPost(post.id, true).catch(err => {
+          if (__DEV__) console.warn("[avenas] put back a board decline", err);
+        });
+      }
     }
     throw e;
   }

@@ -12,17 +12,21 @@
 // and not taken up yet is on the From page instead, since it's waiting on them
 // now.
 //
-// Each row opens in place, as on the trainer's Programs page
+// Each is a card of its own (user request, 2026-12-24, when they were rows in
+// one card) that opens in place, as on the trainer's Programs page
 // (components/trainer/ProgramRow.tsx): its cycle, with View and Remove. Remove
 // on one still waiting takes it back from the trainer (they won't see it any
 // more; your own copy stays); on one not reviewed it clears it for good. On one
 // accepted it only tidies this list, on this phone, and the changes stay in
-// your programs.
+// your programs. The round search at the top right (components/PageSearch.tsx;
+// user request, 2026-12-24) finds one by its name, as on the Programs page.
 //
 // It reads and saves the same page copy as the Trainer tab (utils/trainerHub.ts).
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Keyboard, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, Text, View, type ScrollViewInstance,
+} from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../../constants/floatingBars";
@@ -37,8 +41,10 @@ import NeuCard from "../../components/NeuCard";
 import GlassButton from "../../components/GlassButton";
 import BackButton, { BACK_SIZE, BACK_TOP } from "../../components/BackButton";
 import OfflineBanner from "../../components/OfflineBanner";
+import KeyboardDismissButton from "../../components/KeyboardDismissButton";
+import { PageSearchButton, PageSearchField, cornerRoom, usePageSearch } from "../../components/PageSearch";
 import SendIcon from "../../components/icons/SendIcon";
-import ProgramRow, { CycleStrip, RowActions } from "../../components/trainer/ProgramRow";
+import ProgramRow, { CycleStrip, ProgramList, RowActions } from "../../components/trainer/ProgramRow";
 import ReviewStatusPill, { reviewStatusLabel } from "../../components/trainer/ReviewStatusPill";
 import ReviewNote from "../../components/trainer/ReviewNote";
 import SendForReviewSheet from "../../components/trainer/SendForReviewSheet";
@@ -48,7 +54,7 @@ import { useTheme } from "../../contexts/ThemeContext";
 import { useAuth } from "../../contexts/AuthContext";
 import { EMPTY_GYM_HUB, fetchGymHub, peekGymHub, saveGymHub, type GymHubData } from "../../utils/trainerHub";
 import { acceptedChangesProgramId, type SentProgram } from "../../utils/trainerStore";
-import { firstName, reviewStage, sentForReviewList } from "../../utils/trainerLists";
+import { firstName, nameMatches, reviewStage, sentForReviewList } from "../../utils/trainerLists";
 import { askRemoveReturned, confirmTakeBack } from "../../utils/reviewRemoval";
 import { fmtAgo } from "../../utils/dates";
 
@@ -110,10 +116,12 @@ export default function SentForReviewScreen() {
     }
     const group = s.groupId ? groups.find(g => g.group.id === s.groupId)?.group.name ?? "a group" : undefined;
     const to = !s.groupId && s.recipientId ? trainers.find(tr => tr.id === s.recipientId)?.name : undefined;
+    // A trainer took it off their list without a review: who declined it
+    // (user decision, 2026-12-24, as their Remove became Decline).
     if (stage === "removed") {
       const when = fmtAgo(s.removedUnreviewedAtISO ?? s.sentAtISO);
-      if (group) return `Removed from ${group} without a review · ${when}`;
-      return to ? `${firstName(to)} removed it without reviewing · ${when}` : `Removed without a review · ${when}`;
+      if (group) return `${group} declined it · ${when}`;
+      return to ? `${firstName(to)} declined it · ${when}` : `Declined · ${when}`;
     }
     const when = fmtAgo(s.sentAtISO);
     if (group) return `Sent to ${group} ${when}`;
@@ -143,6 +151,15 @@ export default function SentForReviewScreen() {
 
   const nothingYet = loaded && list.length === 0;
 
+  // The search at the top right, by the program's name (components/PageSearch.tsx).
+  // It goes back to the page's top as it opens.
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const search = usePageSearch(scrollRef);
+  const { query } = search;
+  const shown = useMemo(() => list.filter(s => nameMatches(s.programName, query)), [list, query]);
+  // Something typed that no program's name has.
+  const noMatch = !nothingYet && query.trim() !== "" && shown.length === 0;
+
   return (
     <FadeScreen style={{ backgroundColor: t.bg }}>
       <View pointerEvents="none" style={[styles.topGradient, { top: 0, height: insets.top + 10 }]}>
@@ -158,9 +175,17 @@ export default function SentForReviewScreen() {
       </View>
 
       <BackButton />
+      <PageSearchButton search={search} disabled={!loaded} />
 
+      {/* Searching, the page ends at the keyboard, so every card is still in
+          reach: a plain ScrollView, as its cards open in place
+          (components/PageSearch.tsx). */}
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.fill}>
       <ScrollView
+        ref={scrollRef}
         showsVerticalScrollIndicator={false}
+        // A tap on a card's button lands while the search has the keyboard.
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: insets.top + BACK_TOP, paddingBottom: scrollEndPadding(insets.bottom + 40, barsReach) }}
         refreshControl={
           <RefreshControl
@@ -172,11 +197,15 @@ export default function SentForReviewScreen() {
           />
         }
       >
+        {/* Back on the left, the search on the right: sides as wide, so the
+            title stays centred. */}
         <View style={styles.header}>
-          <View style={{ width: 44 }} />
+          <View style={{ width: cornerRoom(1) }} />
           <Text style={[styles.screenTitle, { color: t.tp }]} numberOfLines={1}>Sent for Review</Text>
-          <View style={{ width: 44 }} />
+          <View style={{ width: cornerRoom(1) }} />
         </View>
+
+        <PageSearchField search={search} />
 
         <OfflineBanner />
 
@@ -189,7 +218,8 @@ export default function SentForReviewScreen() {
             grow
             size={PILL_H_SM}
             contentStyle={styles.sendContent}
-            onPress={() => setSendOpen(true)}
+            // The keyboard first: a search left up would hold the sheet over it.
+            onPress={() => { Keyboard.dismiss(); setSendOpen(true); }}
             needsConnection
             accessibilityLabel={`Send a program to ${pt.name} for review`}
           >
@@ -202,15 +232,14 @@ export default function SentForReviewScreen() {
           </GlassButton>
         ) : null}
 
-        {list.length > 0 ? (
-          <NeuCard dark={isDark} radius={16} style={{ marginTop: 24 }}>
-            {list.map((s, i) => {
+        {shown.length > 0 ? (
+          <ProgramList style={styles.list}>
+            {shown.map(s => {
               const stage = reviewStage(s);
               const accepted = stage === "accepted";
               return (
                 <ProgramRow
                   key={s.id}
-                  first={i === 0}
                   open={openRows.has(s.id)}
                   onToggle={() => toggleRow(s.id)}
                   accessibilityLabel={`${s.programName}, ${reviewStatusLabel(s).toLowerCase()}, ${metaOf(s)}`}
@@ -227,7 +256,6 @@ export default function SentForReviewScreen() {
                       them (the new one, when you saved them apart); before,
                       what you sent. */}
                   <RowActions
-                    label="View"
                     onOpen={async () => router.navigate(
                       accepted
                         ? { pathname: "/programs", params: { focus: await acceptedChangesProgramId(s) } }
@@ -241,7 +269,11 @@ export default function SentForReviewScreen() {
                 </ProgramRow>
               );
             })}
-          </NeuCard>
+          </ProgramList>
+        ) : null}
+
+        {noMatch ? (
+          <Text style={[styles.noMatch, { color: t.ts }]}>{`No programs match “${query.trim()}”.`}</Text>
         ) : null}
 
         {nothingYet ? (
@@ -261,6 +293,10 @@ export default function SentForReviewScreen() {
           </NeuCard>
         ) : null}
       </ScrollView>
+      </KeyboardAvoidingView>
+
+      {/* Down with nothing typed, the search shuts too. */}
+      <KeyboardDismissButton onPress={search.onKeyboardDown} />
 
       <SendForReviewSheet
         visible={sendOpen}
@@ -274,10 +310,14 @@ export default function SentForReviewScreen() {
 
 const styles = StyleSheet.create({
   topGradient: { position: "absolute", left: 0, right: 0, zIndex: 5 },
+  fill: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", height: BACK_SIZE, marginBottom: 18 },
   screenTitle: { fontFamily: FontFamily.bold, fontSize: 22, textAlign: "center", flex: 1 },
   sendContent: { gap: 10 },
   sendText: { fontFamily: FontFamily.bold, fontSize: 15, letterSpacing: 0.2 },
+  list: { marginTop: 24 },
+  // The Programs page's words for a search that finds nothing.
+  noMatch: { fontFamily: FontFamily.regular, fontSize: 14, textAlign: "center", marginTop: 32 },
   emptyInner: { padding: 28, alignItems: "center", gap: 10 },
   emptyIcon: { width: 64, height: 64, borderRadius: 20, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   emptyTitle: { fontFamily: FontFamily.bold, fontSize: 17 },

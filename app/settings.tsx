@@ -1,4 +1,5 @@
-import { Alert, Linking, Platform, View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+import { Alert, Linking, Platform, View, Text, StyleSheet, ScrollView } from "react-native";
+import { Pressable, TouchableOpacity } from "../components/Touchables";
 import { Image as ExpoImage } from "expo-image";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
@@ -618,9 +619,12 @@ export default function SettingsScreen() {
                       />
                     </View>
                   ) : (
-                    <TouchableOpacity
-                      activeOpacity={0.7}
+                    // Pressed, its words and chevron fade, never its tile: on
+                    // iOS 26 that's glass, which can't fade (SettingsTile).
+                    <Pressable
                       style={styles.row}
+                      accessibilityRole="button"
+                      accessibilityLabel={item.label}
                       onPress={() => {
                         const route = "route" in item ? item.route : undefined;
                         const onPress = "onPress" in item ? item.onPress : undefined;
@@ -642,12 +646,16 @@ export default function SettingsScreen() {
                         }
                       }}
                     >
-                      <View style={styles.rowLeft}>
-                        <RowIcon item={item} />
-                        <Text style={[styles.rowLabel, { color: t.tp }]}>{item.label}</Text>
-                      </View>
-                      <Ionicons name="chevron-forward" size={18} color={t.ts} />
-                    </TouchableOpacity>
+                      {({ pressed }) => (
+                        <>
+                          <View style={styles.rowLeft}>
+                            <RowIcon item={item} />
+                            <Text style={[styles.rowLabel, { color: t.tp }, pressed && styles.rowPressed]}>{item.label}</Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={t.ts} style={pressed ? styles.rowPressed : undefined} />
+                        </>
+                      )}
+                    </Pressable>
                   )}
                 </View>
               ))}
@@ -754,6 +762,7 @@ const styles = StyleSheet.create({
   // A tile's room, for a row whose icon has none.
   tileRoom:          { width: SETTINGS_TILE.size, height: SETTINGS_TILE.size, alignItems: "center", justifyContent: "center" },
   rowLabel:          { fontFamily: FontFamily.regular, fontSize: 16, color: TP },
+  rowPressed:        { opacity: 0.7 },
   // Effort As: RPE or RIR, the width of the unit switch beside it.
   scaleSwitch:       { width: 132 },
   // Appearance: Auto, Light, Dark. As wide as fits beside its word on the

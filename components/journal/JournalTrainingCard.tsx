@@ -68,6 +68,7 @@ function JournalTrainingCard({ history, programs, today, plannedThisWeek, name, 
   const totals = useMemo(() => trainingTotals({ history, programs, today }), [history, programs, today]);
   const months = useMemo(() => stripMonths(totals.weeks), [totals.weeks]);
   if (totals.workouts === 0 || !totals.firstDate) return null;
+  const accent = accentTextColor(isDark);
 
   const weeks = totals.weeks;
   const last = weeks.length - 1;
@@ -78,7 +79,6 @@ function JournalTrainingCard({ history, programs, today, plannedThisWeek, name, 
   const say = stripSentence(totals, name);
   const facts = trainingFacts(totals);
   const memory = totals.memory;
-  const accent = accentTextColor(isDark);
   const barGlow = {
     shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: glowOpacity(0.35, isDark), shadowRadius: 3,
   };

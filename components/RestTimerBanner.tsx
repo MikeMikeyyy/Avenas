@@ -11,7 +11,8 @@
 // and the workout bar both show it.
 
 import React from "react";
-import { View, StyleSheet, Pressable } from "react-native";
+import { View, StyleSheet } from "react-native";
+import { Pressable } from "./Touchables";
 import Reanimated, { useAnimatedStyle, SlideInDown, SlideOutDown } from "react-native-reanimated";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useRestTimer } from "../contexts/RestTimerContext";

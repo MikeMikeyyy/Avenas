@@ -14,8 +14,9 @@
 // parent. So it goes by shrinking to nothing, into the button it stands on
 // (`into`), as the Workout tab's session notes card goes back into its +.
 
-import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Fragment, type Dispatch, type ReactNode, type SetStateAction, useEffect, useState } from "react";
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable } from "./Touchables";
 import Reanimated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 
@@ -31,6 +32,8 @@ export type MenuOption = {
   label: string;
   /** Its mark at the row's left; left out, the row is its words alone. */
   icon?: (color: string) => ReactNode;
+  /** What VoiceOver says, when the words alone don't ("+ Exercise"). */
+  spoken?: string;
   onPress: () => void;
 };
 
@@ -107,9 +110,13 @@ function Panel({ options, onClose, style, into, open, setDrawn }: PanelProps & {
       style={[styles.menu, style, GLASS ? null : [styles.solid, { backgroundColor: t.nav }], sizeStyle]}
     >
       <SheetGlass radius={RADIUS} />
-      {options.map(o => (
+      {options.map((o, i) => (
+        <Fragment key={o.key}>
+        {/* A line between the options, a sheet's (user request, 2026-12-23:
+            "all our pop ups with options to choose from have lines between
+            each option"). */}
+        {i > 0 ? <View style={[styles.line, { backgroundColor: t.sheetLine }]} /> : null}
         <Pressable
-          key={o.key}
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             onClose();
@@ -117,11 +124,12 @@ function Panel({ options, onClose, style, into, open, setDrawn }: PanelProps & {
           }}
           style={({ pressed }) => [styles.row, pressed && { backgroundColor: t.div }]}
           accessibilityRole="button"
-          accessibilityLabel={o.label}
+          accessibilityLabel={o.spoken ?? o.label}
         >
           {o.icon ? <View style={styles.icon}>{o.icon(t.tp)}</View> : null}
           <Text style={[styles.label, { color: t.tp }]} numberOfLines={1}>{o.label}</Text>
         </Pressable>
+        </Fragment>
       ))}
     </Reanimated.View>
   );
@@ -129,6 +137,8 @@ function Panel({ options, onClose, style, into, open, setDrawn }: PanelProps & {
 
 const styles = StyleSheet.create({
   menu:   { paddingVertical: 6, borderRadius: RADIUS },
+  // In from the panel's sides as far as a row's words.
+  line:   { height: 1, marginHorizontal: 22 },
   // Below iOS 26 (no glass): the raised fill.
   solid:  { ...PILL_SHADOW, shadowOpacity: 0.18, shadowRadius: 12 },
   row:    { flexDirection: "row", alignItems: "center", gap: 14, height: ROW_H, paddingHorizontal: 16, marginHorizontal: 6, borderRadius: 14 },

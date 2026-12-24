@@ -256,7 +256,7 @@ export default function RecipientPickerSheet({ visible, programName, clients, gr
               </View>
 
               <View style={[styles.list, styles.firstList]}>
-                <PersonRow
+                <PersonRow repeat
                   person={{ id: "all", name: "Send to all clients" }}
                   leading={(
                     <View style={[styles.allIcon, { backgroundColor: isDark ? `${ACCT}1F` : `${ACCT}2E` }]}>
@@ -289,10 +289,11 @@ export default function RecipientPickerSheet({ visible, programName, clients, gr
                       const faces = g.faces?.filter(f => reaches.has(f.id)) ?? [];
                       const showFaces = faces.length > 0 && faces.length === g.memberIds.length;
                       return (
-                        <PersonRow
+                        <PersonRow repeat
                           key={g.id}
                           person={{ id: g.id, name: g.name }}
-                          leading={<GroupAvatar uri={g.photoUri} size={PERSON_AVATAR} isDark={isDark} colorKey={g.id} />}
+                          leading={<GroupAvatar uri={g.photoUri} size={PERSON_AVATAR} isDark={isDark} colorKey={g.id} dimmed={sendToAll || g.memberIds.length === 0} />}
+                          leadingGlass
                           first={i === 0}
                           onSheet
                           tags={[]}
@@ -330,7 +331,7 @@ export default function RecipientPickerSheet({ visible, programName, clients, gr
                     if (c.isTrainer) tags.push(trainerTag);
                     if (otherUnitIds.has(c.id)) tags.push(unitTag);
                     return (
-                      <PersonRow
+                      <PersonRow repeat
                         key={c.id}
                         person={c}
                         first={i === 0}

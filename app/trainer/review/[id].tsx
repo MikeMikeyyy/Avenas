@@ -5,7 +5,8 @@
 // the trainer's comments on it (SendBackSheet, migration 0054).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { TouchableOpacity } from "../../../components/Touchables";
 import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../../../constants/floatingBars";
@@ -396,7 +397,7 @@ export default function ReviewScreen() {
 
       {kbHeight > 0 && Platform.OS === "ios" && (
         <View style={{ position: "absolute", right: 10, bottom: kbHeight + 8, zIndex: 999 }}>
-          <TouchableOpacity
+          <TouchableOpacity repeat
             onPress={() => Keyboard.dismiss()}
             activeOpacity={0.75}
             style={[styles.kbFloatBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff" }]}

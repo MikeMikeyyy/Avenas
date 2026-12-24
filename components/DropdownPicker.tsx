@@ -3,11 +3,11 @@ import {
   View,
   Text,
   StyleSheet,
-  TouchableWithoutFeedback,
   Modal,
   Animated,
   Easing,
 } from "react-native";
+import { TouchableWithoutFeedback } from "./Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import GlassButton from "./GlassButton";

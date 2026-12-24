@@ -34,6 +34,16 @@ export function setRowKey(set: Keyed, type: SetType, localIdx: number): string {
   return set.id ?? `${type}-${localIdx}`;
 }
 
+/** Where the set whose row is `rowKey` is in an exercise's two lists: what a
+ *  tap on its number in the exercise sheet changes (utils/setMarks.ts
+ *  withTabSetTapped). Null for no such set. */
+export function rowOf<T extends Keyed>(sets: { warmup: readonly T[]; working: readonly T[] }, rowKey: string): { type: SetType; idx: number } | null {
+  const w = sets.warmup.findIndex((s, i) => setRowKey(s, "warmup", i) === rowKey);
+  if (w >= 0) return { type: "warmup", idx: w };
+  const k = sets.working.findIndex((s, i) => setRowKey(s, "working", i) === rowKey);
+  return k >= 0 ? { type: "working", idx: k } : null;
+}
+
 /** An exercise's sets without the one whose row was removed. Null when there's
  *  nothing to take: no such set, or it's the exercise's only one. */
 export function withoutSet<T extends Keyed>(warmup: T[], working: T[], rowKey: string): { warmup: T[]; working: T[] } | null {

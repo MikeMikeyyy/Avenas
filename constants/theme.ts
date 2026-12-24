@@ -97,8 +97,8 @@ export const APP_DARK = {
   // and page alike.
   sheetLine: "rgba(255,255,255,0.22)",
   // A grey button on the page, flat, a step back from the white control pills:
-  // for a rare action at the foot of a list (Remove a trainer; user request,
-  // 2026-11-06: it was bare grey words). Light mode's is the ink at 10%, a grey
+  // for a rare action at the foot of a list (Remove a trainer was one till it
+  // went clear glass, 2026-12-23). Light mode's is the ink at 10%, a grey
   // darker than the page (div is all but the page's own colour there); here
   // it's ctrl's, which is already a grey. No shadow: through a see-through
   // fill it reads as a smudge.
@@ -112,7 +112,13 @@ export const APP_DARK = {
 
 // ─── Brand accent ─────────────────────────────────────────────────────────────
 // The single source for the app's green accent — import this, never hardcode.
-export const ACCT = "#1deca0";
+// #61F2BD since 2026-12-23: #1DECA0 taken 30% of the way to white (user pick B
+// of three steps tried on Home's program bars, "i want to make that colour of
+// green a little lighter", then "update all our greens to this colour",
+// "also the ticks everywhere"). Where it's written as rgba it's (97,242,189).
+// Words on a light card keep accentTextColor's deep green (ACCT_INK), and
+// small marks on white ACCT_DEEP.
+export const ACCT = "#61F2BD";
 
 // The app icon's tile (assets/images/icon.png, the Vivid one; the user's own
 // numbers, 2026-12-08: `linear-gradient(135deg, #5EE08F 0%, #3AA7E3 100%)`):
@@ -202,12 +208,15 @@ export const ACCT_DEEP = "#0c9f6e";
 
 // The accent's WORDS on a light card: the Progress charts' gains ("▲ 9.4%"),
 // the tapped bar's total, the radar's ▲, the reps on a Sets block. ACCT as
-// text reads at about 1.5:1 on a light card; this reads at 4.8:1 (user
-// decision, 2026-10-14: "nicer"). Dark mode keeps ACCT, and the marks (bars,
+// text reads at about 1.5:1 on a light card (user decision, 2026-10-14:
+// "nicer"). #09A271 since 2026-12-23, 3.3:1 on white (user pick B of six tried
+// on the Journal's Your Training sentence, after #067A54 and then #0F865F read
+// as "dark swampy green"): brighter, nearer ACCT, picked knowing it's under
+// the 4.5:1 small words usually take. Dark mode keeps ACCT, and the marks (bars,
 // lines, dots, fills, glows) stay ACCT in both themes. Not while comparing two
 // programs: there the green program's numbers are ACCT, its dot's own green
 // (user decision, the same day), all but the reps on its pale Sets blocks.
-export const ACCT_INK = "#067A54";
+export const ACCT_INK = "#09A271";
 
 /** The accent for text: ACCT_INK on a light card, ACCT on a dark one. */
 export function accentTextColor(isDark: boolean): string {
@@ -428,9 +437,9 @@ function mixedHash(s: string): number {
  *  mixed apart (`kind`), so the two never share one pattern. */
 export function avatarColors(
   key: string | undefined, isDark: boolean, kind: "person" | "group" = "person",
-): { bg: string; ink: string } {
+): { bg: string; ink: string; tint: string } {
   const hue = AVATAR_HUES[key ? mixedHash(`${kind}:${key}`) % AVATAR_HUES.length : 0];
-  return { bg: `${hue.tint}${isDark ? "29" : "2E"}`, ink: isDark ? hue.inkDark : hue.ink };
+  return { bg: `${hue.tint}${isDark ? "29" : "2E"}`, ink: isDark ? hue.inkDark : hue.ink, tint: hue.tint };
 }
 
 // ─── Your own circle on Home's glass ──────────────────────────────────────────
@@ -649,6 +658,10 @@ export const ORB_PASTEL_EDGE = { light: "rgba(255,255,255,0.9)", dark: "transpar
 // (DARK_GLOW_SCALE). Its size is the same on both (6pt, 3pt down,
 // app/(tabs)/home.tsx).
 export const ORB_PASTEL_GLOW = { light: 0.4, dark: 0.24 } as const;
+// On iOS 26 and later the orbs are glass, the pastel behind clear glass, and
+// their glow is two thirds of the bubble's (user pick B1, 2026-12-23, after
+// glass with none and with the bubble's own; components/QuickActionOrb.tsx).
+export const ORB_GLASS_GLOW = { light: 0.27, dark: 0.16 } as const;
 
 // ─── The timer and the rest ───────────────────────────────────────────────────
 // The Workout tab's timer ring, the rest pop-up's ring and the workout bar's
@@ -730,7 +743,7 @@ export function tipFill(isDark: boolean): string {
 // the Workout tab's once today's is done, and a workout's page in the Journal's.
 // The accent laid faintly over the page, with an edge of it.
 export function loggedColors(isDark: boolean): { fill: string; edge: string } {
-  return { fill: isDark ? "rgba(29,236,160,0.08)" : "rgba(29,236,160,0.07)", edge: `${ACCT}40` };
+  return { fill: isDark ? "rgba(97,242,189,0.08)" : "rgba(97,242,189,0.07)", edge: `${ACCT}40` };
 }
 
 // ─── The Journal's calendar ───────────────────────────────────────────────────
@@ -743,8 +756,8 @@ export function loggedColors(isDark: boolean): { fill: string; edge: string } {
 // a pale halo of the accent until it's trained.
 export function journalCalendarInk(isDark: boolean): { run: string; runEdge: string; missed: string; halo: string } {
   return isDark
-    ? { run: washOver(NEU_BG_DARK, ACCT, 0.18), runEdge: "rgba(29,236,160,0.28)", missed: "rgba(255,255,255,0.30)", halo: "rgba(29,236,160,0.16)" }
-    : { run: washOver(NEU_BG, ACCT, 0.2), runEdge: "rgba(29,236,160,0.45)", missed: "#A7B1BF", halo: "rgba(29,236,160,0.14)" };
+    ? { run: washOver(NEU_BG_DARK, ACCT, 0.18), runEdge: "rgba(97,242,189,0.28)", missed: "rgba(255,255,255,0.30)", halo: "rgba(97,242,189,0.16)" }
+    : { run: washOver(NEU_BG, ACCT, 0.2), runEdge: "rgba(97,242,189,0.45)", missed: "#A7B1BF", halo: "rgba(97,242,189,0.14)" };
 }
 
 // ─── The Journal's Your Training card ─────────────────────────────────────────
@@ -756,8 +769,8 @@ export function journalCalendarInk(isDark: boolean): { run: string; runEdge: str
 // a short one.
 export function trainingStripInk(isDark: boolean): { off: string; ahead: string; aheadEdge: string } {
   return isDark
-    ? { off: "rgba(255,255,255,0.16)", ahead: "rgba(29,236,160,0.16)", aheadEdge: "rgba(29,236,160,0.28)" }
-    : { off: "rgba(94,107,130,0.22)", ahead: "rgba(29,236,160,0.14)", aheadEdge: "rgba(29,236,160,0.45)" };
+    ? { off: "rgba(255,255,255,0.16)", ahead: "rgba(97,242,189,0.16)", aheadEdge: "rgba(97,242,189,0.28)" }
+    : { off: "rgba(94,107,130,0.22)", ahead: "rgba(97,242,189,0.14)", aheadEdge: "rgba(97,242,189,0.45)" };
 }
 
 // ─── Switch ───────────────────────────────────────────────────────────────────
@@ -931,23 +944,23 @@ export const STORY_GLOWS: Record<"overview" | "records" | "exercises" | "muscles
 export const SUMMARY = {
   light: {
     tile: APP_LIGHT.bg,
-    wash: "rgba(29,236,160,0.16)",
+    wash: "rgba(97,242,189,0.16)",
     goldWash: "rgba(255,198,31,0.18)",
-    tickHalo: "rgba(29,236,160,0.14)",
+    tickHalo: "rgba(97,242,189,0.14)",
     dotOn: "#53545F",
     dotIdle: "rgba(30,39,56,0.1)",
-    radarFill: "rgba(29,236,160,0.28)",
+    radarFill: "rgba(97,242,189,0.28)",
     /** The page with none of it showing: where the fade under the buttons starts. */
     bgClear: "rgba(237,241,246,0)",
   },
   dark: {
     tile: APP_DARK.bg,
-    wash: "rgba(29,236,160,0.16)",
+    wash: "rgba(97,242,189,0.16)",
     goldWash: "rgba(255,211,92,0.16)",
-    tickHalo: "rgba(29,236,160,0.14)",
+    tickHalo: "rgba(97,242,189,0.14)",
     dotOn: "#F3F4F6",
     dotIdle: "rgba(255,255,255,0.12)",
-    radarFill: "rgba(29,236,160,0.28)",
+    radarFill: "rgba(97,242,189,0.28)",
     bgClear: "rgba(17,18,20,0)",
   },
 } as const;

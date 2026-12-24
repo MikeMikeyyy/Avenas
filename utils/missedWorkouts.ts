@@ -270,6 +270,27 @@ export function missedCard(
   return { run, plan, copy: missedCopy(run, plan, todayYMD) };
 }
 
+/** What the card's X asks before it closes (user request, 2026-12-23). */
+export type KeepMissedQuestion = { title: string; message: string; confirm: string };
+
+/**
+ * Closing the card can't be taken back: the days stay missed, Make Rest Days
+ * isn't offered for them again, and the card doesn't come back for this run
+ * (isDismissed). So the X asks first, and says the one way left: picking the
+ * first one missed on Change Workout Day still asks Catch Up
+ * (missedPickQuestion, which asks it even once the card is closed).
+ */
+export function keepMissedQuestion(run: MissedRun): KeepMissedQuestion {
+  const one = run.days.length === 1;
+  const first = run.days[0].name;
+  const who = one ? first : run.days.length === 2 ? listOf(run.days.map(d => d.name)) : `All ${run.days.length}`;
+  return {
+    title: one ? "Keep It Missed?" : "Keep Them Missed?",
+    message: `${who} ${one ? "stays" : "stay"} missed and this card won't ask about ${one ? "it" : "them"} again. This can't be undone. To catch up later, pick ${first} on Change Workout Day.`,
+    confirm: one ? "Keep It Missed" : "Keep Them Missed",
+  };
+}
+
 // ─── Change Workout Day ──────────────────────────────────────────────────────
 
 /** What a pick's question can be answered with. Catch Up and Make Rest Days

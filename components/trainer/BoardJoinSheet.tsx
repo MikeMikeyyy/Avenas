@@ -11,6 +11,12 @@
 //
 // Joined opens it too, on what's left to do: start it (again, once it's
 // finished), open it, or say you're not doing it. One sheet, its steps in it.
+// Start It is there only while my copy hasn't started: one set to start later
+// is active, so it has. Open in My Programs is there whenever there's a copy,
+// an archived one coming back for it (user request, 2026-12-24: "open in my
+// programs will always show"). Not doing it is stopping it, as making another
+// program active is: the group stops seeing me on it, and making my copy
+// active again puts me back (0086).
 
 import { useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -150,16 +156,17 @@ export default function BoardJoinSheet({ board }: { board: BoardJoin }) {
                   needsConnection
                 />
               ) : null}
-              {here && !here.archivedAt ? (
+              {here ? (
                 <SheetPill
                   label="Open in My Programs"
+                  sub={here.archivedAt ? "It comes back from your archived programs" : undefined}
                   icon={c => <ProgramsIcon size={18} color={c} />}
-                  onPress={() => leaveThen(() => board.open(here.id))}
+                  onPress={() => leaveThen(() => void board.open(here.id))}
                 />
               ) : null}
               <SheetPill
                 label="I'm Not Doing This"
-                sub={here && !here.archivedAt ? "It stays in My Programs" : undefined}
+                sub={!here ? undefined : here.archivedAt ? "It stays in your archived programs" : "It stays in My Programs"}
                 icon={c => <Ionicons name="exit-outline" size={18} color={c} />}
                 onPress={() => leaveThen(() => void board.leave(post))}
                 needsConnection

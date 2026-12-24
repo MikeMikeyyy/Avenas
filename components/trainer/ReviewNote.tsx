@@ -7,8 +7,9 @@
 //                           the card of the person who asked, before they take
 //                           the changes and after (user decision, 2026-11-06:
 //                           re-read while training it)
-//   WHY IT WASN'T REVIEWED  why it was removed without a review (0053), while
-//                           it reads Not reviewed
+//   WHY IT WAS DECLINED     why a trainer declined it, taking it off their
+//                           list without a review (0053), while it reads Not
+//                           reviewed
 //
 // and, to the trainer on the review screen, the comments they sent. Which one
 // a request shows is utils/trainerLists.ts reviewNoteOf. One look for all of
@@ -23,7 +24,7 @@ import type { SentProgram } from "../../utils/trainerStore";
 
 export const NOTE_LABEL: Record<Note["kind"], string> = {
   comments: "TRAINER COMMENTS",
-  removed: "WHY IT WASN'T REVIEWED",
+  removed: "WHY IT WAS DECLINED",
 };
 
 /** A labelled note in the trainer's words. */

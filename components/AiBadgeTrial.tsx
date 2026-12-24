@@ -6,7 +6,8 @@
 // switch in components/AiEntryCard.tsx and its read in AiBadge.
 
 import { useSyncExternalStore } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import * as Haptics from "expo-haptics";
 
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ICON_GRADIENT, ON_FILL } from "../constants/theme";

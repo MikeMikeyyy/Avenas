@@ -26,7 +26,8 @@
 // they keep going with this closed and across the tab's two layouts.
 
 import { useEffect, useRef, useState } from "react";
-import { AppState, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from "react-native";
+import { AppState, Keyboard, Modal, Platform, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { TouchableOpacity, Pressable } from "./Touchables";
 import Reanimated, {
   Easing, ReduceMotion, useAnimatedProps, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withSpring, withTiming,
 } from "react-native-reanimated";
@@ -684,7 +685,7 @@ function AdjustButtonView({ button, state, isDark, onPress }: { button: AdjustBu
   const t = isDark ? APP_DARK : APP_LIGHT;
   if (!state) return <View style={styles.sideSpace} />;
   return (
-    <GlassButton
+    <GlassButton repeat
       under={softFill(isDark)}
       size={SIDE}
       disabled={state === "off"}

@@ -25,7 +25,7 @@ export default function CommunityPledge({ style }: { style?: StyleProp<ViewStyle
       style={[
         styles.box,
         {
-          backgroundColor: isDark ? "rgba(29,236,160,0.12)" : "rgba(29,236,160,0.14)",
+          backgroundColor: isDark ? "rgba(97,242,189,0.12)" : "rgba(97,242,189,0.14)",
           borderColor: `${ACCT}59`,
         },
         style,

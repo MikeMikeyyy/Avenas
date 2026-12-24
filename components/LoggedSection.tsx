@@ -1,7 +1,7 @@
 // The green section a logged session's times stand in, with their tick: the
 // Workout tab's once today's is done ("Logged · 6:02 pm – 7:15 pm"), and on a
 // workout's page in the Journal, as it's put in and after, with how long it took
-// under them and Edit Time at its right (components/SessionHeader.tsx; user
+// beside them (under them where there's no room) and Edit Time at its right (components/SessionHeader.tsx; user
 // request, 2026-12-20: "I want the journal logged time to look like the workout
 // day which is a green section").
 //
@@ -9,7 +9,8 @@
 // section as a whole: the button in it is glass (components/GlassButton.tsx).
 
 import { useEffect, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
+import { Pressable } from "./Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import Reanimated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -19,7 +20,8 @@ import { ACCT, APP_DARK, APP_LIGHT, FontFamily, loggedColors } from "../constant
 
 export default function LoggedSection({ title, sub, shown = true, onPress, children, isDark }: {
   title: string;
-  /** A second line under it, quieter (how long the session took). */
+  /** After it on its line, quieter (how long the session took); under it
+   *  where the two don't fit. */
   sub?: string | null;
   /** False while what it's in shuts. */
   shown?: boolean;
@@ -68,7 +70,11 @@ const styles = StyleSheet.create({
   section: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 15, paddingVertical: 11 },
   fill: { borderRadius: 14, borderWidth: 1 },
   words: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8 },
-  lines: { flexShrink: 1, gap: 2 },
+  // How long it took on the times' line, after them (user request, 2026-12-23:
+  // the section was a line taller than it needed); on a second line under them
+  // only where the two don't fit beside its button. Its width is what the
+  // button leaves, so the wrap is decided by that room alone.
+  lines: { flexShrink: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 10, rowGap: 2 },
   title: { fontFamily: FontFamily.semibold, fontSize: 14 },
   sub: { fontFamily: FontFamily.regular, fontSize: 13 },
 });

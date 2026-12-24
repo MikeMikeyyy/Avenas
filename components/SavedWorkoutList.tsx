@@ -16,6 +16,7 @@ import NeuCard from "./NeuCard";
 import BounceButton from "./BounceButton";
 import DeleteCircleButton from "./DeleteCircleButton";
 import DumbbellIcon from "./DumbbellIcon";
+import GlassOrb from "./GlassOrb";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily, accentTextColor } from "../constants/theme";
 import { useTheme } from "../contexts/ThemeContext";
 import type { CompletedWorkout, SavedWorkout } from "../constants/programs";
@@ -41,9 +42,10 @@ export default function SavedWorkoutList({ saved, history, today, onOpen, onDele
           const body = (
             <View style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.div }]}>
               {onOpen ? (
-                <View style={[styles.icon, { backgroundColor: `${ACCT}24` }]}>
+                // Glass on iOS 26, the green behind it (components/GlassOrb.tsx).
+                <GlassOrb size={36} color={ACCT} fill={`${ACCT}24`}>
                   <DumbbellIcon size={18} color={accentTextColor(isDark)} />
-                </View>
+                </GlassOrb>
               ) : null}
               <View style={styles.text}>
                 {/* A name wraps rather than ending in "…". */}
@@ -78,7 +80,6 @@ export default function SavedWorkoutList({ saved, history, today, onOpen, onDele
 const styles = StyleSheet.create({
   list: { paddingHorizontal: 16 },
   row:  { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 60, paddingVertical: 10 },
-  icon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   text: { flex: 1, gap: 1 },
   name: { fontFamily: FontFamily.bold, fontSize: 16 },
   line: { fontFamily: FontFamily.regular, fontSize: 13 },

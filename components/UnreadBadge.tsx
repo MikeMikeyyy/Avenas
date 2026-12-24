@@ -6,17 +6,27 @@
 import { View, Text, StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 import { DANGER_BRIGHT, FontFamily } from "../constants/theme";
 import { haloGlow } from "../constants/buttons";
+import { useTheme } from "../contexts/ThemeContext";
 
-export default function UnreadBadge({ count, style }: { count: number; style?: StyleProp<ViewStyle> }) {
+/** `row`: standing in a list's row (a group's, on both Trainer tabs), not on a
+ *  button's corner: bigger, so a "9+" reads at a glance, and a softer glow, so
+ *  it doesn't bleed over the row (user request, 2026-12-23). */
+export default function UnreadBadge({ count, size = "corner", style }: {
+  count: number;
+  size?: "corner" | "row";
+  style?: StyleProp<ViewStyle>;
+}) {
+  const { isDark } = useTheme();
   if (count <= 0) return null;
   const label = count > 9 ? "9+" : String(count);
+  const row = size === "row";
   return (
     <View
-      style={[styles.badge, style]}
+      style={[styles.badge, row && [styles.rowBadge, haloGlow(DANGER_BRIGHT, 0.3, 3, isDark)], style]}
       accessibilityRole="text"
       accessibilityLabel={`${count} unread`}
     >
-      <Text style={styles.text} numberOfLines={1}>{label}</Text>
+      <Text style={row ? styles.rowText : styles.text} numberOfLines={1}>{label}</Text>
     </View>
   );
 }
@@ -38,4 +48,12 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   text: { color: "#fff", fontFamily: FontFamily.bold, fontSize: 11, lineHeight: 14 },
+  rowBadge: { minWidth: 24, height: 24, borderRadius: 12, paddingHorizontal: 7 },
+  // Its own line, no lineHeight: one under the font's own (13pt Nunito's is
+  // 17.7) has iOS cut the line and the number sat off the middle (user
+  // report, 2026-12-23). Flexbox centres the whole line; Nunito's digits sit
+  // 0.3pt above its middle (ascender 1011, descender 353, cap height 705 per
+  // 1000: (1011 - 705 / 2 - (1011 + 353) / 2) * 13 / 1000), so they come down
+  // that much.
+  rowText: { color: "#fff", fontFamily: FontFamily.bold, fontSize: 13, textAlign: "center", includeFontPadding: false, transform: [{ translateY: 0.3 }] },
 });

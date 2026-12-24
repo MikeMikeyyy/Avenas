@@ -3029,12 +3029,12 @@ async function groupBoard(db: PGlite, as: (uid: string | null) => Promise<unknow
   await db.query(`insert into public.blocks (blocker_id, blocked_id, name) values ($1, $2, 'Cole')`, [BLOCKER, COACH]);
   // Sections above run older migrations again, send_expo_push among them: this
   // build's back in its place.
-  const files = ["0081", "0082", "0083", "0084"].map(n => migrationFiles().find(f => f.startsWith(n))!);
+  const files = ["0081", "0082", "0083", "0084", "0085", "0086"].map(n => migrationFiles().find(f => f.startsWith(n))!);
   for (const f of files) await db.exec(readMigration(f));
   await db.query(`delete from public._pushes`);
 
   type Line = { id: string; name: string | null; weeks: number | null; days: number | null; cycleDays: number | null };
-  type Program = Line & { startsOn: string | null; joined: string[]; cancelledAt: string | null; stillOn: string | null };
+  type Program = Line & { startsOn: string | null; joined: string[]; declined: string[]; cancelledAt: string | null; stillOn: string | null };
   type Poll = { options: string[]; programs: (Line | null)[]; votes: number[]; voters: string[][]; mine: number | null; closesAt: string | null; closedAt: string | null; open: boolean };
   type Post = {
     id: string; kind: string; body: string; pinned: boolean; createdAt: string; editedAt: string | null;
@@ -3042,10 +3042,10 @@ async function groupBoard(db: PGlite, as: (uid: string | null) => Promise<unknow
   };
   type Answer<T> = { v: T; error: string | null };
   /** One of the board's functions, as someone, through the API's own role. A
-   *  post, a join or a vote waits for the clock to move on first: this database's goes
+   *  post, a join, a vote or a decline waits for the clock to move on first: this database's goes
    *  in whole milliseconds, and two on the same one have no order between them. */
   const call = async <T,>(uid: string | null, fn: string, args: [string, unknown][], role: "authenticated" | "anon" = "authenticated"): Promise<Answer<T>> => {
-    if (/^(create_group_|join_group_|vote_group_)/.test(fn)) await new Promise(next => setTimeout(next, 3));
+    if (/^(create_group_|join_group_|vote_group_|decline_group_)/.test(fn)) await new Promise(next => setTimeout(next, 3));
     await as(uid);
     await db.exec(`set role ${role}`);
     try {
@@ -3094,7 +3094,7 @@ async function groupBoard(db: PGlite, as: (uid: string | null) => Promise<unknow
   eq([first.error, first.v?.body, first.v?.author.name, first.v?.pinned, first.v?.program, first.v?.poll],
     [null, "Gym's shut Thursday.", "Olive", false, null, null], "board: the owner posts a message, trimmed, and gets it back as it stands");
   const prog = await post(COACH, { body: "Start light in week 1.", program: block, programId: "p1", startsOn: "2027-01-04", pin: true });
-  eq(prog.v?.program, { id: "p1", name: "Strength Block", weeks: 8, days: 4, cycleDays: 7, startsOn: "2027-01-04", joined: [], cancelledAt: null, stillOn: null },
+  eq(prog.v?.program, { id: "p1", name: "Strength Block", weeks: 8, days: 4, cycleDays: 7, startsOn: "2027-01-04", joined: [], declined: [], cancelledAt: null, stillOn: null },
     "board: a trainer of the group posts a program, its line read off the program itself");
   eq(prog.v?.pinned, true, "board: ...pinned as it's posted");
   eq((await post(COACH, { body: "", program: block, programId: "p9" })).error, null, "board: a program alone is a post");
@@ -3136,11 +3136,13 @@ async function groupBoard(db: PGlite, as: (uid: string | null) => Promise<unknow
     group_post_joins: `insert into public.group_post_joins (post_id, user_id) values ('${PROG}', '${OWNER}')`,
     group_poll_votes: `insert into public.group_poll_votes (post_id, user_id, choice) values ('${PROG}', '${OWNER}', 0)`,
     group_poll_programs: `insert into public.group_poll_programs (post_id, choice, program, program_id) values ('${PROG}', 1, '{}', 'p')`,
+    group_post_declines: `insert into public.group_post_declines (post_id, user_id) values ('${PROG}', '${OWNER}')`,
   };
   // Something in each to find: an empty table reads the same locked or open.
   await db.query(`insert into public.group_post_joins (post_id, user_id) values ($1, $2)`, [PROG, PAL]);
   await db.query(`insert into public.group_poll_votes (post_id, user_id, choice) values ($1, $2, 0)`, [PROG, PAL]);
   await db.query(`insert into public.group_poll_programs (post_id, choice, program, program_id) values ($1, 0, '{}', 'p')`, [PROG]);
+  await db.query(`insert into public.group_post_declines (post_id, user_id) values ($1, $2)`, [PROG, PAL]);
   for (const [table, insert] of Object.entries(straightIn)) {
     await as(OWNER);
     await db.exec("set role authenticated");
@@ -3152,6 +3154,7 @@ async function groupBoard(db: PGlite, as: (uid: string | null) => Promise<unknow
   await db.query(`delete from public.group_post_joins`);
   await db.query(`delete from public.group_poll_votes`);
   await db.query(`delete from public.group_poll_programs`);
+  await db.query(`delete from public.group_post_declines`);
 
   // Pinned: one at a time, by whoever coaches the group.
   eq((await act(OWNER, "pin_group_post", NOTE, ["p_pinned", true])).v?.pinned, true, "board: the owner pins another");
@@ -3160,10 +3163,30 @@ async function groupBoard(db: PGlite, as: (uid: string | null) => Promise<unknow
     refused(await act(ME, "pin_group_post", PROG, ["p_pinned", true]), /not_group_trainer/),
     refused(await act(OUTSIDER, "pin_group_post", PROG, ["p_pinned", true]), /post_gone/),
   ], [true, true], "board: a member pins nothing, and to anyone outside it isn't there");
-  eq((await act(COACH, "pin_group_post", NOTE, ["p_pinned", false])).v?.pinned, false, "board: a trainer takes a pin off, whoever put it on");
+  // A post's pin is whoever put it up's and the owner's, and only the owner
+  // pins over someone else's (0085).
+  const pinsNow = async () => (await board(ME))?.posts.filter(p => p.pinned).map(p => p.id);
+  eq([
+    refused(await act(COACH, "pin_group_post", NOTE, ["p_pinned", false]), /not_your_post/),
+    refused(await act(COACH, "pin_group_post", PROG, ["p_pinned", true]), /pin_taken/),
+    refused(await post(COACH, { body: "Over the top", pin: true }), /pin_taken/),
+    await pinsNow(),
+  ], [true, true, true, [NOTE]], "board: a trainer takes no pin off someone else's post, nor pins over it, as a post goes up or after, and it stays");
+  eq((await board(ME))?.posts.length, 2, "board: ...the post refused its pin not going up without it");
+  eq((await act(OWNER, "pin_group_post", NOTE, ["p_pinned", false])).v?.pinned, false, "board: the owner takes their own pin off");
   await act(COACH, "pin_group_post", PROG, ["p_pinned", true]);
   await act(COACH, "pin_group_post", PROG, ["p_pinned", true]);
-  eq((await board(ME))?.posts.filter(p => p.pinned).map(p => p.id), [PROG], "board: pinning the pinned one again is harmless");
+  eq(await pinsNow(), [PROG], "board: pinning the pinned one again is harmless");
+  const overMine = await post(COACH, { body: "Over my own", pin: true });
+  eq([overMine.error, await pinsNow()], [null, [overMine.v?.id]], "board: a trainer pins over their own");
+  await act(COACH, "pin_group_post", PROG, ["p_pinned", true]);
+  await db.query(`update public.group_members set role = 'member' where group_id = $1 and user_id = $2`, [G, COACH]);
+  eq([refused(await act(COACH, "pin_group_post", PROG, ["p_pinned", false]), /not_group_trainer/), await pinsNow()], [true, [PROG]],
+    "board: ...while they coach the group: a plain member again, theirs stays up");
+  await db.query(`update public.group_members set role = 'trainer' where group_id = $1 and user_id = $2`, [G, COACH]);
+  eq([(await act(OWNER, "pin_group_post", overMine.v.id, ["p_pinned", true])).error, (await act(OWNER, "pin_group_post", PROG, ["p_pinned", true])).error, await pinsNow()],
+    [null, null, [PROG]], "board: the owner pins anyone's over anyone's");
+  await act(COACH, "delete_group_post", overMine.v.id);
 
   // Edited by its author alone.
   const edited = await act(COACH, "edit_group_post", PROG, ["p_body", " Start lighter. "], ["p_starts_on", "2027-01-11"]);
@@ -3196,6 +3219,48 @@ async function groupBoard(db: PGlite, as: (uid: string | null) => Promise<unknow
     "board: ...nor whoever has blocked me, and everyone else's reads whole");
   await db.query(`delete from public.blocks where blocker_id = $1`, [PAL]);
   eq((await act(PAL, "leave_group_post", PROG)).v?.program?.joined, [ME, COACH, OWNER], "board: they say they're not doing it after all");
+
+  // Declining it (0085): seen by whoever put it up and the group's owner and
+  // trainers, by each the one of their own, and never across a block.
+  await pushed();
+  const declines = (uid: string | null, pid: string, declined = true) => act(uid, "decline_group_post", pid, ["p_declined", declined]);
+  const declinedBy = async (uid: string, pid: string) => (await on(uid, pid))?.program?.declined;
+  const palSays = await declines(PAL, PROG);
+  eq([palSays.error, palSays.v?.program?.declined, palSays.v?.program?.joined], [null, [PAL], [ME, COACH, OWNER]], "decline: a member declines it, and reads it back");
+  const OPROG = (await post(OWNER, { body: "", program: { ...block, name: "Owner's Block" }, programId: "p5" })).v.id;
+  await declines(PAL, OPROG);
+  await declines(BLOCKER, OPROG);
+  eq([await declinedBy(OWNER, OPROG), await declinedBy(COACH, OPROG), await declinedBy(ME, OPROG), await declinedBy(PAL, OPROG), await declinedBy(COACH, PROG), await declinedBy(OWNER, PROG), await declinedBy(ME, PROG)],
+    [[PAL, BLOCKER], [PAL], [], [PAL], [PAL], [PAL], []],
+    "decline: whoever put it up, the owner and a trainer see who, the first to first, never someone on the other side of a block; another member sees none, each sees their own");
+  eq([
+    refused(await declines(OWNER, OPROG), /own_program/), refused(await declines(COACH, PROG), /own_program/),
+    refused(await declines(ME, PROG), /program_joined/),
+    refused(await declines(ME, NOTE), /no program/),
+    refused(await declines(INVITEE, PROG), /post_gone/), refused(await declines(OUTSIDER, PROG), /post_gone/), refused(await declines(BLOCKER, PROG), /post_gone/),
+    refused(await declines(null, PROG), /not authenticated/),
+    refused(await call(null, "decline_group_post", [["p_post", PROG], ["p_declined", true]], "anon"), /permission denied/),
+  ], Array(9).fill(true), "decline: never on your own, nor one you're doing (you leave it first), nor a message, nor from outside the group, past a block or signed out");
+  eq([(await declines(PAL, PROG)).v?.program?.declined, (await declines(PAL, PROG, false)).v?.program?.declined, (await declines(PAL, PROG, false)).error],
+    [[PAL], [], null], "decline: once however many taps, and taken back, however many times");
+  await declines(PAL, PROG);
+  const palIn = await act<{ post: Post }>(PAL, "join_group_post", PROG);
+  eq([palIn.v?.post.program?.declined, palIn.v?.post.program?.joined, await declinedBy(OWNER, PROG)], [[], [ME, COACH, OWNER, PAL], []],
+    "decline: joining it afterwards takes it back (Join stays on the card)");
+  await act(PAL, "leave_group_post", PROG);
+  // One I joined and stopped doing (another program made active, 0084) is left
+  // behind for good by a decline: making mine active again doesn't put me back.
+  await act(ME, "join_group_post", OPROG);
+  await call(ME, "switch_group_program", [["p_author", OWNER], ["p_program_id", "p5"], ["p_doing", false]]);
+  eq([(await declines(ME, OPROG)).v?.program?.joined, await declinedBy(OWNER, OPROG)], [[], [PAL, BLOCKER, ME]], "decline: one I've switched away from can be declined");
+  await call(ME, "switch_group_program", [["p_author", OWNER], ["p_program_id", "p5"], ["p_doing", true]]);
+  eq([(await on(OWNER, OPROG))?.program?.joined, await declinedBy(ME, OPROG)], [[], [ME]], "decline: ...and making my copy active again doesn't put me back on it");
+  await db.query(`delete from public.group_members where group_id = $1 and user_id = $2`, [G, PAL]);
+  await db.query(`insert into public.group_members (group_id, user_id, accepted_at) values ($1, $2, now())`, [G, PAL]);
+  eq([await declinedBy(OWNER, OPROG), await declinedBy(PAL, OPROG)], [[BLOCKER, ME], []], "decline: leaving the group takes your declines with it");
+  eq(await rang(), [], "decline: nobody's phone rings for one");
+  await act(OWNER, "delete_group_post", OPROG);
+  eq((await db.query(`select 1 from public.group_post_declines where post_id = $1`, [OPROG])).rows.length, 0, "decline: a post deleted takes its declines with it");
   const again = await post(COACH, { body: "Round two", program: block, programId: "p1" });
   await act(ME, "join_group_post", again.v.id);
   const other = await post(COACH, { body: "Another", program: { ...block, name: "Other" }, programId: "p3" });
@@ -3382,7 +3447,7 @@ async function groupBoard(db: PGlite, as: (uid: string | null) => Promise<unknow
   // Whatever an author's phone sends, the group's board still reads.
   const junk = await post(COACH, { program: { name: { a: 1 }, totalWeeks: "lots", trainingDays: {}, cycleDays: null }, programId: "p1" });
   eq([junk.error, (await on(ME, junk.v.id))?.program],
-    [null, { id: "p1", name: '{"a": 1}', weeks: null, days: null, cycleDays: null, startsOn: null, joined: [], cancelledAt: null, stillOn: null }], "board: a program that isn't one can't fail the board");
+    [null, { id: "p1", name: '{"a": 1}', weeks: null, days: null, cycleDays: null, startsOn: null, joined: [], declined: [], cancelledAt: null, stillOn: null }], "board: a program that isn't one can't fail the board");
   eq(refused(await post(COACH, { program: { ...block, padding: "x".repeat(1_500_000) }, programId: "p1" }), /group_posts_program_size/), true, "board: nor one the size of a film");
 
   const clear = () => db.query(`delete from public.group_posts where group_id = $1`, [G]);
@@ -3482,6 +3547,8 @@ async function groupBoard(db: PGlite, as: (uid: string | null) => Promise<unknow
     [null, true, true, [ME, PAL, COACH], "Go"], "cancel: the owner stops a trainer's; it keeps its place, and everyone on it");
   eq((await cancel(COACH, OLD)).v?.program?.cancelledAt, stopped.v?.program?.cancelledAt, "cancel: stopped again, it stopped when it did");
   eq(refused(await act(OWNER, "join_group_post", OLD), /program_cancelled/), true, "cancel: nobody joins it now");
+  eq([refused(await act(OWNER, "decline_group_post", OLD, ["p_declined", true]), /program_stopped/), (await act(OWNER, "decline_group_post", OLD, ["p_declined", false])).error],
+    [true, null], "cancel: ...nor declines it, though a decline from before can still be taken back");
   eq([await stillOn(ME, OLD), await stillOn(ME, side)], [null, null], "cancel: nothing's asked on it, nor on one put up before it that isn't in its place");
   eq(await rang(), [], "cancel: nobody's phone rings");
 
@@ -3600,6 +3667,28 @@ async function groupBoard(db: PGlite, as: (uid: string | null) => Promise<unknow
   await switched(ME, "p1", false);
   eq([lastDay, await joinedOn(DID)], [[], [ME]], "switch: one the group has been through keeps whoever did it");
 
+  // Saying I'm not doing it is stopping, as a switch is (0086): off it for
+  // everyone, and back where I was once my copy's made active again.
+  await clear();
+  const SAYS = await running(block, "p1", ME, PAL);
+  await pushed();
+  eq([(await act(ME, "leave_group_post", SAYS)).v?.program?.joined, await joinedOn(SAYS)], [[PAL], [PAL]],
+    "leave: saying I'm not doing it takes me off it, for everyone");
+  await switched(ME, "p1", true);
+  eq(await joinedOn(SAYS), [ME, PAL], "leave: ...and making my copy active again puts me back, where I was");
+  await act(ME, "leave_group_post", SAYS);
+  await act(ME, "join_group_post", SAYS);
+  eq(await joinedOn(SAYS), [ME, PAL], "leave: ...as Join does");
+  await act(OWNER, "leave_group_post", SAYS);
+  await switched(OWNER, "p1", true, COACH);
+  eq(await joinedOn(SAYS), [ME, PAL], "leave: nobody who never joined is put on it by saying so first");
+  await act(ME, "leave_group_post", SAYS);
+  await act(ME, "decline_group_post", SAYS, ["p_declined", true]);
+  await switched(ME, "p1", true);
+  eq([await joinedOn(SAYS), (await on(COACH, SAYS))?.program?.declined], [[PAL], [ME]],
+    "leave: a decline after it is for good: my copy made active doesn't put me back");
+  eq(await rang(), [], "leave: ...and none of it rang a phone");
+
   // A trainer the owner blocks goes, their posts with them.
   await db.query(`delete from public.group_posts where group_id = $1`, [G]);
   const kept = await post(OWNER, { body: "Owner's" });
@@ -3635,11 +3724,11 @@ async function groupBoard(db: PGlite, as: (uid: string | null) => Promise<unknow
         and (p.proname like '%board%' or p.proname like '%group_post%' or p.proname like '%group_poll%' or p.proname like '%_group_program' or p.proname in ('send_expo_push', 'limit_open_polls'))
       order by 1`)).rows;
   const INSIDE = [
-    "board_post", "board_program", "board_program_ends", "board_undecided", "board_writer", "held_board_post", "leave_group_board",
+    "board_pin_free", "board_post", "board_program", "board_program_ends", "board_undecided", "board_writer", "held_board_post", "leave_group_board",
     "limit_open_polls", "notify_group_board", "runs_group_poll", "send_expo_push", "tidy_group_board",
   ];
   const APP = [
-    "cancel_group_program", "get_group_poll_program", "keep_group_program", "close_group_poll", "create_group_poll", "create_group_post", "delete_group_post", "edit_group_post", "get_group_board", "get_group_post",
+    "cancel_group_program", "get_group_poll_program", "keep_group_program", "close_group_poll", "create_group_poll", "create_group_post", "decline_group_post", "delete_group_post", "edit_group_post", "get_group_board", "get_group_post",
     "join_group_post", "leave_group_post", "leave_group_program", "pin_group_post", "set_group_poll_end", "switch_group_program", "vote_group_poll",
   ];
   eq(ofBoard.map(f => f.name).sort(), [...INSIDE, ...APP].sort(), "board: its functions are these, each one the app's or nobody's");

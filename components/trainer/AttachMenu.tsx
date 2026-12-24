@@ -9,7 +9,8 @@
 // itself is components/GlassMenu.tsx, which the Workout tab's + opens too.
 
 import type { ReactNode } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { Pressable } from "../Touchables";
 
 import GlassMenu from "../GlassMenu";
 

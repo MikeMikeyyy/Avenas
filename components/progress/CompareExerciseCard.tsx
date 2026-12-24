@@ -10,7 +10,8 @@
 // decision, 2026-10-14). Each record opens its workout, and the name the
 // exercise's screen.
 
-import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+import { View, Text, StyleSheet } from "react-native";
+import { TouchableOpacity } from "../Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
@@ -261,7 +262,7 @@ export default function CompareExerciseCard({ lift, slots, names, prs, metric: p
             </View>
           )}
 
-          <SegmentedControl<ExerciseMetricKey>
+          <SegmentedControl<ExerciseMetricKey> glass
             options={assisted ? ASSISTED_METRIC_OPTIONS : EXERCISE_METRIC_OPTIONS}
             value={metric}
             onChange={onMetricChange}

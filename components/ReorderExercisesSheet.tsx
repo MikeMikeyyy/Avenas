@@ -20,7 +20,8 @@
 // row's place, so the list redraws once per place, not once per frame.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Alert, Animated, StyleSheet, Text, TouchableOpacity, View, type GestureResponderEvent } from "react-native";
+import { Alert, Animated, StyleSheet, Text, View, type GestureResponderEvent } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import * as Haptics from "expo-haptics";
 import Svg, { Path } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
@@ -286,7 +287,7 @@ export function ReorderExerciseList<T>({ items, keyOf, nameOf, metaOf, onReorder
   );
 }
 
-export default function ReorderExercisesSheet<T>({ visible, subtitle, closeOnRemove = false, onClose, onChange, onRemove, ...list }: Omit<ReorderExerciseListProps<T>, "onDragStateChange" | "onChange" | "onRemove"> & {
+export default function ReorderExercisesSheet<T>({ visible, subtitle, closeOnRemove = false, onBack, onClose, onChange, onRemove, ...list }: Omit<ReorderExerciseListProps<T>, "onDragStateChange" | "onChange" | "onRemove"> & {
   /** Change and Remove, required on the exercises' own sheet. */
   onChange: (item: T, index: number) => void;
   onRemove: (item: T, index: number) => void;
@@ -297,6 +298,10 @@ export default function ReorderExercisesSheet<T>({ visible, subtitle, closeOnRem
    *  by collapsing its card (the Workout tab, the Journal's workout page): the
    *  collapse is seen, and nothing is reordered under it while it runs. */
   closeOnRemove?: boolean;
+  /** Opened from an exercise's ··· pop-up (Re-order): the sheet's back at its
+   *  top left slides it away and opens that pop-up again (user request,
+   *  2026-12-23). Without it there's the X alone. */
+  onBack?: () => void;
   onClose: () => void;
 }) {
   const { isDark } = useTheme();
@@ -339,6 +344,7 @@ export default function ReorderExercisesSheet<T>({ visible, subtitle, closeOnRem
     <SimpleSheet
       visible={visible}
       onClose={closed}
+      onStepBack={onBack ? close => { after.current = onBack; close(); } : undefined}
       scrollEnabled={!dragging}
       footer={close => (
         <View style={styles.doneRow}>
@@ -347,14 +353,14 @@ export default function ReorderExercisesSheet<T>({ visible, subtitle, closeOnRem
       )}
       over={guideShown ? (
         <GuideOverlay onClose={doneWithGuide}>
-          <GuideTitle>Move your exercises</GuideTitle>
+          <GuideTitle>Re-order your exercises</GuideTitle>
           <GuideBody>
             Hold the left side of a row (its lines, number or name) and drag it up or down to change the order.
           </GuideBody>
           <GuideDemo>
             <View style={[styles.demoRow, { backgroundColor: t.field }]}>
               <DragHandleIcon color={t.ts} />
-              <NumberBadge n={1} isDark={isDark} size={28} />
+              <NumberBadge n={1} isDark={isDark} size={28} flat />
               <Text style={[styles.demoName, { color: t.tp }]}>Bench Press</Text>
               <Ionicons name="swap-vertical" size={18} color={ACCT} />
             </View>
@@ -366,7 +372,7 @@ export default function ReorderExercisesSheet<T>({ visible, subtitle, closeOnRem
       {close => (
         <>
           <View style={[styles.header, { borderBottomColor: t.sheetLine }]}>
-            <Text style={[styles.title, { color: t.tp }]}>Reorder Exercises</Text>
+            <Text style={[styles.title, { color: t.tp }]}>Re-order Exercises</Text>
             {subtitle ? <Text style={[styles.subtitle, { color: t.ts }]} numberOfLines={1}>{subtitle}</Text> : null}
           </View>
           <View style={styles.listWrap}>

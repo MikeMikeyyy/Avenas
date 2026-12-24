@@ -21,8 +21,9 @@
 // (glass draws wrongly under a fading parent): they grow in and shrink away,
 // while the blur fades on a layer of its own.
 
-import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { View, Text, StyleSheet, Pressable, Keyboard } from "react-native";
+import { Fragment, type ReactNode, useCallback, useEffect, useState } from "react";
+import { View, Text, StyleSheet, Keyboard } from "react-native";
+import { Pressable } from "../Touchables";
 import Reanimated, {
   Easing, FadeIn, Keyframe, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming,
 } from "react-native-reanimated";
@@ -66,6 +67,8 @@ const MENU_W = 240;
 const ROW_H = 48;
 const TIME_H = 34;
 const MENU_PAD = 8;
+/** The line between two rows. */
+const LINE_H = 1;
 const MENU_RADIUS = 26;
 /** The least of a long message left showing, cut at its foot, when the rest
  *  takes the screen. */
@@ -136,7 +139,7 @@ export default function MessageHoldMenu({
   // it or the menu under it would leave the screen (or run under the keys);
   // one too long for both keeps its top and is cut at its foot.
   const above = canReact ? BAR_H + GAP : 0;
-  const menuH = MENU_PAD * 2 + TIME_H + items.length * ROW_H;
+  const menuH = MENU_PAD * 2 + TIME_H + items.length * ROW_H + Math.max(0, items.length - 1) * LINE_H;
   const below = picking ? 0 : GAP + menuH;
   const top = insets.top + EDGE;
   const bottom = area.height - Math.max(keyboard, insets.bottom) - EDGE;
@@ -278,12 +281,15 @@ export default function MessageHoldMenu({
             <Reanimated.View entering={GROW_MENU} style={[styles.menu, GLASS ? null : [styles.solid, { backgroundColor: t.nav }]]}>
               <SheetGlass radius={MENU_RADIUS} />
               <Text style={[styles.time, { color: t.ts }]} numberOfLines={1}>{sentAt}</Text>
-              {items.map(item => {
+              {items.map((item, i) => {
                 const color = item.tone === "delete" ? DANGER_BRIGHT : item.tone === "report" ? dangerTextColor(isDark) : t.tp;
                 const faded = item.needsConnection && offline;
                 return (
+                  <Fragment key={item.key}>
+                  {/* A line between the options, a sheet's (user request,
+                      2026-12-23). */}
+                  {i > 0 ? <View style={[styles.line, { backgroundColor: t.sheetLine }]} /> : null}
                   <Pressable
-                    key={item.key}
                     onPress={() => press(item)}
                     style={({ pressed }) => [styles.row, pressed && { backgroundColor: t.div }]}
                     accessibilityRole="button"
@@ -294,6 +300,7 @@ export default function MessageHoldMenu({
                       <Text style={[styles.label, { color }]} numberOfLines={1}>{item.label}</Text>
                     </View>
                   </Pressable>
+                  </Fragment>
                 );
               })}
             </Reanimated.View>
@@ -318,6 +325,7 @@ const styles = StyleSheet.create({
 
   menuAt:     { position: "absolute", width: MENU_W },
   menu:       { paddingVertical: MENU_PAD, borderRadius: MENU_RADIUS },
+  line:       { height: LINE_H, marginHorizontal: 20 },
   // Below iOS 26 (no glass): the raised fill, lifted off the blur.
   solid:      { ...PILL_SHADOW, shadowOpacity: 0.18, shadowRadius: 12 },
   time:       { height: TIME_H, paddingHorizontal: 20, paddingTop: 8, fontFamily: FontFamily.semibold, fontSize: 13 },

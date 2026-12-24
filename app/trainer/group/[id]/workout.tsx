@@ -4,6 +4,9 @@
 // through after Finish (components/story/WorkoutStoryView.tsx), told from
 // what they shared (utils/workoutStory.ts storyOf), who it was at the top. The
 // sharer's own has Remove from Group, which takes it out of this group alone.
+// Its buttons are glass, as the pages after Finish have theirs, and the app's
+// dark ones on this page dark in both themes (components/story/
+// StoryButtons.tsx; user request, 2026-12-23), the back button's too.
 //
 // It reads the group page's copy (utils/groupPage.ts), as See all does, so it
 // opens at once; a workout not in it (opened before the page had it) is read
@@ -14,14 +17,15 @@ import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { Ionicons } from "@expo/vector-icons";
 
 import Avatar from "../../../../components/Avatar";
 import BackButton, { BACK_LEFT, BACK_SIZE, BACK_TOP } from "../../../../components/BackButton";
+import TrashIcon from "../../../../components/TrashIcon";
 import WorkoutStoryView from "../../../../components/story/WorkoutStoryView";
 import { StoryButtonRow, StoryPill } from "../../../../components/story/StoryButtons";
 import { FontFamily, STORY } from "../../../../constants/theme";
 import { useAuth } from "../../../../contexts/AuthContext";
+import { DarkHere } from "../../../../contexts/ThemeContext";
 import { useUnit } from "../../../../contexts/UnitContext";
 import { usePageStatusBar } from "../../../../hooks/usePageStatusBar";
 import { fetchGroupWins, unshareWorkout } from "../../../../lib/groupWins";
@@ -100,7 +104,8 @@ export default function GroupWorkoutScreen() {
       {isMe ? (
         <StoryPill
           label="Remove from Group"
-          icon={<Ionicons name="trash-outline" size={18} color={STORY.ink} />}
+          danger
+          icon={ink => <TrashIcon size={18} color={ink} />}
           onPress={remove}
           needsConnection
           disabled={removing}
@@ -142,7 +147,9 @@ export default function GroupWorkoutScreen() {
           <Text style={styles.whoWhen}>{winWhen(shown.earnedAt, new Date())}</Text>
         </View>
       ) : null}
-      <BackButton />
+      <DarkHere>
+        <BackButton />
+      </DarkHere>
     </View>
   );
 }

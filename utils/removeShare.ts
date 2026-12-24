@@ -1,7 +1,8 @@
 // utils/removeShare.ts
 //
 // The confirm a trainer sees when taking back a program they sent, and the one
-// the person they sent it to sees when they remove it (removeReceivedWords).
+// the person they sent it to sees when they decline it or take it off their
+// list (removeReceivedWords).
 //
 // It's the same decision on four screens (the hub's "Programs You've Sent", a
 // group's "Programs Sent", one client's page, and the program view), so the
@@ -18,6 +19,8 @@
 //                       is the thing the tap is actually about.
 //
 // Pure string building: no RN imports, so it can be checked by a script.
+
+import { declineWords } from "./chatPrograms";
 
 export type RemoveSharePrompt = {
   title: string;
@@ -71,23 +74,26 @@ export function removeShareConfirm({ programName, recipients, total, accepted }:
 }
 
 /**
- * The other end: Remove on a program sent TO me (a gym user's Programs page, a
- * trainer's TO ACCEPT, a group's Programs page). Accepted, it only leaves the
- * list, and my copy stays. Not accepted, I'm turning it down, and whoever sent
- * it sees that (user request, 2026-11-06: it read Pending to them for good)
- * until they send an update, which brings it back.
+ * The other end: a program sent TO me (a gym user's Programs page, a trainer's
+ * TO ACCEPT, a group's Programs page). Accepted, its bin only takes it off the
+ * list, and my copy stays. Not accepted, its card says Decline (user request,
+ * 2026-12-24: it was the bin, Remove): I'm turning it down, and whoever sent it
+ * sees that (user request, 2026-11-06: it read Pending to them for good) until
+ * they send an update, which brings it back. Those are a chat's Decline's
+ * words, and View Program's (declineWords). `action` is the red button's
+ * word, and what a failure says it couldn't do.
  */
 export function removeReceivedWords({ programName, accepted, sender }: {
   programName: string;
   accepted: boolean;
   /** Who sent it, to start a sentence: "Jordan", "Your trainer". */
   sender: string;
-}): { title: string; body: string } {
+}): { title: string; body: string; action: "Remove" | "Decline" } {
+  if (!accepted) return { ...declineWords(programName, sender), action: "Decline" };
   return {
     title: "Remove Program",
-    body: accepted
-      ? `Remove "${programName}" from this list? It stays in your programs.`
-      : `Remove "${programName}" without accepting it? ${sender} will see you didn't take it. It comes back if they send an update.`,
+    body: `Remove "${programName}" from this list? It stays in your programs.`,
+    action: "Remove",
   };
 }
 

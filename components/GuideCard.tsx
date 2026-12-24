@@ -10,7 +10,8 @@
 // layer of its own: glass draws wrongly under a fading parent.
 
 import type { ReactNode } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import Reanimated, { Easing, FadeIn, Keyframe } from "react-native-reanimated";
 import NeuCard from "./NeuCard";
 import GlassButton, { GLASS } from "./GlassButton";

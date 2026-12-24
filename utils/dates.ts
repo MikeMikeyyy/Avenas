@@ -143,6 +143,40 @@ export function fmtDayDate(ymd: string, now: Date = new Date()): string | null {
 }
 
 /**
+ * When an earlier day (`then`) was, seen from a later one (`on`), both
+ * "YYYY-MM-DD": under a rep PR, when the best it beat was last done ("Up from
+ * 8 reps last week", user request, 2026-12-23). In words for the four weeks
+ * before, the date after that ("on 3 Nov", with its year when it isn't `on`'s).
+ * Seen from today (`on` is `today`): "earlier today", "yesterday", "on
+ * Monday", "last week", "2 weeks ago". From a day gone by, so a session's page
+ * in the Journal reads right whenever it's opened: "earlier that day", "the
+ * day before", "3 days before", "the week before", "2 weeks before". Weeks
+ * are whole weeks gone (7 to 13 days is last week). Null when either isn't
+ * that shape; the date when `then` is after `on`.
+ */
+export function fmtDayBefore(then: string, on: string, today: string): string | null {
+  const days = daysBetweenYMD(then, on);
+  const d = fromYMD(then);
+  const o = fromYMD(on);
+  if (days === null || !d || !o) return null;
+  if (days < 0 || days >= 28) {
+    const year = d.getFullYear() === o.getFullYear() ? "" : ` ${d.getFullYear()}`;
+    return `on ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}${year}`;
+  }
+  const weeks = Math.floor(days / 7);
+  if (on === today) {
+    if (days === 0) return "earlier today";
+    if (days === 1) return "yesterday";
+    if (days < 7) return `on ${DAY_FULL[d.getDay()]}`;
+    return weeks === 1 ? "last week" : `${weeks} weeks ago`;
+  }
+  if (days === 0) return "earlier that day";
+  if (days === 1) return "the day before";
+  if (days < 7) return `${days} days before`;
+  return weeks === 1 ? "the week before" : `${weeks} weeks before`;
+}
+
+/**
  * Format an elapsed duration in seconds.
  * Matches the shipped semantics shared by home / workout / journal / workout-detail:
  *   45    -> "45s"

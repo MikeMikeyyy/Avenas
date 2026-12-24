@@ -10,7 +10,9 @@
 // set's number 1 → W → D → 1 with Settings' Drop Sets on (now on by default).
 // Then (2026-12-09): a program's set to failure, the builder's tap going
 // 1 → W → F → D → 1, its F on the Workout tab asking for that set's effort,
-// Failure the target.
+// Failure the target. Then (2026-12-23): the exercise sheet's numbers tap
+// 1 → W → D → 1 again, on every page, the last straight set kept, and on the
+// Workout tab a set made a warm-up going up among them and back.
 //
 // Run:  npx tsx scripts/verify-set-marks.ts
 // Exits non-zero if any assertion fails.
@@ -18,9 +20,9 @@
 import type { CompletedSet, CompletedWorkout, ProgramSet, SavedProgram } from "../constants/programs";
 import {
   badgeAfterTap, badgeInWords, countMarks, dropSetCount, dropSetFits, effortMark, effortPickOf, effortTargetOf, effortTargetText, effortValueText, isDropSet,
-  isFailureSet, kindAfterTap, kindInWords, kindOf, marksFor, marksInWords, marksLine, normalRpe, prescribesDrop, prescribesEffort, prescribesFailure,
-  setTargetText, toFailureAt,
-  asWarmUp, programSetsForRows, ratingAsked, setLabels, withBadgeTapped, withDropSetAdded, withEffort, withEffortTarget, withKind, withoutDrop,
+  isFailureSet, kindAfterTap, kindInWords, kindOf, kindTapsOf, marksFor, marksInWords, marksLine, normalRpe, prescribesDrop, prescribesEffort, prescribesFailure,
+  setTargetText, tabKindTap, tabKindTapsOf, tapKindAt, toFailureAt, withKindTapped, withTabSetTapped,
+  asWarmUp, programSetsForRows, ratingAsked, setLabels, withBadgeTapped, withEffort, withEffortTarget, withKind, withoutDrop,
   withoutDropSets, withRatingAsked, withSetType, withStraightSetAdded,
 } from "../utils/setMarks";
 import { setsText } from "../utils/widgetSnapshot";
@@ -466,15 +468,18 @@ eq(targeted.map(x => x.rpe ?? null), [null, 8, 8], "Target Effort: on each strai
 eq([effortTargetOf(targeted), prescribesEffort(targeted), prescribesEffort(plan)], [8, true, false], "read back as one target");
 eq(effortTargetOf([{ type: "working", rpe: 7 }, { type: "working", rpe: 8 }]), "varies", "targets that differ: varies");
 eq(withEffortTarget(targeted, null).some(x => x.rpe !== undefined), false, "No Target takes them all off");
-const dropped = withDropSetAdded(targeted);
-eq(dropped.at(-1), { type: "working", drop: true, reps: "8" }, "Add Drop Set: one after the sets, with their reps and no target");
+// A drop set in the builder: the card's Add Set, then the new set's number
+// tapped 1 → W → F → D (its ··· menu adds none since 2026-12-23, user
+// request: the taps put one anywhere).
+const tappedThrice = (sets: ProgramSet[], idx: number) =>
+  [0, 1, 2].reduce(out => withBadgeTapped(out, idx, { drops: true, hold: false }), sets);
+const dropped = tappedThrice(withStraightSetAdded(targeted), targeted.length);
+eq([dropped.map(kindOf), dropped.at(-1)?.reps ?? null, dropped.at(-1)?.rpe ?? null], [["warmup", "working", "working", "drop"], "8", null],
+  "Add Set, then three taps on its number: a drop set after the sets, their reps and no target");
 eq([prescribesDrop(dropped), effortTargetOf(dropped)], [true, 8], "the drop set never counts against the target");
-const droppedTwice = withDropSetAdded(dropped.map((x, i) => (i === dropped.length - 1 ? { ...x, reps: "12" } : x)));
-eq([dropSetCount(droppedTwice), droppedTwice.at(-1)], [2, { type: "working", drop: true, reps: "12" }],
-  "a second tap: a second drop set, with the reps of the drop set before it");
-eq(dropSetCount(withDropSetAdded(withDropSetAdded(withDropSetAdded(targeted)))), 3, "three taps, three drop sets");
-eq(withDropSetAdded([{ type: "working", repMode: "range", repsMin: "8", repsMax: "12" }]).at(-1),
-  { type: "working", drop: true, repMode: "range", repsMin: "8", repsMax: "12" }, "a rep range carries into it");
+const droppedTwice = tappedThrice(withStraightSetAdded(dropped), targeted.length);
+eq([dropSetCount(droppedTwice), droppedTwice.map(kindOf)], [2, ["warmup", "working", "working", "drop", "drop"]],
+  "again: Add Set goes before the drop set, and its taps make it a second one");
 eq(withoutDropSets(droppedTwice), targeted, "made a timed hold: every drop set gone, the rest as they were");
 eq([effortTargetText(8, "rpe"), effortTargetText(8, "rir"), effortTargetText(undefined, "rpe")], ["RPE 8", "RIR 2", ""], "a target in words");
 
@@ -487,6 +492,7 @@ eq(withStraightSetAdded(droppedTwice).map(kindOf), ["warmup", "working", "workin
   "Add Set: before both drop sets the exercise ends with");
 eq(withStraightSetAdded(plan).at(-1), { type: "working", reps: "8" }, "Add Set with no drop set: at the end, as ever");
 eq(withStraightSetAdded([{ type: "warmup", reps: "10" }]).at(-1), { type: "working" }, "never a warm-up's numbers");
+
 const on = { drops: true, hold: false };
 const off = { drops: false, hold: false };
 const tappedToWarmup = withBadgeTapped(targeted, 2, on);
@@ -625,6 +631,87 @@ eq(told.includes("Barbell Bench Press 2 x 8 RPE 8, + 1 drop set (+1 warm-up)"), 
   eq(toldFailure.includes("Barbell Bench Press 2 x 8 RPE 8, 1 x 8 to failure (+1 warm-up)"), true, "Insights is told which sets go to failure");
   // The logged side keeps its own tap: no F on a logged set.
   eq(kindAfterTap([work("100", "8"), warm("80", "8")], 1, on), "drop", "a logged set's tap is still 1 → W → D → 1");
+}
+
+// ── The exercise sheet's numbers tap again (user request, 2026-12-23) ──
+{
+  const kinds = (sets: readonly Pick<CompletedSet, "type" | "drop">[]) => sets.map(s => kindOf(s));
+  // Where each set stands (Log Workout, a logged workout).
+  eq(kindTapsOf([work("100", "8"), work("100", "8"), work("100", "8")], on), [
+    { to: "warmup", stays: true }, { to: "warmup", stays: true }, { to: "warmup", stays: true },
+  ], "three straight sets: each taps to a warm-up, where it stands");
+  eq(tapKindAt([work("100", "8")], 0, on), null, "an exercise's only straight set keeps its number, as its − can't take it out");
+  eq(kindTapsOf([warm("60", "8"), work("100", "8")], on), [{ to: "working", stays: true }, null],
+    "a warm-up before the only straight set: back to a straight set; that set keeps its number");
+  eq(kindTapsOf([work("100", "8"), work("70", "10", { drop: true }), work("100", "8")], on).map(x => x?.to ?? null), [null, "working", "warmup"],
+    "the first straight set with a drop set after it and no other before it keeps its number; the drop set goes straight, the last set a warm-up");
+  eq(kindTapsOf([work("100", "8"), work("70", "10", { drop: true }), work("100", "8"), work("70", "10", { drop: true })], on).map(x => x?.to ?? null),
+    [null, "working", "warmup", "working"], "the second straight set can go: its drop set still drops from the first");
+  eq(kindTapsOf([work("70", "10", { drop: true }), work("100", "8"), work("100", "8")], on).map(x => x?.to ?? null), ["working", "warmup", "warmup"],
+    "a drop set already with none before it (an import's) is no reason to keep a set");
+  eq([tapKindAt([work("100", "8"), warm("60", "8"), work("100", "8")], 1, on), tapKindAt([work("100", "8"), warm("60", "8"), work("100", "8")], 1, off),
+    tapKindAt([work("100", "8"), warm("60", "8"), work("100", "8")], 1, { drops: true, hold: true }), tapKindAt([], 0, on)],
+    ["drop", "working", "working", null], "a warm-up after a straight set: a drop set, a straight set with Drop Sets off or on a hold; no set, nothing");
+  // Round the taps where it stands: its numbers kept, its effort gone with the warm-up.
+  const rated = [work("100", "8", { rpe: 8 }), work("95", "7", { rpe: 9 }), work("90", "6", { failure: true })];
+  const w = withKindTapped(rated, 1, on);
+  const d = withKindTapped(w, 1, on);
+  const back = withKindTapped(d, 1, on);
+  eq([kinds(w), kinds(d), kinds(back)], [["working", "warmup", "working"], ["working", "drop", "working"], ["working", "working", "working"]],
+    "1 → W → D → 1 where it stands");
+  eq(w[1], { type: "warmup", weight: "95", reps: "7", done: true }, "made a warm-up: its numbers and tick kept, its RPE gone");
+  eq([d[1].weight, d[1].reps, d[1].done, d[1].rpe ?? null, back[1].drop ?? null], ["95", "7", true, null, null], "a drop set, then straight: still its numbers");
+  eq([w[0], w[2], back[0], back[2]], [rated[0], rated[2], rated[0], rated[2]], "the sets round it never change");
+  eq(withKindTapped([work("100", "8")], 0, on), [work("100", "8")], "the only straight set tapped: nothing changes");
+  eq(setLabels(w), ["1", "W", "2"], "the sets after it renumbered");
+
+  // The Workout tab: its warm-ups first, each set's kind the list it's in.
+  type T = { id: string; weight: string; reps: string; done: boolean; drop?: true; rpe?: number; failure?: true; toRate?: true; fromWorking?: number };
+  const s = (id: string, more: Partial<T> = {}): T => ({ id, weight: "100", reps: "8", done: false, ...more });
+  const ids = (x: { warmup: readonly T[]; working: readonly T[] } | null) => x && [x.warmup.map(y => y.id + (y.drop ? "D" : "")), x.working.map(y => y.id + (y.drop ? "D" : ""))];
+  const start = { warmup: [] as T[], working: [s("a"), s("b", { done: true, rpe: 8, toRate: true }), s("c")] };
+  eq(tabKindTapsOf(start, on), [{ to: "warmup", stays: true }, { to: "warmup", stays: false }, { to: "warmup", stays: false }],
+    "the first set taps to a warm-up where it is; a later one goes up among the warm-ups");
+  const up = withTabSetTapped(start, "working", 1, on)!;
+  eq(ids(up), [["b"], ["a", "c"]], "set 2 made a warm-up goes up to the warm-ups");
+  eq(up.warmup[0], { id: "b", weight: "100", reps: "8", done: true, fromWorking: 1 }, "its numbers and tick kept, its RPE and open chips gone, its place among the working sets kept");
+  eq(tabKindTap(up, "warmup", 0, on), { to: "drop", stays: false }, "its next tap: a drop set from set 1, back where it was");
+  const down = withTabSetTapped(up, "warmup", 0, on)!;
+  eq(ids(down), [[], ["a", "bD", "c"]], "back between sets 1 and 3, a drop set");
+  eq("fromWorking" in down.working[1], false, "back among the working sets, it forgets where it was");
+  eq(tabKindTap(down, "working", 1, on), { to: "working", stays: true }, "a drop set taps straight, where it is");
+  const round = withTabSetTapped(down, "working", 1, on)!;
+  eq(ids(round), [[], ["a", "b", "c"]], "round the three, the sets as they began");
+  eq(round.working[1], { id: "b", weight: "100", reps: "8", done: true }, "with its numbers and tick, unrated");
+  // Drops off, or a timed hold: back a straight set.
+  eq([ids(withTabSetTapped(up, "warmup", 0, off)), ids(withTabSetTapped(up, "warmup", 0, { drops: true, hold: true }))],
+    [[[], ["a", "b", "c"]], [[], ["a", "b", "c"]]], "Drop Sets off, or a hold: it goes back a straight set");
+  // The first set, in place both ways.
+  const first = withTabSetTapped(start, "working", 0, on)!;
+  eq([ids(first), tabKindTap(first, "warmup", 0, on)], [[["a"], ["b", "c"]], { to: "working", stays: true }],
+    "set 1 a warm-up where it was, and back to set 1 where it is: nothing before it to drop from");
+  eq(ids(withTabSetTapped(first, "warmup", 0, on)), [[], ["a", "b", "c"]], "back as it began");
+  // A warm-up that was always one: the first working set.
+  const warmed = { warmup: [s("w1"), s("w2")], working: [s("a"), s("b")] };
+  eq(tabKindTapsOf(warmed, on).slice(0, 2), [{ to: "working", stays: false }, { to: "working", stays: true }],
+    "a warm-up always one becomes the first working set: below the others, or where it is as the last");
+  eq(ids(withTabSetTapped(warmed, "warmup", 0, on)), [["w2"], ["w1", "a", "b"]], "the first warm-up goes down past the second");
+  // The last straight set, and the drop set that drops from it.
+  eq([tabKindTap({ warmup: [], working: [s("a")] }, "working", 0, on), withTabSetTapped({ warmup: [], working: [s("a")] }, "working", 0, on)], [null, null],
+    "an exercise's only straight set keeps its number");
+  const dropped = { warmup: [] as T[], working: [s("a"), s("d", { drop: true }), s("b")] };
+  eq(tabKindTapsOf(dropped, on).map(x => x?.to ?? null), [null, "working", "warmup"], "the set a drop set drops from keeps its number while no other is before it");
+  // Where it was is kept within the sets there are now.
+  const far = { warmup: [s("x", { fromWorking: 5 })], working: [s("a")] };
+  eq(ids(withTabSetTapped(far, "warmup", 0, on)), [[], ["a", "xD"]], "a place past the end is the end");
+  eq(ids(withTabSetTapped({ warmup: [s("x", { fromWorking: Number.NaN })], working: [s("a")] }, "warmup", 0, on)), [[], ["x", "a"]], "a place that isn't one is the start");
+  eq([withTabSetTapped(start, "working", 7, on), withTabSetTapped(start, "warmup", 0, on), tabKindTap(start, "warmup", 0, on)], [null, null, null], "no such set: nothing");
+  // Finish keeps none of it, and the session saves the kinds as they were left.
+  const saved = completedExercises([{ id: "e1", name: "Barbell Bench Press", sets: [] }], { e1: { ...up, notes: "" } }, true, new Set());
+  eq(saved[0].sets.map(x => [x.type, x.weight, x.done, x.rpe ?? null, "fromWorking" in x]), [
+    ["warmup", "100", true, null, false], ["working", "100", false, null, false], ["working", "100", false, null, false],
+  ], "Finish saves the set made a warm-up as one, unrated, with nothing of where it was");
+  eq(setLabels(saved[0].sets), ["W", "1", "2"], "and its sets numbered as the card had them");
 }
 
 if (failures.length > 0) {

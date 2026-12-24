@@ -1,7 +1,10 @@
 // components/trainer/SendForReviewSheet.tsx
 //
-// Sending one of your programs to one of your trainers for review: pick it,
-// and it goes. One way of sending (`useSendForReview`) for the places that do,
+// Sending one of your programs to one of your trainers for review: pick it, a
+// look at it with its View if you like, then Send Program for Review
+// (components/trainer/ProgramPickerSheet.tsx; user request, 2026-12-24: a
+// pick sent it, with no way to check it was the right one). One way of
+// sending (`useSendForReview`) for the places that do,
 // so they can't send differently: this sheet, from a gym user's trainer card on
 // the Trainer tab and their Sent for Review page, and a trainer's card menu on
 // their own My Trainers page (user decision, 2026-10-29: a trainer could send
@@ -15,7 +18,7 @@ import { useCallback, useRef, useState } from "react";
 import { Alert } from "react-native";
 import { useFocusEffect } from "expo-router";
 
-import ProgramPickerSheet from "./ProgramPickerSheet";
+import ProgramPickerSheet, { SEND_FOR_REVIEW } from "./ProgramPickerSheet";
 import { PROGRAMS_KEY, type SavedProgram } from "../../constants/programs";
 import { getJSON } from "../../utils/storage";
 import { loadSentPrograms, sentKeyOf, type AssignedPT, type SentProgram } from "../../utils/trainerStore";
@@ -89,6 +92,7 @@ export default function SendForReviewSheet({ visible, trainer, onClose, onSent }
       title="Send for Review"
       subtitle={trainer ? `Pick a program to send to ${trainer.name} for review.` : "Connect a trainer first."}
       programs={programs}
+      sendLabel={SEND_FOR_REVIEW}
       onPick={send}
       onClose={onClose}
     />

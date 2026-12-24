@@ -2,7 +2,11 @@
 // Lets a trainer also be coached by other trainers: the trainers they're
 // connected with, each card's menu sending one a program, asking them to review
 // one, messaging them, or taking them on as a client too. Which program is the
-// menu's next step, the one sheet gliding on to it (components/SheetSteps.tsx).
+// menu's next step, the one sheet gliding on to it (components/SheetSteps.tsx):
+// a tap picks one and highlights it, its View opens it on View Program with
+// the sheet stepping aside and coming back as it was, and the foot's Send
+// sends it, as every picker that sends does (components/trainer/
+// ProgramPickerSheet.tsx; user request, 2026-12-24).
 //
 // The programs those trainers send are on the Programs page now
 // (app/trainer/programs.tsx, TO ACCEPT and ADDED), where an added one's Send
@@ -18,8 +22,9 @@
 // The search field over the list (SearchField, the faded one) finds a trainer
 // by name. It narrows the trainers only; the programs below stay as they are.
 
-import { useCallback, useState } from "react";
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { useCallback, useRef, useState } from "react";
+import { Alert, StyleSheet, Text, View } from "react-native";
+import { TouchableOpacity } from "../Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -33,7 +38,7 @@ import PeopleIcon from "../icons/PeopleIcon";
 import SendIcon from "../icons/SendIcon";
 import UserRoundMinusIcon from "../icons/UserRoundMinusIcon";
 import UserRoundPlusIcon from "../icons/UserRoundPlusIcon";
-import { ProgramPickerList } from "./ProgramPickerSheet";
+import { ProgramPickerList, ProgramSendFoot, SEND_FOR_REVIEW, SEND_PROGRAM } from "./ProgramPickerSheet";
 import { useSendForReview } from "./SendForReviewSheet";
 import SimpleSheet from "./SimpleSheet";
 import SheetPill from "../SheetPill";
@@ -42,12 +47,14 @@ import { RemoveCircleButton, RemoveModeBar, RemoveModeButton } from "./RemoveMod
 import { APP_DARK, APP_LIGHT, FontFamily, ACCT, ON_FILL } from "../../constants/theme";
 import { PILL_H_SM } from "../../constants/buttons";
 import { useTheme } from "../../contexts/ThemeContext";
+import { useSheetAway } from "../../hooks/useSheetReturn";
 import {
   appendSharedPrograms,
   type AssignedPT,
   type SharedProgram,
 } from "../../utils/trainerStore";
 import { resolveTrainerRoster } from "../../utils/roster";
+import { unarchivedPrograms } from "../../utils/programArchive";
 import { setConnectionRole } from "../../lib/connectionRoles";
 import { unaddContact } from "../../utils/moderation";
 import { getJSON } from "../../utils/storage";
@@ -72,9 +79,18 @@ export default function MyCoachesSection({ presenceById }: Props) {
   const [trainerClientIds, setTrainerClientIds] = useState<Set<string>>(new Set());
   /** The trainer whose action sheet is open (null = closed). */
   const [menuFor, setMenuFor] = useState<AssignedPT | null>(null);
-  /** Its step: what to do, then, to send them a program or ask them to review
+  /** Its step: what to do; then, to send them a program or ask them to review
    *  one, which of mine. */
-  const { step, goTo, entering } = useSheetStep<"menu" | "send" | "review">(menuFor, "menu");
+  const { step, goTo, entering } = useSheetStep<"menu" | "pick">(menuFor, "menu");
+  /** What the programs are picked for. */
+  const [pickFor, setPickFor] = useState<"send" | "review">("send");
+  /** The program picked, highlighted, which the foot's Send sends. */
+  const [chosenId, setChosenId] = useState<string | null>(null);
+  /** What that Send picked, sent once the sheet has slid away, so what's said
+   *  after comes up over the page. */
+  const sendOnClose = useRef<{ trainer: AssignedPT; to: "send" | "review"; program: SavedProgram } | null>(null);
+  /** What a View opens on View Program, once the sheet has slid away. */
+  const viewing = useRef<SavedProgram | null>(null);
   /** "Remove a Trainer" was picked: each card shows a red minus (RemoveMode.tsx). */
   const [removing, setRemoving] = useState(false);
   const [myPrograms, setMyPrograms] = useState<SavedProgram[]>([]);
@@ -142,10 +158,12 @@ export default function MyCoachesSection({ presenceById }: Props) {
     );
   }, [trainerClientIds, reload]);
 
-  /** On to which of my programs, with one to pick. */
+  /** On to which of my programs, with one to pick, none picked yet. */
   const pickProgram = (to: "send" | "review") => {
     if (myPrograms.length > 0) {
-      goTo(to);
+      setPickFor(to);
+      setChosenId(null);
+      goTo("pick");
       return;
     }
     setMenuFor(null);
@@ -177,13 +195,47 @@ export default function MyCoachesSection({ presenceById }: Props) {
     Alert.alert("Program Sent", `"${program.name}" was sent to ${target.name}.`);
   };
 
-  const onPickProgram = (program: SavedProgram) => {
-    const trainer = menuFor;
-    setMenuFor(null);
-    if (!trainer) return;
-    if (step === "review") void sendForReview(program);
+  // What a Send picked: for review, or to use.
+  const sendPicked = (to: "send" | "review", trainer: AssignedPT, program: SavedProgram) => {
+    if (to === "review") void sendForReview(program);
     else void sendProgram(trainer, program);
   };
+  const sendWords = pickFor === "review" ? SEND_FOR_REVIEW : SEND_PROGRAM;
+
+  // View Program in front: the sheet drawn shut, kept open here as it was, on
+  // whose menu and for what (hooks/useSheetReturn.ts).
+  const { away, goAway } = useSheetAway(came => {
+    const program = came ? unarchivedPrograms(myPrograms).find(p => p.id === came.key) ?? null : null;
+    // Its Send: sent from here, as the foot's Send would, the sheet shut.
+    if (came?.answer === "send" && program && menuFor) {
+      setMenuFor(null);
+      sendPicked(pickFor, menuFor, program);
+      return;
+    }
+    // Came back some other way: nothing to come back to.
+    if (!came) {
+      setMenuFor(null);
+      return;
+    }
+    // Its Back: up again on the programs, that one picked (none, gone since).
+    setChosenId(program?.id ?? null);
+  });
+
+  // The sheet has gone: open what a View picked, or send what its Send did.
+  const onMenuClosed = () => {
+    const view = viewing.current;
+    viewing.current = null;
+    if (view) {
+      router.navigate({ pathname: "/program-view", params: { programId: view.id, send: sendWords, ...goAway(view.id) } });
+      return;
+    }
+    const next = sendOnClose.current;
+    sendOnClose.current = null;
+    setMenuFor(null);
+    if (next) sendPicked(next.to, next.trainer, next.program);
+  };
+
+  const chosen = unarchivedPrograms(myPrograms).find(p => p.id === chosenId) ?? null;
 
   const handleRemoveTrainer = useCallback((trainer: AssignedPT) => {
     // Also my client: removing them as a trainer keeps them as a client and
@@ -257,7 +309,7 @@ export default function MyCoachesSection({ presenceById }: Props) {
       {!trainersLoaded ? null : trainers.length === 0 ? (
         <NeuCard dark={isDark} radius={20} style={{ marginTop: 12 }}>
           <View style={styles.emptyInner}>
-            <View style={[styles.emptyIcon, { backgroundColor: isDark ? "rgba(29,236,160,0.1)" : "rgba(29,236,160,0.14)" }]}>
+            <View style={[styles.emptyIcon, { backgroundColor: isDark ? "rgba(97,242,189,0.1)" : "rgba(97,242,189,0.14)" }]}>
               <PeopleIcon size={28} color={ACCT} />
             </View>
             <Text style={[styles.emptyTitle, { color: t.tp }]}>No trainers yet</Text>
@@ -339,66 +391,80 @@ export default function MyCoachesSection({ presenceById }: Props) {
           are also your client — the connection is what allows it, not the
           filing. */}
       <SimpleSheet
-        visible={menuFor !== null}
-        onClose={() => setMenuFor(null)}
+        visible={menuFor !== null && !away}
+        onClose={onMenuClosed}
         stepKey={step}
         onStepBack={step === "menu" ? undefined : () => goTo("menu")}
         footer={step === "menu" ? undefined : close => (
-          <View style={styles.menuFoot}>
-            <SheetPill label="Cancel" variant="cancel" onPress={close} />
-          </View>
+          <ProgramSendFoot
+            label={sendWords}
+            picked={chosen !== null}
+            onSend={() => {
+              if (chosen && menuFor) sendOnClose.current = { trainer: menuFor, to: pickFor, program: chosen };
+              close();
+            }}
+            onCancel={close}
+          />
         )}
       >
-        <Reanimated.View key={step} entering={entering}>
-          {step === "menu" ? (
-            <>
-              <Text style={[styles.menuName, { color: t.tp }]} numberOfLines={1}>{menuFor?.name || "Trainer"}</Text>
-              <View style={styles.menu}>
-                <SheetPill
-                  label="Send a program"
-                  icon={c => <SendIcon size={18} color={c} />}
-                  onPress={() => pickProgram("send")}
-                />
-                <SheetPill
-                  label="Send for review"
-                  icon={c => <Ionicons name="clipboard-outline" size={18} color={c} />}
-                  onPress={() => pickProgram("review")}
-                />
-                <SheetPill
-                  label="Message"
-                  icon={c => <Ionicons name="chatbubble-outline" size={18} color={c} />}
-                  // Close before navigating: the sheet is a Modal, so leaving it open
-                  // parks it on top of the chat screen you just pushed.
-                  onPress={() => {
-                    const c = menuFor;
-                    setMenuFor(null);
-                    if (c) router.navigate({ pathname: "/trainer/chat/[id]", params: { id: c.id, name: c.name, initials: c.initials, photo: c.photoUri ?? "" } });
-                  }}
-                />
-                <SheetPill
-                  label={menuFor && trainerClientIds.has(menuFor.id) ? "Remove from my clients" : "Add as my client"}
-                  icon={c => menuFor && trainerClientIds.has(menuFor.id)
-                    ? <UserRoundMinusIcon size={18} color={c} />
-                    : <UserRoundPlusIcon size={18} color={c} />}
-                  onPress={() => menuFor && toggleAsClient(menuFor)}
-                />
-                <SheetPill
-                  label="Remove trainer"
-                  variant="danger"
-                  icon={c => <UserRoundMinusIcon size={18} color={c} />}
-                  onPress={() => { const c = menuFor; setMenuFor(null); if (c) handleRemoveTrainer(c); }}
-                />
-              </View>
-            </>
-          ) : (
-            <ProgramPickerList
-              title={step === "review" ? "Send for Review" : `Send to ${menuFor?.name ?? ""}`}
-              subtitle={step === "review" ? `Pick a program to send to ${menuFor?.name ?? ""} for review.` : "Pick a program to send."}
-              programs={myPrograms}
-              onPick={onPickProgram}
-            />
-          )}
-        </Reanimated.View>
+        {/* The list of programs never fades in, its Views being glass
+            (components/trainer/ProgramPickerSheet.tsx); the menu does, back
+            to it. */}
+        {close => (
+          <Reanimated.View key={step} entering={step === "pick" ? undefined : entering}>
+            {step === "menu" ? (
+              <>
+                <Text style={[styles.menuName, { color: t.tp }]} numberOfLines={1}>{menuFor?.name || "Trainer"}</Text>
+                <View style={styles.menu}>
+                  <SheetPill
+                    label="Send a program"
+                    icon={c => <SendIcon size={18} color={c} />}
+                    onPress={() => pickProgram("send")}
+                  />
+                  <SheetPill
+                    label="Send for review"
+                    icon={c => <Ionicons name="clipboard-outline" size={18} color={c} />}
+                    onPress={() => pickProgram("review")}
+                  />
+                  <SheetPill
+                    label="Message"
+                    icon={c => <Ionicons name="chatbubble-outline" size={18} color={c} />}
+                    // Close before navigating: the sheet is a Modal, so leaving it open
+                    // parks it on top of the chat screen you just pushed.
+                    onPress={() => {
+                      const c = menuFor;
+                      setMenuFor(null);
+                      if (c) router.navigate({ pathname: "/trainer/chat/[id]", params: { id: c.id, name: c.name, initials: c.initials, photo: c.photoUri ?? "" } });
+                    }}
+                  />
+                  <SheetPill
+                    label={menuFor && trainerClientIds.has(menuFor.id) ? "Remove from my clients" : "Add as my client"}
+                    icon={c => menuFor && trainerClientIds.has(menuFor.id)
+                      ? <UserRoundMinusIcon size={18} color={c} />
+                      : <UserRoundPlusIcon size={18} color={c} />}
+                    onPress={() => menuFor && toggleAsClient(menuFor)}
+                  />
+                  <SheetPill
+                    label="Remove trainer"
+                    variant="danger"
+                    icon={c => <UserRoundMinusIcon size={18} color={c} />}
+                    onPress={() => { const c = menuFor; setMenuFor(null); if (c) handleRemoveTrainer(c); }}
+                  />
+                </View>
+              </>
+            ) : (
+              <ProgramPickerList
+                title={pickFor === "review" ? "Send for Review" : `Send to ${menuFor?.name ?? ""}`}
+                subtitle={pickFor === "review" ? `Pick a program to send to ${menuFor?.name ?? ""} for review.` : "Pick a program to send."}
+                programs={myPrograms}
+                chosen={chosenId}
+                onPick={p => setChosenId(p.id)}
+                // Picked, then View Program once the sheet has slid away.
+                onView={p => { setChosenId(p.id); viewing.current = p; close(); }}
+              />
+            )}
+          </Reanimated.View>
+        )}
       </SimpleSheet>
     </View>
   );
@@ -427,7 +493,6 @@ const styles = StyleSheet.create({
 
   menuName:     { fontFamily: FontFamily.bold, fontSize: 18, textAlign: "center", paddingHorizontal: 24, paddingBottom: 6 },
   menu:         { paddingHorizontal: 20, paddingTop: 10, gap: 12 },
-  menuFoot:     { paddingHorizontal: 20, paddingTop: 8 },
   coachName:    { fontFamily: FontFamily.bold, fontSize: 16, marginTop: 2 },
   presenceRow:  { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 },
   presenceDot:  { width: 6, height: 6, borderRadius: 3 },

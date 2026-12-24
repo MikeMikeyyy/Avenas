@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
-import { View, Text, Alert, StyleSheet, Pressable } from "react-native";
+import { View, Text, Alert, StyleSheet } from "react-native";
+import { Pressable } from "./Touchables";
 import Reanimated, { useSharedValue, useAnimatedStyle, withSpring, withTiming, interpolate, Extrapolation } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";

@@ -20,7 +20,7 @@ import { useTheme } from "../contexts/ThemeContext";
 export const CHIP_H = 32;
 
 export default function FilterChip({
-  label, picked, onPress, color = ACCT, pickedInk = "#fff", ownInk, glowOpacity = 0.5, icon, count, accessibilityLabel,
+  label, picked, onPress, color = ACCT, pickedInk = "#fff", ownInk, glowOpacity = 0.5, icon, count, repeat = false, accessibilityLabel,
 }: {
   label: string;
   picked: boolean;
@@ -41,6 +41,10 @@ export default function FilterChip({
   /** How many the chip picks, after its words in their ink, quieter (the
    *  comparison's muscle chips: "Legs 7"). */
   count?: number;
+  /** A chip that filters or picks in place, tapped several in a row: a run of
+   *  them all land (GlassButton's `repeat`). Never on one that moves on (a
+   *  pop-up's chip that goes back a step). */
+  repeat?: boolean;
   accessibilityLabel?: string;
 }) {
   const { isDark } = useTheme();
@@ -55,6 +59,7 @@ export default function FilterChip({
       size={CHIP_H}
       tint={picked ? color : undefined}
       onPress={onPress}
+      repeat={repeat}
       contentStyle={icon ? styles.withIcon : counted ? styles.withCount : styles.chip}
       solidStyle={picked
         ? { shadowColor: color, shadowOffset: { width: 0, height: 3 }, shadowOpacity: glowOpacity, shadowRadius: 8 }

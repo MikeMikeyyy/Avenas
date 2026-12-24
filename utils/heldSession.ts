@@ -8,8 +8,8 @@
 // swap or add made in it, were for that day (a machine was taken, so the user
 // did it another way round), and the next time that program day comes round it
 // starts again in the program's own order. Notes and previous numbers don't
-// depend on this: they follow each exercise by its place in the program
-// (utils/workout.ts), whatever order a session ran in.
+// depend on this: they follow each exercise itself (utils/workout.ts), whatever
+// order a session ran in.
 //
 // The tab used to keep any session it judged in progress, whatever day it was
 // built for, so a session left held in the app carried its swapped order into
@@ -109,18 +109,30 @@ export function workoutGoesMessage(name: string): string {
   return `Your current workout, "${name}", will be deleted with everything logged in it. Do you want to continue?`;
 }
 
+/** The workout the tab holds as a day is picked over it. */
+export type WorkoutPickedOver = SessionWorkout & {
+  /** Something in it to lose: it has started, or a note is typed on an
+   *  exercise (utils/unfinishedSession.ts somethingToLose). */
+  logged: boolean;
+  /** It was shaped before it started (see the top). */
+  shaped: boolean;
+};
+
 /** What a day picked on Change Workout Day means for the workout the tab
- *  holds. `under`: the workout under way (started), null when none is, and
- *  `custom` on it when it's a custom workout. `picked`: the day picked, null
- *  for Rest Day.
- *   - "pick": nothing's under way, so the pick goes ahead as it always has
- *     (one shaped before it started goes without a word: nothing's logged).
- *   - "same": the day under way was picked again. Nothing to change, and
- *     putting it on today afresh would empty it.
- *   - "ask": another workout would take its place: workoutGoesMessage first.
+ *  holds, null when it holds none. `picked`: the day picked, null for Rest Day.
+ *   - "pick": the pick goes ahead as it always has. Nothing's been done to the
+ *     workout, or it was only shaped before it started and another day was
+ *     picked, which goes without a word (user decision, 2026-12-08).
+ *   - "same": the day it's on already was picked again. Nothing to change, and
+ *     putting it on today afresh would empty it: before the first set too,
+ *     when that took the notes typed on its exercises, and any swap or move
+ *     (user request, 2026-12-21: nothing tapped may touch a note).
+ *   - "ask": another workout would take the place of one with something in it:
+ *     workoutGoesMessage first. An exercise note typed before the first set is
+ *     something: it went without a word.
  *  A custom workout is never a program's day, even one of its name. */
-export function dayPickOver(under: SessionWorkout | null, picked: SessionWorkout | null): "pick" | "same" | "ask" {
-  if (!under) return "pick";
-  if (picked && !under.custom && sameWorkout(under, picked)) return "same";
-  return "ask";
+export function dayPickOver(held: WorkoutPickedOver | null, picked: SessionWorkout | null): "pick" | "same" | "ask" {
+  if (!held || !(held.logged || held.shaped)) return "pick";
+  if (picked && !held.custom && sameWorkout(held, picked)) return "same";
+  return held.logged ? "ask" : "pick";
 }

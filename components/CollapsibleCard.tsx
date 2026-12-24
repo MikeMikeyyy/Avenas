@@ -2,6 +2,11 @@ import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { View, type LayoutChangeEvent } from "react-native";
 import Reanimated, { useSharedValue, useAnimatedStyle, useAnimatedReaction, withTiming, runOnJS } from "react-native-reanimated";
 
+/** How long a card takes to fade as it comes and goes. */
+export const CARD_FADE_MS = 200;
+/** How long it takes to open or shut. */
+export const CARD_GROW_MS = 280;
+
 interface CollapsibleCardProps {
   isCollapsing: boolean;
   onCollapsed: () => void;
@@ -51,8 +56,8 @@ export default function CollapsibleCard({ isCollapsing, onCollapsed, expanding =
       savedHeight.current = naturalHeight;
       // get() / set() in effects: the React Compiler reads a `.value =` here as
       // changing something React holds.
-      opacity.set(withTiming(1, { duration: 200 }));
-      height.set(withTiming(naturalHeight, { duration: 280 }, finished => {
+      opacity.set(withTiming(1, { duration: CARD_FADE_MS }));
+      height.set(withTiming(naturalHeight, { duration: CARD_GROW_MS }, finished => {
         if (finished) height.value = -1;
       }));
     }
@@ -64,8 +69,8 @@ export default function CollapsibleCard({ isCollapsing, onCollapsed, expanding =
       const h = savedHeight.current;
       if (h > 0) {
         height.set(h);
-        opacity.set(withTiming(0, { duration: 200 }));
-        height.set(withTiming(0, { duration: 280 }, finished => {
+        opacity.set(withTiming(0, { duration: CARD_FADE_MS }));
+        height.set(withTiming(0, { duration: CARD_GROW_MS }, finished => {
           if (finished) runOnJS(onCollapsedRef.current)();
         }));
       } else {

@@ -12,9 +12,15 @@
 // emptying the box brings it back the same way, the mic popping up as it
 // comes. While it listens it stays (it's the stop), and when listening ends
 // with words in the box it settles back to idle before it folds.
+//
+// On iOS 26 it's glass (user request, 2026-12-23: the chat's white buttons
+// glassy): plain glass idle, green glass while it listens (Apple's tinted
+// glass), the ring and halo still pulsing out behind it. Glass can't fade, so
+// there it folds by shrinking to nothing, never fading, as FoldAway does.
 
 import { useEffect, useRef } from "react";
 import { StyleSheet, View } from "react-native";
+import * as Haptics from "expo-haptics";
 import Animated, {
   Easing, Extrapolation, cancelAnimation, interpolate, interpolateColor, useAnimatedStyle, useReducedMotion, useSharedValue,
   withDelay, withRepeat, withSpring, withTiming,
@@ -22,6 +28,8 @@ import Animated, {
 
 import BounceButton from "./BounceButton";
 import { FOLD, POP } from "./FoldAway";
+import { GLASS, GlassSurface } from "./GlassButton";
+import { Pressable } from "./Touchables";
 import MicIcon from "./icons/MicIcon";
 import { ACCT, APP_DARK, APP_LIGHT, ON_FILL } from "../constants/theme";
 import { glowOpacity } from "../constants/buttons";
@@ -78,6 +86,13 @@ export default function MicButton({ dictation, size, gap }: {
   const ringPeak = glowOpacity(0.5, isDark);
   const haloPeak = glowOpacity(0.32, isDark);
 
+  // The glass one swells with your voice as the filled one does; its colour is
+  // the glass's tint.
+  const swellStyle = useAnimatedStyle(() => {
+    const o = on.value;
+    const l = level.value;
+    return { transform: [{ scale: 1 + 0.06 * l * o }] };
+  });
   const fillStyle = useAnimatedStyle(() => {
     const o = on.value;
     const l = level.value;
@@ -117,17 +132,41 @@ export default function MicButton({ dictation, size, gap }: {
   const foldStyle = useAnimatedStyle(() => {
     const o = open.value;
     const p = pop.value;
-    return {
-      opacity: interpolate(o, [0.4, 1], [0, 1], Extrapolation.CLAMP),
-      transform: [{ translateX: (size * o - size) / 2 }, { scale: 0.5 + 0.5 * p }],
-    };
+    const move = { translateX: (size * o - size) / 2 };
+    return GLASS
+      ? { transform: [move, { scale: p }] }
+      : {
+        opacity: interpolate(o, [0.4, 1], [0, 1], Extrapolation.CLAMP),
+        transform: [move, { scale: 0.5 + 0.5 * p }],
+      };
   });
 
   if (!dictation.available) return null;
 
   const round = { width: size, height: size, borderRadius: size / 2 };
   const glyph = Math.round(size * 0.48);
+  // From the circle's edge to the glyph's. A child placed absolutely is placed
+  // inside its parent's border, so on the bordered circle it's the border
+  // less: placed from the edge itself, the mic sat a point right of and below
+  // the middle (user report, 2026-12-23).
   const inset = (size - glyph) / 2;
+  const insideBorder = inset - FILL_BORDER;
+  const icons = (at: number) => (
+    <>
+      <Animated.View style={[styles.layer, { left: at, top: at }, idleIcon]}>
+        <MicIcon size={glyph} color={t.ts} />
+      </Animated.View>
+      <Animated.View style={[styles.layer, { left: at, top: at }, liveIcon]}>
+        <MicIcon size={glyph} color={ON_FILL} />
+      </Animated.View>
+    </>
+  );
+  const behind = (
+    <>
+      <Animated.View pointerEvents="none" style={[styles.layer, round, { backgroundColor: ACCT }, haloStyle]} />
+      <Animated.View pointerEvents="none" style={[styles.layer, round, styles.ring, { borderColor: ACCT }, ringStyle]} />
+    </>
+  );
   return (
     // Folded, it can't be tapped or found by VoiceOver.
     <Animated.View
@@ -137,33 +176,49 @@ export default function MicButton({ dictation, size, gap }: {
       importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
     >
       <Animated.View style={[styles.layer, { width: size, height: size }, foldStyle]}>
-        <BounceButton
-          onPress={dictation.toggle}
-          accessibilityRole="button"
-          accessibilityLabel={listening ? "Stop voice typing" : "Voice typing"}
-          accessibilityState={{ selected: listening }}
-        >
-          <View style={{ width: size, height: size }}>
-            <Animated.View pointerEvents="none" style={[styles.layer, round, { backgroundColor: ACCT }, haloStyle]} />
-            <Animated.View pointerEvents="none" style={[styles.layer, round, styles.ring, { borderColor: ACCT }, ringStyle]} />
-            <Animated.View style={[styles.layer, round, styles.fill, fillStyle]}>
-              <Animated.View style={[styles.layer, { left: inset, top: inset }, idleIcon]}>
-                <MicIcon size={glyph} color={t.ts} />
+        {GLASS ? (
+          // The glass swells and lights under a finger itself, so no bounce.
+          <Pressable
+            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); dictation.toggle(); }}
+            accessibilityRole="button"
+            accessibilityLabel={listening ? "Stop voice typing" : "Voice typing"}
+            accessibilityState={{ selected: listening }}
+          >
+            <View style={{ width: size, height: size }}>
+              {behind}
+              <Animated.View style={[styles.layer, round, swellStyle]}>
+                <GlassSurface interactive tint={listening ? ACCT : undefined} style={round}>
+                  {icons(inset)}
+                </GlassSurface>
               </Animated.View>
-              <Animated.View style={[styles.layer, { left: inset, top: inset }, liveIcon]}>
-                <MicIcon size={glyph} color={ON_FILL} />
+            </View>
+          </Pressable>
+        ) : (
+          <BounceButton
+            onPress={dictation.toggle}
+            accessibilityRole="button"
+            accessibilityLabel={listening ? "Stop voice typing" : "Voice typing"}
+            accessibilityState={{ selected: listening }}
+          >
+            <View style={{ width: size, height: size }}>
+              {behind}
+              <Animated.View style={[styles.layer, round, styles.fill, fillStyle]}>
+                {icons(insideBorder)}
               </Animated.View>
-            </Animated.View>
-          </View>
-        </BounceButton>
+            </View>
+          </BounceButton>
+        )}
       </Animated.View>
     </Animated.View>
   );
 }
 
+/** The filled circle's edge (below iOS 26). */
+const FILL_BORDER = 1;
+
 const styles = StyleSheet.create({
   // Placed in points, never a percentage (CLAUDE.md).
   layer: { position: "absolute", left: 0, top: 0 },
   ring:  { borderWidth: 2 },
-  fill:  { borderWidth: 1 },
+  fill:  { borderWidth: FILL_BORDER },
 });

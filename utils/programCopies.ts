@@ -76,7 +76,7 @@ export function gaveUp(gone: Finish, left: readonly Finish[]): boolean {
 }
 
 /** Two copies of the same program, or one of my own and a copy of that. */
-function sameProgram(a: SavedProgram, b: SavedProgram, uid: string | null): boolean {
+export function sameProgram(a: SavedProgram, b: SavedProgram, uid: string | null): boolean {
   if (a.shareOrigin && a.shareOrigin === b.shareOrigin) return true;
   return uid !== null && (a.shareOrigin === `${uid}|${b.id}` || b.shareOrigin === `${uid}|${a.id}`);
 }

@@ -22,7 +22,7 @@
 // Pure, so scripts/verify-unfinished-session.ts covers it.
 
 import type { DayOverride } from "./workout";
-import type { DraftSet, WorkoutDraft } from "./unfinishedSession";
+import { somethingToLose, type DraftSet, type WorkoutDraft } from "./unfinishedSession";
 import { displayWorkoutName } from "./programDays";
 
 /** The name a custom workout left unnamed takes. */
@@ -53,11 +53,13 @@ export function withSetsCleared<
 
 /** The custom workout the Workout tab holds, read from its saved session
  *  (utils/unfinishedSessionStore.ts loadDraft): its name, and whether it's
- *  started (a clock going says so too, which the caller reads). Null when the
- *  tab holds none, or holds a program's day. */
+ *  started (a clock going says so too, which the caller reads), or has a note
+ *  typed on one of its exercises, which is asked about the same way
+ *  (utils/unfinishedSession.ts somethingToLose). Null when the tab holds none,
+ *  or holds a program's day. */
 export function heldCustomWorkout(draft: WorkoutDraft | null): { name: string; started: boolean } | null {
   if (!draft?.isFreeWorkout) return null;
-  return { name: displayWorkoutName(draft.workoutInfo.name), started: !draft.planned };
+  return { name: displayWorkoutName(draft.workoutInfo.name), started: somethingToLose(!draft.planned, draft.log ?? {}) };
 }
 
 /** What the prompt to make `programName` active says of the started custom

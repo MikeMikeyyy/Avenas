@@ -134,7 +134,8 @@ export type ProgramRunView = {
   finished: boolean;
   /** Its sessions, oldest first. */
   sessions: CompletedWorkout[];
-  /** Which run it was, from 1, for its name ("1st run"); null when the
+  /** Which run of this program it was, from 1 (the AI's "run 2"; a name on
+   *  screen says which time through it is, programCompare.ts runTimes); null when the
    *  program has only ever had the one. */
   number: number | null;
 };

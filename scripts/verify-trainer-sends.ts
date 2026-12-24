@@ -27,6 +27,10 @@
 //      nothing here but finished ones, a restore links the send to the last of
 //      them. Tara hears nothing as Cara clears those away, only when she deletes
 //      the one she was still to do (every way round: verify:flows' re-sends).
+//   8. Tara moves the days of a program Cara's been training on, and sends
+//      the update: two days swapped, a day put in front, a day taken out.
+//      Every session Cara logged stays on its day (2026-12-23: matched by
+//      place, each one cut them off: utils/programDays.ts matchDayIds).
 //
 // The rows are built as the Programs page builds them (utils/trainerLists.ts
 // shareEntriesFor) and sent through each phone's own copy of the app.
@@ -40,7 +44,9 @@ import { groupProgramLists } from "../utils/groupPrograms";
 import { archiveProgram } from "../utils/programArchive";
 import { completeProgram } from "../utils/programLifecycle";
 import { getJSON, setJSON } from "../utils/storage";
-import { PROGRAMS_KEY, type SavedProgram } from "../constants/programs";
+import { PROGRAMS_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
+import { programDays } from "../utils/programDays";
+import { workoutMatchesDay } from "../utils/progressStats";
 import { SHARED_PROGRAMS_KEY, type SharedProgram } from "../utils/trainerStore";
 
 declare const process: { exitCode?: number };
@@ -147,6 +153,40 @@ const myPrograms = (p: Person) => on(p, async () => (await getJSON<SavedProgram[
 
 /** Everyone in the group but `p`, as the hub's memberships hold it. */
 const groupBut = (p: Person) => ({ [GROUP]: [TARA, COLE, CARA, CODY].filter(x => x !== p).map(x => x.uid) });
+
+/** A program whose days are `pattern`, with their ids, a lift on each. */
+const LIFT_OF: Record<string, string> = { Upper: "Bench Press", Lower: "Back Squat", Push: "Overhead Press" };
+function withDays(base: SavedProgram, pattern: string[], ids: string[]): SavedProgram {
+  const workouts: Record<string, unknown> = {};
+  pattern.forEach((d, i) => {
+    if (d !== "Rest") workouts[`${i}:${d}`] = [{ id: `e_${d}`, name: LIFT_OF[d], sets: [{ reps: "8", weight: "" }] }];
+  });
+  return {
+    ...base, cycleDays: pattern.length, trainingDays: pattern.filter(d => d !== "Rest").length,
+    cyclePattern: pattern, dayIds: ids, workouts: workouts as SavedProgram["workouts"],
+  };
+}
+
+/** A session logged on each of `program`'s days, on `p`'s phone. */
+async function logEachDay(p: Person, programId: string) {
+  await on(p, async () => {
+    const program = (await getJSON<SavedProgram[]>(PROGRAMS_KEY, [])).find(x => x.id === programId)!;
+    await setJSON(WORKOUT_HISTORY_KEY, programDays(program).map((d, i) => ({
+      id: `w_${d.dayId}`, programId, programName: program.name, dayId: d.dayId, workoutName: d.label,
+      date: `0${i + 1} Dec 2026`, completedAt: `2026-12-0${i + 1}T12:00:00.000Z`,
+      exercises: [{ name: LIFT_OF[d.label], sets: [{ reps: 8, weight: 60, completed: true }] }],
+    })));
+  });
+}
+
+/** Each day of the program, with the sessions the Progress page puts on it. */
+async function sessionsByDay(p: Person, programId: string): Promise<string[]> {
+  return on(p, async () => {
+    const program = (await getJSON<SavedProgram[]>(PROGRAMS_KEY, [])).find(x => x.id === programId)!;
+    const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
+    return programDays(program).map(d => `${d.label}: ${history.filter(w => workoutMatchesDay(w, d)).map(w => w.workoutName).join(", ")}`);
+  });
+}
 
 async function main() {
   await setupWorld();
@@ -287,6 +327,27 @@ async function main() {
   eq([await taken(), await shelf()], [[1, 1], [["created", false, "120"]]], "7: the finished ones cleared away, Tara still reads both sends accepted");
   await deleteCopy((await caras())[0]);
   eq(await taken(), [0, 0], "7: and neither, once the one she was to do has gone too");
+
+  // ── 8. Tara moves Cara's days in an update ──
+  const DAYS = withDays({ ...BLOCK, id: "program_days", name: "Days" }, ["Upper", "Lower", "Rest"], ["dU", "dL", "dR"]);
+  const moves: [string, SavedProgram, string[]][] = [
+    ["two days swapped", withDays(DAYS, ["Lower", "Upper", "Rest"], ["dL", "dU", "dR"]), ["Lower: Lower", "Upper: Upper"]],
+    ["a day put in front", withDays(DAYS, ["Push", "Upper", "Lower", "Rest"], ["dP", "dU", "dL", "dR"]), ["Push: ", "Upper: Upper", "Lower: Lower"]],
+    ["a day taken out", withDays(DAYS, ["Lower", "Rest"], ["dL", "dR"]), ["Lower: Lower"]],
+  ];
+  for (const [what, moved, expected] of moves) {
+    await resetWorld();
+    const [sentDays] = await send(TARA, DAYS, { all: false, groupIds: [], clientIds: [CARA.uid] }, taraClients);
+    const copyId = (await on(CARA, () => CARA.app.acceptSharedProgram(sentDays.id))).programId!;
+    await logEachDay(CARA, copyId);
+    eq(await sessionsByDay(CARA, copyId), ["Upper: Upper", "Lower: Lower"], `8 (${what}): each session on its day before`);
+    await on(TARA, () => TARA.app.updateSharedProgramBatch(batchKeyOf(sentDays), {
+      programSnapshot: moved, programName: moved.name, lastEditedAtISO: new Date().toISOString(), acceptedAtISO: undefined,
+    }));
+    const again = await on(CARA, () => CARA.app.acceptSharedProgram(sentDays.id));
+    eq(again.programId, copyId, `8 (${what}): the update goes into her copy`);
+    eq(await sessionsByDay(CARA, copyId), expected, `8 (${what}): every session still on its day`);
+  }
 
   eq(warnings, [], "no phone logged a swallowed error");
   await closeWorld();

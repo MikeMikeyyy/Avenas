@@ -21,7 +21,6 @@ import * as Haptics from "expo-haptics";
 import SimpleSheet from "./SimpleSheet";
 import PersonRow, { PERSON_AVATAR, Tick } from "./PersonRow";
 import VoiceRecorderBar from "./VoiceRecorderBar";
-import BounceButton from "../BounceButton";
 import GlassButton from "../GlassButton";
 import FoldAway from "../FoldAway";
 import SendIcon from "../icons/SendIcon";
@@ -157,11 +156,10 @@ export default function MessageComposeSheet({ visible, contacts, onSend, onSendV
           </View>
           {/* The mic records a voice message, there while the box is empty. */}
           <FoldAway shown={voiceOn && !text.trim()} size={SEND_SIZE} gap={styles.inputBar.gap}>
-            <BounceButton onPress={() => { void recorder.start(); }} accessibilityRole="button" accessibilityLabel="Record a voice message">
-              <View style={[styles.micBtn, { backgroundColor: t.ctrl, borderColor: t.div }]}>
-                <MicIcon size={20} color={t.ts} />
-              </View>
-            </BounceButton>
+            {/* Glass, as a chat's mic (user request, 2026-12-23). */}
+            <GlassButton size={SEND_SIZE} solidStyle={[styles.micEdge, { borderColor: t.div }]} onPress={() => { void recorder.start(); }} accessibilityLabel="Record a voice message">
+              <MicIcon size={20} color={t.ts} />
+            </GlassButton>
           </FoldAway>
           <GlassButton brand size={SEND_SIZE} onPress={handleSend} disabled={!canSend} accessibilityLabel={ctaLabel}>
             {ink => <SendIcon size={18} color={ink} />}
@@ -174,7 +172,7 @@ export default function MessageComposeSheet({ visible, contacts, onSend, onSendV
       </View>
 
       <View style={[styles.list, styles.firstList]}>
-        <PersonRow
+        <PersonRow repeat
           person={{ id: "all", name: "Send to everyone" }}
           leading={(
             <View style={[styles.allIcon, { backgroundColor: isDark ? `${ACCT}1F` : `${ACCT}2E` }]}>
@@ -201,7 +199,7 @@ export default function MessageComposeSheet({ visible, contacts, onSend, onSendV
           contacts.map((c, i) => {
             const checked = !sendToAll && selected.has(c.id);
             return (
-              <PersonRow
+              <PersonRow repeat
                 key={c.id}
                 person={c}
                 first={i === 0}
@@ -239,7 +237,8 @@ const styles = StyleSheet.create({
   inputBar:     { flexDirection: "row", alignItems: "flex-end", gap: 10, paddingHorizontal: 20, paddingTop: 10 },
   voiceBar:     { paddingHorizontal: 20, paddingTop: 10 },
   // The mic: the composer's quiet circle (ChatThreadView's roundBtn).
-  micBtn:       { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  // The mic's hairline below iOS 26.
+  micEdge:      { borderWidth: 1 },
   composeBox:   { flex: 1, borderRadius: 22, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 10, minHeight: 48, maxHeight: MSG_INPUT_MAX_H + 20, justifyContent: "center" },
   composeInput: { fontFamily: FontFamily.regular, fontSize: 15, maxHeight: MSG_INPUT_MAX_H },
 });

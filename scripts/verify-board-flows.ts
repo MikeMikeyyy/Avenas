@@ -14,6 +14,9 @@
 //             or not; one you've changed stays yours unless you say otherwise
 //   joined    what Joined opens on is read off this phone alone, and starting
 //             it from there is the same copy, active
+//   declining whoever put it up and the group's trainers see it, nobody else
+//             but whoever declined; joining afterwards takes it back, and a
+//             join the phone couldn't keep puts it back (0085)
 //   again     one I've finished, or its author has, is left exactly as it is,
 //             archived or not: doing it again is a new copy, once, and it's the
 //             one a trainer's update goes into, or their changes to one I sent
@@ -28,8 +31,9 @@
 //             again, or while another copy of it is here
 //   switching making another program active, or theirs inactive, takes someone
 //             off the one they were doing, making it active again puts them
-//             back, and neither says a thing of one they never joined. A hold
-//             and a finish aren't stopping. With no signal the last word waits
+//             back, after saying they weren't doing it too (0086), and neither
+//             says a thing of one they never joined. A hold and a finish
+//             aren't stopping. With no signal the last word waits
 //   a poll    my programs put up to be voted on go as a post's does, each to
 //             look through in full; the one that wins is posted like any other
 //   cancelled the group stops a program and nobody's copy changes; on the next
@@ -100,6 +104,18 @@ async function doing(postId: string, as: Person = TARA): Promise<string[]> {
   const board = await on(as, () => app(as).fetchGroupBoard(GROUP));
   const ids = board?.posts.find(p => p.id === postId)?.program?.joined ?? [];
   return ids.map(id => EVERYONE.find(p => p.uid === id)?.name ?? "?");
+}
+
+/** Who has declined a post, as someone in the group reads it. */
+async function declinedOn(postId: string, as: Person = TARA): Promise<string[]> {
+  const board = await on(as, () => app(as).fetchGroupBoard(GROUP));
+  const ids = board?.posts.find(p => p.id === postId)?.program?.declined ?? [];
+  return ids.map(id => EVERYONE.find(p => p.uid === id)?.name ?? "?");
+}
+/** A post as someone in the group reads it now. */
+async function seenBy(as: Person, postId: string): Promise<BoardPost> {
+  const board = await on(as, () => app(as).fetchGroupBoard(GROUP));
+  return board!.posts.find(p => p.id === postId)!;
 }
 
 async function put(who: Person, program: SavedProgram, over: { startsOn?: string | null; body?: string; pin?: boolean } = {}): Promise<BoardPost> {
@@ -199,6 +215,21 @@ async function run() {
   await Promise.all([join(CARA, twice, { start: null }), join(CARA, twice, { start: null })]);
   eq([shelf(CARA), await doing(twice.id)], [["Strength Block (created)"], ["Cara"]], "joined twice at once: one copy, on it once");
 
+  // ─── Declining (0085) ──────────────────────────────────────────────────────
+  await resetWorld();
+  const offered = await put(TARA, BLOCK);
+  tick();
+  await on(CARA, () => app(CARA).declineBoardPost(offered.id, true));
+  eq([await declinedOn(offered.id, TARA), await declinedOn(offered.id, COLE), await declinedOn(offered.id, CARA), await declinedOn(offered.id, CODY), shelf(CARA)],
+    [["Cara"], ["Cara"], ["Cara"], [], []],
+    "Cara declines Tara's program: Tara, who put it up, and Cole, a trainer of the group, see it; Cara sees her own, Cody nothing; nothing's added");
+  eq(await refusal(on(TARA, () => app(TARA).declineBoardPost(offered.id, true))), "It's your program, so there's nothing to decline.", "...and Tara declines nothing of her own");
+  const after = await join(CARA, await seenBy(CARA, offered.id), { start: null });
+  eq([after?.post.program?.declined, await declinedOn(offered.id), await doing(offered.id), shelf(CARA)], [undefined, [], ["Cara"], ["Strength Block (created)"]],
+    "Cara joins it after all, Join still beside Declined: the decline goes");
+  eq(await refusal(on(CARA, () => app(CARA).declineBoardPost(offered.id, true))), "You've joined this program. Leave it first to decline it.",
+    "...and on it, she leaves before she can decline it");
+
   // ─── A copy from before ────────────────────────────────────────────────────
   await resetWorld();
   const first = await put(TARA, BLOCK, { startsOn: null });
@@ -249,6 +280,15 @@ async function run() {
   const without = await on(CARA, () => app(CARA).lookAtMine(begun.post, CARA.uid));
   await on(CARA, () => app(CARA).joinProgram(begun.post, CARA.uid, { copy: without.mine, keep: true, start: null }));
   eq([without.mine, shelf(CARA), await doing(on1.id)], [null, ["Strength Block (created)"], ["Cara"]], "with her copy gone, it's added again");
+  // Open in My Programs is always there: an archived copy comes back for it.
+  const shelved = programs(CARA)[0].id;
+  save(CARA, archiveProgram(programs(CARA), shelved));
+  const archivedLook = await on(CARA, () => app(CARA).lookAtMine(begun.post, CARA.uid));
+  await on(CARA, () => app(CARA).bringOutOfArchive(shelved));
+  eq([archivedLook.mine?.id, !!archivedLook.mine?.archivedAt, shelf(CARA), await doing(on1.id)], [shelved, true, ["Strength Block (created)"], ["Cara"]],
+    "Joined's Open in My Programs on an archived copy brings it back to open it, still on it");
+  await on(CARA, () => app(CARA).bringOutOfArchive(shelved));
+  eq(shelf(CARA), ["Strength Block (created)"], "...and on one that isn't archived changes nothing");
 
   // ─── Doing it again ────────────────────────────────────────────────────────
   await resetWorld();
@@ -413,7 +453,12 @@ async function run() {
   }) as typeof CARA.store.set;
   eq([await refusal(join(CARA, there, { start: null })), await doing(there.id)], [app(CARA).NOT_SAVED_TO_PROGRAMS, []],
     "a phone that can't keep it takes the join back");
+  tick();
+  await on(CARA, () => app(CARA).declineBoardPost(there.id, true));
+  eq([await refusal(join(CARA, await seenBy(CARA, there.id), { start: null })), await doing(there.id), await declinedOn(there.id)],
+    [app(CARA).NOT_SAVED_TO_PROGRAMS, [], ["Cara"]], "...and puts back the decline it took away");
   CARA.store.set = keepSet as typeof CARA.store.set;
+  await on(CARA, () => app(CARA).declineBoardPost(there.id, false));
 
   await db.query(`update public.group_posts set program = program - 'workouts' where id = $1`, [there.id]);
   eq([await refusal(join(CARA, there, { start: null })), await doing(there.id), shelf(CARA)],
@@ -510,18 +555,22 @@ async function run() {
   takePrompts();
   eq([await doing(main.id), await doing(side.id)], [["Cody"], ["Cara"]], "joining another on the board and starting it: on the one and off the other, as the join's done");
 
-  // Never joined, or finished.
-  const unjoined = programs(CODY).find(p => p.shareOrigin)!;
+  // Saying he isn't doing it, never joined, or finished.
+  const hisCopy = programs(CODY).find(p => p.shareOrigin)!;
   await on(CODY, () => app(CODY).leaveBoardPost(main.id));
+  eq(await doing(main.id), [], "Cody says he isn't doing it: off it");
   await activate(CODY, CODYS.id);
-  await activate(CODY, unjoined.id);
-  eq(await doing(main.id), [], "a copy made active by someone who said they weren't doing it puts nobody on the board");
+  await activate(CODY, hisCopy.id);
+  eq(await doing(main.id), ["Cody"], "...and making his copy active again puts him back, as switching back does (0086)");
   await join(CODY, main, { start: null });
   const ran = programs(CODY);
-  save(CODY, completeProgram(ran, unjoined.id, storedStart(todayYMD())).programs);
+  save(CODY, completeProgram(ran, hisCopy.id, storedStart(todayYMD())).programs);
   await on(CODY, () => app(CODY).tellBoardsOfSwitch(ran, programs(CODY)));
   await activate(CODY, CODYS.id);
   eq(await doing(main.id), ["Cody"], "finished, then on to another: he did it, and stays");
+  await activate(TARA, NEXT.id);
+  await activate(TARA, BLOCK.id);
+  eq(await doing(main.id), ["Cody"], "a copy made active by someone who never joined it puts nobody on the board, its author's own included");
 
   // Its author, and no signal.
   await join(TARA, main, { start: null });

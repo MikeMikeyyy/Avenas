@@ -32,7 +32,7 @@ import OfflineBanner from "../../../../components/OfflineBanner";
 import ProgramHeaderCard from "../../../../components/ProgramHeaderCard";
 import ProgramSnapshotView from "../../../../components/ProgramSnapshotView";
 import BoardJoinSheet from "../../../../components/trainer/BoardJoinSheet";
-import { ACCT, APP_DARK, APP_LIGHT, BTN_SLATE, BTN_SLATE_DARK, FontFamily, accentTextColor } from "../../../../constants/theme";
+import { ACCT, APP_DARK, APP_LIGHT, FontFamily, accentTextColor } from "../../../../constants/theme";
 import { PILL_H_SM, PILL_SHADOW } from "../../../../constants/buttons";
 import { scrollEndPadding } from "../../../../constants/floatingBars";
 import { PROGRAMS_KEY, type SavedProgram } from "../../../../constants/programs";
@@ -133,25 +133,30 @@ export default function GroupProgramScreen() {
 
   // Slate is for the one thing to do here, as Accept is on app/program-view.tsx;
   // what's done already is clear too.
-  const slate = isDark ? BTN_SLATE_DARK : BTN_SLATE;
   const voted = choice !== null && post?.poll?.mine === choice;
   /** The server wouldn't have a vote: how its poll stands is read again. */
   const readPoll = (picked: number) => void fetchPollProgram(postId, picked).then(
     found => { if (found) onPost(found.post); },
     (e: unknown) => { if (__DEV__) console.warn("[avenas] read a poll again", e); },
   );
+  // What's still to do is the app's green button (user requests, 2026-12-23:
+  // Vote for This, then Join, then Add to My Programs, as every Accept of a
+  // program; they were the slate); done, the page's plain one, its tick green.
+  // Joined stays the green button, its tick and words white, as on the card
+  // (user request, 2026-12-24).
   const foot = post?.poll ? (choice === null || !pollOpen(post.poll, now) ? null : {
-        label: voted ? "Your Vote" : "Vote for This", todo: !voted, tick: voted, online: true, busy: false,
+        // Voted, it says a tap takes it back.
+        label: voted ? "Your Vote" : "Vote for This", green: !voted, tick: voted, online: true, busy: false, undo: voted,
         onPress: () => castVote(post, voted ? null : choice, uid, { onPost, onGone, readAgain: () => readPoll(choice) }),
       })
     : !post?.program ? null
     : over ? {
         label: mine ? "Open in My Programs" : "Add to My Programs",
-        onPress: () => (mine ? join.open(mine.id) : void addCopy()), todo: !mine, tick: false, online: false, busy: adding,
+        onPress: () => (mine ? void join.open(mine.id) : void addCopy()), green: !mine, tick: false, online: false, busy: adding, undo: false,
       }
     : {
-        label: joined ? "Joined" : post.program.stillOn ? "Switch" : "Join", onPress: () => void join.press(post), todo: !joined, tick: joined, online: !joined,
-        busy: join.joining !== null,
+        label: joined ? "Joined" : post.program.stillOn ? "Switch" : "Join", onPress: () => void join.press(post), green: true, tick: joined, online: !joined,
+        busy: join.joining !== null, undo: false,
       };
   const { lift: pinnedLift, liftStyle } = usePinnedLift(insets.bottom + 16);
 
@@ -207,20 +212,27 @@ export default function GroupProgramScreen() {
           <GlassButton
             pill
             size={PILL_H_SM}
-            tint={foot.todo ? slate : undefined}
+            brand={foot.green}
             onPress={foot.onPress}
             disabled={foot.busy}
             needsConnection={foot.online}
             contentStyle={styles.footFace}
             // As wide as the page, so without glass it's solid, as the tab bar
             // is: the words going under it would show through t.ctrl on dark.
-            solidStyle={foot.todo ? styles.slateLift : [PILL_SHADOW, { backgroundColor: t.nav }]}
-            accessibilityLabel={foot.label}
+            solidStyle={foot.green ? undefined : [PILL_SHADOW, { backgroundColor: t.nav }]}
+            accessibilityLabel={foot.undo ? `${foot.label}. Tap to undo` : foot.label}
           >
-            {ink => (foot.busy ? <ActivityIndicator color={foot.todo ? ink : t.ts} /> : (
+            {ink => (foot.busy ? <ActivityIndicator color={foot.green ? ink : t.ts} /> : (
               <>
-                {foot.tick ? <Ionicons name="checkmark" size={18} color={accentTextColor(isDark)} /> : null}
-                <Text style={[styles.footText, { color: foot.tick ? accentTextColor(isDark) : ink }]}>{foot.label}</Text>
+                {foot.tick ? <Ionicons name="checkmark" size={18} color={foot.green ? ink : accentTextColor(isDark)} /> : null}
+                <Text style={[styles.footText, { color: foot.tick && !foot.green ? accentTextColor(isDark) : ink }]}>{foot.label}</Text>
+                {foot.undo ? (
+                  <>
+                    <View style={[styles.undoRule, { backgroundColor: t.div }]} />
+                    <Ionicons name="arrow-undo" size={15} color={t.ts} />
+                    <Text style={[styles.undoText, { color: t.ts }]}>Undo</Text>
+                  </>
+                ) : null}
               </>
             ))}
           </GlassButton>
@@ -242,7 +254,8 @@ const styles = StyleSheet.create({
   loading: { marginTop: 40 },
   foot: { position: "absolute", left: 20, right: 20, zIndex: 20 },
   footFace: { gap: 6 },
-  // Accept's (app/program-view.tsx), where the button's solid.
-  slateLift: { shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 10 },
   footText: { fontFamily: FontFamily.bold, fontSize: 16, letterSpacing: 0.3 },
+  // "Your Vote | ↶ Undo": a hairline between, Undo quieter than the vote.
+  undoRule: { width: 1, height: 18, marginHorizontal: 4 },
+  undoText: { fontFamily: FontFamily.semibold, fontSize: 15 },
 });

@@ -3,7 +3,8 @@
 // public URL is stored on the profile so it syncs across the user's devices.
 
 import { useCallback, useState } from "react";
-import { Alert, View, Text, StyleSheet, TextInput, TouchableOpacity } from "react-native";
+import { Alert, View, Text, StyleSheet, TextInput } from "react-native";
+import { TouchableOpacity } from "../components/Touchables";
 import { Image } from "expo-image";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";

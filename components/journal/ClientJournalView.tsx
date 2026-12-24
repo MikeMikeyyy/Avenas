@@ -9,7 +9,8 @@
 // the client's own journal card (components/journal/JournalWorkoutCard.tsx).
 
 import { useCallback, useMemo, useState, type ReactElement } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, type RefreshControlProps } from "react-native";
+import { View, Text, StyleSheet, ScrollView, type RefreshControlProps } from "react-native";
+import { TouchableOpacity } from "../Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -283,12 +284,10 @@ export default function ClientJournalView({
       )}
 
       {timeline.length === 0 && achievements.length === 0 && !sessions.groups && (
+        // The Journal's own small card (app/journal.tsx; user request,
+        // 2026-12-23).
         <NeuCard dark={isDark} style={styles.emptyCard}>
-          <View style={styles.emptyInner}>
-            <Ionicons name="book-outline" size={28} color={ACCT} />
-            <Text style={[styles.emptyTitle, { color: t.tp }]}>No recent activity</Text>
-            <Text style={[styles.emptyBody, { color: t.ts }]}>Client journal entries and completed workouts will appear here.</Text>
-          </View>
+          <Text style={[styles.emptyTitle, { color: t.ts }]}>Nothing here yet</Text>
         </NeuCard>
       )}
 
@@ -308,10 +307,8 @@ const styles = StyleSheet.create({
   scroll:         { paddingHorizontal: 20, paddingTop: 34 },
   // Home's spacing between the achievement cards and the first workout card.
   achievementList:{ marginBottom: 4 },
-  emptyCard:      { borderRadius: 20, marginTop: 12 },
-  emptyInner:     { padding: 28, alignItems: "center", gap: 10 },
-  emptyTitle:     { fontFamily: FontFamily.bold, fontSize: 16, textAlign: "center" },
-  emptyBody:      { fontFamily: FontFamily.regular, fontSize: 13, textAlign: "center", lineHeight: 19 },
+  emptyCard:      { borderRadius: 20, marginTop: 12, paddingVertical: 18, paddingHorizontal: 16 },
+  emptyTitle:     { fontFamily: FontFamily.semibold, fontSize: 15, textAlign: "center" },
   card:           { borderRadius: 20, marginBottom: 12 },
   inner:          { padding: 18, gap: 8 },
   topRow:         { flexDirection: "row", alignItems: "center", gap: 8 },

@@ -4,14 +4,13 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  TouchableOpacity,
   Modal,
   Animated,
   Easing,
-  TouchableWithoutFeedback,
   TextInput,
   type TextInputInstance,
 } from "react-native";
+import { TouchableOpacity, TouchableWithoutFeedback } from "../components/Touchables";
 import Reanimated from "react-native-reanimated";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
@@ -40,7 +39,7 @@ import SimpleSheet from "../components/trainer/SimpleSheet";
 import { AFTER_GLIDE_MS, useSheetStep } from "../components/SheetSteps";
 import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "../components/SheetChrome";
 import SquarePenIcon from "../components/SquarePenIcon";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ORB_GRADS, dangerTextColor } from "../constants/theme";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, dangerTextColor } from "../constants/theme";
 import { glowOpacity } from "../constants/buttons";
 import {
   PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, WORKOUT_DAY_OVERRIDE_KEY,
@@ -692,31 +691,12 @@ export default function JournalScreen() {
           />
         )}
 
-        {/* Empty state */}
+        {/* Empty state: a small card, its words alone (user request,
+            2026-12-23: no purple circle, "make the card smaller just saying:
+            nothing here yet"). */}
         {timeline.length === 0 && !sessions.groups && (
           <NeuCard dark={isDark} style={styles.emptyCard}>
-            <View style={styles.emptyInner}>
-              <View style={[styles.emptyOrbGlow, {
-                backgroundColor: ORB_GRADS.blush.glow,
-                shadowColor: ORB_GRADS.blush.glow,
-                shadowOpacity: glowOpacity(0.55, isDark),
-              }]}>
-                <LinearGradient
-                  colors={ORB_GRADS.blush.colors}
-                  start={{ x: 0.1, y: 0 }}
-                  end={{ x: 0.9, y: 1 }}
-                  style={[styles.emptyOrb, { borderColor: isDark ? "rgba(255,255,255,0.25)" : "rgba(255,255,255,0.65)" }]}
-                >
-                  <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
-                    <Path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                    <Path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                    <Path d="M9 7h6M9 11h4" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" />
-                  </Svg>
-                </LinearGradient>
-              </View>
-              <Text style={[styles.emptyTitle, { color: t.tp }]}>Nothing here yet</Text>
-              <Text style={[styles.emptyBody, { color: t.ts }]}>Completed workouts and journal entries will appear here.</Text>
-            </View>
+            <Text style={[styles.emptyTitle, { color: t.ts }]}>Nothing here yet</Text>
           </NeuCard>
         )}
 
@@ -766,12 +746,8 @@ const styles = StyleSheet.create({
   header:      { flexDirection: "row", alignItems: "center", height: BACK_SIZE, marginBottom: 24 },
   screenTitle: { fontFamily: FontFamily.bold, fontSize: 17, letterSpacing: 1.5, textTransform: "uppercase", textAlign: "center", flex: 1, color: TP },
 
-  emptyCard:    { borderRadius: 24, marginBottom: 20 },
-  emptyInner:   { padding: 32, alignItems: "center", gap: 12 },
-  emptyOrbGlow: { width: 56, height: 56, borderRadius: 28, shadowOffset: { width: 0, height: 5 }, shadowRadius: 10, marginBottom: 4 },
-  emptyOrb:     { width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center", borderWidth: 1 },
-  emptyTitle:   { fontFamily: FontFamily.bold, fontSize: 18, color: TP, textAlign: "center" },
-  emptyBody:    { fontFamily: FontFamily.regular, fontSize: 14, color: TS, textAlign: "center", lineHeight: 20 },
+  emptyCard:    { borderRadius: 20, marginBottom: 20, paddingVertical: 18, paddingHorizontal: 16 },
+  emptyTitle:   { fontFamily: FontFamily.semibold, fontSize: 15, color: TS, textAlign: "center" },
 
   // Journal entry card
   entryCard:    { borderRadius: 20 },

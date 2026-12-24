@@ -73,7 +73,7 @@ import {
 } from "../../../utils/workout";
 import { normalizeDayName, programDays } from "../../../utils/programDays";
 import { formatPrevHint, formatWeightForDisplay, trimNumber } from "../../../utils/units";
-import { detectWorkoutAchievements, prSetsOfWorkout } from "../../../utils/achievements";
+import { detectWorkoutAchievements, prSetsOfWorkout, repPrRowsOfWorkout } from "../../../utils/achievements";
 import { repPrSetsOfWorkout } from "../../../utils/repPrs";
 import { supersetIdsOf, supersetPlaces } from "../../../utils/supersets";
 import { exerciseIdentity } from "../../../utils/exerciseNames";
@@ -110,6 +110,24 @@ function workingDone(s: LedgerSession, e: LedgerExercise) {
   return e.sets
     .filter(x => x.type === "working" && x.done)
     .map(x => ({ kg: kgOf(x.weight, s.unit), reps: num(x.reps) }));
+}
+
+/** A lift's sets that a session counts on the Progress page's charts and
+ *  Exercise History: its working sets done, or, in a session with no working
+ *  set of it done with reps, its warm-ups done (collectExerciseHistory's
+ *  `warmUps`, exerciseHistory.ts topSetOf; user request, 2026-12-11). The
+ *  bars, PRs and Compare never count a warm-up. */
+function chartedDone(s: LedgerSession, name: string) {
+  const mine = s.exercises.filter(e => liftKey(e.name) === liftKey(name));
+  const worked = mine.some(e => workingDone(s, e).some(x => x.reps && x.reps > 0));
+  return mine.flatMap(e => e.sets
+    .filter(x => x.type === (worked ? "working" : "warmup") && x.done)
+    .map(x => ({ kg: kgOf(x.weight, s.unit), reps: num(x.reps) })));
+}
+
+/** Whether a session counts on the charts by its warm-ups alone (chartedDone). */
+function warmUpsAlone(s: LedgerSession, name: string): boolean {
+  return !s.exercises.some(e => liftKey(e.name) === liftKey(name) && workingDone(s, e).some(x => x.reps && x.reps > 0));
 }
 
 /** Kilos moved. A timed hold moves none: its "reps" are seconds. */
@@ -532,17 +550,17 @@ function checkChart(
   const out: Problem[] = [];
   const at = `${where} › ${name}`;
   const kind = kindOf(name);
-  // Sessions that did it: a working set done with reps. (A timed hold's chart
-  // isn't held to this: its "reps" are seconds, see hold-seconds-as-reps.)
+  // Sessions that did it: a set done with reps, a working one or, with none
+  // of those, a warm-up (chartedDone). (A timed hold's chart isn't held to
+  // this: its "reps" are seconds, see hold-seconds-as-reps.)
   const did = logged
-    .filter(s => s.exercises.some(e => liftKey(e.name) === liftKey(name) && workingDone(s, e).some(x => x.reps && x.reps > 0)))
+    .filter(s => chartedDone(s, name).some(x => x.reps && x.reps > 0))
     .sort((a, b) => a.finishedAt - b.finishedAt);
   const plotted = points.map(p => p.workoutId);
   if (kind !== "hold") {
     const missing = did.filter(s => !plotted.includes(s.id));
     if (missing.length > 0) {
-      const bodyweight = missing.every(s => s.exercises.filter(e => liftKey(e.name) === liftKey(name))
-        .every(e => workingDone(s, e).every(x => !x.kg || x.kg <= 0)));
+      const bodyweight = missing.every(s => chartedDone(s, name).every(x => !x.kg || x.kg <= 0));
       out.push(bodyweight
         ? { code: "progress/chart-bodyweight", what: `${at}: ${missing.length} of ${did.length} sessions done at bodyweight have no dot (the chart says "${points.length === 0 ? "No sessions yet" : `Sessions logged · ${points.length}`}")` }
         : { code: "progress/chart-sessions", what: `${at}: the chart leaves out ${missing.map(s => s.date).join(", ")}` });
@@ -558,7 +576,7 @@ function checkChart(
   for (const p of points) {
     const s = l.sessions.find(x => x.id === p.workoutId);
     if (!s) continue;
-    const sets = s.exercises.filter(e => liftKey(e.name) === liftKey(name)).flatMap(e => workingDone(s, e))
+    const sets = chartedDone(s, name)
       .filter(x => x.kg && x.kg > 0 && x.reps && x.reps > 0) as { kg: number; reps: number }[];
     const top = Math.max(0, ...sets.map(x => x.kg));
     const volume = sets.reduce((n, x) => n + x.kg * x.reps, 0);
@@ -576,8 +594,7 @@ function checkChart(
 
   // Each tab's sessions: Sets every session it was done in, Strength the
   // sessions with weight on the bar.
-  const weighted = did.filter(s => s.exercises.some(e => liftKey(e.name) === liftKey(name)
-    && workingDone(s, e).some(x => x.kg && x.kg > 0 && x.reps && x.reps > 0)));
+  const weighted = did.filter(s => chartedDone(s, name).some(x => x.kg && x.kg > 0 && x.reps && x.reps > 0));
   for (const metric of ["strength", "sets"] as const) {
     const want = (metric === "sets" ? did : weighted).map(s => s.id).join(",");
     const got = points.filter(p => drawsOn(p, metric)).map(p => p.workoutId).filter(id => did.some(s => s.id === id)).join(",");
@@ -588,7 +605,7 @@ function checkChart(
 
   // Sets: a block for every working set lifted, in the order lifted, with its
   // own weight and reps (a hold's seconds).
-  const liftedSets = (s: LedgerSession) => s.exercises.filter(e => liftKey(e.name) === liftKey(name)).flatMap(e => workingDone(s, e))
+  const liftedSets = (s: LedgerSession) => chartedDone(s, name)
     .filter(x => x.reps && x.reps > 0).map(x => ({ kg: x.kg && x.kg > 0 ? x.kg : 0, reps: x.reps! }));
   for (const p of points) {
     const s = l.sessions.find(x => x.id === p.workoutId);
@@ -617,10 +634,14 @@ function checkChart(
     }
   }
 
+  // The sessions that hold records: those with a working set done, or, when
+  // there are none, those of warm-ups alone (computePRs).
+  const worked = did.filter(s => !warmUpsAlone(s, name));
+  const holding = worked.length > 0 ? worked : did;
   // Most reps: the most reps done in a set, bodyweight included, at the
   // heaviest weight that did them; and the set it names is the block Sets
   // draws gold.
-  const everySet = did.flatMap(s => liftedSets(s));
+  const everySet = holding.flatMap(s => liftedSets(s));
   if (everySet.length > 0) {
     const maxReps = Math.max(...everySet.map(x => x.reps));
     const heaviestAt = Math.max(...everySet.filter(x => x.reps === maxReps).map(x => x.kg));
@@ -647,13 +668,15 @@ function checkChart(
   // hold moves no volume and has no 1RM): Best Set is a set that was done,
   // the heaviest by weight × reps ("90 kg × 8"); Most Volume, the sets and
   // reps of the session that moved the most ("4 sets · 38 reps"); and the
-  // header's % change, each line's last session against its first.
+  // header's % change, each line's last session against its first (a session
+  // of warm-ups alone is a dot of the line, so it's in the change).
   if (kind !== "hold") {
-    const rows = did.map(s => ({
+    const rowsOf = (from: LedgerSession[]) => from.map(s => ({
       s,
-      sets: s.exercises.filter(e => liftKey(e.name) === liftKey(name)).flatMap(e => workingDone(s, e))
-        .filter(x => x.kg && x.kg > 0 && x.reps && x.reps > 0) as { kg: number; reps: number }[],
+      sets: chartedDone(s, name).filter(x => x.kg && x.kg > 0 && x.reps && x.reps > 0) as { kg: number; reps: number }[],
     })).filter(r => r.sets.length > 0);
+    const rows = rowsOf(holding);
+    const lineRows = rowsOf(did);
     if (rows.length > 0) {
       const maxSet = Math.max(...rows.flatMap(r => r.sets.map(x => x.kg * x.reps)));
       const set = prs.bestSetVolume;
@@ -671,16 +694,16 @@ function checkChart(
         out.push({ code: "progress/pr-most-volume", what: `${at}: Most Volume reads ${most ? `${most.sets} sets · ${most.reps} reps` : "—"}; the session that moved ${fmt(maxVol)} kg had ${sessions.filter(v => near(v.vol, maxVol, 0.5)).map(v => `${v.sets} sets · ${v.reps} reps`).join(" or ")}` });
       }
       for (const [metric, values] of [
-        ["strength", rows.map(r => Math.max(...r.sets.map(x => x.kg)))],
-        ["volume", sessions.map(v => v.vol)],
+        ["strength", lineRows.map(r => Math.max(...r.sets.map(x => x.kg)))],
+        ["volume", lineRows.map(r => r.sets.reduce((n, x) => n + x.kg * x.reps, 0))],
       ] as const) {
         const shown = chartChange(points, metric);
         const want = values.length >= 2 ? ((values[values.length - 1] - values[0]) / values[0]) * 100 : null;
         const agrees = shown === null
           ? want === null
-          : want !== null && near(shown.pct, want, 0.05) && shown.sinceYMD === rows[0].s.date;
+          : want !== null && near(shown.pct, want, 0.05) && shown.sinceYMD === lineRows[0].s.date;
         if (!agrees) {
-          out.push({ code: "progress/chart-change", what: `${at}: ${metric} reads ${shown ? `${fmt(shown.pct)}% since ${shown.sinceYMD}` : "no change"}; lifted ${want === null ? "one session" : `${fmt(want)}% since ${rows[0].s.date}`}` });
+          out.push({ code: "progress/chart-change", what: `${at}: ${metric} reads ${shown ? `${fmt(shown.pct)}% since ${shown.sinceYMD}` : "no change"}; lifted ${want === null ? "one session" : `${fmt(want)}% since ${lineRows[0].s.date}`}` });
         }
       }
     }
@@ -733,13 +756,11 @@ function checkChart(
     const s = id ? l.sessions.find(x => x.id === id) : undefined;
     if (!s) return null;
     let best: { kg: number; reps: number } | null = null;
-    for (const e of s.exercises) {
-      if (liftKey(e.name) !== liftKey(name)) continue;
-      for (const x of workingDone(s, e)) {
-        if (!x.reps || x.reps <= 0) continue;
-        const kg = x.kg && x.kg > 0 ? x.kg : 0;
-        if (!best || kg > best.kg || (kg === best.kg && x.reps > best.reps)) best = { kg, reps: x.reps };
-      }
+    // A session of warm-ups alone by its best one (chartedDone).
+    for (const x of chartedDone(s, name)) {
+      if (!x.reps || x.reps <= 0) continue;
+      const kg = x.kg && x.kg > 0 ? x.kg : 0;
+      if (!best || kg > best.kg || (kg === best.kg && x.reps > best.reps)) best = { kg, reps: x.reps };
     }
     return best;
   };
@@ -1346,15 +1367,22 @@ function sameToken(a: string, b: string, isKg: boolean): boolean {
   return Number.isFinite(an) && Number.isFinite(bn) && near(an, bn, isKg ? 0.011 : 0.051);
 }
 
+/** Whether the lifter did it: something ticked or typed. A card nobody got to
+ *  is saved as it stood ("Finish Anyway"), and is no last time. */
+const ledgerDone = (e: LedgerExercise) => e.sets.some(x => x.done || x.weight !== "" || x.reps !== "");
+/** Whether it has the last word on its note: done, or left with a note. */
+const ledgerNoted = (e: LedgerExercise) => ledgerDone(e) || e.note.trim() !== "";
+
 /** Where ledger session `s` did the lift `name` of the card in `place`, as
  *  itself: in that place, or anywhere but another place of the day's `plan`
  *  holding the same lift (a heavy and a back-off bench keep their own). A lift
  *  removed and added back, done at the end without its place, counts: it was
- *  done (user report, 2026-11-12). */
-function ledgerDid(s: LedgerSession, name: string, place: string, plan: readonly PlannedExercise[] | undefined): LedgerExercise | undefined {
+ *  done (user report, 2026-11-12). `counts`: ledgerDone for its numbers,
+ *  ledgerNoted for its note. */
+function ledgerDid(s: LedgerSession, name: string, place: string, plan: readonly PlannedExercise[] | undefined, counts: (e: LedgerExercise) => boolean): LedgerExercise | undefined {
   const lift = liftKey(name);
   const siblings = new Set((plan ?? []).filter(p => p.id !== place && liftKey(p.name) === lift).map(p => p.id));
-  const done = s.exercises.filter(x => liftKey(x.name) === lift);
+  const done = s.exercises.filter(x => liftKey(x.name) === lift && counts(x));
   return done.find(x => x.place === place) ?? done.find(x => !x.place || !siblings.has(x.place));
 }
 
@@ -1369,15 +1397,36 @@ function ledgerLast(
 ): { sets: LedgerSet[]; unit: "kg" | "lb" } | undefined {
   if (card.programExerciseId && !card.swappedFrom) {
     for (const s of day) {
-      const e = ledgerDid(s, card.name, card.programExerciseId, plan);
+      const e = ledgerDid(s, card.name, card.programExerciseId, plan, ledgerDone);
       if (e) return { sets: e.sets, unit: s.unit };
     }
   }
   for (const s of day) {
-    const e = s.exercises.find(x => liftKey(x.name) === liftKey(card.name));
+    const e = s.exercises.find(x => liftKey(x.name) === liftKey(card.name) && ledgerDone(x));
     if (e) return { sets: e.sets, unit: s.unit };
   }
   return undefined;
+}
+
+/** Last time's note for a card, per the ledger: the one written on that lift
+ *  the last time it was done (or left, and noted), on this day first and then
+ *  anywhere else (`others`), "" when it was done with none. Never one written
+ *  on another exercise, whatever was swapped in where (user request,
+ *  2026-12-21: it used to follow the place). A program exercise never reads the
+ *  day's other place for the same lift; a swap-in or an added one goes by name. */
+function ledgerNote(
+  day: readonly LedgerSession[],
+  others: readonly LedgerSession[],
+  card: { name: string; programExerciseId?: string; swappedFrom?: string },
+  plan: readonly PlannedExercise[] | undefined,
+): string {
+  for (const s of day) {
+    const e = card.programExerciseId && !card.swappedFrom
+      ? ledgerDid(s, card.name, card.programExerciseId, plan, ledgerNoted)
+      : s.exercises.find(x => liftKey(x.name) === liftKey(card.name) && ledgerNoted(x));
+    if (e) return e.note.trim();
+  }
+  return ledgerElsewhere(others, card.name, ledgerNoted)?.exercise.note.trim() ?? "";
 }
 
 /**
@@ -1399,9 +1448,9 @@ function ledgerPrevOnDay(program: SavedProgram | null, day: { programId?: string
 /** For a card its day has none of, the lift's last time anywhere else, per
  *  the ledger (user request, 2026-11-25): the newest of `others` (every other
  *  day's sessions, newest first) that did it, the first time it comes in it. */
-function ledgerElsewhere(others: readonly LedgerSession[], name: string): { session: LedgerSession; exercise: LedgerExercise } | undefined {
+function ledgerElsewhere(others: readonly LedgerSession[], name: string, counts: (e: LedgerExercise) => boolean): { session: LedgerSession; exercise: LedgerExercise } | undefined {
   for (const s of others) {
-    const exercise = s.exercises.find(x => liftKey(x.name) === liftKey(name));
+    const exercise = s.exercises.find(x => liftKey(x.name) === liftKey(name) && counts(x));
     if (exercise) return { session: s, exercise };
   }
   return undefined;
@@ -1425,7 +1474,7 @@ export function checkHints(b: BeforeLog): Problem[] {
     // Sets: lined up with the card's rows as it's finished with, each row its
     // own kind. The day's own, else the lift's last time anywhere else.
     const own = ledgerLast(day, card, b.plan);
-    const other = own ? undefined : ledgerElsewhere(others, card.name);
+    const other = own ? undefined : ledgerElsewhere(others, card.name, ledgerDone);
     const last = own ?? (other ? { sets: other.exercise.sets, unit: other.session.unit } : undefined);
     const want = hintRows(last?.sets ?? [], last?.unit ?? "kg", isKg, card.rows);
     const prev = setsOf({ name: card.name, programExerciseId: card.programExerciseId, swappedFrom: card.swappedFrom });
@@ -1446,22 +1495,13 @@ export function checkHints(b: BeforeLog): Problem[] {
         what: `${where}: Previous says it's from ${prev?.from ? `${prev.from.workoutName} ${prev.from.date}` : "this day"}; it's ${other ? `${other.session.workoutName} ${other.session.date}'s` : "this day's own"}`,
       });
     }
-    // Notes: the last session that did the lift as itself (ledgerDid), or by
-    // a swap-in for it in its place; an empty note blocks an older one. With
-    // none of the day's answering, the lift's last time anywhere else.
-    if (card.programExerciseId && !card.swappedFrom) {
-      const place = card.programExerciseId;
-      let note: string | undefined;
-      let answered = false;
-      for (const s of day) {
-        const e = ledgerDid(s, card.name, place, b.plan)
-          ?? s.exercises.find(x => x.place === place && !!x.swappedFrom && liftKey(x.swappedFrom) === liftKey(card.name));
-        if (e) { note = e.note.trim() || undefined; answered = true; break; }
-      }
-      if (!answered) note = ledgerElsewhere(others, card.name)?.exercise.note.trim() || undefined;
-      const shownNote = noteOf({ name: card.name, programExerciseId: card.programExerciseId })?.text;
-      if (shownNote !== note) out.push({ code: "hints/prev-note", what: `${where}: the note hint reads "${shownNote ?? ""}"; last time's note was "${note ?? ""}"` });
-    }
+    // Its note: this exercise's own, whatever card it is, a swap-in's and an
+    // added one's too.
+    const note = ledgerNote(day, others, card, b.plan);
+    const shownNote = noteOf({ name: card.name, programExerciseId: card.programExerciseId, swappedFrom: card.swappedFrom })?.text ?? "";
+    if (shownNote !== note) out.push({ code: "hints/prev-note", what: `${where}: the note hint reads "${shownNote}"; last time's note was "${note}"` });
+    // Each names the exercise it was written on (the lifter's exerciseNote).
+    if (shownNote && !shownNote.startsWith(`${card.name}: `)) out.push({ code: "hints/note-of-another", what: `${where}: wears a note written on another exercise, "${shownNote}"` });
   }
 
   // "Last session:" lines: what the last session of this day did, against
@@ -1499,10 +1539,14 @@ export function checkHints(b: BeforeLog): Problem[] {
 
 /** Worked out from what the lifter did: the exercises swapped in, added, left
  *  out, and how many had to move to get the order done (all but the longest
- *  run kept in plan order). */
+ *  run kept in plan order). A planned card kept and never done (no set ticked
+ *  or typed in, no note: Finish Anyway) was left out too (user request,
+ *  2026-12-23). */
 function ledgerChanges(plan: PlannedExercise[], exercises: LedgerExercise[]) {
   const at = new Map(plan.map((p, i) => [p.id, i]));
-  const placed = exercises.flatMap((e, i) => (e.place && at.has(e.place) ? [{ i, at: at.get(e.place)! }] : []));
+  const neverDone = (e: LedgerExercise) => !e.note.trim() && !e.sets.some(x => x.done || !!x.weight || !!x.reps);
+  const planned = (e: LedgerExercise) => !!e.place && at.has(e.place);
+  const placed = exercises.flatMap((e, i) => (planned(e) && !neverDone(e) ? [{ i, at: at.get(e.place!)! }] : []));
   const run = placed.map(() => 1);
   for (let x = 0; x < placed.length; x++) {
     for (let y = 0; y < x; y++) if (placed[y].at < placed[x].at) run[x] = Math.max(run[x], run[y] + 1);
@@ -1510,9 +1554,9 @@ function ledgerChanges(plan: PlannedExercise[], exercises: LedgerExercise[]) {
   return {
     placed,
     moves: placed.length - (placed.length ? Math.max(...run) : 0),
-    swapped: exercises.flatMap((e, i) => (e.place && at.has(e.place) && e.swappedFrom ? [i] : [])),
-    added: exercises.flatMap((e, i) => (!e.place || !at.has(e.place) ? [i] : [])),
-    skipped: plan.filter(p => !exercises.some(e => e.place === p.id)).map(p => p.id),
+    swapped: exercises.flatMap((e, i) => (planned(e) && !neverDone(e) && e.swappedFrom ? [i] : [])),
+    added: exercises.flatMap((e, i) => (!planned(e) ? [i] : [])),
+    skipped: plan.filter(p => !exercises.some(e => e.place === p.id && !neverDone(e))).map(p => p.id),
   };
 }
 
@@ -1798,7 +1842,7 @@ export function checkSave(a: AfterSave): Problem[] {
     ledger.exercises.forEach((e, i) => {
       const rows = [...e.sets.filter(x => x.type === "warmup"), ...e.sets.filter(x => x.type !== "warmup")].map(x => x.type);
       const own = ledgerLast(day, { name: e.name, programExerciseId: e.place, swappedFrom: e.swappedFrom }, ledger.plan);
-      const other = own ? undefined : ledgerElsewhere(others, e.name);
+      const other = own ? undefined : ledgerElsewhere(others, e.name, ledgerDone);
       const last = own ?? (other ? { sets: other.exercise.sets, unit: other.session.unit } : undefined);
       const want = hintRows(last?.sets ?? [], last?.unit ?? "kg", isKg, rows);
       const got = (shown[i]?.hints ?? []).map(t => formatPrevHint(t, isKg));
@@ -1818,11 +1862,34 @@ export function checkSave(a: AfterSave): Problem[] {
     out.push({ code: "save/pr", what: `${ledger.workoutName} ${ledger.date}: the PR card lists ${got.join(", ") || "nothing"}; beaten were ${want.join(", ") || "none"}` });
   }
 
+  // Its Achievements card's rep PR rows (the Workout tab's once it's
+  // finished, its Journal page's; user request, 2026-12-23): one for each
+  // exercise whose set wears a medal, each saying when the best it beat was
+  // last done, a session before it with a set of those reps at that weight.
+  const withSaved = [saved, ...prior];
+  const medals = repPrSetsOfWorkout(saved, withSaved);
+  const wearing = [...new Set(saved.exercises.flatMap((e, i) => (medals[i]?.some(Boolean) ? [liftKey(e.name)] : [])))];
+  const rows = repPrRowsOfWorkout(saved, withSaved);
+  if (rows.map(r => liftKey(r.exerciseName)).sort().join(", ") !== wearing.sort().join(", ")) {
+    out.push({ code: "save/medal-rows", what: `${ledger.workoutName} ${ledger.date}: the Achievements card has rep PR rows for ${rows.map(r => r.exerciseName).join(", ") || "nothing"}; medals are on ${wearing.join(", ") || "none"}` });
+  }
+  const savedAt = Date.parse(saved.completedAt);
+  for (const r of rows) {
+    const kg = r.before?.weightKg ?? r.weightKg;
+    const did = r.before && prior.some(w => w.date === r.before!.date && Date.parse(w.completedAt) < savedAt
+      && w.exercises.some(e => liftKey(e.name) === liftKey(r.exerciseName) && (e.isIsometric === true) === (r.hold === true)
+        && e.sets.some(x => x.type === "working" && x.done && !x.drop && parseFloat(x.reps) >= r.prevReps
+          && Math.abs((parseFloat(x.weight) || 0) - kg) < 0.05)));
+    if (!did) {
+      out.push({ code: "save/medal-when", what: `${ledger.workoutName} ${ledger.date} › ${r.exerciseName}: "Up from ${r.prevReps}" says it was done ${r.before ? `on ${r.before.date}` : "never"}; no session before it did ${r.prevReps} at ${kg} kg` });
+    }
+  }
+
   // The Journal's cues for it (workout-detail's lines and skipped rows, the
   // card's summary), read from the saved session against what was done.
   if (ledger.plan) {
     const where = `${ledger.workoutName} ${ledger.date}, the Journal's lines`;
-    const changes = sessionChanges(saved);
+    const changes = sessionChanges(saved, { finished: true });
     const done = ledgerChanges(ledger.plan, ledger.exercises);
     if (!changes) {
       out.push({ code: "journal/changes", what: `${where}: none drawn for a session with a plan` });

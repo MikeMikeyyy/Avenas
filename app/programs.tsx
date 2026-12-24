@@ -1,17 +1,19 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import { View, Text, StyleSheet, ScrollView, Pressable, TouchableOpacity, TouchableWithoutFeedback, Modal, Animated, Easing, Alert, useWindowDimensions, type AccessibilityActionEvent, type LayoutChangeEvent, type ScrollViewInstance } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Modal, Animated, Easing, Alert, Keyboard, useWindowDimensions, type AccessibilityActionEvent, type LayoutChangeEvent, type TextInputInstance } from "react-native";
+import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from "react-native-keyboard-controller";
+import { TouchableOpacity, Pressable, TouchableWithoutFeedback } from "../components/Touchables";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { scrollEndPadding } from "../constants/floatingBars";
+import { ABOVE_KEYBOARD_TOOLS, scrollEndPadding } from "../constants/floatingBars";
 import { useFloatingBarsReach } from "../hooks/useFloatingBars";
 import { useRouter, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 // Aliased: `Animated` in this file is React Native's, used by the sheets' pan
 // responders. Reanimated drives the collapse transition and the actions
 // sheet's height between its steps.
-import Reanimated, { FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Reanimated, { FadeIn, FadeOut, LinearTransition, ZoomIn, ZoomOut, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { PROGRAMS_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram, getCurrentWeek, programFinishDate } from "../constants/programs";
@@ -28,9 +30,12 @@ import { programProgressParams } from "../utils/progressSession";
 import { useHoldProgressReturn } from "../hooks/useProgressReturn";
 import { useSheetDrag } from "../hooks/useSheetDrag";
 import NeuCard from "../components/NeuCard";
-import BounceButton from "../components/BounceButton";
 import GlassButton, { GlassWaits } from "../components/GlassButton";
 import AiEntryCard from "../components/AiEntryCard";
+import GlassMenu, { type MenuOption } from "../components/GlassMenu";
+import SearchField from "../components/SearchField";
+import KeyboardDismissButton from "../components/KeyboardDismissButton";
+import { RevealWhen } from "../components/ExpandReveal";
 import BuilderMark from "../components/icons/BuilderMark";
 import SheetPill from "../components/SheetPill";
 import { SHEET_DIM, SHEET_TOP_GAP, SHEET_TOP_ROW, SHEET_TOP_ROW_H, SheetBackButton, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "../components/SheetChrome";
@@ -38,7 +43,7 @@ import { STEP_GLIDE_EASING, STEP_GLIDE_MS } from "../components/SheetSteps";
 import SquarePenIcon from "../components/SquarePenIcon";
 import ChevronToggle from "../components/ChevronToggle";
 import AuroraBackdrop from "../components/AuroraBackdrop";
-import ActiveBadge from "../components/ActiveBadge";
+import ActiveBadge, { STATUS_BADGE_H } from "../components/ActiveBadge";
 import { Image } from "expo-image";
 import { PROGRAM_DONE_ICON } from "../constants/icons";
 import { formatStoredDate, todayYMD } from "../utils/dates";
@@ -49,6 +54,7 @@ import ProgramStartStep from "../components/ProgramStartStep";
 import { getJSON, inTurn, readList, writeList } from "../utils/storage";
 import { sayNotSaved } from "../utils/saveFailed";
 import { loadDraft } from "../utils/unfinishedSessionStore";
+import { somethingToLose } from "../utils/unfinishedSession";
 import { dayIdAt } from "../utils/programDays";
 import { getEffectiveToday, normalizeDriftDates } from "../utils/workout";
 import { pauseProgram, resumeWithPrompt } from "../utils/programPause";
@@ -85,19 +91,24 @@ const WARMUP_ORANGE = "#ffbf0f";
 // One layout transition for the whole collapse: the card's own height and the
 // cards sliding beneath it must run at the same speed or the list tears.
 const CARD_LAYOUT = LinearTransition.duration(220);
+/** View Progress at a card's foot: the archive cards' in-card button size. */
+const VIEW_PROGRESS_H = 38;
 
-/** The New pill beside All Programs: its words' line and 5 above and below. */
-const NEW_BTN_H = 26;
+/** The + beside All Programs: the size of every round + beside a heading. */
+const NEW_BTN = 36;
 
 // ─── Set Workout Picker ────────────────────────────────────────────────────────
 
 /** "Set Workout Date" while a workout is under way on the Workout tab. Resolves
  *  true to discard it and set the day, false to leave everything as it is. */
-function confirmReplaceStartedWorkout(startedName: string | null, nextLabel: string): Promise<boolean> {
+function confirmReplaceStartedWorkout(startedName: string | null, nextLabel: string, notesOnly: boolean): Promise<boolean> {
+  const which = startedName ? `'${startedName}'` : "a workout";
   return new Promise(resolve => {
     Alert.alert(
       "Replace today's workout?",
-      `You've already started ${startedName ? `'${startedName}'` : "a workout"} today. Setting today to ${nextLabel} will discard it.`,
+      notesOnly
+        ? `You've written notes in ${which} today. Setting today to ${nextLabel} will discard them.`
+        : `You've already started ${which} today. Setting today to ${nextLabel} will discard it.`,
       [
         { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
         { text: "Discard and Set", style: "destructive", onPress: () => resolve(true) },
@@ -185,7 +196,7 @@ function SetWorkoutPicker({ visible, program, isDark, onConfirm, onClose }: SetW
               <View style={styles.swHandle} />
             </View>
             {/* Header — back chevron returns to the action menu */}
-            <View style={[styles.swHeader, { borderBottomColor: t.div }]}>
+            <View style={[styles.swHeader, { borderBottomColor: t.sheetLine }]}>
             <TouchableOpacity onPress={() => dismiss(true)} style={styles.swBack} activeOpacity={0.7} accessibilityLabel="Back" accessibilityRole="button">
               <Ionicons name="chevron-back" size={24} color={t.tp} />
             </TouchableOpacity>
@@ -204,7 +215,10 @@ function SetWorkoutPicker({ visible, program, isDark, onConfirm, onClose }: SetW
               const isSelected = selected === index;
               return (
                 <TouchableOpacity key={index} onPress={() => setSelected(index)} activeOpacity={0.7}>
-                  <View style={[styles.swDayRow, { borderBottomColor: t.div }, isSelected && { backgroundColor: ACCT + "18" }]}>
+                  {/* A line between the days, the sheet's own (t.sheetLine): t.div
+                      vanished on the glass (user request, 2026-12-23: "lines
+                      between our options"). */}
+                  <View style={[styles.swDayRow, index > 0 && { borderTopWidth: 1, borderTopColor: t.sheetLine }, isSelected && { backgroundColor: ACCT + "18" }]}>
                     <View style={[styles.swDayBadge, { backgroundColor: isSelected ? ACCT : t.div }, isSelected && { shadowColor: ACCT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: glowOpacity(0.8, isDark), shadowRadius: 10 }]}>
                       <Text style={[styles.swDayBadgeText, { color: isSelected ? "#fff" : t.ts }]}>{index + 1}</Text>
                     </View>
@@ -283,17 +297,27 @@ function TimeThrough({ label, isDark }: { label: string | null; isDark: boolean 
 
 /** A card's way to its progress (user request and pick, 2026-11-07): the
  *  Progress tab on this program, at the card's foot. On the running program,
- *  and on any other with a session logged on it. The in-card button look
- *  (cardButton), with the Progress tab's own icon. */
+ *  and on any other with a session logged on it. Clear glass (user request,
+ *  2026-12-23; the in-card button look, cardButton, below iOS 26), with the
+ *  Progress tab's own icon. Glass, so nothing round it fades: its card gives
+ *  under a finger rather than dimming, and it comes and goes with Collapse by
+ *  its size, out of the card's fading details. */
 function ViewProgressButton({ name, isDark, onPress }: { name: string; isDark: boolean; onPress: () => void }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   return (
-    <BounceButton onPress={onPress} accessibilityLabel={`View progress for ${name}`} accessibilityRole="button">
-      <View style={[styles.viewProgressBtn, cardButton(t)]}>
-        <DrawnIcon drawing={PROGRESS_ICON} size={15} color={t.tp} />
-        <Text style={[styles.viewProgressText, { color: t.tp }]}>View Progress</Text>
-      </View>
-    </BounceButton>
+    <GlassButton
+      clear
+      pill
+      grow
+      size={VIEW_PROGRESS_H}
+      contentStyle={styles.viewProgressContent}
+      solidStyle={cardButton(t)}
+      onPress={onPress}
+      accessibilityLabel={`View progress for ${name}`}
+    >
+      <DrawnIcon drawing={PROGRESS_ICON} size={15} color={t.tp} />
+      <Text style={[styles.viewProgressText, { color: t.tp }]}>View Progress</Text>
+    </GlassButton>
   );
 }
 
@@ -326,6 +350,8 @@ const ActiveProgramCard = React.memo(function ActiveProgramCard({ program, time,
   // pausedAt or it reads as running: green bars and an "Active" badge.
   const paused = !!program.pausedAt;
   const accent = paused ? PAUSED_ORANGE : ACCT;
+  // Its week bars: the bars' own lighter green (ACCT).
+  const bar = paused ? PAUSED_ORANGE : ACCT;
   // Set to start later (utils/programStart.ts): week 0, so no bar filled, and
   // when it starts in place of its week.
   const startsOn = startsLater(program);
@@ -335,8 +361,9 @@ const ActiveProgramCard = React.memo(function ActiveProgramCard({ program, time,
 
   return (
     <NeuCard dark={isDark} style={styles.activeProgramCard}>
-      <TouchableOpacity
-        activeOpacity={0.8}
+      {/* Gives under a finger, never dims: View Progress on it is glass. */}
+      <Pressable
+        style={({ pressed }) => pressed && styles.cardPressed}
         onPress={onOpenActions}
         accessibilityLabel={`${time ? `${program.name}, ${time}` : program.name} options`}
         accessibilityRole="button"
@@ -353,20 +380,14 @@ const ActiveProgramCard = React.memo(function ActiveProgramCard({ program, time,
               <TimeThrough label={time} isDark={isDark} />
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              {paused ? (
-                <View style={[styles.statusBadge, { backgroundColor: isDark ? `${PAUSED_ORANGE}22` : `${PAUSED_ORANGE}18` }]}>
-                  <Text style={[styles.statusBadgeText, { color: PAUSED_ORANGE }]}>Paused</Text>
-                </View>
-              ) : (
-                <ActiveBadge />
-              )}
+              <ActiveBadge paused={paused} />
               <Ionicons name="ellipsis-horizontal" size={18} color={t.ts} />
             </View>
           </View>
 
           <View style={styles.progressRow}>
             {Array.from({ length: program.totalWeeks }).map((_, i) => (
-              <View key={i} style={[styles.progressSeg, { backgroundColor: i < week ? accent : t.div }, i < week && { shadowColor: accent, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.7, shadowRadius: 4 }]} />
+              <View key={i} style={[styles.progressSeg, { backgroundColor: i < week ? bar : t.div }, i < week && { shadowColor: bar, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.7, shadowRadius: 4 }]} />
             ))}
           </View>
           <Text style={[styles.weekLabel, { color: t.ts }]}>
@@ -407,7 +428,7 @@ const ActiveProgramCard = React.memo(function ActiveProgramCard({ program, time,
           {/* Always here on the running program, sessions logged or not. */}
           <ViewProgressButton name={program.name} isDark={isDark} onPress={onViewProgress} />
         </View>
-      </TouchableOpacity>
+      </Pressable>
     </NeuCard>
   );
 });
@@ -439,6 +460,8 @@ const ProgramCard = React.memo(function ProgramCard({ program, time, isDark, col
   // Shared with the archive's cards (utils/programStatus.ts), so a program
   // reads the same on both sides of an archive.
   const { color: statusColor, label: statusLabel, done: statusDone } = programStatus(program, t.ts);
+  // Its week bars: the bars' own lighter green where the status is green.
+  const barColor = statusColor === ACCT ? ACCT : statusColor;
   const weekText =
     program.status === "completed" ? `Completed ${program.currentWeek} of ${program.totalWeeks} weeks` :
     program.status === "created"   ? `${program.totalWeeks} weeks planned` :
@@ -451,8 +474,9 @@ const ProgramCard = React.memo(function ProgramCard({ program, time, isDark, col
 
   return (
     <NeuCard dark={isDark} style={styles.programCard}>
-      <TouchableOpacity
-        activeOpacity={0.8}
+      {/* Gives under a finger, never dims: View Progress on it is glass. */}
+      <Pressable
+        style={({ pressed }) => pressed && styles.cardPressed}
         onPress={onOpenActions}
         accessibilityLabel={`${time ? `${program.name}, ${time}` : program.name} options`}
         accessibilityRole="button"
@@ -482,7 +506,7 @@ const ProgramCard = React.memo(function ProgramCard({ program, time, isDark, col
           >
           <View style={styles.progressRow}>
             {Array.from({ length: program.totalWeeks }).map((_, i) => (
-              <View key={i} style={[styles.progressSeg, { backgroundColor: i < filledWeeks ? statusColor : t.div }, i < filledWeeks && { shadowColor: statusColor, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.7, shadowRadius: 4 }]} />
+              <View key={i} style={[styles.progressSeg, { backgroundColor: i < filledWeeks ? barColor : t.div }, i < filledWeeks && { shadowColor: barColor, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.7, shadowRadius: 4 }]} />
             ))}
           </View>
           <Text style={[styles.weekLabel, { color: t.ts }]}>{weekText}</Text>
@@ -511,13 +535,17 @@ const ProgramCard = React.memo(function ProgramCard({ program, time, isDark, col
               );
             })}
           </View>
-          {onViewProgress ? (
-            <ViewProgressButton name={program.name} isDark={isDark} onPress={onViewProgress} />
-          ) : null}
           </Reanimated.View>
           )}
+          {/* Beside the details, not in them: they fade, and glass can't. It
+              grows in and shrinks away with them. */}
+          {!collapsed && onViewProgress ? (
+            <Reanimated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(110)}>
+              <ViewProgressButton name={program.name} isDark={isDark} onPress={onViewProgress} />
+            </Reanimated.View>
+          ) : null}
         </Reanimated.View>
-      </TouchableOpacity>
+      </Pressable>
     </NeuCard>
   );
 });
@@ -781,7 +809,9 @@ function ProgramActionsSheet({ visible, program, actions, isDark, onClose, sendT
                       <PersonRow
                         key={g.id}
                         person={{ id: g.id, name: g.name }}
-                        leading={<GroupAvatar uri={g.photoUri} size={PERSON_AVATAR} isDark={isDark} colorKey={g.id} />}
+                        // The card fades while offline, so the circle's glass goes.
+                        leading={<GroupAvatar uri={g.photoUri} size={PERSON_AVATAR} isDark={isDark} colorKey={g.id} flat={offline} />}
+                        leadingGlass
                         first={i === 0}
                         onSheet
                         tags={[]}
@@ -821,6 +851,64 @@ function ProgramActionsSheet({ visible, program, actions, isDark, onClose, sendT
 
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
+/** The gap between the + and the menu it opens, which hangs under it. */
+const PLUS_MENU_GAP = 8;
+
+/** The + beside All Programs and the menu it opens: Create New Program and
+ *  Search Programs (user request, 2026-12-23: "like the plus button on the
+ *  workout page"; it was a + New pill, then a round + straight to the
+ *  builder). The menu hangs under it, its right edge the button's, over the
+ *  cards, growing from its corner and shrinking back into the + (GlassMenu).
+ *  The layer that shuts it is the +'s own child, a screen out every way, as
+ *  the Workout tab's is (components/WorkoutPlusMenu.tsx). While searching the
+ *  + is a ✕ that shuts the search. */
+function ProgramsPlusMenu({ open, onOpenChange, searching, onCreate, onSearch, onCloseSearch }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  searching: boolean;
+  onCreate: () => void;
+  onSearch: () => void;
+  onCloseSearch: () => void;
+}) {
+  const { width: winW, height: winH } = useWindowDimensions();
+  const { isDark } = useTheme();
+  const t = isDark ? APP_DARK : APP_LIGHT;
+  const shut = () => onOpenChange(false);
+  const options: MenuOption[] = [
+    { key: "new", label: "Create New Program", onPress: onCreate },
+    { key: "search", label: "Search Programs", onPress: onSearch },
+  ];
+  return (
+    <View style={styles.plusAnchor} collapsable={false} accessibilityViewIsModal={open}>
+      {open && (
+        <Pressable
+          style={{ position: "absolute", top: -winH, bottom: -winH, left: -winW, right: -winW }}
+          onPress={shut}
+          accessibilityRole="button"
+          accessibilityLabel="Close menu"
+        />
+      )}
+      {/* The page's width, less its sides, so the menu is as wide as its words. */}
+      <View pointerEvents="box-none" style={[styles.plusRoom, { width: winW - 40 }]}>
+        <GlassMenu open={open} options={options} onClose={shut} style={styles.plusPanel} into={PLUS_MENU_INTO} />
+      </View>
+      <GlassButton
+        size={NEW_BTN}
+        onPress={() => (searching ? onCloseSearch() : onOpenChange(!open))}
+        solidStyle={PILL_SHADOW}
+        accessibilityLabel={searching ? "Close search" : "Program menu"}
+        accessibilityState={searching ? undefined : { expanded: open }}
+      >
+        <Ionicons name={searching ? "close" : "add"} size={20} color={t.tp} />
+      </GlassButton>
+    </View>
+  );
+}
+
+/** Where the menu shrinks to as it's shut, from its top right corner: the
+ *  middle of the +, over it. */
+const PLUS_MENU_INTO = { x: -NEW_BTN / 2, y: -(PLUS_MENU_GAP + NEW_BTN / 2) };
+
 export default function ProgramsScreen() {
   const insets = useSafeAreaInsets();
   // How far up the workout bar reaches, so the page scrolls clear of it.
@@ -857,7 +945,29 @@ export default function ProgramsScreen() {
     setCollapsedAll(v => !v);
   }, []);
   const { focus } = useLocalSearchParams<{ focus?: string }>();
-  const scrollRef = useRef<ScrollViewInstance | null>(null);
+  const scrollRef = useRef<KeyboardAwareScrollViewRef | null>(null);
+  // The + beside All Programs: its menu, and the search it opens.
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<TextInputInstance>(null);
+  // Shutting clears it and takes the keyboard down, so reopening shows no
+  // stale filter (the Journal's Programs page's way).
+  const closeSearch = useCallback(() => {
+    setQuery("");
+    Keyboard.dismiss();
+    setSearchOpen(false);
+  }, []);
+  const openSearch = useCallback(() => {
+    setSearchOpen(true);
+    searchRef.current?.focus();
+  }, []);
+  // Asked before anything is dismissed: once the keyboard drops, nothing is
+  // focused any more.
+  const onKeyboardDown = useCallback(() => {
+    if (searchRef.current?.isFocused() && !query.trim()) closeSearch();
+    else Keyboard.dismiss();
+  }, [closeSearch, query]);
   const cardOffsets = useRef<Record<string, number>>({});
   const focusHandled = useRef<string | null>(null);
 
@@ -1074,11 +1184,13 @@ export default function ProgramsScreen() {
     // and then started. Ask, and discard it only on a yes. No need when it's
     // already the day being set. A session only SHAPED before starting
     // (`planned`: reordered, swapped, sets added) isn't under way: the tab lets
-    // it go by itself once today schedules another day (utils/heldSession.ts).
+    // it go by itself once today schedules another day (utils/heldSession.ts),
+    // unless a note is typed on one of its exercises, which is asked about the
+    // same way (utils/unfinishedSession.ts somethingToLose).
     // Through loadDraft: a workout being finished isn't under way, and its
     // Replace would take the draft that's saving it (WorkoutDraft.finishing).
     const draft = await loadDraft().catch(() => null);
-    const started = draft?.date === today && !draft.planned ? draft.workoutInfo : null;
+    const started = draft?.date === today && somethingToLose(!draft.planned, draft.log) ? draft.workoutInfo : null;
     const underWay = isRunning || isPaused || started !== null;
     const alreadyOnIt = !!started && started.programId === activeProgram.id && started.dayId === dayIdAt(activeProgram, targetDayIndex);
     const replaceStarted = underWay && !alreadyOnIt;
@@ -1087,6 +1199,7 @@ export default function ProgramsScreen() {
       const ok = await confirmReplaceStartedWorkout(
         started?.name ?? null,
         !targetName || targetName === "Rest" ? "a rest day" : `'${targetName}'`,
+        !isRunning && !isPaused && !!draft?.planned,
       );
       if (!ok) return false;
     }
@@ -1206,6 +1319,9 @@ export default function ProgramsScreen() {
   // same count. The stats card still counts archived programs: they're still
   // programs you ran.
   const otherPrograms = programs.filter((p) => p.status !== "active" && !p.archivedAt);
+  // What the search leaves of them, by name.
+  const searchWords = query.trim().toLowerCase();
+  const shownPrograms = searchWords ? otherPrograms.filter(p => p.name.toLowerCase().includes(searchWords)) : otherPrograms;
   const hasArchived = programs.some(p => !!p.archivedAt);
   // Send for Review shows when there's anyone to send to.
   const canSendForReview = sendTargets.trainers.length > 0 || sendTargets.groups.length > 0;
@@ -1337,8 +1453,21 @@ export default function ProgramsScreen() {
         </MaskedView>
       </View>
 
-      <ScrollView
+      {/* Keyboard-aware for the search over the list: every program
+          scrolls clear of the keyboard while it's up. Still while the +'s
+          menu is open. Its room for the keyboard is a spacer under the cards
+          (`layout`), so as the keyboard goes the page slides up with it to
+          where a short list of matches now ends (user report, 2026-12-23:
+          after a search it shut smoothly, then the page snapped up). The
+          default kept that room as an inset worked out as the keyboard came
+          up, before the list was filtered, so it no longer fitted what was
+          there, and iOS put the page back at the list's end in one jump. */}
+      <KeyboardAwareScrollView
         ref={scrollRef}
+        mode="layout"
+        bottomOffset={ABOVE_KEYBOARD_TOOLS}
+        keyboardShouldPersistTaps="handled"
+        scrollEnabled={!plusOpen}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: insets.top + BACK_TOP, paddingBottom: scrollEndPadding(insets.bottom + 40, barsReach) }}
       >
@@ -1396,7 +1525,7 @@ export default function ProgramsScreen() {
 
         {/* All programs. The heading collapses the list to compact cards; only
             the left side is pressable, so tapping New never toggles it. */}
-        <View style={[styles.rowBetween, { marginBottom: 12 }]}>
+        <View style={[styles.rowBetween, styles.allProgramsRow]}>
           <Pressable
             onPress={toggleCollapsed}
             style={styles.allProgramsTap}
@@ -1406,18 +1535,31 @@ export default function ProgramsScreen() {
             <Text style={[styles.sectionLabel, { color: t.tp, marginBottom: 0 }]}>All Programs</Text>
             <ChevronToggle expanded={!collapsedAll} color={t.ts} />
           </Pressable>
-          <GlassButton
-            pill
-            size={NEW_BTN_H}
-            onPress={() => router.navigate("/new-program")}
-            contentStyle={styles.newProgramBtn}
-            solidStyle={PILL_SHADOW}
-            accessibilityLabel="Create new program"
-          >
-            <Ionicons name="add" size={14} color={t.tp} />
-            <Text style={[styles.newProgramBtnText, { color: t.tp }]}>New</Text>
-          </GlassButton>
+          {/* A round +, as every other one beside a heading is (the Trainer
+              tab's groups, a group's Members; user request, 2026-12-23: it
+              was a + New pill), opening its menu. */}
+          <ProgramsPlusMenu
+            open={plusOpen}
+            onOpenChange={setPlusOpen}
+            searching={searchOpen}
+            onCreate={() => router.navigate("/new-program")}
+            onSearch={openSearch}
+            onCloseSearch={closeSearch}
+          />
         </View>
+        {/* The search, under the heading and over the first card, gliding open. */}
+        <RevealWhen open={searchOpen}>
+          <SearchField
+            inputRef={searchRef}
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search program names"
+            style={styles.programSearch}
+          />
+        </RevealWhen>
+        {otherPrograms.length > 0 && shownPrograms.length === 0 ? (
+          <Text style={[styles.noMatch, { color: t.ts }]}>{`No programs match “${query.trim()}”.`}</Text>
+        ) : null}
         {otherPrograms.length === 0 ? (
           <NeuCard dark={isDark} style={{ borderRadius: 20, marginBottom: 12 }}>
             <View style={{ padding: 32, alignItems: "center", gap: 8 }}>
@@ -1428,12 +1570,12 @@ export default function ProgramsScreen() {
                 {hasArchived ? "Nothing else in your list" : "No programs yet"}
               </Text>
               <Text style={{ fontFamily: FontFamily.regular, fontSize: 13, color: t.ts, textAlign: "center" }}>
-                {hasArchived ? "Archived programs are in the archive, top right" : "Tap New to create your first program"}
+                {hasArchived ? "Archived programs are in the archive, top right" : "Tap + to create your first program"}
               </Text>
             </View>
           </NeuCard>
         ) : (
-          otherPrograms.map((p) => (
+          shownPrograms.map((p) => (
             // onLayout feeds cardOffsets, which drives scroll-to-program.
             // Reanimated layout on the wrapper is what makes the cards below
             // slide up and down instead of snapping as one card changes height.
@@ -1453,7 +1595,9 @@ export default function ProgramsScreen() {
             </Reanimated.View>
           ))
         )}
-      </ScrollView>
+      </KeyboardAwareScrollView>
+
+      <KeyboardDismissButton onPress={onKeyboardDown} />
 
       <ProgramActionsSheet
         visible={actionsProgram !== null}
@@ -1519,13 +1663,23 @@ const styles = StyleSheet.create({
   nameColumn:         { flex: 1, marginRight: 8, gap: 3 },
   timeRow:            { flexDirection: "row", alignItems: "center", gap: 4 },
   timeText:           { fontFamily: FontFamily.semibold, fontSize: 12.5 },
-  statusBadge:        { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 4 },
+  // ActiveBadge's height, so the card stays one size whatever its status.
+  statusBadge:        { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 8, paddingHorizontal: 9, height: STATUS_BADGE_H },
   statusBadgeText:    { fontFamily: FontFamily.semibold, fontSize: 12 },
   // The finished program's clipboard in a Completed badge: full-colour
   // artwork fills its square, so a touch over the 12pt word.
   statusDoneIcon:     { width: 14, height: 14 },
 
   rowBetween:         { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  // Over the cards, so the +'s menu and the layer that shuts it are on top.
+  allProgramsRow:     { marginBottom: 12, zIndex: 10 },
+  plusAnchor:         { width: NEW_BTN, height: NEW_BTN },
+  // Its right edge the +'s, PLUS_MENU_GAP under it; the panel as wide as its
+  // words at the room's right end, growing from the corner under the +.
+  plusRoom:           { position: "absolute", right: 0, top: NEW_BTN + PLUS_MENU_GAP, alignItems: "flex-end" },
+  plusPanel:          { transformOrigin: "right top" },
+  programSearch:      { marginBottom: 12 },
+  noMatch:            { fontFamily: FontFamily.regular, fontSize: 14, textAlign: "center", marginVertical: 16 },
 
   progressRow:        { flexDirection: "row", gap: 4 },
   progressSeg:        { flex: 1, height: 6, borderRadius: 3 },
@@ -1537,18 +1691,17 @@ const styles = StyleSheet.create({
   // The New pill's words (components/GlassButton.tsx: glass on iOS 26, the
   // neutral control below that, with a soft drop shadow rather than the ACCT
   // glow reserved for primary green actions).
-  newProgramBtn:      { gap: 4, paddingHorizontal: 10 },
   // flex:1 so the tap target spans the row up to the New pill, not just the words.
   allProgramsTap:     { flex: 1, flexDirection: "row", alignItems: "center", gap: 8 },
   // The collapsible half of the card. `gap: 10` matches programCardInner's, so
   // the spacing under the header is identical whether it's mounted or not.
   programCardDetail:  { gap: 10 },
-  newProgramBtnText:  { fontFamily: FontFamily.semibold, fontSize: 12, color: "#fff" },
   cardActions:        { paddingHorizontal: 16, paddingBottom: 16, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, gap: 0 },
   deleteBtnText:      { fontFamily: FontFamily.bold, fontSize: 14, color: DANGER_BRIGHT, letterSpacing: 0.2 },
 
-  // View Progress at a card's foot: the archive cards' in-card button size.
-  viewProgressBtn:    { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 12, minHeight: 38, borderRadius: PILL_RADIUS },
+  viewProgressContent: { gap: 7, paddingHorizontal: 12 },
+  // A card under a finger: a little smaller, never faded (its glass).
+  cardPressed:        { transform: [{ scale: 0.98 }] },
   viewProgressText:   { fontFamily: FontFamily.bold, fontSize: 14 },
 
   cycleGrid:          { flexDirection: "row", flexWrap: "wrap", gap: 4 },
@@ -1590,11 +1743,11 @@ const styles = StyleSheet.create({
   swSheet:            { borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: "hidden" },
   swHandleArea:       { ...SHEET_TOP_ROW },
   swHandle:           { width: 36, height: 4, borderRadius: 2, backgroundColor: "rgba(128,128,128,0.4)" },
-  swHeader:           { flexDirection: "row", alignItems: "flex-start", paddingHorizontal: 20, paddingBottom: 16, borderBottomWidth: StyleSheet.hairlineWidth, gap: 12 },
+  swHeader:           { flexDirection: "row", alignItems: "flex-start", paddingHorizontal: 20, paddingBottom: 16, borderBottomWidth: 1, gap: 12 },
   swTitle:            { fontFamily: FontFamily.bold, fontSize: 18, marginBottom: 4 },
   swSubtitle:         { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18 },
   swBack:             { width: 32, height: 32, alignItems: "center", justifyContent: "center", marginLeft: -6, marginTop: -2 },
-  swDayRow:           { flexDirection: "row", alignItems: "center", paddingHorizontal: 20, paddingVertical: 14, gap: 14, borderBottomWidth: StyleSheet.hairlineWidth },
+  swDayRow:           { flexDirection: "row", alignItems: "center", paddingHorizontal: 20, paddingVertical: 14, gap: 14 },
   swDayBadge:         { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   swDayBadgeText:     { fontFamily: FontFamily.bold, fontSize: 13 },
   swDayName:          { fontFamily: FontFamily.semibold, fontSize: 15 },

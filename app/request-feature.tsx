@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { View, Text, StyleSheet, TextInput, Keyboard, TouchableWithoutFeedback, Alert } from "react-native";
+import { View, Text, StyleSheet, TextInput, Keyboard, Alert } from "react-native";
+import { TouchableWithoutFeedback } from "../components/Touchables";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
@@ -83,7 +84,7 @@ export default function RequestFeatureScreen() {
       {/* The keyboard library's scroll view, as on Profile: the box being typed
           in is scrolled clear of the keyboard and the down key. Inside a
           KeyboardAvoidingView, the second box stayed behind the keyboard. */}
-      <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+      <TouchableWithoutFeedback repeat onPress={Keyboard.dismiss} accessible={false}>
         <KeyboardAwareScrollView
           bottomOffset={ABOVE_KEYBOARD_TOOLS}
           keyboardShouldPersistTaps="handled"

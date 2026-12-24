@@ -15,7 +15,8 @@
 // its time under it, would pull a tick centred on the row off the bubble.
 
 import { type ReactNode, useCallback } from "react";
-import { Pressable, StyleSheet } from "react-native";
+import { StyleSheet } from "react-native";
+import { Pressable } from "../Touchables";
 import Animated, { useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 
 import { Tick } from "./PersonRow";
@@ -59,7 +60,7 @@ export default function SelectableMessageRow({
   const ticking = selecting && selectable;
 
   return (
-    <Pressable
+    <Pressable repeat
       onPress={onToggle}
       disabled={!ticking}
       // Not ticking, the row isn't a control: what's in it is, as ever.

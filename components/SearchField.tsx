@@ -12,14 +12,15 @@
 
 import type { Ref } from "react";
 import {
-  StyleSheet, TextInput, TouchableOpacity, View, type StyleProp, type TextInputInstance, type ViewInstance, type ViewStyle,
+  StyleSheet, TextInput, View, type StyleProp, type TextInputInstance, type ViewInstance, type ViewStyle,
 } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import { Ionicons } from "@expo/vector-icons";
 
 import { APP_DARK, APP_LIGHT, FontFamily } from "../constants/theme";
 import { useTheme } from "../contexts/ThemeContext";
 
-export default function SearchField({ value, onChangeText, placeholder, autoFocus = false, inputRef, boxRef, style }: {
+export default function SearchField({ value, onChangeText, placeholder, autoFocus = false, inputRef, boxRef, onFocus, style }: {
   value: string;
   onChangeText: (text: string) => void;
   placeholder: string;
@@ -29,6 +30,9 @@ export default function SearchField({ value, onChangeText, placeholder, autoFocu
   /** The box itself, for a page that measures it (the group page keeps it
    *  clear of the keyboard). */
   boxRef?: Ref<ViewInstance>;
+  /** For a page that keeps it clear of the keyboard itself
+   *  (hooks/useFieldAboveKeyboard.ts: TO REVIEW's search). */
+  onFocus?: () => void;
   /** Its margins on the page. */
   style?: StyleProp<ViewStyle>;
 }) {
@@ -44,6 +48,7 @@ export default function SearchField({ value, onChangeText, placeholder, autoFocu
         placeholder={placeholder}
         placeholderTextColor={t.ts}
         autoFocus={autoFocus}
+        onFocus={onFocus}
         autoCorrect={false}
         returnKeyType="search"
         clearButtonMode="never"

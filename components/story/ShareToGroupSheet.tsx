@@ -13,7 +13,8 @@
 // summary goes with it, as long as it takes (SHARE_SHEET_OUT_MS).
 
 import { useCallback, useEffect, useState } from "react";
-import { Animated, Easing, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from "react-native";
+import { Animated, Easing, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { TouchableOpacity } from "../Touchables";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import GlassButton from "../GlassButton";
@@ -110,10 +111,11 @@ export default function ShareToGroupSheet({ visible, groups, sharing, onShare, o
                 const on = picked.has(g.id);
                 const count = `${g.memberCount} ${g.memberCount === 1 ? "member" : "members"}`;
                 return (
-                  <PersonRow
+                  <PersonRow repeat
                     key={g.id}
                     person={{ id: g.id, name: g.name }}
                     leading={<GroupAvatar uri={g.photoUri} size={PERSON_AVATAR} isDark={isDark} colorKey={g.id} />}
+                    leadingGlass
                     first={i === 0}
                     onSheet
                     tags={[]}

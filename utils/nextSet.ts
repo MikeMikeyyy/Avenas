@@ -34,7 +34,7 @@
 // waited at the end as skipped, so a double tap on the lock screen undone from
 // the top left every card on the set after the second tick.
 
-import { setsInSessionOrder } from "./supersets";
+import { restAfterSet, setsInSessionOrder } from "./supersets";
 
 /** A set as the order reads it. `drop`: a drop set, straight after its set
  *  (utils/supersets.ts workingRounds). */
@@ -108,6 +108,49 @@ export function pendingSetsInOrder(
     else skipped.push(pending(r, true));
   });
   return [...below, ...unstarted, ...skipped];
+}
+
+/**
+ * The rest an untick brings back (user report, 2026-12-23). A tick that does a
+ * session's last set takes the rest away (there's nothing left to rest for),
+ * on the page and on the lock screen alike, so a double tap on the lock screen
+ * at the second last set ticked the last one too, said "All sets done", and
+ * threw away the rest for the set really done; unticking the last set took the
+ * session back to it with no rest. So an untick that takes a session out of
+ * every set done gives back the rest of the set now ticked last (the latest
+ * `doneAt` left), for what's left of it from when it was ticked, the rest that
+ * tick would have started (utils/supersets.ts restAfterSet, read off the log
+ * after the untick, as it stood then). None when that rest has run out, when
+ * the session wasn't every set done before the untick (any other untick leaves
+ * the rest alone: after a double tap mid-session it's the rest for the set
+ * really done), or when no set left ticked has a time.
+ */
+export function restBackAfterUntick(
+  exercises: readonly { id: string; restSeconds?: number; supersetId?: string }[],
+  before: TickableLog,
+  after: TickableLog,
+  now: number,
+): { endMs: number; totalSec: number } | null {
+  const sets = (log: TickableLog) => exercises.flatMap(ex => {
+    const exLog = log[ex.id];
+    return exLog ? [...exLog.warmup, ...exLog.working] : [];
+  });
+  const wasAllDone = sets(before).length > 0 && sets(before).every(s => s.done);
+  if (!wasAllDone || sets(after).every(s => s.done)) return null;
+  let last: { exId: string; type: "warmup" | "working"; idx: number; at: number } | null = null;
+  for (const ex of exercises) {
+    for (const type of ["warmup", "working"] as const) {
+      const list = after[ex.id]?.[type] ?? [];
+      for (let idx = 0; idx < list.length; idx++) {
+        const at = list[idx].doneAt;
+        if (list[idx].done && at !== undefined && (!last || at > last.at)) last = { exId: ex.id, type, idx, at };
+      }
+    }
+  }
+  if (!last) return null;
+  const totalSec = restAfterSet(exercises, after, last.exId, last.type, last.idx);
+  const endMs = last.at + totalSec * 1000;
+  return totalSec > 0 && endMs > now + 1000 ? { endMs, totalSec } : null;
 }
 
 /** The set a session is up to: the head of pendingSetsInOrder, or null once every set is ticked. */

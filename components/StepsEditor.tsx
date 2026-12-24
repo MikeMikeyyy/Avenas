@@ -20,9 +20,10 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  Animated, Keyboard, Pressable, StyleSheet, Text, TextInput, View,
+  Animated, Keyboard, StyleSheet, Text, TextInput, View,
   type AccessibilityActionEvent, type GestureResponderEvent,
 } from "react-native";
+import { Pressable } from "./Touchables";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 

@@ -38,7 +38,7 @@ extension Color {
 }
 
 /// ACCT.
-let avenasAccent = Color(hex: 0x1DECA0)
+let avenasAccent = Color(hex: 0x61F2BD)
 /// ACCT_DEEP: the accent where it's small on white.
 let avenasAccentDeep = Color(hex: 0x0C9F6E)
 /// GREEN_BUTTON: the app's green button, green at the top left into light blue

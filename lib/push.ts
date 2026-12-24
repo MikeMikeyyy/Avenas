@@ -135,6 +135,22 @@ export async function unregisterPushToken(): Promise<void> {
 }
 
 /**
+ * Takes this app's notifications whose data `matches` off the lock screen and
+ * out of Notification Center: what a page on screen has just shown (a group's,
+ * utils/groupPushes.ts). Quiet: one that won't go stays where it is.
+ */
+export async function dismissPushes(matches: (data: unknown) => boolean): Promise<void> {
+  if (Platform.OS === "web") return;
+  try {
+    const shown = await Notifications.getPresentedNotificationsAsync();
+    const done = shown.filter(n => matches(n.request.content.data)).map(n => n.request.identifier);
+    await Promise.all(done.map(id => Notifications.dismissNotificationAsync(id)));
+  } catch (e) {
+    warn("dismiss", e);
+  }
+}
+
+/**
  * Runs `on` with the data of each push of `category` that arrives while the app
  * is open, for a page showing what it's about. Returns the way to stop.
  */

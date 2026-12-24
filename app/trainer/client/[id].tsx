@@ -1,9 +1,9 @@
 // PT-side detail screen for a single client.
 // Tabs: Progress | Journal | Programs. Chat is a stub.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, RefreshControl, StyleSheet, Text, TouchableOpacity, View, ScrollView } from "react-native";
-import Reanimated, { useSharedValue, useAnimatedStyle, withSpring, interpolate, Extrapolation, type SharedValue } from "react-native-reanimated";
+import { useCallback, useMemo, useState } from "react";
+import { Alert, RefreshControl, StyleSheet, Text, View, ScrollView } from "react-native";
+import Reanimated from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,12 +14,12 @@ import { Ionicons } from "@expo/vector-icons";
 import NeuCard from "../../../components/NeuCard";
 import GlassButton from "../../../components/GlassButton";
 import OfflineBanner from "../../../components/OfflineBanner";
-import { alertOffline, useOffline } from "../../../contexts/ConnectivityContext";
 import ProgressView from "../../../components/progress/ProgressView";
 import ClientJournalView from "../../../components/journal/ClientJournalView";
-import ProgramPickerSheet from "../../../components/trainer/ProgramPickerSheet";
+import ProgramPickerSheet, { SEND_PROGRAM } from "../../../components/trainer/ProgramPickerSheet";
 import SimpleSheet from "../../../components/trainer/SimpleSheet";
-import { StatusPill } from "../../../components/trainer/ProgramRow";
+import { RemoveButton, StatusPill } from "../../../components/trainer/ProgramRow";
+import SegmentedControl, { type SegmentOption } from "../../../components/SegmentedControl";
 import { shareStatus } from "../../../utils/trainerLists";
 import FavouriteStar, { useFavouriteGold } from "../../../components/FavouriteStar";
 import MutedBell from "../../../components/MutedBell";
@@ -38,10 +38,9 @@ import UserRoundMinusIcon from "../../../components/icons/UserRoundMinusIcon";
 import UserRoundPlusIcon from "../../../components/icons/UserRoundPlusIcon";
 import { loadConnectionRoles, setConnectionRole, type ConnectionRole } from "../../../lib/connectionRoles";
 import FlagIcon from "../../../components/icons/FlagIcon";
-import TrashIcon from "../../../components/TrashIcon";
 import SheetPill from "../../../components/SheetPill";
 import JournalProgramsBlock from "../../../components/journal/JournalProgramsBlock";
-import { APP_DARK, APP_LIGHT, BUBBLE_LIGHT, FontFamily, ACCT, DANGER_BRIGHT, ON_FILL } from "../../../constants/theme";
+import { APP_DARK, APP_LIGHT, FontFamily, ACCT, ON_FILL } from "../../../constants/theme";
 import { PILL_SHADOW, PILL_H } from "../../../constants/buttons";
 import { useTheme } from "../../../contexts/ThemeContext";
 import { useAccountType } from "../../../contexts/AccountTypeContext";
@@ -74,30 +73,15 @@ import BackButton, { BACK_TOP, BACK_LEFT, BACK_SIZE } from "../../../components/
 
 type Tab = "progress" | "journal" | "programs";
 
-// Hairline separator between adjacent tabs, matching the iOS-style dividers on
-// the Progress chart toggles. `gap` is the boundary between tab gap and gap+1;
-// it fades out as the white pill (pillX in px) slides onto either side.
-function TabDivider({ gap, pillX, segW, color }: {
-  gap: number; pillX: SharedValue<number>; segW: number; color: string;
-}) {
-  const style = useAnimatedStyle(
-    () => ({
-      opacity: interpolate(
-        pillX.value,
-        [(gap - 0.15) * segW, gap * segW, (gap + 1) * segW, (gap + 1.15) * segW],
-        [1, 0, 0, 1],
-        Extrapolation.CLAMP,
-      ),
-      transform: [{ translateX: (gap + 1) * segW }],
-    }),
-    [gap, segW],
-  );
-  return (
-    <Reanimated.View pointerEvents="none" style={[styles.tabDividerBox, style]}>
-      <View style={[styles.tabDivider, { backgroundColor: color }]} />
-    </Reanimated.View>
-  );
-}
+const TAB_OPTIONS: readonly SegmentOption<Tab>[] = [
+  { key: "progress", label: "Progress" },
+  { key: "journal", label: "Journal" },
+  { key: "programs", label: "Programs" },
+];
+/** The switch's height: a page's, taller than a card's (SegmentedControl's
+ *  38), and what it was while the page drew its own (4 + 10 + Nunito 13's
+ *  line + 10 + 4). */
+const TABS_H = 46;
 
 /**
  * How long ago the client's phone last backed up, which is how current
@@ -119,7 +103,6 @@ export default function ClientDetailScreen() {
   const insets = useSafeAreaInsets();
   // How far up the workout bar reaches, so the page scrolls clear of it.
   const barsReach = useFloatingBarsReach();
-  const offline = useOffline();
 
   const { accountType, loaded: accountLoaded } = useAccountType();
   const { isKg: ownIsKg } = useUnit();
@@ -156,7 +139,6 @@ export default function ClientDetailScreen() {
   const [myPrograms, setMyPrograms] = useState<SavedProgram[]>([]);
   const [shared, setShared] = useState<SharedProgram[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
-  const [tabsWidth, setTabsWidth] = useState(0);
   // Client options sheet (Report / Block / Remove — Apple Guideline 1.2, same
   // menu the chat screen offers), and Report's reasons, its next step.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -169,26 +151,6 @@ export default function ClientDetailScreen() {
   /** How I file this person (lib/connectionRoles.ts). Only matters for a
    *  trainer account: "client" (coached only) or "both" (also my trainer). */
   const [role, setRole] = useState<ConnectionRole | null>(null);
-
-  const TABS: readonly Tab[] = useMemo(() => ["progress", "journal", "programs"] as const, []);
-  const tabIndex = TABS.indexOf(tab);
-  const pillX = useSharedValue(0);
-
-  useEffect(() => {
-    if (tabsWidth === 0) return;
-    const segment = tabsWidth / TABS.length;
-    pillX.value = withSpring(tabIndex * segment, { damping: 22, stiffness: 220, mass: 0.7 });
-  }, [tabIndex, tabsWidth, TABS.length, pillX]);
-
-  const pillStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: pillX.value }],
-  }));
-
-  const selectTab = useCallback((next: Tab) => {
-    if (next === tab) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setTab(next);
-  }, [tab]);
 
   /**
    * The whole page in one pass, on arrival and on pull-down. The caller owns
@@ -550,50 +512,13 @@ export default function ClientDetailScreen() {
         </GlassButton>
       </View>
 
-      {/* Tab segmented control — animated sliding pill, white in both themes
-          with dark words on it, like the Progress charts' switches and the
-          Settings unit toggle (user request, 2026-10-23: the green didn't sit
-          well; not glass). */}
+      {/* The page's switch: the Progress charts' glass one (SegmentedControl
+          glass; user request, 2026-12-24: "make the slider glass"), the
+          picked tab in Liquid Glass sliding along under it, at the page's
+          own height. It was a white pill drawn here (2026-10-23: the green
+          didn't sit well). Nothing it sits in fades. */}
       <View style={styles.tabsWrap}>
-        <View
-          style={[styles.tabs, { backgroundColor: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)" }]}
-          onLayout={e => setTabsWidth(e.nativeEvent.layout.width - styles.tabs.padding * 2)}
-        >
-          {tabsWidth > 0 && TABS.slice(1).map((_, g) => (
-            <TabDivider
-              key={g}
-              gap={g}
-              pillX={pillX}
-              segW={tabsWidth / TABS.length}
-              color={isDark ? "rgba(255,255,255,0.22)" : "rgba(60,60,67,0.29)"}
-            />
-          ))}
-          {tabsWidth > 0 && (
-            <Reanimated.View
-              pointerEvents="none"
-              style={[
-                styles.tabPill,
-                { width: tabsWidth / TABS.length, backgroundColor: BUBBLE_LIGHT, shadowOpacity: isDark ? 0.3 : 0.12 },
-                pillStyle,
-              ]}
-            />
-          )}
-          {TABS.map(k => {
-            const active = tab === k;
-            return (
-              <TouchableOpacity
-                key={k}
-                style={styles.tab}
-                onPress={() => selectTab(k)}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.tabText, { color: active ? APP_LIGHT.tp : t.tp }]}>
-                  {k === "progress" ? "Progress" : k === "journal" ? "Journal" : "Programs"}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+        <SegmentedControl<Tab> glass height={TABS_H} options={TAB_OPTIONS} value={tab} onChange={setTab} />
       </View>
 
       {/* Tab content, in the client's unit */}
@@ -624,7 +549,7 @@ export default function ClientDetailScreen() {
             // The user's own workout screen, read-only and reading this
             // client's copy (see workout-detail's `clientId`).
             onOpenWorkout={workoutId => router.navigate({ pathname: "/workout-detail", params: { id: workoutId, clientId: client.id } })}
-            // setTab, not selectTab: the card already gave its own haptic.
+            // The card already gave its own haptic; the switch slides along.
             onOpenPrograms={() => setTab("programs")}
             refreshControl={refreshControl}
           />
@@ -684,18 +609,14 @@ export default function ClientDetailScreen() {
                         done={status === "accepted"}
                         alert={status === "rejected"}
                       />
-                      <TouchableOpacity
-                        // Taking it back needs the server: dimmed offline, and says why.
-                        onPress={offline ? alertOffline : () => handleUnshare(s)}
-                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                        activeOpacity={0.7}
-                        accessibilityLabel="Remove program"
-                        accessibilityRole="button"
-                        accessibilityHint={offline ? "Needs a connection" : undefined}
-                        style={offline ? styles.offlineDim : undefined}
-                      >
-                        <TrashIcon size={18} color={DANGER_BRIGHT} />
-                      </TouchableOpacity>
+                      {/* The Programs pages' red bin (user request, 2026-12-24:
+                          "a red circle button like our others"; it was a bare
+                          red bin). Taking it back needs the server, so it
+                          fades offline and a tap says why (needsConnection). */}
+                      <RemoveButton
+                        onPress={() => handleUnshare(s)}
+                        accessibilityLabel={`Remove ${s.programName}`}
+                      />
                     </View>
                   </NeuCard>
                 );
@@ -713,6 +634,7 @@ export default function ClientDetailScreen() {
           ? `Pick one of your programs to send. ${client.name.split(" ")[0]} logs in ${unitLabel(data.unit)}, and will see your weights in the unit you entered them in (${unitLabel(unitOf(ownIsKg))}).`
           : "Pick one of your programs to send."}
         programs={myPrograms}
+        sendLabel={SEND_PROGRAM}
         onPick={handleShare}
         onClose={() => setShareOpen(false)}
       />
@@ -778,8 +700,6 @@ export default function ClientDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  /** BounceButton's offline fade, for the plain touchable bin. */
-  offlineDim:    { opacity: 0.4 },
   header:        { flexDirection: "row", alignItems: "center", paddingHorizontal: BACK_LEFT, paddingBottom: 10, gap: 12 },
   headerCenter:  { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
   msgBadge:      { position: "absolute", top: -5, right: -5 },
@@ -791,21 +711,6 @@ const styles = StyleSheet.create({
   name:          { flexShrink: 1, fontFamily: FontFamily.bold, fontSize: 18 },
   synced:        { fontFamily: FontFamily.regular, fontSize: 12, marginTop: 1 },
   tabsWrap:      { paddingHorizontal: 20, paddingBottom: 8 },
-  tabs:          { flexDirection: "row", borderRadius: 999, padding: 4, position: "relative", overflow: "hidden" },
-  tab:           { flex: 1, paddingVertical: 10, borderRadius: 999, alignItems: "center", justifyContent: "center", zIndex: 1 },
-  tabText:       { fontFamily: FontFamily.semibold, fontSize: 13 },
-  // A soft neutral lift under the white pill (the strength is set inline: more
-  // in dark mode, where a drop shadow barely shows).
-  tabPill:       { position: "absolute", top: 4, bottom: 4, left: 4, borderRadius: 999, ...PILL_SHADOW, shadowOffset: { width: 0, height: 2 } },
-  // Hairline tab separator, positioned on a boundary via translateX and
-  // rendered under the green pill so it covers any it slides over. Its box has
-  // the pill's own insets (top/bottom 4) and centres the line in them, so it
-  // shares the pill's and the labels' middle. It was `top: "50%"` + a negative
-  // margin, but an absolute child's percentage resolves against the track's
-  // height LESS its padding while the offset starts at the padding edge, which
-  // left every line 4pt above centre.
-  tabDividerBox: { position: "absolute", top: 4, bottom: 4, left: 4 - 0.5, width: 1, justifyContent: "center" },
-  tabDivider:    { width: 1, height: 16, borderRadius: 0.5 },
   section:       { fontFamily: FontFamily.semibold, fontSize: 13, letterSpacing: 1.2, textTransform: "uppercase", marginTop: 16, marginBottom: 12 },
   sectionHeading:{ fontFamily: FontFamily.bold, fontSize: 18, marginTop: 24, marginBottom: 12 },
   empty:         { fontFamily: FontFamily.regular, fontSize: 13, padding: 18, textAlign: "center" },

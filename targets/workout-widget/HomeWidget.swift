@@ -148,7 +148,7 @@ struct HomeProvider: TimelineProvider {
 // ─── colours (constants/theme.ts) ────────────────────────────────────────────
 
 /// ACCT_INK on light, ACCT on dark: the accent's words.
-func homeAccentText(_ p: CardPalette) -> Color { p.isDark ? avenasAccent : Color(hex: 0x067A54) }
+func homeAccentText(_ p: CardPalette) -> Color { p.isDark ? avenasAccent : Color(hex: 0x09A271) }
 /// Today's ring in the week: ACCT_DEEP on light, ACCT on dark.
 func homeTodayRing(_ p: CardPalette) -> Color { p.isDark ? avenasAccent : avenasAccentDeep }
 /// replacedTextColor: the streak reminder's words.

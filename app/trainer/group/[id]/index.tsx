@@ -32,9 +32,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, AppState, Keyboard, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View,
+  ActivityIndicator, Alert, AppState, Keyboard, RefreshControl, ScrollView, StyleSheet, Text, View,
   type ScrollViewInstance, type TextInputInstance, type ViewInstance,
 } from "react-native";
+import { Pressable, TouchableOpacity } from "../../../../components/Touchables";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -90,6 +91,9 @@ import { useTheme } from "../../../../contexts/ThemeContext";
 import { useAccountType } from "../../../../contexts/AccountTypeContext";
 import { useAuth } from "../../../../contexts/AuthContext";
 import { useReadMarks } from "../../../../hooks/useReadMarks";
+import { useOffersSeen } from "../../../../hooks/useOffersSeen";
+import { dismissPushes } from "../../../../lib/push";
+import { answeredByGroupPage } from "../../../../utils/groupPushes";
 import { groupMark, unreadNow } from "../../../../utils/readMarks";
 import { useUnit } from "../../../../contexts/UnitContext";
 import WinRow from "../../../../components/trainer/WinRow";
@@ -236,6 +240,15 @@ export default function GroupPageScreen() {
   // Compiler stopped taking those setters for setters and skipped the page.
   const marks = useReadMarks(owner);
   const unread = unreadNow(keptUnread, unreadLastInAtISO, marks[groupMark(groupId)]);
+  // The programs sent to me here have been seen: they stop badging the group
+  // on the Trainer tab (utils/groupAlerts.ts), the Programs tile still saying so.
+  useOffersSeen(owner, groupId, groupShares, myUid);
+  // Its notifications on the lock screen and in Notification Center are
+  // answered once it's open: its Board's, and the programs and reviews sent
+  // through it (utils/groupPushes.ts). Its chat's stay for the chat.
+  useFocusEffect(useCallback(() => {
+    if (groupId) void dismissPushes(data => answeredByGroupPage(data, groupId));
+  }, [groupId]));
   // Local, and only my own row reads it (the program I'm running), so it's
   // not part of the page's saved copy.
   const [myPrograms, setMyPrograms] = useState<SavedProgram[]>([]);
@@ -764,24 +777,26 @@ export default function GroupPageScreen() {
               members); for anyone else it's a title, not a control. The faces
               that sat under the name went: the members are listed just below
               (user feedback, 2026-10-22). */}
-          <TouchableOpacity
+          <Pressable
             style={styles.titleRow}
-            activeOpacity={group?.isOwner ? 0.8 : 1}
             onPress={group?.isOwner ? () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); openManage(); } : undefined}
             disabled={!group?.isOwner}
             accessibilityRole={group?.isOwner ? "button" : "header"}
             accessibilityLabel={group?.isOwner ? `Manage ${displayName}` : displayName}
           >
-            <GroupAvatar uri={group?.photoUri} size={56} isDark={isDark} colorKey={groupId} />
-            <View style={styles.titleText}>
-              <View style={styles.nameRow}>
-                <Text style={[styles.title, { color: t.tp }]} numberOfLines={2}>{displayName}</Text>
-                {isFavourite ? <FavouriteStar size={18} /> : null}
-                {groupMuted ? <MutedBell size={18} /> : null}
+            {/* The words fade as it's pressed, never the photo's circle: glass. */}
+            {({ pressed }) => (<>
+              <GroupAvatar uri={group?.photoUri} size={56} isDark={isDark} colorKey={groupId} />
+              <View style={[styles.titleText, pressed && styles.pressed]}>
+                <View style={styles.nameRow}>
+                  <Text style={[styles.title, { color: t.tp }]} numberOfLines={2}>{displayName}</Text>
+                  {isFavourite ? <FavouriteStar size={18} /> : null}
+                  {groupMuted ? <MutedBell size={18} /> : null}
+                </View>
+                <Text style={[styles.memberCount, { color: t.ts }]}>{plural(members.length, "member")}</Text>
               </View>
-              <Text style={[styles.memberCount, { color: t.ts }]}>{plural(members.length, "member")}</Text>
-            </View>
-          </TouchableOpacity>
+            </>)}
+          </Pressable>
 
           <View style={styles.tiles}>
             <HubTile
@@ -1060,6 +1075,7 @@ const styles = StyleSheet.create({
 
   titleRow: { flexDirection: "row", alignItems: "center", gap: 14 },
   titleText: { flex: 1, minWidth: 0 },
+  pressed: { opacity: 0.8 },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   // The Trainer tab's title size (HubTitle): this page is the group's hub.
   title: { flexShrink: 1, fontFamily: FontFamily.bold, fontSize: 28, lineHeight: 34 },

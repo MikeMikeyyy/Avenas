@@ -84,6 +84,35 @@ export function hasEnteredSets(log: Record<string, DraftExerciseLog>): boolean {
   );
 }
 
+/** Whether a note is typed on any exercise. It doesn't start a session. */
+export function hasExerciseNotes(log: Record<string, DraftExerciseLog>): boolean {
+  return Object.values(log).some(exLog => exLog.notes.trim().length > 0);
+}
+
+/** Whether a session has something in it to lose, so another workout put in
+ *  its place asks first: it has started, or a note is typed on one of its
+ *  exercises before it did (user request, 2026-12-21: nothing tapped may
+ *  touch a note; notes typed before the first set went without a word). The
+ *  Workout tab's Change Workout Day, Custom Workout and Catch Up, My Programs'
+ *  Set Workout Date, and a program made active over a custom workout. A saved
+ *  session's `started` is `!draft.planned`. */
+export function somethingToLose(started: boolean, log: Record<string, DraftExerciseLog>): boolean {
+  return started || hasExerciseNotes(log);
+}
+
+/** What Finish saves once its times are confirmed: the session as it stands
+ *  then (`now`), not as it stood when Complete Workout was pressed
+ *  (`pressed`). The keyboard puts a note's last word right only as it goes,
+ *  which the question or the times sheet coming up makes it do (the box read
+ *  "elbows in", "elbiws in" was saved), and a set can be ticked on the lock
+ *  screen meanwhile. Only while it's the same session: one its day has moved
+ *  on from since is saved as it was pressed. Its times are the caller's. */
+export function asConfirmed(pressed: CompletedWorkout, now: CompletedWorkout | null): CompletedWorkout {
+  const same = !!now && now.date === pressed.date && now.workoutName === pressed.workoutName
+    && now.programId === pressed.programId && now.dayId === pressed.dayId;
+  return same ? { ...pressed, exercises: now.exercises, sessionNotes: now.sessionNotes } : pressed;
+}
+
 /** A session's exercises as they're saved: every set as it stands, ticked or
  *  not, with the weights typed in the session's unit stored as canonical kg. */
 export function completedExercises(

@@ -21,7 +21,8 @@
 // else, or on the pop-up, hides it. No gold here: the colours mean programs.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, StyleSheet, Pressable, TouchableOpacity, useWindowDimensions } from "react-native";
+import { View, Text, StyleSheet, useWindowDimensions } from "react-native";
+import { TouchableOpacity, Pressable } from "../Touchables";
 import Reanimated, {
   Easing,
   Extrapolation,
@@ -350,7 +351,7 @@ function PlotBody({
     };
     return (
       <View pointerEvents="box-none" style={[styles.anchor, { left: x, top: y }]}>
-        <Pressable
+        <Pressable repeat
           onPress={clearFocus}
           style={[styles.card, below ? { top: 21 } : { bottom: 21 }, { left }]}
           accessibilityRole="button"
@@ -447,7 +448,7 @@ function PlotBody({
         style={{ width: g.viewportWidth, height: CHART_TOTAL_H }}
       >
         <View style={{ width: g.contentWidth, height: CHART_TOTAL_H }}>
-          <Pressable accessible={false} onPress={clearFocus} style={StyleSheet.absoluteFill} />
+          <Pressable repeat accessible={false} onPress={clearFocus} style={StyleSheet.absoluteFill} />
 
           {/* The drawing and the numbers on it, shown as far as Strength's
               lines have drawn out (all of it on the other tabs). */}
@@ -560,7 +561,7 @@ function PlotBody({
           {/* Each slot's touch target: its whole column. */}
           <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
             {Array.from({ length: n }, (_, slot) => (
-              <TouchableOpacity
+              <TouchableOpacity repeat
                 key={slot}
                 activeOpacity={1}
                 onPress={() => toggle(slot)}

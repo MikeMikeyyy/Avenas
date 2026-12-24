@@ -6,9 +6,11 @@
 //
 //   left     its copy was deleted: I'm off it
 //   stopped  another program was made active, or this one inactive: I'm not
-//            among the ones doing it (user request, 2026-12-17)
-//   doing    it was made active again: I'm back among them, if I'd joined it.
-//            Nobody who never joined is ever put on one
+//            among the ones doing it (user request, 2026-12-17), as when I say
+//            I'm not doing it (0086)
+//   doing    it was made active again, today or to start later: I'm back
+//            among them, if I'd joined it, whichever way I'd stopped (user
+//            pick, 2026-12-24). Nobody who never joined is ever put on one
 //
 // A program on hold is still being done, and a finished one was. Which program
 // it is goes by its origin; one of my own is mine, and only a trainer's account

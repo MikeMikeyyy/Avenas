@@ -4,8 +4,8 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  TouchableOpacity,
 } from "react-native";
+import { TouchableOpacity } from "../components/Touchables";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
 import { LinearGradient } from "expo-linear-gradient";
@@ -77,6 +77,7 @@ import { exerciseIdByName } from "../utils/exerciseLookup";
 import { carriedExercises, customToShow, exercisePageParams, knownCustomExercises } from "../utils/customExerciseDetails";
 import { allProgressParams } from "../utils/progressSession";
 import { useHoldProgressReturn } from "../hooks/useProgressReturn";
+import { SHEET_RETURN_PARAM, armSheetReturn, disarmSheetReturn } from "../utils/sheetReturn";
 import BackButton, { BACK_TOP } from "../components/BackButton";
 
 // Day-of-week strings — local format, not from a library to avoid extra deps.
@@ -151,7 +152,10 @@ export default function ExerciseHistoryScreen() {
   // their journal does.
   // `fromSummary`: opened from the exercise's screen, which its picture and
   // name then go back to.
-  const { exerciseName, customId, dayName, dayId, programId, customDay, clientId, fromSummary } = useLocalSearchParams<{ exerciseName: string; customId?: string; dayName?: string; dayId?: string; programId?: string; customDay?: string; clientId?: string; fromSummary?: string }>();
+  const { exerciseName, customId, dayName, dayId, programId, customDay, clientId, fromSummary, [SHEET_RETURN_PARAM]: sheetReturn } = useLocalSearchParams<{ exerciseName: string; customId?: string; dayName?: string; dayId?: string; programId?: string; customDay?: string; clientId?: string; fromSummary?: string; [SHEET_RETURN_PARAM]?: string }>();
+  // Opened from an exercise's ··· pop-up: back from here opens it again
+  // (utils/sheetReturn.ts), armed while this page is in view.
+  useFocusEffect(useCallback(() => { armSheetReturn(sheetReturn); }, [sheetReturn]));
   const { isDark } = useTheme();
   // Which way a set's effort reads (Settings' Effort As).
   const setLogging = useSetLogging();
@@ -342,6 +346,9 @@ export default function ExerciseHistoryScreen() {
       return;
     }
     holdProgressReturn(params.allProgressAt);
+    // The pop-up opens again only by the Progress tab's Back, which opens
+    // this page again (utils/sheetReturn.ts).
+    disarmSheetReturn(sheetReturn);
     router.dismissTo({ pathname: "/(tabs)/progress", params });
   };
 

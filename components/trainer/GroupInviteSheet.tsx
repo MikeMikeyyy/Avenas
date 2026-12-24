@@ -178,7 +178,7 @@ export default function GroupInviteSheet({ visible, onClose, groupId, groupName,
         ) : people.map((p, i) => {
           const on = picked.has(p.id);
           return (
-            <PersonRow
+            <PersonRow repeat
               key={p.id}
               person={p}
               first={i === 0}

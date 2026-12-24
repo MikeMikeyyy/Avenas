@@ -29,7 +29,7 @@
 import type { CompletedWorkout, SavedProgram } from "../constants/programs";
 import { addDaysYMD } from "./dates";
 import { isAssisted } from "./assisted";
-import { resolveWorkoutForDate, type DayOverride } from "./workout";
+import { resolveWorkoutForDate, sessionShownOn, type DayOverride } from "./workout";
 import { isDatePushed, isDateSkipped } from "./skippedDates";
 
 export type WeekDayPlan = {
@@ -97,19 +97,13 @@ export function buildWeekSchedule({
   const weekEndYMD = addDays(weekStartYMD, 6);
   const sessions = history.filter(w => w.date >= weekStartYMD && w.date <= weekEndYMD);
 
-  // The session to show per date: the newest, when a date has more than one.
-  const sessionByDate = new Map<string, CompletedWorkout>();
-  for (const w of sessions) {
-    const prev = sessionByDate.get(w.date);
-    if (!prev || w.completedAt > prev.completedAt) sessionByDate.set(w.date, w);
-  }
-
   const days: WeekDayPlan[] = [];
   let plannedCount = 0;
 
   for (let i = 0; i < 7; i++) {
     const dateYMD = addDays(weekStartYMD, i);
-    const session = sessionByDate.get(dateYMD) ?? null;
+    // The newest, when a date has more than one, as the Workout tab shows it.
+    const session = sessionShownOn(sessions, dateYMD);
     // The plan is skip-aware, so a date marked off reads as Rest without this
     // loop knowing anything about skips. The override answers only on its own
     // date, and only AHEAD of the effective day (a pick a move carried there):

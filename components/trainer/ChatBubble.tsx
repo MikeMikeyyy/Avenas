@@ -50,7 +50,8 @@
 // (ArrivalFade). Still on its way, its time says "Sending…".
 
 import { type ReactNode, useRef } from "react";
-import { View, Text, StyleSheet, Pressable, type ViewInstance } from "react-native";
+import { View, Text, StyleSheet, type ViewInstance } from "react-native";
+import { Pressable } from "../Touchables";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -335,7 +336,9 @@ export default function ChatBubble({
           onLongPress={hold}
           delayLongPress={300}
           disabled={!onHold && !tap}
-          style={({ pressed }) => (pressed ? styles.pressed : null)}
+          // A program's card isn't dimmed: its buttons are glass, which can't
+          // be in anything fading. Its tap opens it, which is answer enough.
+          style={({ pressed }) => (pressed && msg.attachment?.kind !== "program" ? styles.pressed : null)}
           accessibilityRole="button"
           accessibilityLabel={msg.text}
           accessibilityHint="Opens reactions, reply, copy, delete and report"

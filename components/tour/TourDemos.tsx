@@ -36,8 +36,25 @@ import { cardButton, pillGlow } from "../../constants/buttons";
 import { sentGradient } from "../../constants/chat";
 import { PROGRESS_ICON } from "../../constants/tabIcons";
 import {
-  ACCT, APP_DARK, APP_LIGHT, AURORA, FontFamily, NEU_BG, NEU_BG_DARK, ON_FILL, ORB_PASTELS, REPLACED_ORANGE,
-  SETTINGS_TILE, WARMUP_ORANGE, accentTextColor, compareBlue, compareBlueText, dropTextColor, greenButton, replacedTextColor, tourInk,
+  ACCT,
+  APP_DARK,
+  APP_LIGHT,
+  AURORA,
+  FontFamily,
+  NEU_BG,
+  NEU_BG_DARK,
+  ON_FILL,
+  ORB_PASTELS,
+  REPLACED_ORANGE,
+  SETTINGS_TILE,
+  WARMUP_ORANGE,
+  accentTextColor,
+  compareBlue,
+  compareBlueText,
+  dropTextColor,
+  greenButton,
+  replacedTextColor,
+  tourInk,
   type SettingsTileColor,
 } from "../../constants/theme";
 import { useTheme } from "../../contexts/ThemeContext";
@@ -145,7 +162,7 @@ export function AiDemo() {
     <DemoCard style={styles.rows}>
       {AI_PAGES.map((page, i) => (
         <View key={page.name} style={[styles.row, i > 0 && [styles.lined, { borderTopColor: t.div }]]}>
-          <AiBadge Mark={page.Mark} size={40} radius={12} markSize={24} isDark={isDark} glow={0.5} />
+          <AiBadge Mark={page.Mark} size={40} radius={12} markSize={24} isDark={isDark} glow={0.5} flat />
           <View style={styles.fills}>
             <Say style={[styles.name16, { color: t.tp }]}>{page.name}</Say>
             <Say style={[styles.sub13, { color: t.ts }]}>{page.where}</Say>
@@ -476,7 +493,7 @@ export function GroupDemo({ isKg, short }: {
   return (
     <DemoCard style={styles.rows}>
       <View style={styles.row}>
-        <GroupAvatar size={36} isDark={isDark} colorKey="tour-crew" />
+        <GroupAvatar size={36} isDark={isDark} colorKey="tour-crew" flat />
         <Say style={[styles.fills, styles.name16, { color: t.tp }]}>Monday Crew</Say>
         <MemberStack
           members={TOUR_PEOPLE.map(p => ({ id: p.id, initials: p.initials }))}
@@ -525,7 +542,7 @@ export function ExtrasDemo() {
     <DemoCard style={styles.rows}>
       {TOUR_EXTRAS.map((e, i) => (
         <View key={e.id} style={[styles.extra, i > 0 && [styles.lined, { borderTopColor: t.div }]]}>
-          <SettingsTile color={EXTRA_TILES[e.id].tile}>{EXTRA_TILES[e.id].icon}</SettingsTile>
+          <SettingsTile flat color={EXTRA_TILES[e.id].tile}>{EXTRA_TILES[e.id].icon}</SettingsTile>
           <View style={styles.fills}>
             <Say style={[styles.name15, { color: t.tp }]}>{e.name}</Say>
             <Say style={[styles.sub13, { color: t.ts }]}>{e.what}</Say>

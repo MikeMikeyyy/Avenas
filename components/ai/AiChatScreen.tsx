@@ -55,6 +55,7 @@ import * as Haptics from "expo-haptics";
 
 import BounceButton from "../BounceButton";
 import GlassButton from "../GlassButton";
+import { TouchableOpacity } from "../Touchables";
 import { BACK_SIZE } from "../BackButton";
 import DeleteCircleButton from "../DeleteCircleButton";
 import SheetPill from "../SheetPill";
@@ -643,13 +644,11 @@ export default function AiChatScreen({ config, openChatId }: {
           <Text style={[styles.body, { color: t.ts }]}>
             The AI can get things wrong, and it isn't medical advice. For pain, an injury or a health condition, check with a doctor or physio.
           </Text>
-          <Text
-            style={[styles.link, { color: accentTextColor(isDark) }]}
-            onPress={() => router.navigate("/privacy-policy")}
-            accessibilityRole="link"
-          >
-            Privacy Policy
-          </Text>
+          {/* A touchable round the words, never their own onPress, so the
+              tap is one at a time with every other (utils/tapGate.ts). */}
+          <TouchableOpacity onPress={() => router.navigate("/privacy-policy")} activeOpacity={0.6} accessibilityRole="link">
+            <Text style={[styles.link, { color: accentTextColor(isDark) }]}>Privacy Policy</Text>
+          </TouchableOpacity>
         </ScrollView>
         <View style={[styles.agreeActions, { paddingBottom: insets.bottom + 12 }]}>
           <GlassButton brand pill grow size={PILL_H} onPress={agree} accessibilityLabel="Agree to sharing your training with the AI">
@@ -708,9 +707,11 @@ export default function AiChatScreen({ config, openChatId }: {
               {remembered.map(line => (
                 <Text key={line} style={[styles.rememberLine, { color: t.ts }]}>{`• ${line}`}</Text>
               ))}
-              <Text style={[styles.retry, { color: accentTextColor(isDark) }]} onPress={forget} accessibilityRole="button">
-                Forget this
-              </Text>
+              {/* A touchable, never the words' own onPress, so the tap is one
+                  at a time with every other (utils/tapGate.ts). */}
+              <TouchableOpacity onPress={forget} activeOpacity={0.6} accessibilityRole="button" style={styles.retryTap}>
+                <Text style={[styles.retry, { color: accentTextColor(isDark) }]}>Forget this</Text>
+              </TouchableOpacity>
             </View>
           ) : null}
           {messages.map((m) =>
@@ -770,9 +771,9 @@ export default function AiChatScreen({ config, openChatId }: {
                   {failure ? failure.message ?? aiErrorMessage(failure.code) : "This question didn't get an answer."}
                 </Text>
                 {(failure ? failure.retryable && (failure.action === "build" || lastIsMine) : lastIsMine) ? (
-                  <Text style={[styles.retry, { color: accentTextColor(isDark) }]} onPress={retry} accessibilityRole="button">
-                    Try again
-                  </Text>
+                  <TouchableOpacity onPress={retry} activeOpacity={0.6} accessibilityRole="button" style={styles.retryTap}>
+                    <Text style={[styles.retry, { color: accentTextColor(isDark) }]}>Try again</Text>
+                  </TouchableOpacity>
                 ) : null}
               </View>
             </View>
@@ -792,16 +793,19 @@ export default function AiChatScreen({ config, openChatId }: {
             contentContainerStyle={styles.suggestRow}
           >
             {chips.map((s) => (
-              <BounceButton
+              // Glass, as the chat's other buttons (user request, 2026-12-23);
+              // below iOS 26 the white chip.
+              <GlassButton
                 key={s}
+                pill
+                size={SUGGEST_H}
+                contentStyle={styles.suggestContent}
                 needsConnection
                 onPress={() => send(s)}
-                style={[styles.suggestChip, { backgroundColor: t.ctrl }]}
-                accessibilityRole="button"
                 accessibilityLabel={s}
               >
                 <Text style={[styles.suggestText, { color: t.tp }]}>{s}</Text>
-              </BounceButton>
+              </GlassButton>
             ))}
           </ScrollView>
         ) : null}
@@ -832,6 +836,8 @@ export default function AiChatScreen({ config, openChatId }: {
 
 /** The mic's and the send's circles, beside the box. */
 const SEND_SIZE = 44;
+/** A suggestion chip's height: its words and 10 above and below. */
+const SUGGEST_H = 38;
 
 const styles = StyleSheet.create({
   root:        { flex: 1 },
@@ -871,14 +877,15 @@ const styles = StyleSheet.create({
   thinkingText:  { fontFamily: FontFamily.regular, fontSize: 14 },
   failure:       { flexDirection: "row", gap: 8, marginVertical: 10 },
   failureText:   { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 20 },
-  retry:         { fontFamily: FontFamily.semibold, fontSize: 14, marginTop: 6, alignSelf: "flex-start" },
+  retry:         { fontFamily: FontFamily.semibold, fontSize: 14 },
+  retryTap:      { marginTop: 6, alignSelf: "flex-start" },
   remember:      { marginTop: 2, marginBottom: 8, gap: 3 },
   rememberTitle: { fontFamily: FontFamily.semibold, fontSize: 13, marginBottom: 2 },
   rememberLine:  { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 20 },
 
   suggestScroll: { flexGrow: 0 },
   suggestRow:    { alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8 },
-  suggestChip:   { borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10 },
+  suggestContent: { paddingHorizontal: 16 },
   suggestText:   { fontFamily: FontFamily.semibold, fontSize: 13 },
 
   inputBar:   { flexDirection: "row", alignItems: "flex-end", gap: 10, paddingHorizontal: 16, paddingTop: 10, borderTopWidth: 1 },

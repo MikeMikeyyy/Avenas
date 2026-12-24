@@ -16,7 +16,8 @@
 // selected, so typing replaces it.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { StyleSheet, Text, View, type TextInputInstance } from "react-native";
+import { Pressable, TextInput } from "./Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import Reanimated from "react-native-reanimated";

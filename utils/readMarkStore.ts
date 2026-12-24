@@ -6,12 +6,14 @@
 // so a count saved before a read still clears after a relaunch.
 //
 // Written only by reading a chat (utils/chatStore.ts markThreadRead,
-// utils/groupStore.ts markGroupThreadRead). Device-only, never backed up: the
-// server's read stamps are the account's record; these only stand in for one
-// the server hasn't taken yet and clear what a page kept from before it.
+// utils/groupStore.ts markGroupThreadRead) and by a group's pages showing the
+// programs sent to me there (hooks/useOffersSeen.ts). Device-only, never
+// backed up: the server's read stamps are the account's record; these only
+// stand in for one the server hasn't taken yet and clear what a page kept from
+// before it. A program's has no record on the server: seen here is all it is.
 
 import { getJSON, removeKey, setJSON } from "./storage";
-import { withMark, type ReadMarks } from "./readMarks";
+import { withMarks, type ReadMarks } from "./readMarks";
 import { CHAT_SEEN_KEY } from "../constants/chat";
 
 type Saved = Record<string, ReadMarks>;
@@ -65,9 +67,15 @@ export function subscribeReadMarks(listener: () => void): () => void {
  */
 export async function noteSeen(owner: string, key: string, iso: string | undefined): Promise<void> {
   if (!iso) return;
+  await noteAllSeen(owner, { [key]: iso });
+}
+
+/** `owner` has seen each of `seen` (key → time) at once, in one write: the
+ *  programs a group's page shows (offerMark). Each moves only forward. */
+export async function noteAllSeen(owner: string, seen: ReadMarks): Promise<void> {
   await hydrateReadMarks();
   const all = saved ?? {};
-  const next = withMark(all[owner] ?? NONE, key, iso);
+  const next = withMarks(all[owner] ?? NONE, seen);
   if (!next) return;
   saved = { ...all, [owner]: next };
   notify();

@@ -16,7 +16,8 @@
 // it. A tap charts the exercise in full below.
 
 import { useCallback, useMemo, useRef, type ReactNode } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from "react-native";
+import { View, Text, StyleSheet, ScrollView } from "react-native";
+import { TouchableOpacity } from "../Touchables";
 import Reanimated, {
   Extrapolation, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, type SharedValue,
 } from "react-native-reanimated";
@@ -409,9 +410,9 @@ export default function CompareLiftList({
           style={styles.chipScroll}
           contentContainerStyle={styles.chipRow}
         >
-          <FilterChip label="All" count={countOf(grouped.all)} picked={picked === null} onPress={() => onMuscleChange(null)} />
+          <FilterChip repeat label="All" count={countOf(grouped.all)} picked={picked === null} onPress={() => onMuscleChange(null)} />
           {grouped.all.map(g => (
-            <FilterChip
+            <FilterChip repeat
               key={g.label}
               label={g.label}
               count={g.lifts.length}

@@ -18,6 +18,7 @@
 
 import type { CompletedExercise, CompletedSet } from "../constants/programs";
 import type { RowKind } from "./setRows";
+import { withKindTapped } from "./setMarks";
 import { cleanSupersets } from "./supersets";
 import { formatWeightForDisplay, keepSavedKg } from "./units";
 
@@ -71,6 +72,15 @@ export function withSetAdded(sets: readonly OpenSet[], kind: RowKind, id: string
   let at = sets.length;
   while (at > 0 && sets[at - 1].type !== "warmup") at -= 1;
   return [...sets.slice(0, at), set, ...sets.slice(at)];
+}
+
+/** `sets` with the one whose number was tapped, by its id, on its card or in
+ *  its exercise sheet: 1 → W → D → 1 where it stands (utils/setMarks.ts
+ *  withKindTapped; user request, 2026-12-23, the sheet's too). A set made a
+ *  warm-up loses its effort; the exercise keeps a straight set. */
+export function withSetTapped(sets: readonly OpenSet[], id: string, opts: { drops: boolean; hold: boolean }): OpenSet[] {
+  const at = sets.findIndex(s => s.id === id);
+  return at < 0 ? [...sets] : withKindTapped(sets, at, opts);
 }
 
 /** `sets` without the one whose row was taken out. An exercise keeps its

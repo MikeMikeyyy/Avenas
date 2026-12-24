@@ -92,6 +92,7 @@ export default function TrainerMockup({ dark, active }: MockupProps) {
             metaColor={compareBlueText(dark)}
             onPress={NOOP}
             accessibilityLabel="Programs, 1 new program"
+            flat
           />
         </Reanimated.View>
         <Reanimated.View style={[styles.tile, sentStyle]}>
@@ -103,6 +104,7 @@ export default function TrainerMockup({ dark, active }: MockupProps) {
             metaColor={replacedTextColor(dark)}
             onPress={NOOP}
             accessibilityLabel="Sent for Review, 1 awaiting review"
+            flat
           />
         </Reanimated.View>
       </View>

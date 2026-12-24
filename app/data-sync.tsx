@@ -135,7 +135,7 @@ export default function DataSyncScreen() {
       return { icon: "cloud-upload-outline" as const, tint: neutralTint, color: t.ts, title: "Waiting to back up", body: "Your latest changes are safe on this phone and back up by themselves once you're online. Or tap Back Up Now." };
     }
     if (status.lastBackupAt !== null) {
-      return { icon: "cloud-done-outline" as const, tint: isDark ? "rgba(29,236,160,0.12)" : "rgba(29,236,160,0.16)", color: ACCT, title: "Backed up", body: `Last backed up ${fmtLastBackup(status.lastBackupAt, now)}.` };
+      return { icon: "cloud-done-outline" as const, tint: isDark ? "rgba(97,242,189,0.12)" : "rgba(97,242,189,0.16)", color: ACCT, title: "Backed up", body: `Last backed up ${fmtLastBackup(status.lastBackupAt, now)}.` };
     }
     return { icon: "cloud-upload-outline" as const, tint: neutralTint, color: t.ts, title: "Not backed up from this phone yet", body: "Tap Back Up Now to save your data to your account." };
   })();

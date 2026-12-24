@@ -31,6 +31,12 @@
 // moved and the one whose place it took said so (2026-10-22), and the 4th,
 // slid down one, keeping quiet read as the line missing.
 //
+// A planned exercise a finished session kept on its list and never did (no
+// set ticked, no number typed, no note: "Finish Anyway" saves a card nobody
+// got to as it stood) was skipped too (user request, 2026-12-23): its card
+// gives way to the Skipped row, and it moves nothing. Only for a session read
+// as finished (`finished`): one under way has every card untouched at first.
+//
 // A session saved before plans existed has no "Planned" or "Skipped" (there's
 // nothing to read them against); its swaps and adds still show, a swap on the
 // Workout tab only while its place still holds the exercise it replaced. One
@@ -75,6 +81,17 @@ function outOfPlace(placed: readonly { idx: number; plannedIdx: number }[]): Set
   return new Set(placed.filter((p, k) => byPlan[k] !== p).map(p => p.idx));
 }
 
+/** Whether a session did this exercise: a set of it ticked, or with a number
+ *  in it. One left as it was found is nobody's last time (utils/workout.ts). */
+export function wasDone(ex: { sets?: readonly { done?: boolean; weight?: unknown; reps?: unknown }[] }): boolean {
+  return (ex.sets ?? []).some(s => s.done || !!s.weight || !!s.reps);
+}
+
+/** A finished session's exercise left as it was found: not done, no note. */
+function leftAsFound(ex: { sets?: readonly { done?: boolean; weight?: unknown; reps?: unknown }[]; notes?: string }): boolean {
+  return !wasDone(ex) && !(ex.notes ?? "").trim();
+}
+
 /** What one exercise of a session was, against the session's plan. */
 export type SessionCue =
   | { kind: "moved"; /** Its place in the plan, from 1. */ plannedPosition: number }
@@ -87,26 +104,35 @@ export type SessionChanges = {
   /** The plan's exercises the session left out, each drawn before session
    *  exercise `before` (its planned place; `exercises.length` = at the end). */
   skipped: { id: string; name: string; plannedPosition: number; before: number }[];
+  /** One per session exercise: a planned one a finished session kept on its
+   *  list and never did. It's in `skipped`, whose row stands in for its card. */
+  left: boolean[];
   counts: { moved: number; swapped: number; skipped: number; added: number };
 };
 
 /** What `w` changed about its program day, or null when there's nothing to
  *  read it against (a free or custom workout, a session from before places).
  *  A saved session, or the Workout tab's session still under way, whose
- *  exercises carry the same two fields until Finish writes them. */
+ *  exercises carry the same two fields until Finish writes them. `finished`
+ *  for a saved one: a planned exercise in it left as it was found is skipped. */
 export function sessionChanges(w: {
   dayId?: string;
   plan?: readonly PlannedExercise[];
-  exercises: readonly Pick<CompletedExercise, "programExerciseId" | "swappedFrom">[];
-}): SessionChanges | null {
+  exercises: readonly (Pick<CompletedExercise, "programExerciseId" | "swappedFrom"> & Partial<Pick<CompletedExercise, "notes">> & {
+    sets?: readonly { done?: boolean; weight?: unknown; reps?: unknown }[];
+  })[];
+}, { finished = false }: { finished?: boolean } = {}): SessionChanges | null {
   const plan = w.plan;
   if (!w.dayId || (!plan && !w.exercises.some(e => e.programExerciseId))) return null;
   const planIdx = new Map((plan ?? []).map((p, i) => [p.id, i]));
   const seen = new Set<string>();
   const placed: { idx: number; plannedIdx: number }[] = [];
+  const left = w.exercises.map(() => false);
   const cues: (SessionCue | null)[] = w.exercises.map((ex, idx) => {
     const pid = ex.programExerciseId;
     if (!pid || seen.has(pid) || (plan && !planIdx.has(pid))) return { kind: "added" };
+    // Never done: its place goes in `skipped` with the ones left out.
+    if (finished && plan && leftAsFound(ex)) { left[idx] = true; return null; }
     seen.add(pid);
     if (plan) placed.push({ idx, plannedIdx: planIdx.get(pid)! });
     return ex.swappedFrom ? { kind: "swapped", from: ex.swappedFrom } : null;
@@ -127,6 +153,7 @@ export function sessionChanges(w: {
   return {
     cues,
     skipped,
+    left,
     counts: {
       moved: moved.size,
       swapped: cues.filter(c => c?.kind === "swapped").length,
@@ -168,7 +195,7 @@ export function lastTimeCues(
 ): Record<string, LastTimeCue> {
   if (!last || !plan) return {};
   if (last.plan && !samePlan(last.plan, plan)) return {};
-  const changes = sessionChanges(last);
+  const changes = sessionChanges(last, { finished: true });
   if (!changes) return {};
   const planAt = new Map(plan.map(p => [p.id, p]));
   const out: Record<string, LastTimeCue> = {};

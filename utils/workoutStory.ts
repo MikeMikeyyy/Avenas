@@ -10,7 +10,10 @@
 //   1  the overview: time, volume (against the last time this day was done),
 //      sets, PRs and exercises;
 //   2  the records: PRs first (a weight PR's trophy, a rep PR's medal), then
-//      the quieter bests (Estimated 1RM, Best Set) and first times;
+//      the quieter bests (Best Set) and first times, never an Estimated 1RM
+//      (user request, 2026-12-23: "I do not like how on the 2nd tab for PR's
+//      it shows the estimated 1RM"; one that goes up with no heavier weight
+//      is a Best Set too, so nothing's lost);
 //   3  the exercises, each with its best set and its mark;
 //   4  the muscles worked.
 //
@@ -59,8 +62,10 @@ export type StoryPr =
   | { kind: "weight"; name: string; kg: number; prevKg: number; assisted?: true }
   | { kind: "reps"; name: string; kg: number; reps: number; prevReps: number; hold?: true; assisted?: true };
 
-/** A best that isn't a PR: the Estimated 1RM, the Best Set (weight × reps). */
-export type StoryRecord = { kind: "oneRepMax" | "bestSetVolume"; name: string; kg: number; prevKg: number; set?: { kg: number; reps: number } };
+/** A best that isn't a PR: the Best Set (weight × reps). Its `kind` is kept as
+ *  it was shared before (older builds read it), when an Estimated 1RM was one
+ *  too, which is never shown now (above). */
+export type StoryRecord = { kind: "bestSetVolume"; name: string; kg: number; prevKg: number; set?: { kg: number; reps: number } };
 
 export type StoryFirst = { name: string; best: StorySet | null };
 
@@ -205,10 +210,10 @@ export function buildStory(
         kind: "reps", name: cut(r.exerciseName), kg: r.valueKg, reps: r.reps, prevReps: r.prevReps,
         ...(r.hold ? { hold: true as const } : {}), ...flag,
       });
-    } else if (r.prevKg !== null && (r.kind === "oneRepMax" || r.kind === "bestSetVolume")) {
+    } else if (r.prevKg !== null && r.kind === "bestSetVolume") {
       quiet.push({
         kind: r.kind, name: cut(r.exerciseName), kg: r.valueKg, prevKg: r.prevKg,
-        ...(r.kind === "bestSetVolume" && r.weightKg !== undefined && r.reps !== undefined ? { set: { kg: r.weightKg, reps: r.reps } } : {}),
+        ...(r.weightKg !== undefined && r.reps !== undefined ? { set: { kg: r.weightKg, reps: r.reps } } : {}),
       });
     }
   }
@@ -336,7 +341,8 @@ export function storyOf(payload: unknown): WorkoutStory | null {
     const n = text(r?.name);
     const kg = num(r?.kg);
     const prevKg = num(r?.prevKg);
-    if (!r || !n || kg === null || prevKg === null || (r.kind !== "oneRepMax" && r.kind !== "bestSetVolume")) return [];
+    // An Estimated 1RM an older build shared isn't shown (above).
+    if (!r || !n || kg === null || prevKg === null || r.kind !== "bestSetVolume") return [];
     const s = obj(r.set);
     const setKg = num(s?.kg);
     const setReps = num(s?.reps);
@@ -440,11 +446,11 @@ export function prWords(pr: StoryPr, isKg: boolean): { over: string; value: stri
   return { over: `${pr.name}${at}`, value, gain: `up from ${trimNumber(pr.prevReps, 1)}${pr.hold ? " s" : ""}` };
 }
 
-/** One of the quieter bests: "Estimated 1RM · Bench Press", "117.5 kg",
- *  "up 2.5 kg"; a Best Set its set. */
+/** One of the quieter bests: "Best set · Bench Press", "100 kg × 5", "up
+ *  12.5 kg". */
 export function recordWords(r: StoryRecord, isKg: boolean): { over: string; value: string; gain: string } {
-  const over = `${r.kind === "oneRepMax" ? "Estimated 1RM" : "Best set"} · ${r.name}`;
-  const value = r.kind === "bestSetVolume" && r.set
+  const over = `Best set · ${r.name}`;
+  const value = r.set
     ? formatRepSet({ weightKg: r.set.kg, reps: r.set.reps }, isKg)
     : `${Math.round(toDisplayWeight(r.kg, isKg))} ${isKg ? "kg" : "lbs"}`;
   return { over, value, gain: `up ${formatWeight(Math.abs(r.kg - r.prevKg), isKg)}` };

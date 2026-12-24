@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
   Modal, View, Text, StyleSheet, ScrollView, FlatList,
-  TextInput, TouchableOpacity, Animated, Easing,
+  TextInput, Animated, Easing,
   Alert, Keyboard, Platform,
 } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -27,7 +28,7 @@ import FavouriteStar from "./FavouriteStar";
 import SquarePenIcon from "./SquarePenIcon";
 import BounceButton from "./BounceButton";
 import GlassButton from "./GlassButton";
-import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "./SheetChrome";
+import { SHEET_DIM, SHEET_TOP_ROW, SheetBackButton, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "./SheetChrome";
 import FilterChip from "./FilterChip";
 import { useSheetDrag } from "../hooks/useSheetDrag";
 
@@ -71,6 +72,10 @@ export interface ExercisePickerProps {
    * Exercise" with numbered multi-picks and quietly kept only the first.
    */
   changing?: string;
+  /** What the swap clears of it, a sentence the question adds (utils/
+   *  exerciseSwap.ts swapClears): the sets and note entered for it, or its note
+   *  in the builder. They used to go without a word. "" for nothing. */
+  clears?: string;
   /** A custom exercise's edit: its page (app/create-custom-exercise.tsx),
    *  where it's deleted too. Without it (a screen that doesn't open that page)
    *  its row has no edit button. Delete used to sit beside it on the row and
@@ -79,6 +84,11 @@ export interface ExercisePickerProps {
   /** `query` is what's in the search box (trimmed, possibly empty): the name
    *  the user was looking for, which the create screen starts from. */
   onCreateCustom: (query: string) => void;
+  /** Opened from an exercise's ··· pop-up (Change): a back at the top left,
+   *  facing the X, which slides this away and opens that pop-up again (user
+   *  request, 2026-12-23: "I want back buttons to go back to the pop up for
+   *  this exercise"). Without it there's the X alone. */
+  onBack?: () => void;
   onClose: () => void;
   isDark: boolean;
 }
@@ -108,7 +118,7 @@ const MAX_SET_COUNT = 10;
 const FALLBACK_SET_COUNT = 3;
 
 export default function ExercisePicker({
-  visible, subtitle, customExercises: allCustomExercises, onSelectMultiple, withSetCount, changing, onEditCustom, onCreateCustom, onClose, isDark,
+  visible, subtitle, customExercises: allCustomExercises, onSelectMultiple, withSetCount, changing, clears, onEditCustom, onCreateCustom, onBack, onClose, isDark,
 }: ExercisePickerProps) {
   // A deleted exercise is kept for its old sessions, never offered again.
   const customExercises = useMemo(() => liveCustoms(allCustomExercises), [allCustomExercises]);
@@ -158,6 +168,13 @@ export default function ExercisePicker({
     });
   }, []);
 
+  // Slid away as the X does, then to the pop-up it came from.
+  const back = () => {
+    Animated.parallel([
+      Animated.timing(slideY, { toValue: 800, duration: 220, useNativeDriver: true }),
+      Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
+    ]).start(() => { onBack?.(); });
+  };
   const dismiss = () => {
     // Only call onClose here — do NOT reset slideY/backdropOpacity first. Resetting
     // slideY to 600 (above the off-screen 800) flashes the sheet back up for a frame
@@ -367,7 +384,7 @@ export default function ExercisePicker({
     const settled = () => { asking.current = false; };
     Alert.alert(
       "Swap Exercise",
-      changing ? `Replace ${changing} with ${name}?` : `Swap in ${name}?`,
+      [changing ? `Replace ${changing} with ${name}?` : `Swap in ${name}?`, clears].filter(Boolean).join(" "),
       [
         { text: "Cancel", style: "cancel", onPress: settled },
         {
@@ -386,6 +403,8 @@ export default function ExercisePicker({
   /** A row's tap: a change asks to swap, an add ticks it. */
   const rowPress = (name: string) => ({
     onPress: () => (isChange ? askSwap(name) : togglePick(name)),
+    // Ticked several in a row, a run of taps all land; a change's asks.
+    repeat: !isChange,
     activeOpacity: isChange && isCurrent(name) ? 1 : 0.6,
     accessibilityHint: isChange && !isCurrent(name) && changing ? `Asks to replace ${changing} with it` : undefined,
   });
@@ -618,7 +637,7 @@ export default function ExercisePicker({
             {/* All — the reset. Active only when nothing else is, favourites
                 included, since Favourites is a second filter axis and not a
                 muscle group. Glass chips on iOS 26 (components/FilterChip.tsx). */}
-            <FilterChip
+            <FilterChip repeat
               label="All"
               picked={noFilters}
               onPress={() => { setSelectedMuscles(new Set()); setFavouritesOnly(false); setCustomOnly(false); }}
@@ -629,7 +648,7 @@ export default function ExercisePicker({
                 (Favourites + Chest = starred chest exercises). Gold is light in
                 both themes, so white words on it are barely legible: the picked
                 chip takes a dark ink instead. */}
-            <FilterChip
+            <FilterChip repeat
               label="Favourites"
               picked={favouritesOnly}
               onPress={() => setFavouritesOnly(v => !v)}
@@ -646,7 +665,7 @@ export default function ExercisePicker({
             {/* Custom: your custom exercises and your trainer's, ANDed with
                 the rest as Favourites is. There only while you have one. */}
             {hasCustoms ? (
-              <FilterChip
+              <FilterChip repeat
                 label="Custom"
                 picked={customOnly}
                 onPress={() => setCustomOnly(!customOnly)}
@@ -657,7 +676,7 @@ export default function ExercisePicker({
             {MUSCLE_GROUPS.filter(g => g !== "All").map(group => {
               const muscle = group as SelectableMuscle;
               return (
-                <FilterChip
+                <FilterChip repeat
                   key={group}
                   label={group}
                   picked={selectedMuscles.has(muscle)}
@@ -674,7 +693,7 @@ export default function ExercisePicker({
             })}
           </ScrollView>
 
-          <View style={[styles.chromeDivider, { backgroundColor: t.div }]} />
+          <View style={[styles.chromeDivider, { backgroundColor: t.sheetLine }]} />
 
           {/* Exercise list. Images are bundled require() assets (synchronous),
               so FlatList virtualization stays smooth even across 800+ rows. */}
@@ -716,13 +735,13 @@ export default function ExercisePicker({
               Exercise. */}
           <View
             onLayout={e => setBottomBarH(e.nativeEvent.layout.height)}
-            style={[styles.customSection, { borderTopColor: t.div, paddingBottom: sheetFootGap(insets.bottom) + 16 }]}
+            style={[styles.customSection, { borderTopColor: t.sheetLine, paddingBottom: sheetFootGap(insets.bottom) + 16 }]}
           >
             {pickedOrder.length > 0 ? (
               <View style={styles.confirmRow}>
                 {withSetCount && (
                   <View style={[styles.setCountBox, { backgroundColor: t.div }]}>
-                    <TouchableOpacity
+                    <TouchableOpacity repeat
                       onPress={() => changeSetCount(-1)}
                       style={styles.setCountBtn}
                       activeOpacity={0.7}
@@ -736,7 +755,7 @@ export default function ExercisePicker({
                       <Text style={[styles.setCountNum, { color: t.tp }]}>{setCount}</Text>
                       <Text style={[styles.setCountLabel, { color: t.ts }]}>{setCount === 1 ? "set" : "sets"}</Text>
                     </View>
-                    <TouchableOpacity
+                    <TouchableOpacity repeat
                       onPress={() => changeSetCount(1)}
                       style={styles.setCountBtn}
                       activeOpacity={0.7}
@@ -775,6 +794,7 @@ export default function ExercisePicker({
               </Text>
             )}
           </View>
+          {onBack ? <SheetBackButton onPress={back} /> : null}
           <SheetCloseButton onPress={dismiss} />
         </Animated.View>
       </View>

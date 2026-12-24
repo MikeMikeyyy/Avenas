@@ -6,13 +6,14 @@
 // utils/journalCalendar.ts.
 
 import React, { useState, useMemo, useCallback, useRef } from "react";
-import { View, Text, TouchableOpacity, StyleSheet, LayoutChangeEvent } from "react-native";
+import { View, Text, StyleSheet, LayoutChangeEvent } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, Easing } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 import { APP_LIGHT, APP_DARK, FontFamily, ACCT, accentTextColor, journalCalendarInk } from "../constants/theme";
 import { cardButton } from "../constants/buttons";
 import NeuCard from "./NeuCard";
-import BounceButton from "./BounceButton";
+import GlassButton from "./GlassButton";
 import type { CompletedWorkout, SavedProgram } from "../constants/programs";
 import { MONTH_FULL } from "../utils/dates";
 import {
@@ -108,31 +109,40 @@ function RunLayer({ runs, ink }: { runs: CalendarRun[]; ink: ReturnType<typeof j
   return <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.runLayer]}>{items}</View>;
 }
 
-/** A month arrow in the card's button look. At the first or last month the
- *  calendar goes to, only its chevron fades, and it takes no taps. */
+/** A month arrow: a clear glass circle (user request, 2026-12-23), the
+ *  card's button below iOS 26 (cardButton). At the first or last month the
+ *  calendar goes to it's off: only its chevron fades (GlassButton's
+ *  `disabled`), and it takes no taps. Nothing the calendar sits in fades, on
+ *  the Journal or a trainer's view of a client's. */
+/** How far each month chevron is moved towards its tip, pt. */
+const CHEVRON_NUDGE = 1;
+
 function MonthArrow({ back, disabled, onPress, t }: {
   back: boolean;
   disabled: boolean;
   onPress: () => void;
   t: { tp: string; cardCtrl: string; div: string };
 }) {
-  const label = back ? "Previous month" : "Next month";
-  const chevron = (
-    <Ionicons name={back ? "chevron-back" : "chevron-forward"} size={16} color={t.tp} style={disabled ? s.arrowOff : undefined} />
-  );
-  if (disabled) {
-    return (
-      <View style={[s.arrow, cardButton(t)]} accessible accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: true }}>
-        {chevron}
-      </View>
-    );
-  }
   return (
-    <BounceButton onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
-      <View style={[s.arrow, cardButton(t)]}>{chevron}</View>
-    </BounceButton>
+    <GlassButton
+      clear
+      size={ARROW_SIZE}
+      disabled={disabled}
+      onPress={onPress}
+      solidStyle={cardButton(t)}
+      accessibilityLabel={back ? "Previous month" : "Next month"}
+    >
+      {/* A chevron is centred in its box to the point (measured off the
+          icon font: under 0.05pt out), but its two open ends weigh on one
+          side, so it reads as off towards them (user report, 2026-12-23: the
+          right one "not centered"): each is nudged a point towards its tip. */}
+      <Ionicons name={back ? "chevron-back" : "chevron-forward"} size={16} color={t.tp} style={back ? s.chevronBack : s.chevronForward} />
+    </GlassButton>
   );
 }
+
+/** The month arrows' circle. */
+const ARROW_SIZE = 34;
 
 export default function JournalCalendar({ isDark, workoutDates, workoutHistory, activeProgram, programs, onDayPress, initialMonth }: Props) {
   const today    = useMemo(() => new Date(), []);
@@ -220,7 +230,9 @@ export default function JournalCalendar({ isDark, workoutDates, workoutHistory, 
           {state === "today" && <View style={[s.halo, { borderColor: ink.halo }]} />}
           {isToday && <View style={[StyleSheet.absoluteFill, s.todayRing]} />}
           <Text style={[s.dayNum, {
-            color: trained ? accentTextColor(isDark) : quiet ? t.ts : t.tp,
+            // Dark's in the calendar's lighter green; light's the deep green
+            // words take on a light card.
+            color: trained ? (isDark ? ACCT : accentTextColor(false)) : quiet ? t.ts : t.tp,
             fontFamily: trained || isToday ? FontFamily.bold : FontFamily.semibold,
           }]}>
             {day.day}
@@ -281,8 +293,6 @@ const s = StyleSheet.create({
   yearTitle:  { fontFamily: FontFamily.semibold },
   summary:    { fontFamily: FontFamily.semibold, fontSize: 12.5 },
   arrows:     { flexDirection: "row", gap: 8, paddingTop: 2 },
-  arrow:      { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
-  arrowOff:   { opacity: 0.3 },
 
   weekdays: { flexDirection: "row", marginBottom: 4 },
   weekday:  { flex: 1, textAlign: "center", fontFamily: FontFamily.bold, fontSize: 11 },
@@ -296,6 +306,8 @@ const s = StyleSheet.create({
     position: "absolute", top: -HALO, left: -HALO,
     width: DISC + 2 * HALO, height: DISC + 2 * HALO, borderRadius: DISC / 2 + HALO, borderWidth: HALO,
   },
+  chevronBack:    { transform: [{ translateX: -CHEVRON_NUDGE }] },
+  chevronForward: { transform: [{ translateX: CHEVRON_NUDGE }] },
   todayRing: { borderRadius: DISC / 2, borderWidth: 2, borderColor: ACCT },
   future:    { opacity: 0.45 },
   dayNum:    { fontSize: 14 },

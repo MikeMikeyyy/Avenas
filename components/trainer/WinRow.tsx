@@ -13,7 +13,8 @@
 // (WeekRecap), and on See all.
 
 import { memo, useState } from "react";
-import { StyleSheet, Text, TouchableOpacity, View, type StyleProp, type TextStyle } from "react-native";
+import { StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
+import { TouchableOpacity } from "../Touchables";
 import Reanimated from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";

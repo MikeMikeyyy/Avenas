@@ -1,11 +1,14 @@
 // Where a tapped program notification takes you (utils/programPushRoute.ts):
 // the program it's about, opened as the page that lists it opens it, over
 // that page and the Trainer tab (user request, 2026-11-06). scripts/verify-db.ts
-// covers what the database puts in the notification (migration 0056).
+// covers what the database puts in the notification (migration 0056). And
+// which notifications a group's page answers, taken away once it's open
+// (utils/groupPushes.ts; user request, 2026-12-24).
 //
 // Run:  npx tsx scripts/verify-notification-routes.ts
 
 import { programPushOf, programSteps } from "../utils/programPushRoute";
+import { answeredByGroupPage } from "../utils/groupPushes";
 
 let passed = 0;
 let failed = 0;
@@ -64,6 +67,24 @@ eq(steps({ kind: "review", event: "returned", group: GROUP }, "gym_user")?.slice
   { pathname: "/trainer/group/[id]/programs", params: { id: GROUP } },
   { pathname: "/program-view", params: { sentId: ID, groupId: GROUP } },
 ], "sent back: one asked of a group opens through the group, as its page opens it");
+
+// ── What a group's page answers, once it's open ─────────────────────────────
+{
+  const OTHER = "0b7d3e10-0000-4000-8000-000000000003";
+  eq(answeredByGroupPage({ url: `/trainer/group/${GROUP}`, category: "groupBoard" }, GROUP), true,
+    "group page: its Board's notification");
+  eq(answeredByGroupPage(push({ group: GROUP }), GROUP), true, "group page: a program sent through it");
+  eq(answeredByGroupPage(push({ group: GROUP, kind: "review" }), GROUP), true, "...a review asked of it");
+  eq(answeredByGroupPage(push({ group: GROUP, kind: "review", event: "returned" }), GROUP), true, "...and one it sent back");
+  eq(answeredByGroupPage({ url: `/trainer/group/${GROUP}/chat`, category: "groupMessages" }, GROUP), false,
+    "group page: never its chat's, messages still to read");
+  eq(answeredByGroupPage({ url: `/trainer/group/${OTHER}` }, GROUP), false, "...never another group's");
+  eq(answeredByGroupPage(push({ group: OTHER }), GROUP), false, "...nor a program through another group");
+  eq(answeredByGroupPage(push(), GROUP), false, "...nor a program sent straight to me");
+  eq(answeredByGroupPage({ url: "/trainer/chat/abc" }, GROUP), false, "...nor someone's message");
+  eq([answeredByGroupPage(null, GROUP), answeredByGroupPage({ url: "/trainer/group/" }, "")], [false, false],
+    "...nor nothing");
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

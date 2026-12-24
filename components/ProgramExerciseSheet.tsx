@@ -13,15 +13,26 @@
 // step. Move, Change and Remove run once the sheet has slid away, so what
 // they open never goes up over it (one RN Modal at a time).
 //
-// Target Effort and Add Drop Set (utils/setMarks.ts; user decisions,
-// 2026-11-26, phase 3): under SETS, the RPE its straight working sets are to
-// be done at (a step of chips, as the Workout tab rates a set, in the
-// reader's RPE or RIR), and drop sets after its sets. Add Drop Set adds one a
-// tap, the sheet staying open, and counts them (user request, 2026-11-27: it
-// was a switch for one; "tap 3 times for 3 drop sets"); only with Settings'
-// Drop Sets on, never on a timed hold. A drop set goes by a tap on its D on
-// the card, or Remove Set. A session started from the program begins with
-// its drop sets, shows the target, and opens the effort chips by itself.
+// Target Effort (utils/setMarks.ts; user decisions, 2026-11-26, phase 3):
+// the RPE its straight working sets are to be done at (a step of chips, as
+// the Workout tab rates a set, in the reader's RPE or RIR), never on a timed
+// hold. A session started from the program begins with its drop sets, shows
+// the target, and opens the effort chips by itself.
+//
+// Laid out as the Workout tab's menu is (user pick A, 2026-12-23, the
+// Exercise menu canvas; components/ExerciseMenu.tsx): under the name, one row
+// of coloured glass circles, Change, Re-order, Superset and Remove; then its
+// settings in a short list, in the order they had (Rest Timer, Rep Range,
+// Timed Hold, Target Effort), Target Effort gliding away while it's a timed
+// hold (RevealWhen), below the switch that takes it, so nothing moves under
+// the finger. Under them, a line saying a set's number on the card makes it a
+// warm-up, a set to failure or a drop set (SetTapHint). Nothing here adds a
+// set: Add Drop Set went, and the Warm-up Sets and Drop Sets counts tried the
+// same day, for the taps on the card, which put one anywhere (user request,
+// 2026-12-23: "remove that ability to add warmup and drop sets there and
+// leave that message to filter through by tapping the set boxes"; the counts
+// could only add a warm-up first and a drop set last, never set 1, a drop
+// set, set 2, a second drop set).
 //
 // The screen binds the exercise into the handlers and owns the sheet, as it
 // does every sheet on the builder.
@@ -32,11 +43,14 @@ import Reanimated, { FadeIn } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 
 import SimpleSheet from "./trainer/SimpleSheet";
-import SheetPill, { SheetToggle } from "./SheetPill";
+import { GlassWaits } from "./GlassButton";
+import SheetPill from "./SheetPill";
 import MaskedView from "./MaskedView";
+import { RevealWhen } from "./ExpandReveal";
+import { ACTION_ICON, MenuActions, MenuSwitchRow, MenuValueRow, SetTapHint, tileIcon } from "./ExerciseMenu";
 import TrashIcon from "./TrashIcon";
 import SupersetPickStep, { namesList, type SupersetChoice } from "./SupersetPickStep";
-import { accentTextColor, APP_DARK, APP_LIGHT, FontFamily, dropTextColor } from "../constants/theme";
+import { accentTextColor, APP_DARK, APP_LIGHT, FontFamily } from "../constants/theme";
 import FilterChip from "./FilterChip";
 import { EFFORT_RPES, effortTargetText, effortValueText, type EffortScale } from "../utils/setMarks";
 import { useTheme } from "../contexts/ThemeContext";
@@ -163,13 +177,10 @@ interface Props {
   /** Which way it reads (Settings' Effort As). Kept as RPE. */
   effortScale: EffortScale;
   onSetEffortTarget: (rpe: number | null) => void;
-  /** How many drop sets it has, shown on Add Drop Set. */
-  dropCount: number;
-  /** Whether Add Drop Set shows: Settings' Drop Sets on, not a timed hold,
-   *  and a straight set to drop from. */
-  canAddDrop: boolean;
-  /** One more drop set after its sets; the sheet stays open. */
-  onAddDrop: () => void;
+  /** Whether a set's number on the card taps on to a drop set: Settings'
+   *  Drop Sets on, and not a timed hold (utils/setMarks.ts badgeAfterTap).
+   *  Its D shows in the line under the settings. */
+  drops: boolean;
   /** What it can be put in a superset with (utils/supersets.ts): the day's
    *  others, in order, but its own superset's members. In one, its rest timer
    *  is the superset's, after each round (the screen sets every member's). */
@@ -190,7 +201,7 @@ function ProgramExerciseSheet({
   visible, onClose, name, position, restSeconds, isHold, isRange,
   onSetRest, onToggleRange, onToggleHold, onApplyRestToAll, onMove, onChange, onRemove,
   supersetChoices, supersetWith, onSuperset, onLeaveSuperset,
-  effortTarget, effortScale, onSetEffortTarget, dropCount, canAddDrop, onAddDrop,
+  effortTarget, effortScale, onSetEffortTarget, drops,
 }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -219,7 +230,14 @@ function ProgramExerciseSheet({
   const restOffset = useRef(0);
 
   return (
-    <SimpleSheet visible={visible} onClose={handleClose} stepKey={step}>
+    <SimpleSheet
+      visible={visible}
+      onClose={handleClose}
+      stepKey={step}
+      // Every step but the actions has the sheet's back at its top left, back
+      // to them, beside its own Cancel (user request, 2026-12-23).
+      onStepBack={step !== "actions" ? () => setStep("actions") : undefined}
+    >
       {close => {
         const leave = (then: () => void) => { after.current = then; close(); };
 
@@ -228,7 +246,9 @@ function ProgramExerciseSheet({
             <SupersetPickStep
               name={name}
               choices={supersetChoices}
+              partners={supersetWith}
               onPick={key => { onSuperset(key); close(); }}
+              onLeave={() => { onLeaveSuperset(); close(); }}
               onCancel={() => setStep("actions")}
             />
           );
@@ -309,6 +329,12 @@ function ProgramExerciseSheet({
         }
 
         return (
+          <GlassWaits.Provider value={0}>
+          {/* This step never fades in, as the sheet slides up or as it comes
+              back to it, so its glass (the circles, the tiles) is glass from its
+              first frame: a pop-up's glass otherwise waits out a step's fade
+              (GlassWaits, components/SheetSteps.tsx), which showed the colours
+              first and the glass coming on after (user report, 2026-12-23). */}
           <View style={styles.body}>
             <View style={styles.head}>
               {position ? <Text style={[styles.position, { color: t.ts }]}>{position}</Text> : null}
@@ -320,97 +346,49 @@ function ProgramExerciseSheet({
               ) : null}
             </View>
 
-            <Text style={[styles.section, { color: t.ts }]}>SETS</Text>
-            <SheetPill
-              label={restLabel}
-              icon={c => <Ionicons name="timer-outline" size={18} color={c} />}
-              badge={<Text style={[styles.pillValue, { color: t.ts }]}>{formatRest(restSeconds)}</Text>}
-              onPress={() => {
-                restOffset.current = Math.max(0, REST_OPTIONS.indexOf(restSeconds)) * REST_ITEM_H;
-                setStep("rest");
-              }}
-              accessibilityLabel={`${restLabel}, ${formatRest(restSeconds)}`}
+            {/* What's done to the exercise, one tap each: Re-order, Change
+                and Remove's question as the Workout tab's menu has them. */}
+            <MenuActions
+              actions={[
+                { key: "change", label: "Change", color: "sky", icon: c => <Ionicons name="swap-horizontal" size={ACTION_ICON} color={c} />, onPress: () => leave(onChange), accessibilityLabel: "Change Exercise" },
+                { key: "move", label: "Re-order", color: "lavender", icon: c => <Ionicons name="reorder-three" size={ACTION_ICON + 4} color={c} />, onPress: () => leave(onMove), accessibilityLabel: "Re-order Exercise" },
+                { key: "superset", label: "Superset", color: "teal", icon: c => <Ionicons name="link" size={ACTION_ICON} color={c} />, onPress: () => setStep("superset") },
+                { key: "remove", label: "Remove", color: "red", icon: c => <TrashIcon size={ACTION_ICON} color={c} />, onPress: () => setStep("remove"), accessibilityLabel: "Remove Exercise" },
+              ]}
             />
-            <SheetToggle
-              label="Rep Range"
-              icon={c => <Ionicons name="code-working-outline" size={18} color={c} />}
-              value={isRange}
-              onChange={onToggleRange}
-              outline={false}
-            />
-            <SheetToggle
-              label="Timed Hold"
-              icon={c => <Ionicons name="hourglass-outline" size={17} color={c} />}
-              value={isHold}
-              onChange={onToggleHold}
-              outline={false}
-            />
-            {/* Nor an effort target: a hold is timed, not rated. */}
-            {!isHold ? (
-            <SheetPill
-              label="Target Effort"
-              icon={c => <Ionicons name="speedometer-outline" size={18} color={c} />}
-              badge={
-                <Text style={[styles.pillValue, { color: t.ts }]}>
-                  {effortTarget === "varies" ? "Varies" : effortTarget === null ? "Off" : effortTargetText(effortTarget, effortScale)}
-                </Text>
-              }
-              onPress={() => setStep("effort")}
-              accessibilityLabel={`Target effort, ${effortTarget === "varies" ? "varies" : effortTarget === null ? "off" : effortTargetText(effortTarget, effortScale)}`}
-            />
-            ) : null}
-            {/* One more drop set a tap, the count on the right (a drop set
-                drops a weight: never on a timed hold). */}
-            {canAddDrop ? (
-              <SheetPill
-                label="Add Drop Set"
-                icon={() => <Ionicons name="trending-down-outline" size={18} color={dropTextColor(isDark)} />}
-                badge={dropCount > 0 ? <Text style={[styles.pillValue, { color: t.ts }]}>{dropCount}</Text> : undefined}
-                onPress={onAddDrop}
-                accessibilityLabel={dropCount > 0 ? `Add a drop set, ${dropCount} so far` : "Add a drop set"}
-              />
-            ) : null}
 
-            <Text style={[styles.section, styles.sectionAfter, { color: t.ts }]}>EXERCISE</Text>
-            <SheetPill
-              label="Move Exercise"
-              icon={c => <Ionicons name="reorder-three-outline" size={20} color={c} />}
-              onPress={() => leave(onMove)}
-            />
-            <SheetPill
-              label="Change Exercise"
-              icon={c => <Ionicons name="swap-horizontal-outline" size={18} color={c} />}
-              onPress={() => leave(onChange)}
-            />
-            {supersetWith.length === 0 ? (
-              <SheetPill
-                label="Superset With"
-                icon={c => <Ionicons name="link-outline" size={18} color={c} />}
-                onPress={() => setStep("superset")}
+            <View>
+              <MenuValueRow
+                line={false}
+                tile="blue"
+                icon={tileIcon("timer")}
+                label={restLabel}
+                value={formatRest(restSeconds)}
+                onPress={() => {
+                  restOffset.current = Math.max(0, REST_OPTIONS.indexOf(restSeconds)) * REST_ITEM_H;
+                  setStep("rest");
+                }}
               />
-            ) : (
-              <>
-                <SheetPill
-                  label="Add to Superset"
-                  icon={c => <Ionicons name="link-outline" size={18} color={c} />}
-                  onPress={() => setStep("superset")}
+              <MenuSwitchRow tile="emerald" icon={tileIcon("code-working")} label="Rep Range" value={isRange} onChange={onToggleRange} />
+              <MenuSwitchRow tile="orange" icon={tileIcon("hourglass")} label="Timed Hold" value={isHold} onChange={onToggleHold} />
+              {/* Nor an effort target: a hold is timed, not rated. */}
+              {/* Its tile is glass on iOS 26, which can't be in a fade: the row
+                  goes by its height alone (its tile's glow is inside the row). */}
+              <RevealWhen open={!isHold} fade={false}>
+                <MenuValueRow
+                  tile="pink"
+                  icon={tileIcon("speedometer")}
+                  label="Target Effort"
+                  value={effortTarget === "varies" ? "Varies" : effortTarget === null ? "Off" : effortTargetText(effortTarget, effortScale)}
+                  onPress={() => setStep("effort")}
                 />
-                <SheetPill
-                  label="Remove from Superset"
-                  icon={c => <Ionicons name="unlink-outline" size={18} color={c} />}
-                  onPress={() => { onLeaveSuperset(); close(); }}
-                />
-              </>
-            )}
-            <SheetPill
-              label="Remove Exercise"
-              // Red with white words, as its own confirm (user request,
-              // 2026-11-27: it was red words on a white pill).
-              variant="danger"
-              icon={c => <TrashIcon size={17} color={c} />}
-              onPress={() => setStep("remove")}
-            />
+              </RevealWhen>
+            </View>
+            {/* A warm-up, a set to failure or a drop set is a tap on its
+                number on the card, which puts one anywhere. */}
+            <SetTapHint drops={drops} />
           </View>
+          </GlassWaits.Provider>
         );
       }}
     </SimpleSheet>
@@ -428,9 +406,6 @@ const styles = StyleSheet.create({
   supersetLine: { fontFamily: FontFamily.semibold, fontSize: 13, textAlign: "center" },
   subtitle:     { fontFamily: FontFamily.regular, fontSize: 14 },
   message:      { fontFamily: FontFamily.regular, fontSize: 15, lineHeight: 21, textAlign: "center", paddingHorizontal: 8, paddingBottom: 4 },
-  section:      { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 1, paddingHorizontal: 4, marginBottom: -4 },
-  sectionAfter: { marginTop: 8 },
-  pillValue:    { fontFamily: FontFamily.semibold, fontSize: 15 },
   effortChips:  { flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center", paddingVertical: 4 },
   pair:         { flexDirection: "row", gap: 12, paddingTop: 4 },
   pairPill:     { flex: 1 },

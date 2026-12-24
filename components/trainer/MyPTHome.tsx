@@ -11,7 +11,8 @@
 // buttons on it.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, AppState, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Alert, AppState, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable } from "../Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -25,7 +26,6 @@ import MaskedView from "../MaskedView";
 
 import FadeScreen from "../FadeScreen";
 import NeuCard from "../NeuCard";
-import BounceButton from "../BounceButton";
 import GlassButton from "../GlassButton";
 import Avatar from "../Avatar";
 import UnreadBadge from "../UnreadBadge";
@@ -244,6 +244,9 @@ export default function MyPTHome() {
       // returns reviews I coach, never ones I sent.
       reviews: groupReviewsToDo,
       myUid,
+      // A program sent to me in a group stops counting once its page has
+      // shown it (hooks/useOffersSeen.ts).
+      marks,
     }),
     [groups, shares, groupReviewsToDo, myUid, marks],
   );
@@ -420,24 +423,26 @@ export default function MyPTHome() {
           <NeuCard dark={isDark} radius={24} style={{ marginTop: 16 }}>
             <View style={styles.hero}>
               {/* Mute them, in the card's corner: the bell is crossed out
-                  while they're muted (user request, 2026-11-22). */}
+                  while they're muted (user request, 2026-11-22). Clear glass
+                  (user request, 2026-12-23; it was the card's pale button,
+                  which it stays below iOS 26). */}
               {canMuteTrainer ? (
-                <BounceButton
+                <GlassButton
+                  clear
+                  size={HERO_MUTE}
                   style={styles.heroMute}
+                  solidStyle={cardButton(t)}
                   onPress={() => { void onToggleTrainerMute(); }}
                   needsConnection
-                  accessibilityRole="button"
                   accessibilityLabel={trainerMuted ? `Unmute notifications from ${pt.name}` : `Mute notifications from ${pt.name}`}
                   accessibilityState={{ selected: trainerMuted }}
                 >
-                  <View style={[styles.heroMuteBtn, cardButton(t)]}>
-                    <Ionicons
-                      name={trainerMuted ? "notifications-off" : "notifications-outline"}
-                      size={17}
-                      color={trainerMuted ? t.tp : t.ts}
-                    />
-                  </View>
-                </BounceButton>
+                  <Ionicons
+                    name={trainerMuted ? "notifications-off" : "notifications-outline"}
+                    size={17}
+                    color={trainerMuted ? t.tp : t.ts}
+                  />
+                </GlassButton>
               ) : null}
               <Avatar
                 uri={pt.photoUri}
@@ -551,15 +556,17 @@ export default function MyPTHome() {
                   const members = plural(g.memberCount, "member");
                   const words = g.isOwner ? `Your group · ${members}` : runBy ? `Run by ${runBy.name} · ${members}` : members;
                   return (
-                    <TouchableOpacity
+                    <Pressable
                       key={g.id}
                       onPress={() => openGroup(g.id, g.name)}
-                      activeOpacity={0.7}
                       accessibilityRole="button"
                       accessibilityLabel={`Open group ${g.name}, ${words}`}
                       style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.div }]}
                     >
+                      {({ pressed }) => (<>
+                      {/* Glass, which can't fade: the rest of the line does. */}
                       <GroupAvatar uri={g.photoUri} size={36} isDark={isDark} colorKey={g.id} />
+                      <View style={[styles.rowRest, pressed && styles.pressed]}>
                       <View style={styles.rowText}>
                         <Text style={[styles.rowTitle, { color: t.tp }]} numberOfLines={1}>{g.name}</Text>
                         {faces && faces.length > 0 ? (
@@ -572,11 +579,13 @@ export default function MyPTHome() {
                       </View>
                       {/* Unread messages, plus any program sent into this group
                           I haven't accepted, plus reviews I could pick up there. */}
-                      <UnreadBadge count={groupAlerts[g.id] ?? 0} />
+                      <UnreadBadge size="row" count={groupAlerts[g.id] ?? 0} />
                       {/* Display only: muting is in the group's ⋯ menu. */}
                       {mutes.groups.has(g.id) ? <MutedBell size={15} /> : null}
                       <Ionicons name="chevron-forward" size={16} color={t.ts} />
-                    </TouchableOpacity>
+                      </View>
+                      </>)}
+                    </Pressable>
                   );
                 })}
               </NeuCard>
@@ -594,6 +603,9 @@ export default function MyPTHome() {
     </FadeScreen>
   );
 }
+
+/** The mute bell's circle, in the trainer card's corner. */
+const HERO_MUTE = 34;
 
 const styles = StyleSheet.create({
   topGradient: { position: "absolute", left: 0, right: 0, zIndex: 5 },
@@ -614,7 +626,6 @@ const styles = StyleSheet.create({
   heroBadge: { position: "absolute", top: -5, right: -3 },
   // The mute bell, in the card's top right corner, in points.
   heroMute: { position: "absolute", top: 12, right: 12, zIndex: 1 },
-  heroMuteBtn: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
   // Placeholder while the trainer resolves, sized to the real card.
   skeletonAvatar: { width: 64, height: 64, borderRadius: 32 },
   skeletonLine: { height: 10, borderRadius: 5 },
@@ -630,6 +641,10 @@ const styles = StyleSheet.create({
   sectionCount: { fontFamily: FontFamily.bold, fontSize: 15 },
   row: { ...SUMMARY_ROW, paddingVertical: 12 },
   rowText: { flex: 1, minWidth: 0 },
+  /** A group's line after its circle, which fades as it's pressed: the
+   *  row's layout, never its padding (twice, each line came out taller). */
+  rowRest: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SUMMARY_ROW.gap },
+  pressed: { opacity: 0.7 },
   rowTitle: { ...CARD_TITLE },
   rowMeta: { ...CARD_META },
   // Under the name, a little apart from it: the faces' rings would otherwise

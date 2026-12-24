@@ -3,17 +3,20 @@
 // The Workout tab's card for workouts missed since the last session
 // (utils/missedWorkouts.ts; user request, 2026-12-05): Catch Up or Make Rest
 // Day(s), each a button with the one line saying what it does, and an X that
-// leaves them missed. Its words are missedCopy's; what its buttons do is the
+// leaves them missed (asked first by the screen: it can't be undone). Its words are missedCopy's; what its buttons do is the
 // screen's (utils/missedWorkoutsStore.ts). The two keep the Change Workout Day
 // sheet's marks: a dumbbell for a workout, the moon for rest.
+//
+// The two are clear glass, in the rows they were, and the X a clear glass
+// circle (user requests, 2026-12-23; rows kept over pills, 2026-12-10). Below
+// iOS 26 the card's button (cardButton).
 
 import type { ReactNode } from "react";
-import { StyleSheet, Text, TouchableOpacity, View, type StyleProp, type ViewStyle } from "react-native";
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import * as Haptics from "expo-haptics";
 
 import NeuCard from "./NeuCard";
-import BounceButton from "./BounceButton";
+import GlassButton from "./GlassButton";
 import DumbbellIcon from "./DumbbellIcon";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily } from "../constants/theme";
 import { cardButton } from "../constants/buttons";
@@ -32,22 +35,27 @@ export default function MissedWorkoutsCard({ copy, busy, onCatchUp, onRestDays, 
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
 
-  const tap = (fn: () => void) => () => {
-    if (busy) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    fn();
-  };
+  // GlassButton plays the tap's haptic itself.
+  const answer = (fn: () => void) => () => { if (!busy) fn(); };
 
   const option = (label: string, line: string, icon: ReactNode, onPress: () => void) => (
-    <BounceButton onPress={tap(onPress)} accessibilityRole="button" accessibilityLabel={`${label}. ${line}`}>
-      <View style={[styles.option, cardButton(t)]}>
-        <View style={styles.optionIcon}>{icon}</View>
-        <View style={styles.words}>
-          <Text style={[styles.optionLabel, { color: t.tp }]}>{label}</Text>
-          <Text style={[styles.optionLine, { color: t.ts }]}>{line}</Text>
-        </View>
+    <GlassButton
+      clear
+      pill
+      grow
+      size={OPTION_H}
+      radius={OPTION_RADIUS}
+      contentStyle={styles.option}
+      solidStyle={cardButton(t)}
+      onPress={answer(onPress)}
+      accessibilityLabel={`${label}. ${line}`}
+    >
+      <View style={styles.optionIcon}>{icon}</View>
+      <View style={styles.words}>
+        <Text style={[styles.optionLabel, { color: t.tp }]}>{label}</Text>
+        <Text style={[styles.optionLine, { color: t.ts }]}>{line}</Text>
       </View>
-    </BounceButton>
+    </GlassButton>
   );
 
   return (
@@ -58,15 +66,16 @@ export default function MissedWorkoutsCard({ copy, busy, onCatchUp, onRestDays, 
             <Text style={[styles.title, { color: t.tp }]}>{copy.title}</Text>
             {copy.body ? <Text style={[styles.body, { color: t.ts }]}>{copy.body}</Text> : null}
           </View>
-          <TouchableOpacity
-            onPress={tap(onClose)}
-            hitSlop={12}
+          <GlassButton
+            clear
+            size={CLOSE_SIZE}
             style={styles.close}
-            accessibilityRole="button"
+            solidStyle={cardButton(t)}
+            onPress={answer(onClose)}
             accessibilityLabel="Keep them missed and close"
           >
-            <Ionicons name="close" size={18} color={t.ts} />
-          </TouchableOpacity>
+            <Ionicons name="close" size={17} color={t.tp} />
+          </GlassButton>
         </View>
         {option("Catch Up", copy.catchUp, <DumbbellIcon size={18} color={ACCT} />, onCatchUp)}
         {option(copy.restLabel, copy.restDays, <Ionicons name="moon-outline" size={18} color={t.ts} />, onRestDays)}
@@ -75,15 +84,22 @@ export default function MissedWorkoutsCard({ copy, busy, onCatchUp, onRestDays, 
   );
 }
 
+/** The X's circle. */
+const CLOSE_SIZE = 32;
+/** An option's row: its two lines and their padding, and its corners. */
+const OPTION_H = 62;
+const OPTION_RADIUS = 14;
+
 const styles = StyleSheet.create({
   inner: { padding: 18, gap: 12 },
   top: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   words: { flex: 1, minWidth: 0, gap: 2 },
   title: { fontFamily: FontFamily.bold, fontSize: 16, lineHeight: 21 },
   body: { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 19 },
-  // In the corner: the glyph's own box tucked into the card's padding.
-  close: { marginTop: -2, marginRight: -4 },
-  option: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14 },
+  // In the corner, its middle on the title's first line (21 high).
+  close: { marginTop: (21 - CLOSE_SIZE) / 2, marginRight: -4 },
+  // Laid out from the left, as the rows were.
+  option: { justifyContent: "flex-start", gap: 12, paddingVertical: 12, paddingHorizontal: 14 },
   optionIcon: { width: 22, alignItems: "center" },
   optionLabel: { fontFamily: FontFamily.bold, fontSize: 15, lineHeight: 20 },
   optionLine: { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18 },

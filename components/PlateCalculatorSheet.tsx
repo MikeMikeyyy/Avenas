@@ -230,7 +230,7 @@ function PlateCalculatorSheet({
               <Text style={[styles.section, styles.sectionAfter, { color: t.ts }]}>PLATES YOU HAVE</Text>
               <View style={styles.chips}>
                 {ALL_PLATES[unit].map(p => (
-                  <FilterChip
+                  <FilterChip repeat
                     key={p}
                     label={fmt(p)}
                     picked={mine.plates.includes(p)}
@@ -256,7 +256,7 @@ function PlateCalculatorSheet({
             </View>
 
             <View style={styles.weightRow}>
-              <BounceButton onPress={() => nudge(-step1)} accessibilityLabel={`${fmt(step1)} ${unitWord} less`} accessibilityRole="button">
+              <BounceButton repeat onPress={() => nudge(-step1)} accessibilityLabel={`${fmt(step1)} ${unitWord} less`} accessibilityRole="button">
                 <View style={[styles.stepper, { backgroundColor: t.ctrl }]}>
                   <Ionicons name="remove" size={30} color={t.tp} />
                 </View>
@@ -280,7 +280,7 @@ function PlateCalculatorSheet({
                 </View>
                 <Text style={[styles.weightUnit, { color: t.ts }]}>{unitWord}</Text>
               </View>
-              <BounceButton onPress={() => nudge(step1)} accessibilityLabel={`${fmt(step1)} ${unitWord} more`} accessibilityRole="button">
+              <BounceButton repeat onPress={() => nudge(step1)} accessibilityLabel={`${fmt(step1)} ${unitWord} more`} accessibilityRole="button">
                 <View style={[styles.stepper, { backgroundColor: t.ctrl }]}>
                   <Ionicons name="add" size={30} color={t.tp} />
                 </View>
@@ -322,7 +322,7 @@ function PlateCalculatorSheet({
                 </View>
                 <View style={styles.barChips}>
                   {[...new Set([...BAR_CHIPS[unit], mine.bars[kind], bar])].sort((a, b) => b - a).map(b => (
-                    <FilterChip
+                    <FilterChip repeat
                       key={b}
                       label={`${fmt(b)} ${unitWord}`}
                       picked={b === bar}

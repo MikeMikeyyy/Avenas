@@ -1,6 +1,8 @@
 import React, { type ComponentType } from "react";
 import { View, StyleSheet } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
+import { GlassView } from "expo-glass-effect";
+import { GLASS } from "./GlassButton";
 import { ICON_GRADIENT, ON_FILL } from "../constants/theme";
 import { haloGlow } from "../constants/buttons";
 import { useBadgeLook } from "./AiBadgeTrial";
@@ -20,6 +22,12 @@ const SHEEN_ALONG = { start: { x: 0.5, y: 0 }, end: { x: 0.5, y: 0.65 } };
 // colour halfway along the gradient, which is all that shows of it. Light has
 // brighter colours and a lighter glow than dark (iconGradient, constants/
 // theme.ts): the icon's own numbers looked dark and dull on a white card.
+//
+// On iOS 26 its colours sit behind clear glass, iOS drawing its edge and shine,
+// as Home's orbs do, with two thirds of the glow, as theirs took (user request,
+// 2026-12-23: "The program builder and insights ai icon. Make those glass").
+// `flat` in a picture that fades by its opacity, which glass can't be in
+// (onboarding's, the tour's); below iOS 26, the gradient alone as before.
 
 interface Props {
   Mark: ComponentType<{ size?: number; color?: string }>;
@@ -33,10 +41,41 @@ interface Props {
   /** The glow round it at full strength (each theme takes its own share of it), and how far it spreads. */
   glow?: number;
   glowRadius?: number;
+  /** No glass: in something that fades by its opacity. */
+  flat?: boolean;
 }
 
-export default function AiBadge({ Mark, size, radius, markSize, isDark, glow = 0.7, glowRadius = 6 }: Props) {
+/** The glow's share on glass: Home's orbs' (ORB_GLASS_GLOW against ORB_PASTEL_GLOW). */
+const GLASS_GLOW_SHARE = 2 / 3;
+
+export default function AiBadge({ Mark, size, radius, markSize, isDark, glow = 0.7, glowRadius = 6, flat = false }: Props) {
   const gradient = useBadgeLook(isDark);
+  if (GLASS && !flat) {
+    return (
+      <View
+        style={[
+          { borderRadius: radius, backgroundColor: gradient.glow },
+          haloGlow(gradient.glow, glow * gradient.glowShare * GLASS_GLOW_SHARE, glowRadius, isDark),
+        ]}
+      >
+        <LinearGradient
+          pointerEvents="none"
+          colors={gradient.colors}
+          start={ICON_GRADIENT.start}
+          end={ICON_GRADIENT.end}
+          style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+        />
+        <GlassView
+          glassEffectStyle="clear"
+          isInteractive={false}
+          colorScheme={isDark ? "dark" : "light"}
+          style={[styles.badge, { width: size, height: size, borderRadius: radius }]}
+        >
+          <Mark size={markSize} color={ON_FILL} />
+        </GlassView>
+      </View>
+    );
+  }
   return (
     <View
       style={[

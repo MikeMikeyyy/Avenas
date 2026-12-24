@@ -12,11 +12,12 @@
 import { parseStoredDate, toYMD, todayYMD } from "./dates";
 import { cycleDrift, realignedFrom } from "./cycleDrift";
 import { cycleOn, heldOn, programAsOf } from "./programHolds";
-import { dayIdAt, indexOfDayId, normalizeDayName, programDays, workoutKey } from "./programDays";
+import { dayIdAt, indexOfDayId, normalizeDayName, programDays, readsAsRest, workoutKey } from "./programDays";
 import { exerciseIdentity, sameExercise, type ExerciseRef } from "./exerciseNames";
+import { wasDone as didExercise } from "./exerciseChanges";
 import type { RowKind } from "./setRows";
 import { isDropSet } from "./setMarks";
-import { programFinishDate, type CompletedSet, type CompletedWorkout, type Exercise, type SavedProgram } from "../constants/programs";
+import { programFinishDate, type CompletedExercise, type CompletedSet, type CompletedWorkout, type Exercise, type SavedProgram } from "../constants/programs";
 
 export type ResolvedWorkout = {
   /** Index into cyclePattern. -1 when resolved from a free-workout override
@@ -298,10 +299,15 @@ export function getTodaysWorkout(program: SavedProgram): ResolvedWorkout | null 
  *
  * The override's day is resolved against its SOURCE program: `override.programId`
  * looked up in `allPrograms` when it names a non-active program (change-day can
- * pick a day from any program), else the active `program`. When the source
- * program can't be found — free-workout override, no programId, deleted program,
- * or `allPrograms` not supplied — the name is surfaced with no exercises (or
- * against the active program's same-named day, matching pre-programId behavior).
+ * pick a day from any program), else the active `program`. A pick whose day is
+ * gone is no pick, and the day is the active program's own: its program
+ * deleted (here or on the account's other phone), or the day taken out of it or
+ * made a rest day by an edit or a trainer's update (2026-12-23: the first two
+ * read as the day's name with no exercises, an empty workout on the Workout
+ * tab, and the last as a workout called "Rest"). When there's no source
+ * to look in (a free-workout override, no programId, or `allPrograms` not
+ * supplied) the name is surfaced with no exercises, or against the active
+ * program's same-named day, matching pre-programId behavior.
  *
  * Inside that program the slot is found by `override.dayId` when the override
  * carries one. Falling back to `cyclePattern.indexOf(name)` — the only option
@@ -329,12 +335,16 @@ export function resolveWorkoutForDate(
     // utils/programDays.ts readsAsRest) made today a rest day.
     if (override.custom) return { dayIndex: -1, name, exercises: [], custom: true };
     if (name === "Rest") return null;
-    const src =
-      override.programId && override.programId !== program?.id
-        ? allPrograms?.find(p => p.id === override.programId) ?? null
-        : program;
+    const elsewhere = !!override.programId && override.programId !== program?.id;
+    const src = elsewhere ? allPrograms?.find(p => p.id === override.programId) ?? null : program;
+    // Its program is gone: no pick.
+    if (elsewhere && !src && allPrograms) return program ? getWorkoutForDate(program, dateYMD) : null;
     if (src) {
       const byId = override.dayId ? indexOfDayId(src, override.dayId) : -1;
+      // Its day is gone from its program: no pick.
+      if (override.dayId && (byId < 0 || readsAsRest(src.cyclePattern[byId] ?? ""))) {
+        return program ? getWorkoutForDate(program, dateYMD) : null;
+      }
       const dayIndex = byId >= 0 ? byId : src.cyclePattern.indexOf(name);
       const label = dayIndex >= 0 ? (src.cyclePattern[dayIndex] ?? name) : name;
       const exercises = dayIndex >= 0 ? (src.workouts[workoutKey(dayIndex, label)] ?? []) : [];
@@ -374,6 +384,19 @@ export function resolveTodayWorkout(
  */
 export const LATE_NIGHT_GRACE_HOUR = 3;
 
+/** The session a day shows (the Workout tab's done banner, Home's card, its
+ *  strip and the widget): the newest finished, when the day has more than one.
+ *  By `completedAt`, never the history's order: a session put back after an
+ *  import's Undo (utils/importStore.ts broughtBack) or merged in from the
+ *  account's other phone isn't at the front, and the Workout tab showed it
+ *  while Home's strip said the other (found by the solo flows, 2026-12-23).
+ *  A tie keeps the first. */
+export function sessionShownOn(history: readonly CompletedWorkout[], ymd: string): CompletedWorkout | null {
+  let shown: CompletedWorkout | null = null;
+  for (const w of history) if (w.date === ymd && (!shown || w.completedAt > shown.completedAt)) shown = w;
+  return shown;
+}
+
 /**
  * The training day the app should treat as "today" for scheduling and for the
  * completed-workout lookup. This is the local calendar date, with one twist for
@@ -392,6 +415,11 @@ export const LATE_NIGHT_GRACE_HOUR = 3;
  *     under the re-alignment, and a move made there read as one the
  *     re-alignment had settled: it couldn't be put back (found by the solo
  *     flows, 2026-11-26).
+ *   - the program's days were changed as of today (marksAfterEdit with today
+ *     as its first day keeps the old cycle for yesterday, cycleOn): slid back
+ *     after a delete, today read the cycle the program no longer has, and a
+ *     move made there was planned on it and landed on the new one's rest day,
+ *     the workout gone (found by the solo flows, 2026-12-23).
  *
  * That last rule is what makes "finished last night → today is a rest day" roll
  * over immediately instead of pinning yesterday's completed workout in place.
@@ -413,6 +441,8 @@ export function getEffectiveToday(
   if (!program || !getWorkoutForDate(program, yStr)) return todayStr;
   // Today set as a day of the program: today it is.
   if (realignedFrom(program) >= todayStr) return todayStr;
+  // Its days changed as of today: yesterday is on the cycle it had before.
+  if (cycleOn(program, yStr)) return todayStr;
   // Already trained yesterday → don't keep showing it; roll over now.
   if (history.some(w => w.date === yStr)) return todayStr;
   return yStr;
@@ -507,9 +537,9 @@ export function prevDayScopeFor(
 
 /**
  * Map of normalized exercise name → that exercise's sets from the most recent
- * prior session, warm-ups and working sets apart (PrevSets), each formatted as
- * "weight×reps", either side blank when it was ("×8", "80×"), or "—" for an
- * empty set (formatPrevSets).
+ * prior session that did it (wasDone), warm-ups and working sets apart
+ * (PrevSets), each formatted as "weight×reps", either side blank when it was
+ * ("×8", "80×"), or "—" for an empty set (formatPrevSets).
  * History is sorted newest-first, so the first time a name is seen wins.
  * When `beforeDate` (a "YYYY-MM-DD") is given, only sessions strictly before it
  * are considered — used when logging a past workout. We compare on the workout's
@@ -536,22 +566,22 @@ export function prevDayScopeFor(
  * "Last time" hint under an exercise's notes box.
  *
  * Same walk and same day scoping as `buildPrevByName`, and deliberately only
- * the MOST RECENT session that included the exercise: if you wrote a note in
+ * the MOST RECENT session that did the exercise: if you wrote a note in
  * week 1 and none in week 2, week 3 shows nothing. Older notes aren't lost, they
  * live in the journal with the session that recorded them. Carrying the newest
  * note forward instead would make a one-off remark ("shoulder twinge today")
  * follow you for months.
  *
- * A session that included the exercise with an empty note therefore BLOCKS the
- * older one rather than being skipped over.
+ * A session that did the exercise with an empty note therefore BLOCKS the
+ * older one rather than being skipped over. One that left it as it was found
+ * didn't do it, and blocks nothing (doneOrNoted).
  *
- * An exercise SWAPPED IN during a session also stands for the one it replaced
- * (`swappedFrom`): swap Bench Press for Dumbbell Press and note "bench was
- * taken", and next week, when the program shows Bench Press again, that's its
- * hint. It's the most recent note written in that place, which is the rule
- * above. The swap-in keeps its own note under its own name too. Within one
- * session an exercise done under its own name wins over a swap-in standing for
- * it.
+ * A note is the exercise's it was written on, never the place's it was done in
+ * (user request, 2026-12-21: "today for my 5th exercise it had the note on it
+ * for an exercise I swapped out last week. I dont think it should do that").
+ * Until then a swap-in stood for the exercise it replaced as well: "seat 5"
+ * written on a Pec Deck came up under Cable Fly the week after, and a swap-in
+ * with no note hid the one Cable Fly had.
  */
 export function buildPrevNotesByName(
   history: CompletedWorkout[],
@@ -565,24 +595,35 @@ export function buildPrevNotesByName(
   return out;
 }
 
-/** Each lift's note from the newest of `sessions` (newest first) to include
- *  it, "" where that one had none (it still blocks an older note): a session's
- *  own entries first, then each swap-in standing for the lift it replaced. */
+/** Each lift's note from the newest of `sessions` (newest first) that did it,
+ *  "" where that one had none (it still blocks an older note). */
 function noteClaims(sessions: readonly CompletedWorkout[]): Map<string, string> {
   const out = new Map<string, string>();
-  const claim = (ex: ExerciseRef, notes: string | undefined) => {
-    const key = ex.name ? exerciseIdentity(ex) : "";
-    if (!key || out.has(key)) return; // newest session wins, note or no note
-    out.set(key, (notes ?? "").trim());
-  };
   for (const workout of sessions) {
-    for (const ex of workout.exercises) claim(ex, ex.notes);
     for (const ex of workout.exercises) {
-      const origin = originOf(ex);
-      if (origin) claim(origin, ex.notes);
+      const key = ex.name ? exerciseIdentity(ex) : "";
+      if (!key || out.has(key) || !doneOrNoted(ex)) continue; // newest session wins, note or no note
+      out.set(key, (ex.notes ?? "").trim());
     }
   }
   return out;
+}
+
+/**
+ * Whether a session did this exercise: a set of it ticked, or with a number in
+ * it. "Finish Anyway" saves a card nobody got to as it stood, every set empty,
+ * and that's no last time: read as one, it put "—" in place of the numbers from
+ * the week before and hid the note written then (found with the notes,
+ * 2026-12-21).
+ */
+function wasDone(ex: CompletedExercise): boolean {
+  return didExercise(ex);
+}
+
+/** Whether it answers for last time's note, written or left empty: it was
+ *  done, or it wasn't and has a note saying so ("shoulder sore, left it"). */
+function doneOrNoted(ex: CompletedExercise): boolean {
+  return wasDone(ex) || !!(ex.notes ?? "").trim();
 }
 
 /** The exercise a swap-in stood in for (CompletedExercise.swappedFrom), as an
@@ -618,6 +659,8 @@ function siblingPlaces(ex: PrevExerciseKey, day: PrevDayScope | undefined, sessi
  * Where session `w` did the lift on card `ex`, as itself: in the card's own
  * place, or else anywhere but another card's place for the same lift
  * (`siblings`). Null when it didn't do the lift, or did it only as a sibling.
+ * `counts` is what makes one of its exercises a last time: wasDone for the
+ * numbers, doneOrNoted for the note.
  *
  * Anywhere, because the lift is the lift wherever it was done: added back
  * during the session or afterwards in the Journal (no place), saved under an
@@ -626,8 +669,13 @@ function siblingPlaces(ex: PrevExerciseKey, day: PrevDayScope | undefined, sessi
  * one like that to the place's older numbers (user report, 2026-11-12: two
  * weeks ago's numbers under Previous, last week's in the Journal).
  */
-function liftIn(w: CompletedWorkout, ex: PrevExerciseKey, siblings: ReadonlySet<string>): CompletedWorkout["exercises"][number] | null {
-  const done = w.exercises.filter(x => sameExercise(x, ex));
+function liftIn(
+  w: CompletedWorkout,
+  ex: PrevExerciseKey,
+  siblings: ReadonlySet<string>,
+  counts: (x: CompletedExercise) => boolean,
+): CompletedExercise | null {
+  const done = w.exercises.filter(x => sameExercise(x, ex) && counts(x));
   return done.find(x => x.programExerciseId === ex.programExerciseId)
     ?? done.find(x => !x.programExerciseId || !siblings.has(x.programExerciseId))
     ?? null;
@@ -643,7 +691,8 @@ export type PrevExerciseKey = {
    *  Absent for one added during the session, which has no place in the
    *  program. */
   programExerciseId?: string;
-  /** Set on a swap-in (see CompletedExercise.swappedFrom). */
+  /** Set on a swap-in (see CompletedExercise.swappedFrom): it's looked up by
+   *  its own name, the place being another exercise's. */
   swappedFrom?: string;
   swappedFromId?: string;
 };
@@ -690,9 +739,9 @@ function sourceOf(w: CompletedWorkout): PrevSource {
  * The lift's last time anywhere but `day`, for a card its day has none of
  * (user request, 2026-11-25: a new program's first week read "—" on every card,
  * and so did a lift swapped in that the day had never had): the newest session
- * not on the day that did it, as itself, never as a swap-in standing for it,
- * the first time it comes in that session. Never the day's own sessions, so a
- * heavy and a back-off Bench Press on one day still never read each other's.
+ * not on the day that did it (`counts`, as liftIn's), the first time it comes
+ * in that session. Never the day's own sessions, so a heavy and a back-off
+ * Bench Press on one day still never read each other's.
  * Built the first time a card asks, so a day with numbers of its own costs
  * nothing. Without a day there's nowhere else: that walk read everywhere.
  */
@@ -700,9 +749,10 @@ function elsewhereLookup(
   history: CompletedWorkout[],
   beforeDate: string | undefined,
   day: PrevDayScope | undefined,
-): (ex: ExerciseRef) => { ex: CompletedWorkout["exercises"][number]; from: CompletedWorkout } | undefined {
+  counts: (x: CompletedExercise) => boolean,
+): (ex: ExerciseRef) => { ex: CompletedExercise; from: CompletedWorkout } | undefined {
   if (!day) return () => undefined;
-  let found: Map<string, { ex: CompletedWorkout["exercises"][number]; from: CompletedWorkout }> | null = null;
+  let found: Map<string, { ex: CompletedExercise; from: CompletedWorkout }> | null = null;
   return ex => {
     if (!found) {
       found = new Map();
@@ -710,7 +760,7 @@ function elsewhereLookup(
         if (sessionIsOnDay(w, day)) continue;
         for (const x of w.exercises) {
           const key = x.name ? exerciseIdentity(x) : "";
-          if (key && !found.has(key)) found.set(key, { ex: x, from: w });
+          if (key && !found.has(key) && counts(x)) found.set(key, { ex: x, from: w });
         }
       }
     }
@@ -734,7 +784,7 @@ export type PrevNote = { text: string; from?: PrevSource };
  *  tick (utils/setRows.ts prevFillFor) put a pull-up's 8 reps in the weight
  *  box, and an lbs screen showed a weight-only set in raw kilos (formatPrevHint
  *  converts the part before the ×). */
-function formatPrevSets(ex: CompletedWorkout["exercises"][number]): PrevSets {
+function formatPrevSets(ex: CompletedExercise): PrevSets {
   const hint = (s: CompletedSet) => (s.weight || s.reps ? `${s.weight}×${s.reps}` : "—");
   const drop = ex.sets.filter(s => isDropSet(s)).map(hint);
   return {
@@ -809,10 +859,10 @@ function hintNumbers(hint: string): [number, number] {
  * place each shows its own, and moving exercises around in the session changes
  * nothing. The last session that did the lift answers, the lift done in its
  * place or anywhere but a same-lift sibling's place (`liftIn`: added back, or
- * under an id the program has since dropped). One that didn't do it answers
- * through a swap-in that stood in for it in its place (the swappedFrom rule);
- * a place the program has since given a different exercise doesn't pass on
- * notes written about the old one.
+ * under an id the program has since dropped), as it does for the numbers. A
+ * place never passes a note on: not from an exercise swapped in there for the
+ * day (user request, 2026-12-21: buildPrevNotesByName), nor from the one it
+ * held before the program gave it another.
  *
  * A session saved before places were recorded (no programExerciseId anywhere in
  * it) is read by name exactly as before, so existing history keeps working;
@@ -833,7 +883,7 @@ export function buildPrevNoteLookup(
 ): (ex: PrevExerciseKey) => PrevNote | undefined {
   const sessions = hintSessions(history, beforeDate, day);
   const byName = noteClaims(sessions);
-  const elsewhere = elsewhereLookup(history, beforeDate, day);
+  const elsewhere = elsewhereLookup(history, beforeDate, day, doneOrNoted);
   const noteOf = (notes: string | undefined, from?: CompletedWorkout): PrevNote | undefined => {
     const text = (notes ?? "").trim();
     if (!text) return undefined;
@@ -846,13 +896,7 @@ export function buildPrevNoteLookup(
     } else {
       const siblings = siblingPlaces(ex, day, sessions);
       for (const w of sessions) {
-        const placed = w.exercises.some(x => x.programExerciseId);
-        // The lift itself first: within a session, the exercise done under its
-        // own name wins over a swap-in standing for it.
-        const hit = liftIn(w, ex, siblings)
-          ?? (placed
-            ? w.exercises.find(x => x.programExerciseId === ex.programExerciseId && sameExercise(originOf(x), ex))
-            : w.exercises.find(x => sameExercise(originOf(x), ex)));
+        const hit = liftIn(w, ex, siblings, doneOrNoted);
         if (hit) return noteOf(hit.notes);
       }
     }
@@ -924,7 +968,7 @@ export function buildPrevByName(
     if (day && !sessionIsOnDay(workout, day)) continue;
     for (const ex of workout.exercises) {
       const key = exerciseIdentity(ex);
-      if (out[key]) continue; // newest session wins
+      if (out[key] || !wasDone(ex)) continue; // newest session that did it wins
       out[key] = formatPrevSets(ex);
     }
   }
@@ -945,9 +989,10 @@ export function buildPrevByName(
  * back during the session or afterwards in the Journal, or saved under an id
  * the program has since dropped, is still last time (user report, 2026-11-12:
  * it was passed over for the place's numbers from the week before). A week it
- * was swapped out is passed over: the swap-in's weights were for another
- * lift. A card no session did its lift for, as itself, falls back to the
- * lift's last numbers from anywhere on this day, by name.
+ * was swapped out is passed over (the swap-in's weights were for another
+ * lift), and so is one that left it as it was found (wasDone). A card no
+ * session did its lift for, as itself, falls back to the lift's last numbers
+ * from anywhere on this day, by name.
  *
  * Sessions saved before places were recorded are read by name, as before. A
  * swap-in, or an exercise added during the session, is looked up by name.
@@ -970,12 +1015,12 @@ export function buildPrevSetsLookup(
 ): (ex: PrevExerciseKey) => PrevSets | undefined {
   const sessions = hintSessions(history, beforeDate, day);
   const byName = buildPrevByName(history, beforeDate, day);
-  const elsewhere = elsewhereLookup(history, beforeDate, day);
+  const elsewhere = elsewhereLookup(history, beforeDate, day, wasDone);
   return ex => {
     if (ex.programExerciseId && !ex.swappedFrom) {
       const siblings = siblingPlaces(ex, day, sessions);
       for (const w of sessions) {
-        const hit = liftIn(w, ex, siblings);
+        const hit = liftIn(w, ex, siblings, wasDone);
         if (hit) return formatPrevSets(hit);
       }
     }
@@ -1032,9 +1077,7 @@ export function finishedSessionPrev(
   history: readonly CompletedWorkout[],
   program?: SavedProgram | null,
 ): { hints: string[]; from?: PrevSource }[] {
-  const finished = Date.parse(session.completedAt);
-  const before = history.filter(w => w.id !== session.id && !(Date.parse(w.completedAt) > finished));
-  const scope = prevDayScopeFor({ name: session.workoutName, programId: session.programId, dayId: session.dayId, savedId: session.savedId }, program);
+  const { before, scope } = sessionsBefore(session, history, program);
   const setsOf = buildPrevSetsLookup(before, undefined, scope);
   return session.exercises.map(ex => {
     const rows: RowKind[] = [
@@ -1045,6 +1088,36 @@ export function finishedSessionPrev(
     const hints = prevHintsForRows(prev, rows);
     return prev?.from ? { hints, from: prev.from } : { hints };
   });
+}
+
+/** The sessions a finished one reads its last time from: every other one
+ *  finished no later than it (the same day's earlier one included), scoped to
+ *  the day it was logged against. */
+function sessionsBefore(
+  session: CompletedWorkout,
+  history: readonly CompletedWorkout[],
+  program?: SavedProgram | null,
+): { before: CompletedWorkout[]; scope: PrevDayScope } {
+  const finished = Date.parse(session.completedAt);
+  const before = history.filter(w => w.id !== session.id && !(Date.parse(w.completedAt) > finished));
+  const scope = prevDayScopeFor({ name: session.workoutName, programId: session.programId, dayId: session.dayId, savedId: session.savedId }, program);
+  return { before, scope };
+}
+
+/** The note each exercise of a FINISHED session had the time before it, by
+ *  the same rules as a live card's (buildPrevNoteLookup) and from the same
+ *  sessions as its Previous column (finishedSessionPrev): what a logged
+ *  workout's page offers in its exercises' notes while it's edited, the
+ *  Previous Note card with Reuse (components/ExerciseNotesField.tsx; user
+ *  request, 2026-12-23). A lookup by exercise, never by place, so an exercise
+ *  added, moved or changed in the edit reads its own. */
+export function finishedSessionPrevNotes(
+  session: CompletedWorkout,
+  history: readonly CompletedWorkout[],
+  program?: SavedProgram | null,
+): (ex: PrevExerciseKey) => PrevNote | undefined {
+  const { before, scope } = sessionsBefore(session, history, program);
+  return buildPrevNoteLookup(before, undefined, scope);
 }
 
 /** finishedSessionPrev's hints alone. */

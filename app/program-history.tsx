@@ -24,7 +24,7 @@ import FadeScreen from "../components/FadeScreen";
 import AuroraBackdrop from "../components/AuroraBackdrop";
 import KeyboardDismissButton from "../components/KeyboardDismissButton";
 import SearchField from "../components/SearchField";
-import ActiveBadge from "../components/ActiveBadge";
+import ActiveBadge, { STATUS_BADGE_H } from "../components/ActiveBadge";
 import { Image } from "expo-image";
 import { PROGRAM_DONE_ICON } from "../constants/icons";
 import { APP_LIGHT, APP_DARK, FontFamily, ACCT, PAUSED_ORANGE } from "../constants/theme";
@@ -252,8 +252,8 @@ export default function ProgramHistoryScreen() {
                         {/* The active one wears the pulsing pill the Journal and
                             My Programs give it, so it's the same program in all
                             three places; the rest keep their quiet status tag. */}
-                        {prog.status === "active" ? (
-                          <ActiveBadge />
+                        {prog.status === "active" || prog.status === "paused" ? (
+                          <ActiveBadge paused={prog.status === "paused"} />
                         ) : (
                           <View style={[styles.badge, { backgroundColor: isDark ? `${sColor}22` : `${sColor}18` }]}>
                             {/* A finished one's clipboard, as My Programs' badge
@@ -337,7 +337,8 @@ const styles = StyleSheet.create({
   progDatesRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   progDates: { fontFamily: FontFamily.regular, fontSize: 13, color: TS },
 
-  badge: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 4 },
+  // ActiveBadge's height, so a card stays one size whatever its status.
+  badge: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 8, paddingHorizontal: 9, height: STATUS_BADGE_H },
   badgeText: { fontFamily: FontFamily.semibold, fontSize: 12 },
   // My Programs' Completed badge's clipboard, at its size.
   badgeDoneIcon: { width: 14, height: 14 },

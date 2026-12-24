@@ -23,7 +23,8 @@
 //     block takes them out of the group instead (0040, see onPickBlock).
 
 import { useCallback, useMemo, useRef, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Alert } from "react-native";
+import { Pressable, TouchableOpacity } from "../../../../components/Touchables";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -560,19 +561,21 @@ export default function GroupThreadScreen() {
           does everywhere else. The menu used to be the only route there, and
           it's moderation-only now — without this, arriving from Messages (where
           Back returns to the conversation list) would leave no way through. */}
-      <TouchableOpacity
+      <Pressable
         style={styles.headerTitle}
-        activeOpacity={0.7}
         onPress={() => router.navigate({ pathname: "/trainer/group/[id]", params: { id: groupId, name: displayName } })}
         accessibilityRole="button"
         accessibilityLabel={`Open ${displayName} group page`}
       >
-        <GroupAvatar uri={group?.photoUri} size={38} isDark={isDark} colorKey={groupId} />
-        <View style={styles.headerText}>
-          <Text style={[styles.headerName, { color: t.tp }]} numberOfLines={1}>{displayName}</Text>
-          <Text style={[styles.headerSub, { color: t.ts }]} numberOfLines={1}>{memberLabel}</Text>
-        </View>
-      </TouchableOpacity>
+        {/* The words fade as it's pressed, never the photo's circle: glass. */}
+        {({ pressed }) => (<>
+          <GroupAvatar uri={group?.photoUri} size={38} isDark={isDark} colorKey={groupId} />
+          <View style={[styles.headerText, pressed && styles.pressed]}>
+            <Text style={[styles.headerName, { color: t.tp }]} numberOfLines={1}>{displayName}</Text>
+            <Text style={[styles.headerSub, { color: t.ts }]} numberOfLines={1}>{memberLabel}</Text>
+          </View>
+        </>)}
+      </Pressable>
       <GlassButton onPress={() => setSheet({ step: "menu" })} size={BACK_SIZE} accessibilityLabel="Group options">
         <Ionicons name="ellipsis-horizontal" size={20} color={t.tp} />
       </GlassButton>
@@ -761,6 +764,7 @@ const styles = StyleSheet.create({
   // Centred between the two round buttons, which are the same width.
   headerTitle: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10 },
   headerText:  { flexShrink: 1, minWidth: 0 },
+  pressed:     { opacity: 0.7 },
   // The group's circle is GroupAvatar's own, at the 38pt this header used.
   headerName:  { fontFamily: FontFamily.bold, fontSize: 17, lineHeight: 22 },
   headerSub:   { fontFamily: FontFamily.regular, fontSize: 12, lineHeight: 16 },

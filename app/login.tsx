@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Alert, View, Text, StyleSheet, TextInput, TouchableOpacity } from "react-native";
+import { Alert, View, Text, StyleSheet, TextInput } from "react-native";
+import { TouchableOpacity } from "../components/Touchables";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -228,7 +229,7 @@ export default function LoginScreen() {
         )}
 
         <View style={[styles.ctaSection, !PASSWORD_RESET_READY && styles.ctaSectionNoForgot]}>
-          <PrimaryButton short label={busy ? "Please wait…" : "Log in"} dark={isDark} disabled={!canSubmit || busy} onPress={onSubmit} accessibilityLabel="Log in" />
+          <PrimaryButton short label={busy ? "Please wait…" : "Log in"} dark={isDark} disabled={!canSubmit || busy} solid onPress={onSubmit} accessibilityLabel="Log in" />
 
           <View style={styles.orRow}>
             <View style={[styles.orLine, { backgroundColor: t.div }]} />

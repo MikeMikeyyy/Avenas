@@ -52,6 +52,16 @@ export const METRIC_OPTIONS: MetricOption[] = [
   { key: "duration", label: "Duration" },
 ];
 
+// The glow round a chart's bars: the Volume chart's (components/
+// VolumeBarChart.tsx) and the exercise chart's Sets and Volume (components/
+// progress/ExerciseChartPlot.tsx; user request, 2026-12-23: "the same glow").
+// A shadow in the bar's own colour all round it, following its shape, so a
+// paler bar or block glows paler.
+export const BAR_GLOW_RADIUS = 5;
+export const BAR_GLOW_OPACITY = 0.7;
+/** A bar stepped back while another is tapped, on the Volume chart. */
+export const BAR_GLOW_DIMMED_OPACITY = 0.55;
+
 // ─── Strength radar (muscle-group breakdown) ─────────────────────────────────
 //
 // The Strength card plots one value per muscle group on a 6-axis radar. Which

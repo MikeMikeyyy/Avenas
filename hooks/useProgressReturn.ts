@@ -15,8 +15,12 @@ import {
 /** A little over the slide the page Back opens comes in with: then the tab
  *  goes back under it, unseen, and its slide is cleared. */
 const SETTLE_MS = 600;
-/** How long the Progress page keeps its button once it's left, so it never
- *  vanishes (and the title jumps) on a page still sliding out of view. */
+/** How long the Progress page keeps its button once a page is opened over it,
+ *  so it never vanishes (and the title jumps) on a page still sliding out of
+ *  view. Left by the nav bar, it goes at once: the tab is out of view at once,
+ *  and kept, the button was still there as the tab came back and went in
+ *  front of you (user report, 2026-12-23: "I see the back button go away
+ *  instantly which isn't nice"). */
 const LINGER_MS = 600;
 
 /** For View Progress / See All Progress: holds the way back to the stack as it
@@ -47,13 +51,14 @@ export function useProgressReturn(ats: readonly (string | undefined)[]): (() => 
   }, [atsKey]));
 
   // Left, any way: the way back goes, and the button with it once the page
-  // is out of view.
+  // is out of view: at once for another tab, with no page over the tabs.
   useEffect(() => {
     if (isFocused) return;
     dropProgressReturn();
-    const id = setTimeout(() => setTrip(null), LINGER_MS);
+    const overTabs = pagesOverTabs(navRef.getRootState() as unknown as NavState | undefined) > 0;
+    const id = setTimeout(() => setTrip(null), overTabs ? LINGER_MS : 0);
     return () => clearTimeout(id);
-  }, [isFocused]);
+  }, [isFocused, navRef]);
 
   // The visit Back was last taken for: the button stays drawn while the page
   // slides in over it, and a second tap mustn't open the pages twice.

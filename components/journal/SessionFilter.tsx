@@ -124,9 +124,9 @@ export default function SessionFilter({ open, numbers, selected, onToggle, onCle
         contentContainerStyle={styles.content}
       >
         <Text style={[styles.caption, { color: t.ts }]}>SESSION</Text>
-        <FilterChip label="All" picked={all} onPress={onClear} accessibilityLabel="All activity" />
+        <FilterChip repeat label="All" picked={all} onPress={onClear} accessibilityLabel="All activity" />
         {numbers.map(n => (
-          <FilterChip
+          <FilterChip repeat
             key={n}
             label={ordinal(n)}
             picked={selected.has(n)}

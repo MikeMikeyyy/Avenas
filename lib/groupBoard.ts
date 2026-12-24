@@ -1,6 +1,6 @@
 // lib/groupBoard.ts
 //
-// A group's board, its server calls (migrations 0081 and 0082;
+// A group's board, its server calls (migrations 0081 to 0086;
 // utils/groupBoard.ts has the rules and the words). Everything on a board goes through these
 // functions: its tables answer the API with nothing, and the server decides who
 // may do what. The read the group's page makes fails soft (null: no Board
@@ -139,7 +139,16 @@ export const cancelBoardProgram = (postId: string): Promise<BoardPost> => postFr
  *  I stay on mine, and it isn't asked again. */
 export const keepBoardProgram = (postId: string): Promise<BoardPost> => postFrom("keep_group_program", { p_post: postId });
 
+/** I'm Not Doing This: off the list of who's doing it, for everyone. It's
+ *  stopping, as making another program active is (0086), so my copy made active
+ *  again puts me back (switchBoardProgram), and so does Join. */
 export const leaveBoardPost = (postId: string): Promise<BoardPost> => postFrom("leave_group_post", { p_post: postId });
+
+/** I'm not doing a post's program (`declined`), or I take that back (0085):
+ *  whoever put it up and the group's owner and trainers see it. Joining takes
+ *  it back too. */
+export const declineBoardPost = (postId: string, declined: boolean): Promise<BoardPost> =>
+  postFrom("decline_group_post", { p_post: postId, p_declined: declined });
 
 /** My copy of `author`'s program went: I'm off it in every group it's on the
  *  board of. */

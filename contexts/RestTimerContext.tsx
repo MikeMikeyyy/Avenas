@@ -12,6 +12,8 @@ type RestTimerCtx = {
    *  a wall-clock countdown instead of re-deriving it from restDisplay. */
   restEndsAt: number | null;
   startRestTimer: (seconds: number) => void;
+  /** A rest brought back part way through: its end (epoch ms) and whole length. */
+  resumeRestTimer: (endMs: number, totalSec: number) => void;
   dismissRestTimer: () => void;
   adjustRestTimer: (delta: number) => void;
 };
@@ -81,6 +83,19 @@ export function RestTimerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [dismissRestTimer]);
 
+  // A rest given back part way through (utils/nextSet.ts restBackAfterUntick):
+  // its own end and its whole length, so the bar shows how far it's run.
+  const resumeRestTimer = useCallback((endMs: number, totalSec: number) => {
+    const remaining = Math.ceil((endMs - Date.now()) / 1000);
+    if (remaining <= 0 || totalSec <= 0) { dismissRestTimer(); return; }
+    restTimerEndRef.current = endMs;
+    setRestEndsAt(endMs);
+    setRestDisplay(remaining);
+    setRestTotal(Math.max(totalSec, remaining));
+    setRestBannerActive(true);
+    scheduleRestTimerAlert(endMs);
+  }, [dismissRestTimer]);
+
   const adjustRestTimer = useCallback((delta: number) => {
     if (!restTimerEndRef.current) return;
     const newEnd = restTimerEndRef.current + delta * 1000;
@@ -92,7 +107,7 @@ export function RestTimerProvider({ children }: { children: React.ReactNode }) {
   }, [dismissRestTimer]);
 
   return (
-    <RestTimerContext.Provider value={{ restDisplay, restTotal, restBannerActive, restEndsAt, startRestTimer, dismissRestTimer, adjustRestTimer }}>
+    <RestTimerContext.Provider value={{ restDisplay, restTotal, restBannerActive, restEndsAt, startRestTimer, resumeRestTimer, dismissRestTimer, adjustRestTimer }}>
       {children}
     </RestTimerContext.Provider>
   );

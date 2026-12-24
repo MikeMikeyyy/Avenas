@@ -17,7 +17,8 @@
 // null): what it enters is saved by its Save Workout, nothing in between.
 
 import { useCallback, useRef, useState } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import Reanimated from "react-native-reanimated";

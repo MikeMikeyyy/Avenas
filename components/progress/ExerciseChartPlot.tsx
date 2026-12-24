@@ -33,12 +33,20 @@
 // Each tab's record is gold, and every few seconds light passes over it: a
 // glint up the bar or block, a sparkle on the dot.
 //
+// The bars and blocks glow as the Volume chart's bars do (user request,
+// 2026-12-23), each in its own colour: the green ones and the gold record are
+// each drawn in a layer of their own with a shadow (BAR_GLOW_*), which follows
+// the drawing, so a paler block glows paler and a bar stepped back for a tap
+// glows less. A layer's shadow and not an SVG blur: the blur is worked out
+// again over the whole row on every frame the bars rise or the axis eases.
+//
 // Each tab comes in as it opens (components/progress/chartEntrance.ts): the
 // bars and blocks rise from the baseline, the numbers on them following, and
 // Strength's line draws itself out left to right across what's on screen.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, StyleSheet, Pressable, TouchableOpacity, useWindowDimensions } from "react-native";
+import { View, Text, StyleSheet, useWindowDimensions } from "react-native";
+import { TouchableOpacity, Pressable } from "../Touchables";
 import Reanimated, {
   Easing,
   Extrapolation,
@@ -64,7 +72,7 @@ import {
   accentTextColor,
 } from "../../constants/theme";
 import { useTheme } from "../../contexts/ThemeContext";
-import type { ExerciseMetricKey } from "../../constants/progress";
+import { BAR_GLOW_OPACITY, BAR_GLOW_RADIUS, type ExerciseMetricKey } from "../../constants/progress";
 import {
   BAR_WIDTH, BLOCK_GAP, CHART_HEIGHT, CHART_TOTAL_H, DOT_R, GLINT_BANDS, LABEL_H, LINE_STROKE, PLOT_TOP, SESSION_SPACING,
   TOOLTIP_W, Y_AXIS_LABEL_WIDTH, areaPathD, barGlintD, barsPathD, blockGlintD, blocksPathD, changeFromPrevious, dateAxisLabels,
@@ -516,7 +524,7 @@ function PlotBody({
     const c = change !== null ? fmtChange(change) : null;
     return (
       <View pointerEvents="box-none" style={[styles.anchor, { left: x, top: y }]}>
-        <Pressable
+        <Pressable repeat
           onPress={clearFocus}
           style={[styles.card, below ? { top: 21 } : { bottom: 21 }, { left }]}
           accessibilityRole="button"
@@ -606,7 +614,7 @@ function PlotBody({
         <View style={{ width: g.contentWidth, height: CHART_TOTAL_H }}>
           {/* A tap anywhere that isn't on a session hides the pop-up (user
               request, 2026-10-08). */}
-          <Pressable accessible={false} onPress={clearFocus} style={StyleSheet.absoluteFill} />
+          <Pressable repeat accessible={false} onPress={clearFocus} style={StyleSheet.absoluteFill} />
 
           {breaks.length > 0 ? (
             <Svg width={g.contentWidth} height={CHART_TOTAL_H} style={styles.revealed} pointerEvents="none">
@@ -619,6 +627,41 @@ function PlotBody({
           {/* The drawing and the numbers on it, shown as far as Strength's line
               has drawn out (all of it on the other tabs). */}
           <Reanimated.View pointerEvents="none" style={[styles.reveal, revealStyle]}>
+          {/* Sets and Volume: the green bars or blocks, then the gold record,
+              each in a layer that glows its colour. What goes over them (a
+              miss's empty bar, the glint, the tapped block's ring) is in the
+              drawing after. */}
+          {metric !== "strength" ? (
+            <>
+              <View collapsable={false} pointerEvents="none" style={[styles.revealed, barGlow(ACCT)]}>
+                <Svg width={g.contentWidth} height={CHART_TOTAL_H} pointerEvents="none">
+                  {metric === "sets" ? (
+                    <>
+                      <AnimatedPath animatedProps={blocksProps} fill={ACCT} fillOpacity={isDark ? 0.24 : 0.3} />
+                      {/* A lighter set than the session's heaviest (a back-off
+                          set): paler, so the weight over the stack can't pass
+                          for it. */}
+                      <AnimatedPath animatedProps={lighterProps} fill={ACCT} fillOpacity={isDark ? 0.1 : 0.13} />
+                    </>
+                  ) : (
+                    <>
+                      {/* Tapped, the other bars step back, as on the Volume
+                          chart above, and the one tapped stands out whole. */}
+                      <AnimatedPath animatedProps={barsProps} fill={ACCT} fillOpacity={focusedBar ? 0.45 : 1} />
+                      {focusedBar && focusedBar.point.workoutId !== records.mostVolume ? (
+                        <Path d={barsPathD([focusedBar.x], [focusedBar.point.sessionVolume], axis.min, axis.max)} fill={ACCT} />
+                      ) : null}
+                    </>
+                  )}
+                </Svg>
+              </View>
+              <View collapsable={false} pointerEvents="none" style={[styles.revealed, barGlow(gold)]}>
+                <Svg width={g.contentWidth} height={CHART_TOTAL_H} pointerEvents="none">
+                  <AnimatedPath key={metric} animatedProps={metric === "sets" ? goldBlockProps : goldBarProps} fill={gold} />
+                </Svg>
+              </View>
+            </>
+          ) : null}
           <Svg width={g.contentWidth} height={CHART_TOTAL_H} style={styles.revealed} pointerEvents="none">
             {/* A miss's empty bar: thin diagonal lines in the accent, no fill,
                 as on the comparison. */}
@@ -671,11 +714,8 @@ function PlotBody({
               </>
             ) : metric === "sets" ? (
               <>
-                <AnimatedPath animatedProps={blocksProps} fill={ACCT} fillOpacity={isDark ? 0.24 : 0.3} />
-                {/* A lighter set than the session's heaviest (a back-off set):
-                    paler, so the weight over the stack can't pass for it. */}
-                <AnimatedPath animatedProps={lighterProps} fill={ACCT} fillOpacity={isDark ? 0.1 : 0.13} />
-                <AnimatedPath animatedProps={goldBlockProps} fill={gold} />
+                {/* The blocks and the gold one are in the glowing layers under
+                    this drawing. */}
                 <AnimatedPath animatedProps={missedBarsProps} fill="url(#exerciseMissed)" stroke={ACCT} strokeWidth={1.3} strokeDasharray={[3, 2.5]} />
                 {hasRecord ? glint : null}
                 {focusedBlock && focusedStack ? (
@@ -693,15 +733,10 @@ function PlotBody({
               </>
             ) : (
               <>
-                {/* Tapped, the other bars step back, as on the Volume chart
-                    above. */}
-                <AnimatedPath animatedProps={barsProps} fill={ACCT} fillOpacity={focusedBar ? 0.45 : 1} />
-                <AnimatedPath animatedProps={goldBarProps} fill={gold} />
+                {/* The bars, the one tapped and the gold one are in the
+                    glowing layers under this drawing. */}
                 <AnimatedPath animatedProps={missedBarsProps} fill="url(#exerciseMissed)" stroke={ACCT} strokeWidth={1.3} strokeDasharray={[3, 2.5]} />
                 {hasRecord ? glint : null}
-                {focusedBar && focusedBar.point.workoutId !== records.mostVolume ? (
-                  <Path d={barsPathD([focusedBar.x], [focusedBar.point.sessionVolume], axis.min, axis.max)} fill={ACCT} />
-                ) : null}
               </>
             )}
           </Svg>
@@ -804,7 +839,7 @@ function PlotBody({
             {dots.map(d => {
               const top = Math.max(0, d.y - HIT_HALF);
               return (
-                <TouchableOpacity
+                <TouchableOpacity repeat
                   key={d.slot}
                   activeOpacity={1}
                   onPress={() => toggle({ slot: d.slot })}
@@ -820,7 +855,7 @@ function PlotBody({
               const top = i === st.blocks.length - 1 ? Math.max(0, b.y - 20) : b.y - BLOCK_GAP / 2;
               const bottom = b.y + b.h + BLOCK_GAP / 2;
               return (
-                <TouchableOpacity
+                <TouchableOpacity repeat
                   key={`${st.slot}-${b.set}`}
                   activeOpacity={1}
                   onPress={() => toggle({ slot: st.slot, set: b.set })}
@@ -833,7 +868,7 @@ function PlotBody({
             {bars.map(b => {
               const top = Math.max(0, Math.min(b.y - 20, base - 36));
               return (
-                <TouchableOpacity
+                <TouchableOpacity repeat
                   key={b.slot}
                   activeOpacity={1}
                   onPress={() => toggle({ slot: b.slot })}
@@ -849,7 +884,7 @@ function PlotBody({
               const top = metric === "strength" ? Math.max(0, m.y - HIT_HALF) : Math.max(0, Math.min(m.y - 20, base - 36));
               const bottom = metric === "strength" ? Math.min(m.y + HIT_HALF, base + 12) : base + 4;
               return (
-                <TouchableOpacity
+                <TouchableOpacity repeat
                   key={`missed-${m.slot}`}
                   activeOpacity={1}
                   onPress={() => toggle({ slot: m.slot })}
@@ -875,6 +910,16 @@ function PlotBody({
     </Reanimated.View>
   );
 }
+
+/** A layer's glow in `color`, the Volume chart's (VolumeBarChart GlowBar):
+ *  with no background of its own, iOS works the shadow out from what's
+ *  drawn in it. */
+const barGlow = (color: string) => ({
+  shadowColor: color,
+  shadowOffset: { width: 0, height: 0 },
+  shadowOpacity: BAR_GLOW_OPACITY,
+  shadowRadius: BAR_GLOW_RADIUS,
+});
 
 const styles = StyleSheet.create({
   scroller: {

@@ -11,9 +11,15 @@
 // On a sheet (`onSheet`) the lines sit straight on it, no card, in
 // t.sheetLine, as every pop-up's rows (user request, 2026-11-25): t.div all
 // but vanishes on glass.
+//
+// A line fades as it's pressed. One starting with a group's circle, which is
+// glass on iOS 26 (`leadingGlass`), fades all but that: glass draws wrongly
+// under any opacity (components/GlassOrb.tsx), so the circle is told `dimmed`
+// itself.
 
 import type { ReactNode } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
+import { Pressable } from "../Touchables";
 import { Ionicons } from "@expo/vector-icons";
 
 import Avatar from "../Avatar";
@@ -30,10 +36,13 @@ export const PERSON_AVATAR = 36;
  *  NOT CONNECTED, TRAINER, the unit they log in. */
 export type RowTag = { label: string; fill: string; ink: string };
 
-export default function PersonRow({ person, leading, first, onSheet, tags, faded, dimmed, below, end, onPress, accessibilityLabel, accessibilityState }: {
+export default function PersonRow({ person, leading, leadingGlass = false, first, onSheet, tags, faded, dimmed, below, end, onPress, repeat = false, accessibilityLabel, accessibilityState }: {
   person: { id: string; name: string; initials?: string; photoUri?: string };
   /** In place of their face: a group's photo, Send to all's icon. */
   leading?: ReactNode;
+  /** `leading` is a GroupAvatar, glass when it has no photo: it never fades
+   *  with the line, and is handed `dimmed` itself. */
+  leadingGlass?: boolean;
   /** The card's first line has no hairline above it. */
   first: boolean;
   /** Straight on a sheet, not in a card: its line in t.sheetLine and 12pt in,
@@ -49,25 +58,31 @@ export default function PersonRow({ person, leading, first, onSheet, tags, faded
   below?: ReactNode;
   end?: ReactNode;
   onPress?: () => void;
+  /** A row ticked to pick, several in a row: a run of them all land (one tap
+   *  at a time, utils/tapGate.ts). */
+  repeat?: boolean;
   accessibilityLabel: string;
   accessibilityState?: { checked?: boolean };
 }) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   return (
-    <TouchableOpacity
+    <Pressable
       onPress={onPress}
+      repeat={repeat}
       disabled={!onPress || dimmed}
-      activeOpacity={0.7}
       accessibilityRole={onPress ? "button" : "text"}
       accessibilityLabel={accessibilityLabel}
       accessibilityState={dimmed ? { ...accessibilityState, disabled: true } : accessibilityState}
       style={[styles.row, onSheet && styles.sheetRow, !first && { borderTopWidth: 1, borderTopColor: onSheet ? t.sheetLine : t.div }]}
     >
-      <View style={[styles.content, dimmed && styles.dimmed]}>
-        {leading ?? (
+      {({ pressed }) => {
+        const fade = dimmed ? styles.dimmed : pressed ? styles.pressed : null;
+        const start = leading ?? (
           <Avatar uri={person.photoUri} initials={person.initials ?? ""} size={PERSON_AVATAR} colorKey={person.id} textStyle={styles.avatarText} />
-        )}
+        );
+        const rest = (
+          <>
         <View style={styles.middle}>
           <View style={styles.nameLine}>
             <Text style={[styles.title, styles.name, { color: faded ? t.ts : t.tp }]} numberOfLines={1}>{person.name}</Text>
@@ -80,8 +95,21 @@ export default function PersonRow({ person, leading, first, onSheet, tags, faded
           {below}
         </View>
         {end}
-      </View>
-    </TouchableOpacity>
+          </>
+        );
+        return leadingGlass ? (
+          <View style={styles.content}>
+            {start}
+            <View style={[styles.content, fade]}>{rest}</View>
+          </View>
+        ) : (
+          <View style={[styles.content, fade]}>
+            {start}
+            {rest}
+          </View>
+        );
+      }}
+    </Pressable>
   );
 }
 
@@ -105,6 +133,7 @@ const styles = StyleSheet.create({
   sheetRow:   { paddingHorizontal: 12 },
   content:    { flex: 1, flexDirection: "row", alignItems: "center", gap: 12 },
   dimmed:     { opacity: 0.45 },
+  pressed:    { opacity: 0.7 },
   middle:     { flex: 1, minWidth: 0 },
   nameLine:   { flexDirection: "row", alignItems: "center", gap: 6 },
   title:      { ...CARD_TITLE },

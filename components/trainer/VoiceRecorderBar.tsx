@@ -9,17 +9,19 @@
 //   review      Delete (red) | play/pause, how far through, the time | send
 //
 // The middle is the text box's own faded field, so the row reads as the
-// composer it stands in for; send is the composer's send.
+// composer it stands in for; send is the composer's send. Its buttons are
+// glass as the composer's are (user request, 2026-12-23): ✕ and Delete plain
+// glass, stop red glass, send the thread's colours behind clear glass.
 
 import { StyleSheet, Text, View } from "react-native";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
-import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 
 import BounceButton from "../BounceButton";
+import GlassButton from "../GlassButton";
 import SendIcon from "../icons/SendIcon";
 import { APP_DARK, APP_LIGHT, DANGER_BRIGHT, FontFamily, ON_FILL } from "../../constants/theme";
-import { pillGlow, PILL_RADIUS } from "../../constants/buttons";
+import { haloGlow, PILL_RADIUS } from "../../constants/buttons";
 import { sentGradient, type ChatTone } from "../../constants/chat";
 import { useTheme } from "../../contexts/ThemeContext";
 import { DRAFT_VOICE_KEY, type VoiceRecorder } from "../../hooks/useVoiceRecorder";
@@ -46,16 +48,21 @@ export default function VoiceRecorderBar({ recorder, size, tone, onSend, sendLab
     return { transform: [{ scale: 1 + 0.6 * l }], opacity: 0.7 + 0.3 * l };
   });
 
-  const round = { width: size, height: size, borderRadius: size / 2 };
-  const plainRound = [styles.round, round, { backgroundColor: t.ctrl, borderColor: t.div }];
+  // A plain round button's hairline below iOS 26 (the composer's mic and +).
+  const plainEdge = [styles.edge, { borderColor: t.div }];
+  const send = (
+    <GlassButton colors={grad} size={size} onPress={onSend} accessibilityLabel={sendLabel}>
+      <SendIcon size={18} color={ON_FILL} />
+    </GlassButton>
+  );
 
   if (phase === "recording") {
     const leftMs = VOICE_MAX_SECONDS * 1000 - durationMs;
     return (
       <View style={styles.row}>
-        <BounceButton onPress={recorder.discard} accessibilityRole="button" accessibilityLabel="Cancel voice message">
-          <View style={plainRound}><Ionicons name="close" size={22} color={t.ts} /></View>
-        </BounceButton>
+        <GlassButton size={size} solidStyle={plainEdge} onPress={recorder.discard} accessibilityLabel="Cancel voice message">
+          <Ionicons name="close" size={22} color={t.ts} />
+        </GlassButton>
         <View style={[styles.field, { height: size, backgroundColor: t.field, borderColor: t.div }]}>
           <Animated.View style={[styles.dot, { backgroundColor: DANGER_BRIGHT }, dotStyle]} />
           <Text style={[styles.label, { color: t.ts }]} numberOfLines={1}>
@@ -65,11 +72,15 @@ export default function VoiceRecorderBar({ recorder, size, tone, onSend, sendLab
             {durationLabel(durationMs)}
           </Text>
         </View>
-        <BounceButton onPress={() => { void recorder.stop(); }} accessibilityRole="button" accessibilityLabel="Stop recording">
-          <View style={[styles.round, round, { backgroundColor: DANGER_BRIGHT, borderColor: DANGER_BRIGHT }]}>
-            <View style={[styles.stopMark, { backgroundColor: ON_FILL }]} />
-          </View>
-        </BounceButton>
+        <GlassButton
+          tint={DANGER_BRIGHT}
+          size={size}
+          solidStyle={haloGlow(DANGER_BRIGHT, 0.5, 6, isDark)}
+          onPress={() => { void recorder.stop(); }}
+          accessibilityLabel="Stop recording"
+        >
+          <View style={[styles.stopMark, { backgroundColor: ON_FILL }]} />
+        </GlassButton>
       </View>
     );
   }
@@ -86,9 +97,9 @@ export default function VoiceRecorderBar({ recorder, size, tone, onSend, sendLab
 
   return (
     <View style={styles.row}>
-      <BounceButton onPress={recorder.discard} accessibilityRole="button" accessibilityLabel="Delete voice message">
-        <View style={plainRound}><Ionicons name="trash-outline" size={20} color={DANGER_BRIGHT} /></View>
-      </BounceButton>
+      <GlassButton size={size} solidStyle={plainEdge} onPress={recorder.discard} accessibilityLabel="Delete voice message">
+        <Ionicons name="trash-outline" size={20} color={DANGER_BRIGHT} />
+      </GlassButton>
       <View style={[styles.field, { height: size, backgroundColor: t.field, borderColor: t.div }]}>
         <BounceButton onPress={play} accessibilityRole="button" accessibilityLabel={playing ? "Pause" : "Play voice message"}>
           <Ionicons name={playing ? "pause" : "play"} size={20} color={t.tp} />
@@ -99,20 +110,14 @@ export default function VoiceRecorderBar({ recorder, size, tone, onSend, sendLab
         </View>
         <Text style={[styles.time, { color: t.tp }]}>{durationLabel(playing || position > 0 ? position : total)}</Text>
       </View>
-      <BounceButton onPress={onSend} accessibilityRole="button" accessibilityLabel={sendLabel}>
-        <View style={[round, pillGlow(grad[1], 0.4, isDark)]}>
-          <LinearGradient colors={grad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.send, round]}>
-            <SendIcon size={18} color={ON_FILL} />
-          </LinearGradient>
-        </View>
-      </BounceButton>
+      {send}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   row:      { flexDirection: "row", alignItems: "center", gap: 10 },
-  round:    { borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  edge:     { borderWidth: 1 },
   // The text box's faded field (ChatThreadView's inputBox).
   field:    { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, borderRadius: PILL_RADIUS, borderWidth: 1 },
   dot:      { width: 10, height: 10, borderRadius: 5 },
@@ -121,5 +126,4 @@ const styles = StyleSheet.create({
   stopMark: { width: 14, height: 14, borderRadius: 3 },
   track:    { flex: 1, flexDirection: "row", height: 4, borderRadius: 2, overflow: "hidden" },
   fill:     { borderRadius: 2 },
-  send:     { alignItems: "center", justifyContent: "center", overflow: "hidden" },
 });

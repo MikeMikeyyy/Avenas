@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Alert, View, Text, StyleSheet, TextInput, TouchableOpacity } from "react-native";
+import { Alert, View, Text, StyleSheet, TextInput } from "react-native";
+import { TouchableOpacity } from "../components/Touchables";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -234,7 +235,7 @@ export default function SignupScreen() {
         </NeuCard>
 
         <View style={styles.ctaSection}>
-          <PrimaryButton short label={busy ? "Please wait…" : "Continue with email"} dark={isDark} disabled={!canSubmit || busy} onPress={onSubmit} accessibilityLabel="Create account" />
+          <PrimaryButton short label={busy ? "Please wait…" : "Continue with email"} dark={isDark} disabled={!canSubmit || busy} solid onPress={onSubmit} accessibilityLabel="Create account" />
 
           <TouchableOpacity onPress={() => router.navigate("/login")} style={styles.switchRow} accessibilityRole="button">
             <Text style={[styles.switchText, { color: t.ts }]}>

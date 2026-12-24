@@ -30,7 +30,8 @@
 // +: the row itself adds.
 
 import { useRef, useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, type AccessibilityActionEvent } from "react-native";
+import { View, Text, StyleSheet, type AccessibilityActionEvent } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import SimpleSheet from "./trainer/SimpleSheet";
@@ -104,7 +105,7 @@ export default function GoToDaySheet({ visible, days, purpose = "go", onPick, on
           <View style={styles.header}>
             <View style={styles.titleRow}>
               <Text style={[styles.title, { color: t.tp }]} numberOfLines={1}>
-                {adding ? "Add Exercises" : reordering ? "Reorder Days" : "Go to Day"}
+                {adding ? "Add Exercises" : reordering ? "Re-order Days" : "Go to Day"}
               </Text>
               {days.length > 1 && !adding ? (
                 // Glass (components/GlassButton.tsx): plain for Reorder, the
@@ -116,10 +117,10 @@ export default function GoToDaySheet({ visible, days, purpose = "go", onPick, on
                   onPress={() => setReordering(r => !r)}
                   contentStyle={styles.titleBtn}
                   solidStyle={reordering ? undefined : PILL_SHADOW}
-                  accessibilityLabel={reordering ? "Done reordering" : "Reorder days"}
+                  accessibilityLabel={reordering ? "Done re-ordering" : "Re-order days"}
                 >
                   {reordering ? null : <Ionicons name="swap-vertical" size={15} color={t.tp} />}
-                  <Text style={[styles.titleBtnText, { color: reordering ? ON_FILL : t.tp }]}>{reordering ? "Done" : "Reorder"}</Text>
+                  <Text style={[styles.titleBtnText, { color: reordering ? ON_FILL : t.tp }]}>{reordering ? "Done" : "Re-order"}</Text>
                 </GlassButton>
               ) : null}
             </View>

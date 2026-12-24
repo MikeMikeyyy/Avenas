@@ -42,7 +42,11 @@ export const TERMS_BY_ACCOUNT_KEY = "@avenas/terms_by_account";
 // 0081): that you're doing a program you joined there, and the answer you
 // picked in a poll. It also says your groups see the program you're running,
 // which they have since 0051. As before: sign-ups from then on record 5.
-export const TERMS_VERSION = 5;
+// 6 (2026-12-24): section 6 says who sees a program you decline on a group's
+// Board (migration 0085): whoever posted it and the group's owner and
+// trainers, never the rest of the group. As before: sign-ups from then on
+// record 6.
+export const TERMS_VERSION = 6;
 
 export const FEATURE_SLIDES: FeatureSlideCopy[] = [
   {

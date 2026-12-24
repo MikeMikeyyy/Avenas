@@ -4,10 +4,11 @@
 // for their cards (components/trainer/ProgramMessageCard.tsx): where each
 // stands for me (utils/trainerStore.ts loadChatPrograms), read as the chat's
 // program messages change and each time it comes into view; and what each
-// card does, the same as on the Programs pages: Accept
-// (acceptSharedProgramBatch), Decline (removeReceivedShare, which the sender
-// sees as turned down), Review (the review screen), and a tap opening the
-// program. Shared by the chat with one person and a group's.
+// card does: Accept (acceptSharedProgramBatch), View and a tap opening the
+// program, where it's declined if it's not wanted (app/program-view.tsx's bin,
+// removeReceivedShare, which the sender sees as turned down; user request,
+// 2026-12-23: it was Decline on the card), and Review (the review screen).
+// Shared by the chat with one person and a group's.
 
 import { useCallback, useRef, useState } from "react";
 import { Alert } from "react-native";
@@ -15,11 +16,11 @@ import { useFocusEffect, useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 
 import {
-  acceptSharedProgramBatch, acceptedChangesProgramId, loadChatPrograms, removeReceivedShare,
+  acceptSharedProgramBatch, acceptedChangesProgramId, loadChatPrograms,
   type ChatProgramState, type SharedProgram,
 } from "../utils/trainerStore";
-import { batchKeyOf, firstName } from "../utils/trainerLists";
-import { chatProgramKey, declineWords } from "../utils/chatPrograms";
+import { batchKeyOf } from "../utils/trainerLists";
+import { chatProgramKey } from "../utils/chatPrograms";
 import { scheduleCloudPush } from "../lib/syncManager";
 import { alertMessage } from "../utils/errors";
 import type { MessageAttachment } from "../constants/chat";
@@ -90,28 +91,6 @@ export function useChatPrograms<T extends ProgramMessage>({ scope, messages, myI
     }
   };
 
-  const decline = (m: T, share: SharedProgram) => {
-    const words = declineWords(share.programName, firstName(otherName(m)) || "They");
-    Alert.alert(words.title, words.body, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Decline",
-        style: "destructive",
-        onPress: async () => {
-          setBusy(m.id);
-          try {
-            await removeReceivedShare(share);
-          } catch (e) {
-            Alert.alert("Couldn't decline it", alertMessage(e, "Check your connection and try again."));
-          } finally {
-            setBusy(null);
-            void reload();
-          }
-        },
-      },
-    ]);
-  };
-
   /** What a program message's card shows and does. */
   const statusFor = (m: T): ProgramCardStatus => {
     const state = stateOf(m);
@@ -120,14 +99,16 @@ export function useChatPrograms<T extends ProgramMessage>({ scope, messages, myI
       otherName: otherName(m),
       busy: busy === m.id,
       onAccept: state?.side === "received" ? () => { void accept(m, state.share); } : undefined,
-      onDecline: state?.side === "received" ? () => decline(m, state.share) : undefined,
+      onView: state?.side === "received" ? () => { void open(m); } : undefined,
       onReview: state?.side === "toReview"
         ? () => router.navigate({ pathname: "/trainer/review/[id]", params: { id: state.review.id } })
         : undefined,
     };
   };
 
-  /** A tap on a program's card: the program, where its list would open it. */
+  /** A tap on a program's card, or its View: the program, where its list would
+   *  open it. One waiting on me opens with who sent it, for its Decline's
+   *  words. */
   const open = async (m: T) => {
     const state = stateOf(m);
     if (!state) {
@@ -142,7 +123,7 @@ export function useChatPrograms<T extends ProgramMessage>({ scope, messages, myI
             ? { pathname: "/programs", params: { focus: state.share.acceptedProgramId } }
             : "/programs");
         } else {
-          router.navigate({ pathname: "/program-view", params: { sharedId: state.share.id } });
+          router.navigate({ pathname: "/program-view", params: { sharedId: state.share.id, from: otherName(m) } });
         }
         return;
       case "sent":

@@ -12,7 +12,8 @@
 // own responder props, as hooks/useSheetDrag.ts does.
 
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import { AccessibilityInfo, Pressable, StyleSheet, Text, type GestureResponderEvent } from "react-native";
+import { AccessibilityInfo, StyleSheet, Text, type GestureResponderEvent } from "react-native";
+import { Pressable } from "./Touchables";
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";

@@ -24,15 +24,26 @@
 //     mark (`laterStamp`), so a read the server hasn't taken yet (offline, or
 //     still on its way) still counts.
 //
-// Pure: no RN imports, so `scripts/verify-chat-messages.ts` can run it.
+// A program sent to me through a group is marked the same way once a page
+// showing it has been on screen (user request, 2026-12-24: a program there
+// kept its group's badge on the Trainer tab until it was accepted or turned
+// down, however often the group was opened). Each program has its own mark,
+// the time it was offered (sent, or updated since), never one time for the
+// group: those times are each sender's own phone's, so a program from a phone
+// whose clock is behind would read as seen before it came.
+//
+// Pure: no RN imports, so `scripts/verify-read-marks.ts` can run it.
 
-/** owner's marks: ("p:" person id | "g:" group id) → ISO time seen up to. */
+/** owner's marks: ("p:" person id | "g:" group id) → ISO time seen up to;
+ *  ("o:" share id) → when a program sent to me was offered, as last seen. */
 export type ReadMarks = Record<string, string>;
 
 /** A person's conversation, in the marks. */
 export const personMark = (personId: string) => `p:${personId}`;
 /** A group's conversation, in the marks. */
 export const groupMark = (groupId: string) => `g:${groupId}`;
+/** A program sent to me (its shared_programs row), in the marks. */
+export const offerMark = (shareId: string) => `o:${shareId}`;
 
 const ms = (iso: string | undefined): number => {
   if (!iso) return NaN;
@@ -46,6 +57,14 @@ export function laterStamp(a: string | undefined, b: string | undefined): string
   if (!Number.isFinite(bm)) return Number.isFinite(am) ? a : undefined;
   if (!Number.isFinite(am)) return b;
   return bm > am ? b : a;
+}
+
+/** Something stamped `iso` has been seen: the mark is at or past it. Never
+ *  when either is missing or unreadable. */
+export function seenUpTo(iso: string | undefined, seenISO: string | undefined): boolean {
+  const at = ms(iso);
+  const seen = ms(seenISO);
+  return Number.isFinite(at) && Number.isFinite(seen) && at <= seen;
 }
 
 /**
@@ -105,4 +124,12 @@ export function withMark(marks: ReadMarks, key: string, iso: string): ReadMarks 
   const now = laterStamp(marks[key], iso);
   if (now === marks[key]) return null;
   return { ...marks, [key]: iso };
+}
+
+/** The marks with each of `seen` (key → time) moved forward as withMark
+ *  moves one, or null when none of them is anything new. */
+export function withMarks(marks: ReadMarks, seen: ReadMarks): ReadMarks | null {
+  let next: ReadMarks | null = null;
+  for (const [key, iso] of Object.entries(seen)) next = withMark(next ?? marks, key, iso) ?? next;
+  return next;
 }

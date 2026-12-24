@@ -25,7 +25,8 @@
 // and right, never a `left` or a width, so it grows to the left and the circle
 // stays where it is.
 
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable } from "./Touchables";
 import { Image as ExpoImage } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";

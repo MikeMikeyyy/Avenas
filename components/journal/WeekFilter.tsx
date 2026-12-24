@@ -75,11 +75,11 @@ export default function WeekFilterSheet({ visible, weeks, selected, onToggle, on
         <Text style={[styles.title, { color: t.tp }]}>Filter by week</Text>
       </View>
       <ScrollView style={styles.scroll} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
-        <SheetPill label="All weeks" selected={all} onPress={onClear} accessibilityState={{ selected: all }} />
+        <SheetPill repeat label="All weeks" selected={all} onPress={onClear} accessibilityState={{ selected: all }} />
         {weeks.map(w => {
           const on = selected.has(w.startYMD);
           return (
-            <SheetPill
+            <SheetPill repeat
               key={w.startYMD}
               label={`Week ${w.number}`}
               selected={on}

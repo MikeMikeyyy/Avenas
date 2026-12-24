@@ -1,13 +1,29 @@
-// The sheet ··· on an exercise card opens, on the Workout tab and on a logged
-// workout being edited (app/workout-detail.tsx; user request, 2026-12-20):
+// The sheet ··· on an exercise card opens, on the Workout tab, on a logged
+// workout being edited (app/workout-detail.tsx; user request, 2026-12-20) and
+// on Log Workout (app/log-workout.tsx; user request, 2026-12-23):
 // everything that changes an exercise rather than logs it (user request and
 // canvas pick, 2026-10-29). Its sets come first, each with its own delete (−);
 // a warm-up set is added after the warm-ups and a working set after the working
 // sets. No switch between the two on a set (user request, 2026-11-27: "lets
-// stop having that toggle button ... just keep it clean"): a set's kind is how
-// it was added, shown by its badge (W, its number, D), and changing one is a −
-// and a +. Then the exercise's own actions: Move, Change, Timed Hold, Plate
-// Calculator, Exercise History and Remove.
+// stop having that toggle button ... just keep it clean"): a set's kind is
+// shown by its badge (W, its number, D), and a tap on the badge changes it,
+// 1 → W → D → 1 (user request, 2026-12-23: "I want to add that back", after
+// adding a warm-up, removing the set that had been one and typing its numbers
+// in again; utils/setMarks.ts tapKindAt). The D only with Settings' Drop Sets
+// on, after a straight set, never on a timed hold; the exercise's last
+// straight set keeps its number, as its − can't take it out. On Log Workout
+// and a logged workout a set changes where it stands, its numbers kept; on the
+// Workout tab, whose warm-ups come first, a set made a warm-up goes up among
+// them and its next tap takes it back down (tabKindTap), its row shutting
+// where it was and opening where it goes, never jumping.
+//
+// Laid out as the user picked (A, 2026-12-23, the Exercise menu canvas: "It
+// feels really overwhelming", every action a full-width button running past
+// the top of the screen): under the name, one row of coloured glass circles,
+// Change, Re-order, Superset, History and Remove (components/ExerciseMenu.tsx
+// MenuActions); then the sets, their three adds in one row; then its two
+// settings in a short list, Plate Calculator over Timed Hold (the user's
+// order). The builder's menu is laid out the same way.
 //
 // Plate Calculator switches the calculator on or off for this exercise
 // wherever it's done, and while it's on for a machine, One Side or Both Sides
@@ -41,7 +57,8 @@
 // there each working set has that button, beside its − (`onRateSet`; user
 // request, 2026-12-20: "maybe here we have the rate button next to each set",
 // in place of a gauge beside every set on the card): Rate, or what it was
-// rated, opening the Rate step. A tap on a chip there is the rating, and one on
+// rated, opening the Rate step; Log Workout's too, the same (user request,
+// 2026-12-23: "so it is the same"). A tap on a chip there is the rating, and one on
 // the chip it already has keeps it, as on the Workout tab; Clear takes it off,
 // and Done goes back to the sets.
 //
@@ -49,14 +66,17 @@
 // of where the exercise is kept: Log Workout can open it too.
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import * as Haptics from "expo-haptics";
 import Reanimated, { FadeIn } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 
 import SimpleSheet from "./trainer/SimpleSheet";
+import { GlassWaits } from "./GlassButton";
 import CollapsibleCard from "./CollapsibleCard";
-import SheetPill, { SheetToggle } from "./SheetPill";
+import SheetPill from "./SheetPill";
+import { ACTION_ICON, MenuActions, MenuSwitchRow, tileIcon } from "./ExerciseMenu";
 import ExpandReveal, { useReveal } from "./ExpandReveal";
 import PlateSidesControl from "./PlateSidesControl";
 import SupersetPickStep, { namesList, type SupersetChoice } from "./SupersetPickStep";
@@ -64,12 +84,12 @@ import DeleteCircleButton from "./DeleteCircleButton";
 import TrashIcon from "./TrashIcon";
 import HistoryIcon from "./HistoryIcon";
 import PlatesIcon from "./icons/PlatesIcon";
-import { accentTextColor, APP_DARK, APP_LIGHT, ACCT, DANGER, FontFamily, WARMUP_ORANGE, dangerTextColor, dropTextColor } from "../constants/theme";
+import { accentTextColor, APP_DARK, APP_LIGHT, ACCT, DANGER, FontFamily, SETTINGS_TILE, WARMUP_ORANGE, dangerTextColor, dropTextColor } from "../constants/theme";
 import FailureTag from "./FailureTag";
 import FilterChip from "./FilterChip";
 import {
-  EFFORT_RPES, effortMark, effortPickOf, effortValueText, isDropSet, marksInWords, setLabels,
-  type EffortPick, type EffortScale,
+  EFFORT_RPES, effortMark, effortPickOf, effortValueText, isDropSet, kindInWords, marksInWords, setLabels,
+  type EffortPick, type EffortScale, type KindTap,
 } from "../utils/setMarks";
 import { useTheme } from "../contexts/ThemeContext";
 import { useUnit } from "../contexts/UnitContext";
@@ -121,11 +141,18 @@ interface Props {
   /** How a rated set's effort reads. */
   effortScale?: EffortScale;
   /** A set rated, or its rating cleared (null), by its row key: each working
-   *  set has its Rate button. Only where none can be rated as it's ticked, a
-   *  logged workout. */
+   *  set has its Rate button. Only where none can be rated as it's ticked:
+   *  a logged workout, and Log Workout. */
   onRateSet?: (rowKey: string, pick: EffortPick) => void;
   /** The set by its row key (utils/setRows.ts setRowKey), once its row has closed. */
   onRemoveSet: (rowKey: string) => void;
+  /** What a tap on each set's number does, in the order of `sets`
+   *  (utils/setMarks.ts tapKindAt, tabKindTap): null where it can't change
+   *  it. Absent: the numbers don't tap. */
+  kindTaps?: readonly (KindTap | null)[];
+  /** A set's number tapped, by its row key: at once where its row stays, or
+   *  once its row has shut where it moves, the row opening where it goes. */
+  onKindTap?: (rowKey: string) => void;
   onToggleHold: () => void;
   /** Its plate calculator (utils/plates.ts plateLiftFor), on or off. Absent:
    *  no switch for it (Settings' is off, or the exercise is assisted). */
@@ -155,7 +182,7 @@ interface Props {
 // swap (utils/supersets.ts).
 function ExerciseSheet({
   visible, onClose, name, position, sets, isHold,
-  onAddSet, onRemoveSet, onToggleHold, onMove, onChange, onHistory, onRemove,
+  onAddSet, onRemoveSet, onToggleHold, onMove, onChange, onHistory, onRemove, kindTaps, onKindTap,
   removeNote = "It comes out of today's workout, with anything you've logged on it.",
   supersetChoices, supersetWith, onSuperset, onLeaveSuperset,
   canAddDrop = false, toFailure, effortScale = "rpe", onRateSet,
@@ -195,23 +222,38 @@ function ExerciseSheet({
   const rowKeys = rows.map(r => setRowKey(r.set, r.type, r.localIdx));
   const [drawn, setDrawn] = useState(() => firstRows(rowKeys));
   const [closingKey, setClosingKey] = useState<string | null>(null);
+  // A set whose number was tapped to a kind that takes it elsewhere in the
+  // list (the Workout tab's warm-ups come first): its row shuts where it is,
+  // then the change is made, and the row opens where the set has gone. Each
+  // move gives the row a new key there (`moved`), so it's a new row that
+  // opens rather than the shut one coming back at full height.
+  const [movingKey, setMovingKey] = useState<string | null>(null);
+  const [moved, setMoved] = useState<Readonly<Record<string, number>>>({});
   const [rowHeight, setRowHeight] = useState(0);
   const [shownFor, setShownFor] = useState(visible);
   if (visible !== shownFor) {
     setShownFor(visible);
     setDrawn(firstRows(rowKeys));
-    if (!visible) { setStep("sets"); setClosingKey(null); setRatingKey(null); }
+    if (!visible) { setStep("sets"); setClosingKey(null); setMovingKey(null); setMoved({}); setRatingKey(null); }
   } else if (rowsChanged(drawn, rowKeys)) {
     setDrawn(nextRows(drawn, rowKeys));
   }
   // Back to the sets from another step, every row there as it was: one just
   // added has opened already.
-  const toSets = () => { setStep("sets"); setDrawn(firstRows(rowKeys)); };
+  const toSets = () => { setStep("sets"); setDrawn(firstRows(rowKeys)); setMoved({}); };
   // The row the Rate step is on.
   const rating = step === "rate" && ratingKey !== null ? rowKeys.indexOf(ratingKey) : -1;
 
   return (
-    <SimpleSheet visible={visible} onClose={handleClose} stepKey={step}>
+    <SimpleSheet
+      visible={visible}
+      onClose={handleClose}
+      stepKey={step}
+      // Every step but the sets has the sheet's back at its top left, back to
+      // them, beside its own Cancel (user request, 2026-12-23: "I want back
+      // buttons to go back to the pop up for this exercise").
+      onStepBack={step !== "sets" ? toSets : undefined}
+    >
       {close => {
         const leave = (then: () => void) => { after.current = then; close(); };
 
@@ -220,7 +262,9 @@ function ExerciseSheet({
             <SupersetPickStep
               name={name}
               choices={supersetChoices}
+              partners={supersetWith}
               onPick={key => { onSuperset(key); close(); }}
+              onLeave={() => { onLeaveSuperset(); close(); }}
               onCancel={toSets}
             />
           );
@@ -247,7 +291,7 @@ function ExerciseSheet({
               </Text>
               <View style={styles.effortChips}>
                 {EFFORT_RPES.map(rpe => (
-                  <FilterChip
+                  <FilterChip repeat
                     key={rpe}
                     label={effortValueText(rpe, effortScale)}
                     picked={!!picked && "rpe" in picked && picked.rpe === rpe}
@@ -257,7 +301,7 @@ function ExerciseSheet({
                 ))}
                 {/* Its words red, as the Workout tab's are (user request,
                     2026-12-20). */}
-                <FilterChip
+                <FilterChip repeat
                   label="Failure"
                   color={DANGER}
                   ownInk={dangerTextColor(isDark)}
@@ -290,6 +334,12 @@ function ExerciseSheet({
         }
 
         return (
+          <GlassWaits.Provider value={0}>
+          {/* This step never fades in, as the sheet slides up or as it comes
+              back to it, so its glass (the circles, the tiles) is glass from its
+              first frame: a pop-up's glass otherwise waits out a step's fade
+              (GlassWaits, components/SheetSteps.tsx), which showed the colours
+              first and the glass coming on after (user report, 2026-12-23). */}
           <View style={styles.body}>
             <View style={styles.head}>
               {position ? <Text style={[styles.position, { color: t.ts }]}>{position}</Text> : null}
@@ -301,6 +351,19 @@ function ExerciseSheet({
               ) : null}
             </View>
 
+            {/* What's done to the exercise, one tap each. Change, Re-order and
+                History run once the sheet has slid away (one Modal at a
+                time); Superset and Remove are steps of it. */}
+            <MenuActions
+              actions={[
+                { key: "change", label: "Change", color: "sky", icon: c => <Ionicons name="swap-horizontal" size={ACTION_ICON} color={c} />, onPress: () => leave(onChange), accessibilityLabel: "Change Exercise" },
+                { key: "move", label: "Re-order", color: "lavender", icon: c => <Ionicons name="reorder-three" size={ACTION_ICON + 4} color={c} />, onPress: () => leave(onMove), accessibilityLabel: "Re-order Exercise" },
+                { key: "superset", label: "Superset", color: "teal", icon: c => <Ionicons name="link" size={ACTION_ICON} color={c} />, onPress: () => setStep("superset") },
+                { key: "history", label: "History", color: "indigo", icon: c => <HistoryIcon size={ACTION_ICON - 2} color={c} />, onPress: () => leave(onHistory), accessibilityLabel: "Exercise History" },
+                { key: "remove", label: "Remove", color: "red", icon: c => <TrashIcon size={ACTION_ICON} color={c} />, onPress: () => setStep("remove"), accessibilityLabel: "Remove Exercise" },
+              ]}
+            />
+
             <Text style={[styles.section, { color: t.ts }]}>SETS</Text>
             <View style={styles.sets}>
               {rows.map((row, i) => {
@@ -310,8 +373,11 @@ function ExerciseSheet({
                 const text = loggedText(row.set, isHold, unit);
                 // An exercise keeps one straight set: a drop set isn't one.
                 const lastWorking = !warm && !drop && straightCount <= 1;
-                const isNew = !!drawn.added?.has(key) && rowHeight > 0;
-                const isClosing = key === closingKey;
+                // Opening: just added, or come to its place by a tap on its
+                // number (its new key below).
+                const isNew = (!!drawn.added?.has(key) || moved[key] !== undefined) && rowHeight > 0;
+                const isClosing = key === closingKey || key === movingKey;
+                const tap = kindTaps?.[i] ?? null;
                 const failure = !warm && !!toFailure?.[row.localIdx];
                 const spoken = warm ? `Warm-up set ${row.localIdx + 1}` : drop ? "Drop set" : `Set ${labels[i]}${failure ? ", to failure" : ""}`;
                 const mark = effortMark(row.set, effortScale);
@@ -319,9 +385,20 @@ function ExerciseSheet({
                 const labelColor = warm ? WARMUP_ORANGE : drop ? dropTextColor(isDark) : t.tp;
                 return (
                   <CollapsibleCard
-                    key={key}
+                    key={moved[key] !== undefined ? `${key}~${moved[key]}` : key}
                     isCollapsing={isClosing}
-                    onCollapsed={() => { setClosingKey(null); onRemoveSet(key); }}
+                    onCollapsed={() => {
+                      if (key === movingKey) {
+                        // Its kind changed and the set moved: its row opens
+                        // where it is now.
+                        setMovingKey(null);
+                        setMoved(prev => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
+                        onKindTap?.(key);
+                        return;
+                      }
+                      setClosingKey(null);
+                      onRemoveSet(key);
+                    }}
                     expanding={isNew}
                     naturalHeight={isNew ? rowHeight : undefined}
                   >
@@ -329,12 +406,35 @@ function ExerciseSheet({
                       style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.sheetLine }]}
                       onLayout={!isNew && !isClosing ? e => { const h = e.nativeEvent.layout.height; if (h > 0) setRowHeight(h); } : undefined}
                     >
-                      <View style={[styles.badge, { backgroundColor: warm || drop ? `${labelColor}2E` : t.field }]}>
-                        <Text style={[styles.badgeText, { color: labelColor }]}>
-                          {labels[i]}
-                        </Text>
-                        <FailureTag show={failure} on="badge" />
-                      </View>
+                      {/* A tap on its number changes its kind (see the top):
+                          quick taps in a row all land while it stays where it
+                          is, and one that moves it holds, or the next would
+                          land on the row come under the finger. */}
+                      <TouchableOpacity
+                        repeat={!!tap?.stays}
+                        onPress={() => {
+                          if (!tap || closingKey !== null || movingKey !== null) return;
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                          if (tap.stays) onKindTap?.(key);
+                          else setMovingKey(key);
+                        }}
+                        disabled={!tap || !onKindTap}
+                        activeOpacity={0.6}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityRole={tap ? "button" : undefined}
+                        accessibilityLabel={tap ? `${spoken}, make it ${kindInWords(tap.to)}` : spoken}
+                      >
+                        {/* The builder's box (app/new-program.tsx exSetBadge), so it
+                            reads as something to tap (user request, 2026-12-23):
+                            an outline, in the set's own colour for a warm-up or
+                            a drop set, a sheet's line colour otherwise. */}
+                        <View style={[styles.badge, { borderColor: warm || drop ? labelColor : t.sheetLine }]}>
+                          <Text style={[styles.badgeText, { color: labelColor }]}>
+                            {labels[i]}
+                          </Text>
+                          <FailureTag show={failure} on="badge" />
+                        </View>
+                      </TouchableOpacity>
                       <View style={styles.loggedCol}>
                         <Text style={[styles.logged, { color: text ? t.tp : t.ts }]} numberOfLines={2}>
                           {text ?? "Empty"}
@@ -362,7 +462,7 @@ function ExerciseSheet({
                       ) : null}
                       <DeleteCircleButton
                         minus
-                        onPress={() => { if (closingKey === null) setClosingKey(key); }}
+                        onPress={() => { if (closingKey === null && movingKey === null) setClosingKey(key); }}
                         disabled={rows.length <= 1 || lastWorking}
                         accessibilityLabel={`Remove ${spoken.toLowerCase()}`}
                       />
@@ -371,89 +471,56 @@ function ExerciseSheet({
                 );
               })}
             </View>
-            {/* + Warm-up and + Drop Set share a row, + Working the full width
-                under them: a working set is what's added nine times in ten
-                (user request, 2026-11-27). Three to a row cut every label
-                short ("+ W…", "+ W…", "+ D…") on every phone; two fit. With
-                no drop set to add, + Warm-up has the row. */}
+            {/* Its three adds in one row, Warm-up, Set and Drop Set, each the
+                same share (user pick A, 2026-12-23): with "Set" for
+                "Working", the three fit, where three full pills cut every
+                label short (user request, 2026-11-27, which put Working on a
+                row of its own). With no drop set to add, two. Each holds: the
+                list grows above them (verify-one-tap). */}
             <View style={styles.addRow}>
               <SheetPill
+                small
                 label="Warm-up"
-                icon={() => <Ionicons name="add" size={20} color={WARMUP_ORANGE} />}
+                icon={() => <Ionicons name="add" size={18} color={WARMUP_ORANGE} />}
                 onPress={() => onAddSet("warmup")}
                 accessibilityLabel="Add a warm-up set"
                 style={styles.addPill}
               />
+              <SheetPill
+                small
+                label="Set"
+                icon={() => <Ionicons name="add" size={18} color={ACCT} />}
+                onPress={() => onAddSet("working")}
+                accessibilityLabel="Add a working set"
+                style={styles.addPill}
+              />
               {canAddDrop ? (
                 <SheetPill
+                  small
                   label="Drop Set"
-                  icon={() => <Ionicons name="add" size={20} color={dropTextColor(isDark)} />}
+                  icon={() => <Ionicons name="add" size={18} color={dropTextColor(isDark)} />}
                   onPress={() => onAddSet("drop")}
                   accessibilityLabel="Add a drop set"
                   style={styles.addPill}
                 />
               ) : null}
             </View>
-            <SheetPill
-              label="Working"
-              icon={() => <Ionicons name="add" size={20} color={ACCT} />}
-              onPress={() => onAddSet("working")}
-              accessibilityLabel="Add a working set"
-            />
 
-            <Text style={[styles.section, styles.sectionAfter, { color: t.ts }]}>EXERCISE</Text>
-            <SheetPill
-              label="Move Exercise"
-              icon={c => <Ionicons name="reorder-three-outline" size={20} color={c} />}
-              onPress={() => leave(onMove)}
-            />
-            <SheetPill
-              label="Change Exercise"
-              icon={c => <Ionicons name="swap-horizontal-outline" size={18} color={c} />}
-              onPress={() => leave(onChange)}
-            />
-            {supersetWith.length === 0 ? (
-              <SheetPill
-                label="Superset With"
-                icon={c => <Ionicons name="link-outline" size={18} color={c} />}
-                onPress={() => setStep("superset")}
+            {/* Its settings: Plate Calculator over Timed Hold (user request,
+                2026-12-23), straight on the sheet with a line between. */}
+            <View style={styles.settings}>
+              {plates ? <PlatesToggle plates={plates} onPlates={onPlates} onSides={onPlateSides} /> : null}
+              <MenuSwitchRow
+                line={!!plates}
+                tile="orange"
+                icon={tileIcon("hourglass")}
+                label="Timed Hold"
+                value={isHold}
+                onChange={onToggleHold}
               />
-            ) : (
-              <>
-                <SheetPill
-                  label="Add to Superset"
-                  icon={c => <Ionicons name="link-outline" size={18} color={c} />}
-                  onPress={() => setStep("superset")}
-                />
-                <SheetPill
-                  label="Remove from Superset"
-                  icon={c => <Ionicons name="unlink-outline" size={18} color={c} />}
-                  onPress={() => { onLeaveSuperset(); close(); }}
-                />
-              </>
-            )}
-            <SheetToggle
-              label="Timed Hold"
-              icon={c => <Ionicons name="timer-outline" size={18} color={c} />}
-              value={isHold}
-              onChange={onToggleHold}
-              outline={false}
-            />
-            {plates ? <PlatesToggle plates={plates} onPlates={onPlates} onSides={onPlateSides} /> : null}
-            <SheetPill
-              label="Exercise History"
-              icon={c => <HistoryIcon size={18} color={c} />}
-              onPress={() => leave(onHistory)}
-            />
-            <SheetPill
-              label="Remove Exercise"
-              // Red with white words, as its own confirm (user request,
-              // 2026-11-27: it was red words on a white pill).
-              variant="danger"
-              icon={c => <TrashIcon size={17} color={c} />}
-              onPress={() => setStep("remove")}
-            />
+            </View>
           </View>
+          </GlassWaits.Provider>
         );
       }}
     </SimpleSheet>
@@ -462,9 +529,10 @@ function ExerciseSheet({
 
 export default memo(ExerciseSheet);
 
-/** The Plate Calculator switch, and while it's on, One Side or Both Sides
- *  under it for an exercise whose sides are its own to pick. Mounted as the
- *  sheet comes up, so a switch already on has its sides there from the start. */
+/** The Plate Calculator switch, the first of the settings, in Settings' own
+ *  tile colour for it, and while it's on, One Side or Both Sides under it for
+ *  an exercise whose sides are its own to pick. Mounted as the sheet comes up,
+ *  so a switch already on has its sides there from the start. */
 function PlatesToggle({ plates, onPlates, onSides }: {
   plates: PlateLift;
   onPlates?: (on: boolean) => void;
@@ -475,12 +543,13 @@ function PlatesToggle({ plates, onPlates, onSides }: {
   useEffect(() => { reveal.setOpen(open); }, [open, reveal]);
   return (
     <View>
-      <SheetToggle
+      <MenuSwitchRow
+        line={false}
+        tile="amber"
+        icon={c => <PlatesIcon size={SETTINGS_TILE.icon + 1} color={c} />}
         label="Plate Calculator"
-        icon={c => <PlatesIcon size={20} color={c} />}
         value={plates.on}
         onChange={on => onPlates?.(on)}
-        outline={false}
       />
       {plates.pickSides ? (
         <ExpandReveal progress={reveal.progress} fade={reveal.fade} open={open} bleed={SIDES_BLEED} contentStyle={styles.sides}>
@@ -499,13 +568,12 @@ const styles = StyleSheet.create({
   supersetLine: { fontFamily: FontFamily.semibold, fontSize: 13, textAlign: "center" },
   message:      { fontFamily: FontFamily.regular, fontSize: 15, lineHeight: 21, textAlign: "center", paddingHorizontal: 8, paddingBottom: 4 },
   section:      { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 1, paddingHorizontal: 4, marginBottom: -4 },
-  sectionAfter: { marginTop: 8 },
   // Straight on the sheet, a t.sheetLine between rows, as every pop-up's
   // (user request, 2026-11-25: they were in a white card).
   sets:         { paddingHorizontal: 4 },
-  row:          { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 56, paddingVertical: 8 },
-  badge:        { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center" },
-  badgeText:    { fontFamily: FontFamily.bold, fontSize: 12 },
+  row:          { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 50, paddingVertical: 7 },
+  badge:        { width: 28, height: 28, borderRadius: 6, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  badgeText:    { fontFamily: FontFamily.semibold, fontSize: 15 },
   // Wraps to a second line rather than ending in "..." (see the top).
   loggedCol:    { flex: 1, gap: 4, alignItems: "flex-start" },
   logged:       { fontFamily: FontFamily.semibold, fontSize: 14, lineHeight: 18 },
@@ -517,7 +585,8 @@ const styles = StyleSheet.create({
   effortChips:  { flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center", paddingVertical: 4 },
   pair:         { flexDirection: "row", gap: 12, paddingTop: 4 },
   pairPill:     { flex: 1 },
-  addRow:       { flexDirection: "row", gap: 12 },
+  addRow:       { flexDirection: "row", gap: 10 },
   addPill:      { flex: 1 },
-  sides:        { paddingTop: 12 },
+  settings:     { marginTop: -2 },
+  sides:        { paddingTop: 4, paddingBottom: 10 },
 });

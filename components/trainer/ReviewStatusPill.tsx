@@ -12,9 +12,12 @@
 //                    one sent back with no changes (only reviewed, maybe with
 //                    comments: user request, 2026-11-06), which they took with
 //                    Got it, there being nothing to accept.
-//   Not reviewed     red tint, to the person who asked only: a trainer removed
-//                    it without sending it back (user request, 2026-10-29: it
-//                    read "Awaiting review" for good).
+//   Not reviewed     red tint, to the person who asked only: a trainer
+//                    declined it, taking it off their list without sending it
+//                    back (user request, 2026-10-29: it read "Awaiting review"
+//                    for good). The line under it says who declined it (user
+//                    decision, 2026-12-24, as the trainer's Remove became
+//                    Decline).
 //
 // "Returned" used to be the last state, so a review read the same whether the
 // person had accepted the changes or never looked, and a trainer couldn't tell
@@ -49,16 +52,17 @@ export function reviewStatusLabel(r: SentProgram): string {
   return stage === "accepted" && r.noChanges ? "Seen" : REVIEW_STAGE_LABEL[stage];
 }
 
-/** The second sentence of a trainer's "Remove Program" sheet: what removing
- *  it leaves the person who asked with. One sheet on the trainer hub and the
- *  group page, since a coach can remove the same review from either. */
-export function removeReviewNote(r: SentProgram): string {
+/** The second sentence of a trainer's Decline Program or Remove Program sheet:
+ *  what it leaves the person who asked with (`asker`, "they" when unknown).
+ *  One sheet on the trainer hub and the group page, since a coach can decline
+ *  or remove the same review from either. */
+export function removeReviewNote(r: SentProgram, asker?: string): string {
   switch (reviewStage(r)) {
-    case "awaiting": return "You haven't sent it back yet, so they'll see it wasn't reviewed.";
+    case "awaiting": return `${asker ?? "They"} will see ${r.groupId ? "the group" : "you"} declined it, with no review.`;
     case "returned": return r.noChanges ? "They keep what you sent back." : "They keep what you sent back and can still accept it.";
     case "accepted": return r.noChanges ? "They've already seen what you sent back." : "They've already accepted your changes.";
     // Only the person who asked ever reads this stage; no trainer's list holds it.
-    case "removed": return "They can already see it wasn't reviewed.";
+    case "removed": return "They can already see it was declined.";
   }
 }
 

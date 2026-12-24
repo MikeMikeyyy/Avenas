@@ -25,7 +25,8 @@
 // ticked on that page (user request, 2026-12-20; components/ExerciseSheet.tsx).
 
 import { memo, useRef, useState } from "react";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View, type ScrollViewInstance } from "react-native";
+import { ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import Reanimated, { FadeIn } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";

@@ -138,7 +138,7 @@ export default function WorkoutMockup({ dark, active }: MockupProps) {
       <NeuCard dark={dark} radius={22} style={styles.card}>
         <View style={styles.inner}>
           <View style={styles.header}>
-            <NumberBadge n={1} isDark={dark} />
+            <NumberBadge n={1} isDark={dark} flat />
             <Text style={[styles.exName, { color: t.tp }]} numberOfLines={1}>Barbell Bench Press</Text>
             <Ionicons name="ellipsis-horizontal" size={20} color={t.ts} />
           </View>

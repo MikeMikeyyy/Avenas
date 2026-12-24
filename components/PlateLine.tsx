@@ -15,7 +15,8 @@
 // loaded on one side has its plates with no "a side" (2026-12-11).
 
 import { memo, useEffect, useState } from "react";
-import { StyleSheet, Text, TouchableOpacity } from "react-native";
+import { StyleSheet, Text } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 

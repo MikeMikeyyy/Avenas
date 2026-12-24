@@ -72,7 +72,7 @@ export default function CompareGlanceCard({ names, green, blue, strength, span, 
       <View style={styles.inner}>
         <Text style={[styles.title, { color: t.tp }]}>At a glance</Text>
         <Text style={[styles.caption, { color: t.ts }]}>{caption}</Text>
-        <SegmentedControl<CompareSpan> options={SPAN_OPTIONS} value={span} onChange={onSpanChange} style={{ marginTop: 14 }} />
+        <SegmentedControl<CompareSpan> glass options={SPAN_OPTIONS} value={span} onChange={onSpanChange} style={{ marginTop: 14 }} />
 
         {/* Each program's whole name over its column, wrapping rather than
             cut short, with a gap between the two. */}

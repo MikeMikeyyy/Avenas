@@ -438,6 +438,56 @@ export function historicalDays(
 }
 
 /**
+ * The day ids a program keeps as it takes another version of itself: a
+ * trainer's Send Update into a copy of theirs, a program sent again, or a
+ * review's changes put into the program sent (utils/trainerStore.ts
+ * mergedDayIds, which then runs forkChangedDayIds over them).
+ *
+ * Each day of `next` keeps the id `mine` has for it, wherever it now sits:
+ * `next`'s own id when `mine` has it too (a copy is made with its sender's
+ * ids, a review comes back with mine, and the builder carries an id with its
+ * day when it's moved). A day `mine` doesn't know takes `mine`'s id at the same
+ * place, when no day of `next` is that one; otherwise a new id.
+ *
+ * By place alone (until 2026-12-23), a trainer swapping two days, putting one
+ * in front or taking one out gave the days after it new ids, or another day's
+ * (a rest day's, the one taken out's), and every session logged on them fell
+ * off their days: the Progress page's days, last time's sets on the Workout
+ * tab, the program's weeks. Ids `next` hasn't got (an older copy, a sender
+ * from before ids) come out by place, as they always did.
+ */
+export function matchDayIds(
+  mine: { cyclePattern: string[]; dayIds?: string[] },
+  next: { cyclePattern: string[]; dayIds?: string[] },
+): string[] {
+  const own = normalizeDayIds(mine.dayIds, mine.cyclePattern.length);
+  const theirs = normalizeDayIds(next.dayIds, next.cyclePattern.length);
+  const known = new Set(own);
+  const named = new Set(theirs);
+  const taken = new Set<string>();
+  // The days both have, by id, wherever they've moved.
+  const same = theirs.map(id => {
+    if (!known.has(id) || taken.has(id)) return null;
+    taken.add(id);
+    return id;
+  });
+  return same.map((id, i) => {
+    if (id) return id;
+    // A day mine doesn't know: mine at its place, unless that's a day next
+    // has somewhere else, or one already given out.
+    const here = own[i];
+    if (here && !taken.has(here) && !named.has(here)) {
+      taken.add(here);
+      return here;
+    }
+    let fresh = makeDayId();
+    while (taken.has(fresh) || known.has(fresh) || named.has(fresh)) fresh = makeDayId();
+    taken.add(fresh);
+    return fresh;
+  });
+}
+
+/**
  * New `dayIds` for `after`, minting a fresh id for every slot whose day changed
  * identity: its name changed AND the set of exercises on it changed.
  *

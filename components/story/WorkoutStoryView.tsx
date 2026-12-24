@@ -19,9 +19,10 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
+  ScrollView, StyleSheet, Text, View, useWindowDimensions,
   type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from "react-native";
+import { Pressable } from "../Touchables";
 import Reanimated, {
   Easing, FadeInDown, cancelAnimation, interpolate, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle,
   useReducedMotion, useSharedValue, withRepeat, withTiming, type SharedValue,

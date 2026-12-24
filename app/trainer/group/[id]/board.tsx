@@ -182,7 +182,7 @@ export default function GroupBoardScreen() {
                 key={post.id}
                 post={post} me={me} now={on.now} today={on.today} members={members} of={members.size} isDark={isDark} full
                 joining={on.join.joining === post.id}
-                onView={on.view} onJoin={p => void on.join.press(p)} onKeep={on.keep} onMore={on.openPost} onPeople={on.openPeople} onVote={on.vote}
+                onView={on.view} onJoin={p => void on.join.press(p)} onKeep={on.keep} onDecline={on.decline} onMore={on.openPost} onPeople={on.openPeople} onVote={on.vote}
                 onViewAnswer={on.viewAnswer}
               />
             ))}

@@ -16,6 +16,7 @@ import {
   BOARD_BODY_MAX, FIRST_ANSWERS, POLL_ANSWERS_MAX, POLLS_FULL_TITLE, PROGRAM_QUESTION, answerWords, answersIn, answersOf, boardOnGroupPage, boardOrder, boardOrigin, boardPostOf, boardSays,
   pollsFull, boardSnapshotOf, bylineOf, earliestGroupStart, endsOnLabel, finishedLine, goesLine, groupStartFor, groupBoardOf, isOver, isPostGone, joinStart, joinedLine, lineOf, myCopyOf, myFinishedOf, pinsByItself,
   pollEndLine, pollEndOf, pollEndedAt, pollOpen, pollReady, pollTotal, pollWinners, postActions, programRoom, programStage, programsIn, runDates, sameProgramming, stageLabel,
+  boardDeclineWords, canDecline, declinedIt, declinedLine, pinFree, pinRowSub, withMyDecline,
   startButton, stoppedLine, voteSender, votesLine, withAnswer, withMyVote, withOlder, withPost, withPrograms, withoutAnswer, withoutBlocked, withoutBox, withoutPost, wordsOf,
   type AnswerBox, type BoardPoll, type BoardPost, type BoardProgram, type GroupBoard,
 } from "../utils/groupBoard";
@@ -159,7 +160,7 @@ const WAS_COACH = { uid: "coach", owns: false, coaches: false };
 eq(postActions(a, COACH, NOW), ["edit", "pin", "delete"], "my own message, as a trainer");
 eq(postActions(b, COACH, NOW), ["poll", "edit", "unpin", "delete"], "my own pinned one: a poll under it too");
 eq(postActions(a, OWNER, NOW), ["pin", "report", "delete"], "a trainer's, to the owner: never to edit");
-eq(postActions(b, COACH2, NOW), ["poll", "unpin", "report"], "another trainer's pinned one");
+eq(postActions(b, COACH2, NOW), ["poll", "report"], "another trainer's pinned one: a poll under it, never theirs to unpin (0085)");
 eq(postActions(a, MEMBER, NOW), ["report"], "a member can only report one");
 eq(postActions(a, WAS_COACH, NOW), ["delete"], "once I'm no longer a trainer there, mine is only mine to delete");
 eq(postActions(a, { ...MEMBER, uid: null }, NOW), [], "nothing till it's known who I am");
@@ -167,6 +168,19 @@ eq(postActions(c, COACH, NOW), ["end", "close", "delete"], "my own poll: its end
 eq(postActions(c, OWNER, NOW), ["end", "close", "report", "delete"], "any poll, to the owner");
 eq(postActions(c, COACH2, NOW), ["report"], "another trainer's poll isn't mine to run");
 eq(postActions(d, COACH, NOW), ["delete"], "one that's closed has nothing left to change");
+
+// Pinning (0085): whoever put it up, or the owner, and only the owner over
+// someone else's.
+const ownersPin = post("op", { pinned: true, author: { id: "owner", name: "Sam Owens" } });
+const coach2s = post("c2", { author: { id: "coach2", name: "Riley" } });
+eq([postActions(a, COACH, NOW, ownersPin), postActions(a, COACH, NOW, b), postActions(a, COACH, NOW, null), postActions(a, OWNER, NOW, b), postActions(coach2s, COACH, NOW, null)],
+  [["edit", "delete"], ["edit", "pin", "delete"], ["edit", "pin", "delete"], ["pin", "report", "delete"], ["report"]],
+  "a trainer pins their own over nothing or their own, never over someone else's or someone else's post; the owner pins any over any");
+eq([pinFree(COACH, ownersPin), pinFree(COACH, b), pinFree(COACH, null), pinFree(OWNER, b), pinFree(COACH2, b), pinFree(COACH, ownersPin, ownersPin)],
+  [false, true, true, true, false, true], "what's pinned may be pinned over by whoever put it up, and the owner");
+eq([pinRowSub(COACH, ownersPin, false), pinRowSub(COACH, b, true), pinRowSub(COACH, b, false), pinRowSub(COACH, null, true), pinRowSub(OWNER, b, true)],
+  ["Sam's post is pinned. Only the group's owner can pin over it.", "In place of what's pinned now", "Stays first until you pin another", "Stays first until you pin another", "In place of what's pinned now"],
+  "a new post's Pin to the Top says why it's off where it is");
 
 // ─── The group's program ─────────────────────────────────────────────────────
 const starts = (startsOn: string | null, weeks = 8) => program({ startsOn, weeks });
@@ -183,9 +197,9 @@ eq([stageLabel(starts("2027-01-04"), programStage(starts("2027-01-04"), TODAY)),
 const line = (joined: number, of: number, startsOn: string | null) => joinedLine(joined, of, programStage(starts(startsOn), TODAY));
 eq([line(0, 8, "2027-01-04"), line(1, 8, "2027-01-04"), line(5, 8, "2027-01-04"), line(5, 8, null)],
   ["Be the first to join", "1 of 8 has joined", "5 of 8 have joined", "5 of 8 have joined"], "who's joined, before it starts or with no day");
-eq([line(1, 8, "2026-12-07"), line(5, 8, "2026-12-07"), line(0, 8, "2026-12-07")], ["1 of 8 is doing it", "5 of 8 are doing it", "Be the first to join"], "once it has started");
+eq([line(1, 8, "2026-12-07"), line(5, 8, "2026-12-07"), line(0, 8, "2026-12-07")], ["1 of 8 is in", "5 of 8 are in", "Be the first to join"], "once it has started");
 eq([line(7, 8, "2026-01-05"), line(0, 8, "2026-01-05")], ["7 did it", null], "once it's over, of nobody: who's in the group has changed since");
-eq(line(9, 8, "2026-12-07"), "9 of 9 are doing it", "never more than there are");
+eq(line(9, 8, "2026-12-07"), "9 of 9 are in", "never more than there are");
 eq([runDates(starts("2026-10-05"), TODAY), runDates(starts("2026-11-30"), TODAY), runDates(starts("2025-10-06"), TODAY), runDates(starts(null), TODAY)],
   ["5 October to 29 November", "30 November 2026 to 24 January 2027", "6 October to 30 November 2025", null], "its dates, with years only when they're needed");
 
@@ -384,7 +398,7 @@ eq([programStage(stopped.program!, TODAY), programStage({ ...stopped.program!, s
 eq([stoppedLine(stopped.program!, NOW), stoppedLine({ ...stopped.program!, startsOn: null }, NOW), stoppedLine({ ...stopped.program!, startsOn: "2027-01-04" }, NOW)],
   ["Stopped in week 2 of 8", "Stopped 2 days ago", "Stopped 2 days ago"], "...or how long ago, with no week to say");
 const still = (n: number) => joinedLine(n, 8, { at: "cancelled", week: 3 });
-eq([still(0), still(1), still(4)], [null, "1 is still doing it", "4 are still doing it"], "who's still doing it, and nothing with nobody");
+eq([still(0), still(1), still(4)], [null, "1 is still in", "4 are still in"], "who's still doing it, and nothing with nobody");
 eq([isOver(stopped.program!, TODAY), isOver(starts("2026-01-05"), TODAY), isOver(starts("2026-12-07"), TODAY), isOver(starts(null), TODAY)], [true, true, false, false],
   "there's nothing to join on one that's stopped or finished");
 eq([goesLine(at(0), NOW), goesLine(at(-2), NOW), goesLine(at(-5, -1), NOW), goesLine(at(-6, -1), NOW)],
@@ -399,7 +413,7 @@ eq([page([b, cancelledPost({}, { createdAt: at(0) })]).latest, page([cancelledPo
   [null, ["gone"], { pinned: null, polls: [], latest: null, more: false }], "it's never the newest thing said, and alone on a board it still shows, for its week");
 const COACHS = post("g", { program: program({ startsOn: "2026-12-07" }), pinned: true });
 eq([postActions(COACHS, COACH, NOW), postActions(COACHS, OWNER, NOW), postActions(COACHS, COACH2, NOW), postActions(COACHS, MEMBER, NOW)], [
-  ["poll", "edit", "unpin", "cancel", "delete"], ["poll", "unpin", "cancel", "report", "delete"], ["poll", "unpin", "report"], ["report"],
+  ["poll", "edit", "unpin", "cancel", "delete"], ["poll", "unpin", "cancel", "report", "delete"], ["poll", "report"], ["report"],
 ], "a program's cancelled by whoever posted it, or the owner");
 eq([postActions(stopped, COACH, NOW), postActions(pinnedStop, COACH, NOW), postActions(stopped, OWNER, NOW), postActions(stopped, COACH2, NOW), postActions(stopped, MEMBER, NOW), postActions(stopped, WAS_COACH, NOW)], [
   ["delete"], ["poll", "unpin", "delete"], ["report", "delete"], ["report"], ["leave", "report"], ["delete"],
@@ -415,6 +429,42 @@ const asks = boardPostOf({ ...raw, program: { ...raw.program, cancelledAt: null,
 eq([asks?.stillOn, asks && "cancelledAt" in asks, boardPostOf({ ...raw, program: { ...raw.program, cancelledAt: at(-1), stillOn: null } })?.program?.cancelledAt,
   boardPostOf({ ...raw, program: { ...raw.program, cancelledAt: "soon", stillOn: " " } })?.program], ["Strength Block", false, at(-1), boardPostOf(raw)?.program],
 "what the server says of it reads back, and what isn't a moment or a name doesn't");
+
+// ─── Declining (0085) ────────────────────────────────────────────────────────
+const open = post("o", { program: program() });
+const underWay = post("r", { program: program({ startsOn: "2026-12-07" }) });
+const ahead = post("h", { program: program({ startsOn: "2027-01-04" }) });
+const over = post("f", { program: program({ startsOn: "2026-01-05" }) });
+const onIt = post("j", { program: program({ joined: ["me"] }) });
+const askedOn = post("s", { program: program({ stillOn: "Old Block" }) });
+eq([canDecline(open, "me", TODAY), canDecline(underWay, "me", TODAY), canDecline(ahead, "me", TODAY), canDecline(open, "coach2", TODAY), canDecline(open, "owner", TODAY)],
+  [true, true, true, true, true], "anyone in the group declines a program still to start or under way, its trainers and owner too");
+eq([canDecline(open, "coach", TODAY), canDecline(onIt, "me", TODAY), canDecline(askedOn, "me", TODAY), canDecline(over, "me", TODAY), canDecline(stopped, "me", TODAY),
+  canDecline(open, null, TODAY), canDecline(a, "me", TODAY)],
+  [false, false, false, false, false, false, false],
+  "...never whoever put it up, nor once joined, nor while asked about the one the group stopped (Keep Going), nor once it's over, nor a message");
+const declinedOpen = withMyDecline(open, true, "me");
+eq([declinedIt(open, "me"), declinedIt(declinedOpen, "me"), declinedIt(declinedOpen, "coach"), declinedIt(withMyDecline(declinedOpen, false, "me"), "me"),
+  canDecline(declinedOpen, "me", TODAY), withMyDecline(withMyDecline(declinedOpen, true, "me"), true, "me").program?.declined, withMyDecline(a, true, "me")],
+  [false, true, false, false, true, ["me"], a], "Declined shows as it's tapped, once however many taps, and goes as it's taken back; Join stays beside it");
+const others = post("d", { program: program({ declined: ["x", "y"] }) });
+eq([declinedLine(others, COACH), declinedLine(others, COACH2), declinedLine(others, OWNER), declinedLine(others, MEMBER), declinedLine(open, OWNER),
+  declinedLine(post("d", { program: program({ declined: ["x"] }), author: { id: "me", name: "Me" } }), MEMBER)],
+  ["2 declined", "2 declined", "2 declined", null, null, "1 declined"],
+  "how many declined, to whoever put it up and the group's owner and trainers; nothing to anyone else, nor at none");
+eq(boardDeclineWords("Strength Block"), {
+  title: "Decline Program",
+  body: "Decline \"Strength Block\"? The group's owner and trainers will see you declined it. You can still join it later.",
+}, "Decline asks first, saying who'll see it and that Join stays");
+const declinedRead = boardPostOf({ ...raw, program: { ...raw.program, declined: ["x", "x", 3, "", "y"] } })?.program;
+eq([declinedRead?.declined, boardPostOf({ ...raw, program: { ...raw.program, declined: [] } })?.program, boardPostOf(raw)?.program],
+  [["x", "y"], boardPostOf(raw)?.program, boardPostOf(raw)?.program], "who declined reads back, each once; nobody, and a board from before 0085, read as none");
+eq([declinedIt({ ...open, program: { ...open.program!, declined: undefined } }, "me"), declinedLine({ ...others, program: { ...others.program!, declined: undefined } }, OWNER)],
+  [false, null], "a group page saved on the phone before it's read with them has nobody declined");
+eq([boardSays(new Error("program_joined"), "x"), boardSays(new Error("own_program"), "x"), boardSays(new Error("pin_taken"), "x"), boardSays(new Error("program_stopped"), "x")], [
+  "You've joined this program. Leave it first to decline it.", "It's your program, so there's nothing to decline.",
+  "Only the group's owner can pin over someone else's post.", "The group has stopped this program, so there's nothing to decline.",
+], "what the server refuses of a decline and a pin, in plain words");
 
 // ─── Words ───────────────────────────────────────────────────────────────────
 eq([bylineOf(post("w", { createdAt: at(0, -2) }), "me", NOW), bylineOf(post("w", { createdAt: at(-1), editedAt: at(0) }), "coach", NOW)],
@@ -439,7 +489,8 @@ eq([
 ], [null, null, null, null, null, null, null, null, null], "...and one that isn't whole isn't put into My Programs");
 
 // No em dash in a word of it.
-eq(/—/.test([stoppedLine(stopped.program!, NOW), still(2), goesLine(at(0), NOW), PROGRAM_QUESTION, lineOf(withProgram), ends(null), votesLine(poll(), 8, NOW), runDates(starts("2026-10-05"), TODAY)].join(" ")), false, "no em dashes");
+eq(/—/.test([stoppedLine(stopped.program!, NOW), still(2), goesLine(at(0), NOW), PROGRAM_QUESTION, lineOf(withProgram), ends(null), votesLine(poll(), 8, NOW), runDates(starts("2026-10-05"), TODAY),
+  boardDeclineWords("X").body, pinRowSub(COACH, ownersPin, false), boardSays(new Error("program_joined"), "x")].join(" ")), false, "no em dashes");
 
 // ─── Votes, one at a time and the last tap winning ───────────────────────────
 async function votes() {

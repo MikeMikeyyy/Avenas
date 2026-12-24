@@ -9,7 +9,8 @@
 // with the gold star; connecting someone is the connect button on Clients.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, AppState, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Alert, AppState, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, TouchableOpacity } from "../Touchables";
 import { useRouter, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../../constants/floatingBars";
@@ -288,10 +289,11 @@ export default function PTHome() {
   }, []);
 
   /** groupId → everything in that group waiting on me: unread messages, a
-   *  program shared with me I haven't accepted, a review I could pick up. */
+   *  program shared with me I haven't accepted or seen on the group's page
+   *  (hooks/useOffersSeen.ts), a review I could pick up. */
   const groupAlerts = useMemo(
-    () => groupAlertCounts({ unreadByGroup, shares: sharedOut, reviews: groupReviews, myUid }),
-    [unreadByGroup, sharedOut, groupReviews, myUid],
+    () => groupAlertCounts({ unreadByGroup, shares: sharedOut, reviews: groupReviews, myUid, marks }),
+    [unreadByGroup, sharedOut, groupReviews, myUid, marks],
   );
 
   // The faces' rings are the card they sit on, so overlapping faces stay apart.
@@ -405,15 +407,17 @@ export default function PTHome() {
                 const faces = groupFaces?.[g.id];
                 const count = faces?.length ?? g.memberCount;
                 return (
-                  <TouchableOpacity
+                  <Pressable
                     key={g.id}
                     onPress={() => openGroup(g)}
-                    activeOpacity={0.7}
                     accessibilityRole="button"
                     accessibilityLabel={`Open group ${g.name}, ${count} member${count === 1 ? "" : "s"}`}
                     style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.div }]}
                   >
+                    {({ pressed }) => (<>
+                    {/* Glass, which can't fade: the rest of the line does. */}
                     <GroupAvatar uri={g.photoUri} size={36} isDark={isDark} colorKey={g.id} />
+                    <View style={[styles.rowRest, pressed && styles.pressed]}>
                     <View style={styles.rowText}>
                       <Text style={[styles.rowTitle, { color: t.tp }]} numberOfLines={1}>{g.name}</Text>
                       {faces && faces.length > 0 ? (
@@ -427,13 +431,15 @@ export default function PTHome() {
                     {/* Everything in it waiting on me: unread messages, a program
                         shared with me, a review to pick up. The same red count
                         the Messages button wears. */}
-                    <UnreadBadge count={groupAlerts[g.id] ?? 0} />
+                    <UnreadBadge size="row" count={groupAlerts[g.id] ?? 0} />
                     {/* Display only, and only once muted or starred: both are
                         done inside the group, from its options menu. */}
                     {mutes.groups.has(g.id) ? <MutedBell size={15} /> : null}
                     {favourites.has(g.id) ? <FavouriteStar size={15} /> : null}
                     <Ionicons name="chevron-forward" size={16} color={t.ts} />
-                  </TouchableOpacity>
+                    </View>
+                    </>)}
+                  </Pressable>
                 );
               })}
             </NeuCard>
@@ -545,6 +551,10 @@ const styles = StyleSheet.create({
   sectionCount: { fontFamily: FontFamily.bold, fontSize: 15 },
   row: { ...SUMMARY_ROW, paddingVertical: 12 },
   rowText: { flex: 1, minWidth: 0 },
+  /** A group's line after its circle, which fades as it's pressed: the
+   *  row's layout, never its padding (twice, each line came out taller). */
+  rowRest: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SUMMARY_ROW.gap },
+  pressed: { opacity: 0.7 },
   rowTitle: { ...CARD_TITLE },
   rowMeta: { ...CARD_META },
   // `flexShrink`, not `flex`, so a long name truncates and the TRAINER tag stays.

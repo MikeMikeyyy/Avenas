@@ -7,11 +7,13 @@
 // pale against a white card to read as a control (see SWITCH_TRACK_LIGHT), so
 // the same switch looked different depending on the page.
 
-import { Switch, type SwitchProps } from "react-native";
+import type { SwitchProps } from "react-native";
+import { Switch } from "./Touchables";
 import { ACCT, APP_DARK, SWITCH_TRACK_LIGHT } from "../constants/theme";
 import { useTheme } from "../contexts/ThemeContext";
 
-type Props = Omit<SwitchProps, "trackColor" | "thumbColor" | "ios_backgroundColor">;
+// Its flip goes through the one-tap-at-a-time gate (components/Touchables.tsx).
+type Props = Omit<SwitchProps, "trackColor" | "thumbColor" | "ios_backgroundColor" | "onChange">;
 
 export default function AppSwitch(props: Props) {
   const { isDark } = useTheme();

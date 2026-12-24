@@ -5,7 +5,9 @@
 // before at its weight or heavier, at a weight done before. The gold trophy
 // stays for weight (utils/achievements.ts prTrophySets). A rep PR wears the
 // records medal beside its number (components/PrTrophy.tsx), is a record on the
-// post-workout summary (utils/workoutSummary.ts computeSessionRecords), and is
+// post-workout summary (utils/workoutSummary.ts computeSessionRecords), a row
+// on its workout's Achievements card saying what it beat and when that was
+// last done (lastRepBest; utils/achievements.ts repPrRowsOfWorkout), and is
 // Home's card only when its workout set no weight PR, never with a
 // notification (utils/achievements.ts detectWorkoutAchievements).
 //
@@ -274,6 +276,56 @@ export function sessionRepPrs(completed: CompletedWorkout, priorHistory: readonl
     if (hit) out.set(ex.identity, { weightKg: kgOf(s), reps: positive(s.reps), prevReps: hit.prevReps, hold: ex.hold });
   }));
   return out;
+}
+
+/** When the best a rep PR beat was last done (lastRepBest): its session's day
+ *  (CompletedWorkout.date), and the weight it was done at when that was a
+ *  better one than the PR's (heavier, or less help), null at the PR's own. */
+export type RepBestDone = { date: string; weightKg: number | null };
+
+/**
+ * When the best a rep PR beat (`prevReps`, repPrHits) was last done, for the
+ * line under it saying so (user request, 2026-12-23: a medal said nothing of
+ * why it was there). The latest session in `before` (the sessions before the
+ * PR's, as sessionRepPrs was handed) with a set of `prevReps` at the PR's own
+ * weight; failing that, since the most done from a weight on counts every
+ * heavier one too (mostFrom), the latest with it at a better weight, the one
+ * nearest the PR's. Sets count by the rules at the top (a drop set, a warm-up
+ * or an untick never set a best). Null when nothing before did it, which a
+ * rep PR from repPrHits never is.
+ */
+export function lastRepBest(
+  before: readonly CompletedWorkout[],
+  pr: { identity: string; hold: boolean; weightKg: number; prevReps: number },
+): RepBestDone | null {
+  const assisted = isAssistedIdentity(pr.identity);
+  const newest = before
+    .map(w => ({ w, at: Date.parse(w.completedAt) }))
+    .filter(x => Number.isFinite(x.at))
+    .sort((a, b) => b.at - a.at)
+    .map(x => x.w);
+  // The weights a session did the best at.
+  const bestAt = (w: CompletedWorkout): number[] => {
+    const out: number[] = [];
+    for (const ex of w.exercises) {
+      if (!ex.name || exerciseIdentity(ex) !== pr.identity || (ex.isIsometric === true) !== pr.hold) continue;
+      for (const saved of ex.sets) {
+        const s = savedSet(saved);
+        if (counts(s, assisted) && positive(s.reps) >= pr.prevReps) out.push(kgOf(s));
+      }
+    }
+    return out;
+  };
+  const same = (kg: number) => Math.abs(kg - pr.weightKg) < SAME_KG;
+  const better = (kg: number) => (assisted ? kg < pr.weightKg + SAME_KG : kg > pr.weightKg - SAME_KG);
+  for (const w of newest) if (bestAt(w).some(same)) return { date: w.date, weightKg: null };
+  for (const w of newest) {
+    const at = bestAt(w).filter(better);
+    if (at.length === 0) continue;
+    const nearest = at.reduce((a, b) => (Math.abs(b - pr.weightKg) < Math.abs(a - pr.weightKg) ? b : a));
+    return { date: w.date, weightKg: nearest };
+  }
+  return null;
 }
 
 /**

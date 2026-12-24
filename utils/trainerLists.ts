@@ -469,6 +469,83 @@ export function gymTileCounts(
   };
 }
 
+/** A name as a search reads it: any case, accents taken off ("Rückentag"
+ *  found by "ruck"). */
+function searchForm(text: string): string {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    // iOS types a curly apostrophe where autocorrect's on (a program named in
+    // the builder) and a straight one where it's off (the search fields).
+    .replace(/[\u2018\u2019\u02bc]/g, "'");
+}
+
+/** Whether a name holds what's typed in a search, anywhere in it: a program's,
+ *  in a program page's search (components/PageSearch.tsx), or a client's, in
+ *  the trainer's filter's client list. With nothing typed, every name does. */
+export function nameMatches(name: string, query: string): boolean {
+  const typed = searchForm(query.trim());
+  return typed === "" || searchForm(name).includes(typed);
+}
+
+/** Whether every word typed is in one of `texts`, anywhere in it, any case and
+ *  no accents: a section's search by who and what, the person who asked (or
+ *  the group it came through) and the program (TO REVIEW's,
+ *  components/trainer/SectionSearch.tsx; user decision, 2026-12-24: one field
+ *  for both), where "sam comeback" finds Sam Carter's Comeback Plan, and so do
+ *  "carter" and "comeback". With nothing typed, everything does. */
+export function textsMatch(texts: readonly (string | null | undefined)[], query: string): boolean {
+  const words = searchForm(query).split(/\s+/).filter(w => w !== "");
+  if (words.length === 0) return true;
+  const forms = texts.flatMap(text => (text ? [searchForm(text)] : []));
+  return words.every(w => forms.some(f => f.includes(w)));
+}
+
+/** What the trainer's Programs page lists (app/trainer/programs.tsx), section
+ *  by section, in its order. */
+export type TrainerPageLists = {
+  toAccept: FromTrainerItem[];
+  toReview: SentProgram[];
+  added: SharedProgram[];
+  reviewed: SentProgram[];
+  sentForReview: SentProgram[];
+  /** SENT, one per send. */
+  batches: SendBatch[];
+};
+
+/**
+ * The trainer's Programs page through its filter (components/trainer/ProgramFilter.tsx;
+ * user request and pick, 2026-12-24): a client picked keeps everything between
+ * me and them, either way (programs I sent them, alone or in a group; theirs
+ * sent to me for review; and, for a client who's a trainer too, what they sent
+ * me and my requests to them), and a name typed keeps the programs whose names
+ * hold it. Both together keep what both do; neither keeps everything.
+ */
+export function filterTrainerPage(
+  lists: TrainerPageLists,
+  { personId, query }: { personId: string | null; query: string },
+): TrainerPageLists {
+  const named = (name: string) => nameMatches(name, query);
+  const theirs = (id: string | undefined) => personId === null || id === personId;
+  // A request to a group went to no one person.
+  const toThem = (r: SentProgram) => theirs(r.groupId ? undefined : r.recipientId);
+  return {
+    toAccept: lists.toAccept.filter(item => item.kind === "program"
+      ? theirs(item.share.receivedFromCoachId) && named(item.share.programName)
+      : toThem(item.review) && named(item.review.programName)),
+    toReview: lists.toReview.filter(r => theirs(r.senderId) && named(r.programName)),
+    added: lists.added.filter(s => theirs(s.receivedFromCoachId) && named(s.programName)),
+    reviewed: lists.reviewed.filter(r => theirs(r.senderId) && named(r.programName)),
+    sentForReview: lists.sentForReview.filter(r => toThem(r) && named(r.programName)),
+    batches: lists.batches.filter(b => (personId === null || b.entries.some(e => e.clientId === personId)) && named(b.programName)),
+  };
+}
+
+/** How many programs the page holds with someone, as the filter's client list
+ *  says it: what picking them would show. */
+export function programsWithCount(lists: TrainerPageLists, personId: string): number {
+  const kept = filterTrainerPage(lists, { personId, query: "" });
+  return Object.values(kept).reduce((n, list) => n + list.length, 0);
+}
+
 /** The first word of someone's name, for "From Jordan · 2d ago". */
 export function firstName(name: string): string {
   const trimmed = name.trim();

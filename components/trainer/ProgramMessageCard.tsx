@@ -5,8 +5,10 @@
 // (wrapping, never cut short) and its weeks and days, the note sent with it,
 // and at its foot where it stands for me:
 //
-//   sent to me, to use       Decline and Accept while it's waiting, as on my
-//                            Programs page; then Added or Declined
+//   sent to me, to use       View and Accept while it's waiting; View opens
+//                            it, where it's declined if it's not wanted (the
+//                            bin at its top right; user request, 2026-12-23,
+//                            it was Decline here); then Added or Declined
 //   sent by me               waiting for them, or that they added or declined
 //                            it; in a group, how many have added it
 //   mine, for review         waiting for their review, then what came of it
@@ -16,11 +18,15 @@
 // A tap anywhere else on it opens the program (the screen's, ChatBubble's
 // onOpen); a hold opens the message's menu, as on any message. Its state is
 // utils/trainerStore.ts loadChatPrograms, read by the screen.
+//
+// Its buttons are glass, round (user request, 2026-12-23): View clear, Accept
+// and Review the green. Nothing round a program's card fades: ChatBubble
+// doesn't dim it under a finger, and a held message's row is hidden whole
+// (opacity 0, which glass takes: it's only between that it draws wrongly).
 
 import { ActivityIndicator, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
-import BounceButton from "../BounceButton";
 import GlassButton from "../GlassButton";
 import ProgramsIcon from "../icons/ProgramsIcon";
 import {
@@ -45,7 +51,8 @@ export type ProgramCardStatus = {
   /** An accept or decline on its way. */
   busy?: boolean;
   onAccept?: () => void;
-  onDecline?: () => void;
+  /** Opens it, as a tap on the card does: where it's declined. */
+  onView?: () => void;
   onReview?: () => void;
 };
 
@@ -57,7 +64,7 @@ interface Props extends ProgramCardStatus {
 }
 
 export default function ProgramMessageCard({
-  attachment, tone, style, state, otherName, busy, onAccept, onDecline, onReview,
+  attachment, tone, style, state, otherName, busy, onAccept, onView, onReview,
 }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -84,13 +91,19 @@ export default function ProgramMessageCard({
         if (state.state === "declined") return line("You declined it");
         return (
           <View style={styles.buttons}>
-            <BounceButton onPress={onDecline} accessibilityRole="button" accessibilityLabel={`Decline ${attachment.name}`} style={styles.grow}>
-              <View style={[styles.button, cardButton(t)]}>
-                <Text style={[styles.buttonText, { color: t.tp }]}>Decline</Text>
-              </View>
-            </BounceButton>
-            <GlassButton {...GREEN} onPress={() => onAccept?.()} style={styles.grow} accessibilityLabel={`Accept ${attachment.name}`}>
-              <Text style={[styles.buttonText, { color: ON_FILL }]}>Accept</Text>
+            <GlassButton
+              clear
+              pill
+              size={BUTTON_H}
+              solidStyle={cardButton(t)}
+              onPress={() => onView?.()}
+              style={styles.grow}
+              accessibilityLabel={`View ${attachment.name}`}
+            >
+              <Text style={[styles.buttonText, { color: t.tp }]}>View</Text>
+            </GlassButton>
+            <GlassButton {...GREEN} onPress={() => onAccept?.()} needsConnection style={styles.grow} accessibilityLabel={`Accept ${attachment.name}`}>
+              {ink => <Text style={[styles.buttonText, { color: ink }]}>Accept</Text>}
             </GlassButton>
           </View>
         );
@@ -106,7 +119,9 @@ export default function ProgramMessageCard({
         );
       case "asked":
         if (state.stage === "awaiting") return line(`Waiting for ${otherName}'s review`);
-        if (state.stage === "removed") return line("Not reviewed");
+        // Taken off their list without a review: who declined it, as on Sent
+        // for Review (user decision, 2026-12-24).
+        if (state.stage === "removed") return line(`${otherName} declined it`);
         if (state.stage === "accepted") return line(state.request.noChanges ? "Reviewed, no changes" : "You took the changes", true);
         return line(state.request.noChanges ? `${otherName} reviewed it, no changes` : `${otherName} sent it back with changes`, true);
       case "toReview":
@@ -117,7 +132,7 @@ export default function ProgramMessageCard({
             </GlassButton>
           );
         }
-        if (state.stage === "removed") return line("You removed it");
+        if (state.stage === "removed") return line("You declined it");
         if (state.stage === "accepted") return line(`${otherName} took your changes`, true);
         return line("You sent it back", true);
       case "gone":
@@ -141,11 +156,10 @@ export default function ProgramMessageCard({
 }
 
 const BUTTON_H = 36;
-const BUTTON_RADIUS = 12;
-/** Its green button, with no glass and no glow: a chat's rows fade (a message
- *  held, its copy over the thread), and its bubbles carry no glow. */
+/** Its green button, the green glass; below iOS 26 with no glow, as its
+ *  bubbles carry none. */
 const GREEN = {
-  brand: true, flat: true, pill: true, size: BUTTON_H, radius: BUTTON_RADIUS, solidStyle: { shadowOpacity: 0 },
+  brand: true, pill: true, size: BUTTON_H, solidStyle: { shadowOpacity: 0 },
 } as const;
 
 const styles = StyleSheet.create({
@@ -163,7 +177,6 @@ const styles = StyleSheet.create({
   status:    { flexShrink: 1, fontFamily: FontFamily.semibold, fontSize: 13 },
   buttons:   { flexDirection: "row", gap: 8 },
   grow:      { flex: 1 },
-  button:    { height: BUTTON_H, borderRadius: BUTTON_RADIUS, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
   buttonText: { fontFamily: FontFamily.bold, fontSize: 14 },
   busy:      { alignSelf: "flex-start", height: BUTTON_H },
 });

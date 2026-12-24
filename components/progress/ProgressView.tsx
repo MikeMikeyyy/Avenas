@@ -43,6 +43,7 @@ import { ACCT, APP_DARK, APP_LIGHT, FontFamily, accentTextColor, compareBlue } f
 import { PILL_H_XS } from "../../constants/buttons";
 import { DOCK_ITEM, DOCK_TOP_GAP, mergeSpan, settleTarget, type Box } from "../../utils/filterDock";
 import { useTheme } from "../../contexts/ThemeContext";
+import { useAuth } from "../../contexts/AuthContext";
 import { useUnit } from "../../contexts/UnitContext";
 import { useFloatingBarsReach } from "../../hooks/useFloatingBars";
 import { useTabBarScroll } from "../../hooks/useTabBarCollapse";
@@ -90,7 +91,7 @@ import { exerciseDateSlots, exerciseDaySlots } from "../../utils/exerciseDaySlot
 import { planForDay } from "../../utils/exerciseChanges";
 import { findRunView, programRunViews, sameRun, type ProgramRunView, type RunRef } from "../../utils/programRuns";
 import {
-  compareCandidates, compareFirstPicks, compareLifts, compareReadiness, compareStartGreen, glanceStats, liftSlots, missedDates, muscleStatsPerWeek, runDates, runName, runStatus,
+  compareCandidates, compareFirstPicks, compareLifts, compareReadiness, compareStartGreen, glanceStats, liftSlots, missedDates, muscleStatsPerWeek, runDates, runName, runStatus, runTimes,
   sharedStrength, spanCaption, spanDays, weekOfDay, weeklyTotals,
 } from "../../utils/programCompare";
 
@@ -211,6 +212,10 @@ function ProgressBody({
   sessionKey,
 }: ProgressViewProps & { sessionKey: string }) {
   const { isDark } = useTheme();
+  const { userId } = useAuth();
+  // Whose programs these are (a trainer's view: the client's), for telling a
+  // copy of one program from another (utils/programCopies.ts timeThrough).
+  const ownerId = clientId ?? userId ?? null;
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
   const { isKg } = useUnit();
@@ -709,9 +714,11 @@ function ProgressBody({
     };
   }, [greenView, blueView, compareSpan, todayYMD, history]);
 
+  // Which time through its program each run is, for its name ("2nd time").
+  const runTimesNow = useMemo(() => runTimes(programs, history, ownerId), [programs, history, ownerId]);
   const cmpNames = useMemo(
-    () => (greenView && blueView ? { green: runName(greenView), blue: runName(blueView) } : { green: "", blue: "" }),
-    [greenView, blueView],
+    () => (greenView && blueView ? { green: runName(greenView, runTimesNow), blue: runName(blueView, runTimesNow) } : { green: "", blue: "" }),
+    [greenView, blueView, runTimesNow],
   );
 
   const cmpWeeks = useMemo(() => {
@@ -742,8 +749,8 @@ function ProgressBody({
 
   // What At a glance covers, in words, both programs named.
   const glanceCaption = useMemo(
-    () => (greenView && blueView ? spanCaption(greenView, blueView, compareSpan, todayYMD) : ""),
-    [greenView, blueView, compareSpan, todayYMD],
+    () => (greenView && blueView ? spanCaption(greenView, blueView, compareSpan, todayYMD, runTimesNow) : ""),
+    [greenView, blueView, compareSpan, todayYMD, runTimesNow],
   );
 
   const selectedLift = useMemo(() => {
@@ -1117,6 +1124,7 @@ function ProgressBody({
                   scope={scope}
                   programs={programs}
                   history={history}
+                  ownerId={ownerId}
                   onChange={s => { setScope(s); setScopeFallbackNote(null); closeSearch(); }}
                   hasCustom={hasCustom}
                 />
@@ -1330,6 +1338,7 @@ function ProgressBody({
       <CompareSheet
         side={sheetOpen ? sheetStep : null}
         options={sheetStep === "first" ? firstPicks : sheetStep === "green" ? greenCandidates : blueCandidates}
+        times={runTimesNow}
         selected={
           sheetStep === "first" ? firstPick ?? startGreen?.ref ?? null
             : sheetStep === "green" ? greenView?.ref ?? null

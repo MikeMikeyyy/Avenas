@@ -20,7 +20,8 @@
 // rather than placed by measured numbers, so it holds at any text size.
 
 import { memo, useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+import { View, Text, StyleSheet } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import Reanimated from "react-native-reanimated";
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";

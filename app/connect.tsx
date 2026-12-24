@@ -11,7 +11,8 @@
 // (migration 0032, the client page's Progress / Journal / Programs tabs).
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, RefreshControl, Share, View, Text, StyleSheet, TextInput, TouchableOpacity } from "react-native";
+import { ActivityIndicator, Alert, RefreshControl, Share, View, Text, StyleSheet } from "react-native";
+import { TouchableOpacity, TextInput } from "../components/Touchables";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFloatingBarsReach } from "../hooks/useFloatingBars";
@@ -26,7 +27,6 @@ import { useTheme } from "../contexts/ThemeContext";
 import { useAccountType } from "../contexts/AccountTypeContext";
 import { initialsFromName } from "../contexts/UserProfileContext";
 import NeuCard from "../components/NeuCard";
-import BounceButton from "../components/BounceButton";
 import GlassButton from "../components/GlassButton";
 import Avatar from "../components/Avatar";
 import Scanner from "../components/connect/Scanner";
@@ -40,7 +40,7 @@ import SheetPill from "../components/SheetPill";
 import UserRoundMinusIcon from "../components/icons/UserRoundMinusIcon";
 import FlagIcon from "../components/icons/FlagIcon";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily, ON_FILL } from "../constants/theme";
-import { cardButton, pill, PILL_H, PILL_H_SM, PILL_H_XS } from "../constants/buttons";
+import { PILL_H, PILL_H_SM, PILL_H_XS } from "../constants/buttons";
 import { blockContact, reportPerson, loadBlockedIds, unblockUser } from "../utils/moderation";
 import { askConnectionRole, promptUndecidedConnectionRoles } from "../utils/connectionRolePrompt";
 import { noteConnections } from "../utils/connectionSummary";
@@ -399,20 +399,16 @@ export default function ConnectScreen() {
             </View>
             <Text style={[styles.codeText, { color: t.tp }]}>{myCode ?? "—"}</Text>
             <View style={styles.codeActions}>
-              {/* The card's buttons (cardButton), as on every card, rather
-                  than a bare outline. */}
-              <BounceButton style={{ flex: 1 }} onPress={onCopy} accessibilityLabel="Copy code">
-                <View style={[styles.smallBtn, cardButton(t)]}>
-                  <Ionicons name="copy-outline" size={16} color={t.tp} />
-                  <Text style={[styles.smallBtnText, { color: t.tp }]}>Copy</Text>
-                </View>
-              </BounceButton>
-              <BounceButton style={{ flex: 1 }} onPress={onShare} accessibilityLabel="Share code">
-                <View style={[styles.smallBtn, cardButton(t)]}>
-                  <Ionicons name="share-outline" size={16} color={t.tp} />
-                  <Text style={[styles.smallBtnText, { color: t.tp }]}>Share</Text>
-                </View>
-              </BounceButton>
+              {/* Clear glass (user request, 2026-12-23; they were the card's
+                  pale cardButton ones). */}
+              <GlassButton clear pill size={PILL_H_XS} style={{ flex: 1 }} contentStyle={styles.smallBtn} onPress={onCopy} accessibilityLabel="Copy code">
+                <Ionicons name="copy-outline" size={16} color={t.tp} />
+                <Text style={[styles.smallBtnText, { color: t.tp }]}>Copy</Text>
+              </GlassButton>
+              <GlassButton clear pill size={PILL_H_XS} style={{ flex: 1 }} contentStyle={styles.smallBtn} onPress={onShare} accessibilityLabel="Share code">
+                <Ionicons name="share-outline" size={16} color={t.tp} />
+                <Text style={[styles.smallBtnText, { color: t.tp }]}>Share</Text>
+              </GlassButton>
             </View>
           </View>
         </NeuCard>
@@ -425,7 +421,12 @@ export default function ConnectScreen() {
         </GlassButton>
 
         <View style={styles.manualRow}>
-          <NeuCard dark={isDark} radius={14} style={styles.manualField}>
+          {/* A raised card, so it reads as the place to type and not as the
+              faint search under PEOPLE (user, 2026-12-23: the field look was
+              too alike and too pale), in a capsule the Connect pill's height,
+              so the row is two pills (a 14-corner box, taller than the pill,
+              read as off beside the app's round shapes). */}
+          <NeuCard dark={isDark} radius={PILL_H_SM / 2} style={styles.manualField}>
             <TextInput
               style={[styles.input, { color: t.tp }]}
               placeholder="Enter a code"
@@ -476,9 +477,9 @@ export default function ConnectScreen() {
                     <Text style={[styles.reqName, { color: t.tp }]} numberOfLines={1}>{c.name || "New user"}</Text>
                     <Text style={[styles.reqSub, { color: t.ts }]}>{c.accountType === "pt" ? "Trainer" : "Member"} wants to connect</Text>
                   </View>
-                  <TouchableOpacity onPress={() => void respond(c, false)} style={[styles.iconBtn, { borderColor: t.div }]} accessibilityLabel={`Decline ${c.name}`}>
+                  <GlassButton clear size={ICON_BTN} onPress={() => void respond(c, false)} accessibilityLabel={`Decline ${c.name}`}>
                     <Ionicons name="close" size={18} color={t.ts} />
-                  </TouchableOpacity>
+                  </GlassButton>
                   <GlassButton brand size={ICON_BTN} onPress={() => void respond(c, true)} accessibilityLabel={`Accept ${c.name}`}>
                     <Ionicons name="checkmark" size={18} color={ON_FILL} />
                   </GlassButton>
@@ -500,9 +501,9 @@ export default function ConnectScreen() {
                     <Text style={[styles.reqName, { color: t.tp }]} numberOfLines={1}>{c.name || "New user"}</Text>
                     <Text style={[styles.reqSub, { color: t.ts }]}>Request sent</Text>
                   </View>
-                  <TouchableOpacity onPress={() => cancelOutgoing(c)} style={[styles.iconBtn, { borderColor: t.div }]} accessibilityLabel={`Withdraw request to ${c.name}`}>
+                  <GlassButton clear size={ICON_BTN} onPress={() => cancelOutgoing(c)} accessibilityLabel={`Withdraw request to ${c.name}`}>
                     <Ionicons name="close" size={18} color={t.ts} />
-                  </TouchableOpacity>
+                  </GlassButton>
                 </View>
               </NeuCard>
             ))}
@@ -583,13 +584,14 @@ const styles = StyleSheet.create({
   qrWrap:      { width: 200, height: 200, borderRadius: 16, backgroundColor: "#ffffff", alignItems: "center", justifyContent: "center" },
   codeText:    { fontFamily: FontFamily.bold, fontSize: 24, letterSpacing: 4 },
   codeActions: { flexDirection: "row", gap: 12, alignSelf: "stretch" },
-  smallBtn:    { ...pill(PILL_H_XS), gap: 7 },
+  smallBtn:    { gap: 7 },
   smallBtnText:{ fontFamily: FontFamily.semibold, fontSize: 14 },
   scanContent: { gap: 9 },
   scanText:    { fontFamily: FontFamily.bold, fontSize: 16, color: ON_FILL },
   manualRow:   { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 12 },
-  manualField: { flex: 1, borderRadius: 14 },
-  input:       { fontFamily: FontFamily.regular, fontSize: 16, paddingVertical: 14, paddingHorizontal: 16, letterSpacing: 2 },
+  manualField: { flex: 1, borderRadius: PILL_H_SM / 2 },
+  // Its height sets the card's (a NeuCard sizes to what's in it).
+  input:       { fontFamily: FontFamily.regular, fontSize: 16, height: PILL_H_SM, paddingVertical: 0, paddingHorizontal: 18, letterSpacing: 2 },
   connectContent: { paddingHorizontal: 22, minWidth: 110 },
   connectBtnText: { fontFamily: FontFamily.bold, fontSize: 15 },
   // Messages' "No people match", value for value.
@@ -602,7 +604,6 @@ const styles = StyleSheet.create({
   avatarText:  { fontFamily: FontFamily.bold, fontSize: 16 },
   reqName:     { fontFamily: FontFamily.bold, fontSize: 16 },
   reqSub:      { fontFamily: FontFamily.regular, fontSize: 13, marginTop: 1 },
-  iconBtn:     { width: ICON_BTN, height: ICON_BTN, borderRadius: ICON_BTN / 2, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   menuName:    { fontFamily: FontFamily.bold, fontSize: 18, textAlign: "center", paddingHorizontal: 24, paddingBottom: 6 },
   menu:        { paddingHorizontal: 20, paddingTop: 10, gap: 12 },
 });

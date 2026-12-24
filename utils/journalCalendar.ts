@@ -28,8 +28,8 @@ export type PastPlan = (date: string) => "workout" | "rest" | null;
  * nothing active, rest once another was. Each run covers its first day to its
  * last (utils/programRuns.ts programRunViews: a finished run to the day it
  * finished, a shelved one to its last session, the one going on open-ended),
- * read on its own timeline; on a day two cover, the one begun later. A program
- * never made active plans nothing, and an earlier run from before runs were
+ * read on its own timeline; on a day two cover, the one begun or picked back
+ * up later (backOn). A program never made active plans nothing, and an earlier run from before runs were
  * kept has no schedule to read: their days fall through to the active
  * program, as before. The Journal's calendar and Home's both read it.
  */
@@ -39,12 +39,36 @@ export function pastPlanFrom(programs: readonly SavedProgram[], history: readonl
     .map(v => ({ start: v.startYMD, end: v.endYMD, program: v.program })));
   return date => {
     let hit: (typeof spans)[number] | null = null;
+    let hitFrom = "";
     for (const s of spans) {
-      if (s.start <= date && (s.end === null || date <= s.end) && (!hit || s.start > hit.start)) hit = s;
+      if (s.start > date || (s.end !== null && date > s.end)) continue;
+      const from = backOn(s, date);
+      if (!hit || from > hitFrom) {
+        hit = s;
+        hitFrom = from;
+      }
     }
     if (!hit) return null;
     return getWorkoutForDate(hit.program, date) ? "workout" : "rest";
   };
+}
+
+/**
+ * The day a run was last begun or picked back up by `date`: its start, or the
+ * day it came back from a hold (a resume, or a finished run carried on, which
+ * keeps its start and holds the days it was away). One carried on while
+ * another program was on its last week covered the same days: the other,
+ * finished the day it was let go, had begun later than the run's own start,
+ * so it took that day, the first back on the run carried on, and its own
+ * workout there read missed after Catch Up had held it (found by the solo
+ * flows, 2026-12-23).
+ */
+function backOn(span: { start: string; end: string | null; program: SavedProgram }, date: string): string {
+  let from = span.start;
+  for (const h of span.program.holds ?? []) {
+    if (h.from < h.to && h.to <= date && h.to > from && (span.end === null || h.to <= span.end)) from = h.to;
+  }
+  return from;
 }
 
 export type CalendarDay = { day: number; date: string; state: CalendarDayState };

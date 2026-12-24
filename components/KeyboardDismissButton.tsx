@@ -5,7 +5,8 @@
 // view); it positions itself absolutely and renders nothing when no keyboard is up.
 
 import { useEffect, useState } from "react";
-import { Keyboard, Platform, TouchableOpacity } from "react-native";
+import { Keyboard, Platform } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import Svg, { Path } from "react-native-svg";
 
 import { useTheme } from "../contexts/ThemeContext";
@@ -42,7 +43,7 @@ export default function KeyboardDismissButton({ onPress }: {
   if (kbHeight === 0 || Platform.OS !== "ios") return null;
 
   return (
-    <TouchableOpacity
+    <TouchableOpacity repeat
       onPress={onPress ?? (() => Keyboard.dismiss())}
       activeOpacity={0.75}
       accessibilityRole="button"

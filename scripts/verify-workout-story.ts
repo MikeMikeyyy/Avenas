@@ -77,9 +77,9 @@ eq(s.prs, [
   { kind: "reps", name: "Pull-Up", kg: 0, reps: 12, prevReps: 10 },
 ], "PRs: a heaviest against a real previous best, and a rep PR (as Home's card is earned)");
 eq(s.firsts.map(f => [f.name, f.best]), [["Lateral Raise", { kg: 12, reps: 12 }]], "a lift never logged before: a first, with its best set, never a PR");
-eq(s.records.map(r => [r.kind, r.name]), [["oneRepMax", "Barbell Bench Press"], ["bestSetVolume", "Barbell Bench Press"]],
-  "the quieter bests, after the PRs");
-eq(s.records[1].set, { kg: 90, reps: 8 }, "a Best Set keeps the set it was (weight × reps: 90 × 8 over 100 × 5)");
+eq(s.records.map(r => [r.kind, r.name]), [["bestSetVolume", "Barbell Bench Press"]],
+  "the quieter bests, after the PRs: a Best Set, never an Estimated 1RM (user request, 2026-12-23)");
+eq(s.records[0].set, { kg: 90, reps: 8 }, "a Best Set keeps the set it was (weight × reps: 90 × 8 over 100 × 5)");
 eq(s.exercises.map(e => [e.name, e.sets, e.mark ?? "", e.first ?? false]), [
   ["Barbell Bench Press", 3, "pr", false], ["Pull-Up", 1, "reps", false], ["Lateral Raise", 2, "", true], ["Overhead Press", 1, "", false],
 ], "each lift once (two places of one lift are one), in order, its mark; one with only warm-ups isn't there");
@@ -195,7 +195,8 @@ eq(prWords({ kind: "reps", name: "Plank", kg: 0, reps: 90, prevReps: 60, hold: t
   "a hold PR: seconds");
 eq(recordWords({ kind: "bestSetVolume", name: "Bench", kg: 500, prevKg: 487.5, set: { kg: 100, reps: 5 } }, true),
   { over: "Best set · Bench", value: "100 kg × 5", gain: "up 12.5 kg" }, "a Best Set: its set");
-eq(recordWords({ kind: "oneRepMax", name: "Bench", kg: 116.7, prevKg: 113.75 }, true).over, "Estimated 1RM · Bench", "an Estimated 1RM");
+eq(storyOf({ ...s, records: [{ kind: "oneRepMax", name: "Bench", kg: 116.7, prevKg: 113.75 }, ...s.records] })!.records, s.records,
+  "an Estimated 1RM an older build shared isn't shown");
 eq([recordsTitle({ ...s, prs: s.prs.slice(0, 1) }), recordsTitle(s), recordsTitle({ ...s, prs: [] }), recordsTitle({ ...s, prs: [], records: [] })],
   ["1 new PR", "2 new PRs", "New bests", "First times"], "the records page's title");
 eq([hasRecords(s), hasRecords({ ...s, prs: [], records: [], firsts: [] })], [true, false], "the records page only with something on it");
@@ -289,10 +290,8 @@ eq([rowOf(prRow({ kind: "weight", name: "Bench", kg: 100, prevKg: 97.5 }, true))
   ["medal", "Assisted Dip", "Rep PR at 20 kg help", "10 reps", "up from 8"],
   ["medal", "Plank", "Longest hold", "90 s", "up from 60 s"],
 ], "a PR's row: the trophy for weight (less help on an assisted lift), the medal for reps and holds");
-eq([rowOf(recordRow({ kind: "bestSetVolume", name: "Bench", kg: 500, prevKg: 487.5, set: { kg: 100, reps: 5 } }, true)),
-  rowOf(recordRow({ kind: "oneRepMax", name: "Bench", kg: 116.7, prevKg: 113.7 }, true))],
-[["best", "Bench", "Best set", "100 kg × 5", "▲ 12.5 kg"], ["best", "Bench", "Estimated 1RM", "117 kg", "▲ 3 kg"]],
-"another best's row: its set or its 1RM (an estimate, so whole), what it beat by");
+eq(rowOf(recordRow({ kind: "bestSetVolume", name: "Bench", kg: 500, prevKg: 487.5, set: { kg: 100, reps: 5 } }, true)),
+  ["best", "Bench", "Best set", "100 kg × 5", "▲ 12.5 kg"], "another best's row: its set, what it beat by");
 eq([rowOf(firstRow({ name: "Lateral Raise", best: { kg: 12, reps: 12 } }, true)), rowOf(firstRow({ name: "Stretch", best: null }, true))],
   [["first", "Lateral Raise", "First time logged", "12 kg × 12", "Your starting point"],
     ["first", "Stretch", "First time logged", "Done", "Your starting point"]], "a first's row");

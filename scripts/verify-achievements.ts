@@ -23,13 +23,16 @@ import {
   withMilestoneCardMoved,
   formatRepGain,
   formatRepPRLine,
+  formatRepPrBefore,
   formatRepSet,
+  repPrRowsOfWorkout,
 } from "../utils/achievements";
 import { NO_REP_BESTS, repBestsBefore, repBestsBeforeEach, repPrSets, repPrSetsOfWorkout, type RepSetInput } from "../utils/repPrs";
 import { computeSessionRecords } from "../utils/workoutSummary";
 import { exerciseIdentity } from "../utils/exerciseNames";
 import { isAssisted, isAssistedIdentity, noteAssistedCustoms } from "../utils/assisted";
 import { parseWeightToKg } from "../utils/units";
+import { fmtDayBefore } from "../utils/dates";
 
 let passed = 0;
 const failures: string[] = [];
@@ -597,6 +600,92 @@ const categories = (list: Achievement[]) => list.map(a => a.category);
     ["80 kg × 9", "25 reps", "60 s", "20 kg, 60 s"], "rep set: short, beside its record");
   eq([formatRepGain({ reps: 9, prevReps: 8 }), formatRepGain({ reps: 12, prevReps: 10 }), formatRepGain({ reps: 60, prevReps: 45, hold: true })],
     ["1 rep", "2 reps", "15 s"], "rep gain: by how much");
+}
+
+// ─── Why a set wears its medal (user request, 2026-12-23) ──────────────────
+// A workout's Achievements card, on its Journal page and on the Workout tab
+// once it's finished, lists every rep PR it set, each saying what it beat and
+// when that was last done (repPrRowsOfWorkout, formatRepPrBefore).
+{
+  // The words for when: from today, and from a day gone by.
+  const today = "2026-12-23";
+  eq(["2026-12-23", "2026-12-22", "2026-12-21", "2026-12-17", "2026-12-16", "2026-12-10", "2026-12-09", "2026-11-26", "2026-11-25", "2025-12-01"]
+    .map(d => fmtDayBefore(d, today, today)),
+  ["earlier today", "yesterday", "on Monday", "on Thursday", "last week", "last week", "2 weeks ago", "3 weeks ago", "on 25 Nov", "on 1 Dec 2025"],
+  "when, from today: in words for four weeks, then the date, its year when it isn't this one");
+  eq(["2026-11-10", "2026-11-09", "2026-11-07", "2026-11-03", "2026-10-27", "2026-10-01"].map(d => fmtDayBefore(d, "2026-11-10", today)),
+    ["earlier that day", "the day before", "3 days before", "the week before", "2 weeks before", "on 1 Oct"],
+    "when, from a day gone by: read from that day, so the Journal page reads right whenever it's opened");
+  eq([fmtDayBefore("2026-11-12", "2026-11-10", today), fmtDayBefore("bad", "2026-11-10", today), fmtDayBefore("2026-11-03", "", today)],
+    ["on 12 Nov", null, null], "when: a later day is its date, and no day no words");
+  eq(fmtDayBefore("2026-03-22", "2026-03-29", "2026-03-29"), "last week", "when: across a clock change it's still a week");
+
+  const day = (d: number) => `2026-10-${String(d).padStart(2, "0")}`;
+  const sess = (id: string, d: number, exercises: CompletedWorkout["exercises"]): CompletedWorkout =>
+    ({ id, date: day(d), completedAt: `${day(d)}T10:00:00.000Z`, workoutName: "Push", durationSeconds: 0, exercises });
+  const bench = (...sets: CompletedSet[]) => ex("Bench Press", sets);
+  const hold = (name: string, sets: CompletedSet[]) => ({ ...ex(name, sets), isIsometric: true as const });
+  const drop = (weight: string, reps: string): CompletedSet => ({ ...set(weight, reps), drop: true });
+  const whenOf = (w: CompletedWorkout, history: CompletedWorkout[]) =>
+    repPrRowsOfWorkout(w, history).map(r => [r.exerciseName, r.reps, r.prevReps, r.before]);
+  const lineOf = (w: CompletedWorkout, history: CompletedWorkout[], isKg = true, now = today) =>
+    repPrRowsOfWorkout(w, history).map(r => formatRepPrBefore(r, w.date, now, isKg));
+
+  // The last time the best it beat was done, never a lesser set since.
+  const a1 = sess("a1", 1, [bench(set("80", "8"))]);
+  const a2 = sess("a2", 8, [bench(set("80", "7"))]);
+  const pr = sess("a3", 15, [bench(set("80", "9"))]);
+  eq(whenOf(pr, [a1, a2, pr]), [["Bench Press", 9, 8, { date: day(1), weightKg: null }]],
+    "medal row: 80 × 9 beat the 8 done on the 1st, not last week's 7");
+  eq(lineOf(pr, [a1, a2, pr]), ["Up from 8 reps 2 weeks before"], "medal row: its line, from its own day");
+  eq(lineOf(pr, [a1, a2, pr], true, day(15)), ["Up from 8 reps 2 weeks ago"], "medal row: the same, on the day it was done");
+  const a2b = sess("a2b", 9, [bench(set("80", "8"))]);
+  eq(lineOf(pr, [a1, a2b, pr], true, day(15)), ["Up from 8 reps on Friday"], "medal row: the latest time it was done");
+  eq(whenOf(pr, [a1, a2b, pr, sess("later", 20, [bench(set("80", "8"))])])[0]?.[3], { date: day(9), weightKg: null },
+    "medal row: a session after it is never what it beat");
+
+  // A best at a heavier weight says which, or "8 reps" reads as the PR's weight's.
+  const h1 = sess("h1", 1, [bench(set("80", "7"), set("85", "8"))]);
+  eq(whenOf(pr, [h1, pr]), [["Bench Press", 9, 8, { date: day(1), weightKg: 85 }]], "medal row: its 8 was at 85");
+  eq(lineOf(pr, [h1, pr]), ["Up from 8 reps at 85 kg 2 weeks before"], "medal row: the heavier weight in its line");
+  eq(lineOf(pr, [h1, pr], false), ["Up from 8 reps at 187.4 lbs 2 weeks before"], "medal row: in pounds");
+  const h2 = sess("h2", 10, [bench(set("85", "8"), set("90", "8"))]);
+  eq(whenOf(pr, [a1, h2, pr])[0]?.[3], { date: day(1), weightKg: null },
+    "medal row: the best at its own weight, though one heavier is later");
+  eq(whenOf(pr, [h1, h2, pr])[0]?.[3], { date: day(10), weightKg: 85 }, "medal row: of the heavier, the latest, at the nearest weight");
+
+  // Its rules are the medal's: a drop set or a warm-up never set a best, a hold is in seconds.
+  const d1 = sess("d1", 8, [bench(set("80", "6"), drop("80", "10"), { type: "warmup", weight: "80", reps: "12", done: true })]);
+  eq(whenOf(pr, [a1, d1, pr])[0]?.[3], { date: day(1), weightKg: null }, "medal row: a drop set or a warm-up is never the best");
+  const p1 = sess("p1", 8, [hold("Plank", [set("", "45")])]);
+  const p2 = sess("p2", 15, [hold("Plank", [set("", "60")])]);
+  eq(lineOf(p2, [p1, p2]), ["Up from 45 s the week before"], "medal row: a hold's seconds");
+  const ap = (...sets: CompletedSet[]) => ex("Assisted Pull-Up", sets);
+  const as1 = sess("as1", 1, [ap(set("20", "7"))]);
+  const as2 = sess("as2", 8, [ap(set("15", "8"))]);
+  const asPr = sess("as3", 15, [ap(set("20", "9"))]);
+  eq(lineOf(asPr, [as1, as2, asPr]), ["Up from 8 reps with 15 kg assistance the week before"], "medal row: assisted, its best at less help");
+  eq(lineOf(asPr, [as1, sess("as2b", 8, [ap(set("0", "8"))]), asPr]), ["Up from 8 reps with no assistance the week before"],
+    "medal row: assisted, its best with none");
+
+  // Every medal the cards wear, a weight PR's session's too, where Home's card has none.
+  const both = sess("b1", 15, [bench(set("80", "9"), set("102.5", "2")), hold("Plank", [set("", "60")])]);
+  const withPrior = [a1, sess("b0", 2, [bench(set("100", "3"))]), p1, both];
+  eq(categories(detectWorkoutAchievements(both, withPrior.slice(0, 3), EMPTY_ACHIEVEMENTS, NOW)), ["pr"],
+    "medal row: Home's card is still the weight PR's alone");
+  eq(repPrRowsOfWorkout(both, withPrior).map(r => r.exerciseName), ["Bench Press", "Plank"],
+    "medal row: but the page lists every rep PR, in the session's order");
+  for (const w of [pr, both, p2, asPr]) {
+    const history = [a1, a2, h1, p1, as1, as2, w];
+    const worn = repPrSetsOfWorkout(w, history);
+    const rows = repPrRowsOfWorkout(w, history).map(r => r.exerciseName);
+    eq(rows, w.exercises.filter((e, i) => worn[i].some(Boolean)).map(e => e.name), `medal row: one for each medal on ${w.id}'s cards`);
+    const card = detectWorkoutAchievements(w, history.filter(x => x !== w), EMPTY_ACHIEVEMENTS, NOW).find(a => a.category === "reps");
+    if (card?.category === "reps") {
+      eq(repPrRowsOfWorkout(w, history).map(({ before: _b, ...r }) => r), card.repPrs, `medal row: Home's rep card's own on ${w.id}`);
+    }
+  }
+  eq(repPrRowsOfWorkout({ ...pr, completedAt: "not a date" }, [a1, pr]), [], "medal row: no readable time, nothing before it");
 }
 
 if (failures.length > 0) {

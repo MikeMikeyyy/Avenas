@@ -71,7 +71,7 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import {
-  Animated, Pressable, StyleSheet, View,
+  Animated, StyleSheet, View,
   type AccessibilityRole, type AccessibilityState, type StyleProp, type ViewStyle,
 } from "react-native";
 import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
@@ -79,6 +79,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 
 import BounceButton from "./BounceButton";
+import { Pressable } from "./Touchables";
 import { APP_DARK, APP_LIGHT, ICON_GRADIENT, OFF_FILL, fillInk, greenButton, offFill } from "../constants/theme";
 import { PILL_H_XS, haloGlow, pillGlow } from "../constants/buttons";
 import { alertOffline, useOffline } from "../contexts/ConnectivityContext";
@@ -95,9 +96,13 @@ export const GlassWaits = createContext(0);
 
 /** The surface alone: inside GlassButton, and for a control that only shows
  *  something (the Workout page's running clock, the timer's mode switch). */
-export function GlassSurface({ tint, interactive = false, shown, dissolve = true, style, solidStyle, children }: {
+export function GlassSurface({ tint, clear = false, interactive = false, shown, dissolve = true, style, solidStyle, children }: {
   /** Coloured glass, and the solid surface's fill. */
   tint?: string;
+  /** Apple's clear glass, the page showing through it more, in place of the
+   *  regular frosted one (GlassButton's `clear`). Below iOS 26 it changes
+   *  nothing. */
+  clear?: boolean;
   /** Swells and lights under a finger. Only a button's. */
   interactive?: boolean;
   /** For glass that comes and goes (the builder's pinned day name): false
@@ -124,8 +129,8 @@ export function GlassSurface({ tint, interactive = false, shown, dissolve = true
     // which the glass takes natively (cornerConfiguration), not a clip.
     return (
       <GlassView
-        glassEffectStyle={shown === undefined ? "regular" : {
-          style: shown ? "regular" : "none",
+        glassEffectStyle={shown === undefined ? (clear ? "clear" : "regular") : {
+          style: shown ? (clear ? "clear" : "regular") : "none",
           animate: dissolve !== false,
           ...(typeof dissolve === "number" ? { animationDuration: dissolve / 1000 } : null),
         }}
@@ -160,11 +165,13 @@ export function GreenFill({ radius, style }: { radius: number; style?: StyleProp
 }
 
 /** A green button's surface: its colours, behind clear glass where there's
- *  glass to be had. Or, with `under`, that colour in their place. */
-function BrandSurface({ glass, under, radius, interactive, dim, shown, dissolve, fade, style, solidStyle, children }: {
+ *  glass to be had. Or, with `under`, that colour in their place, or with
+ *  `colors`, those two (GlassButton's). */
+function BrandSurface({ glass, under, colors, radius, interactive, dim, shown, dissolve, fade, style, solidStyle, children }: {
   /** False: its colours alone. */
   glass: boolean;
   under?: string;
+  colors?: readonly [string, string];
   radius: number;
   interactive: boolean;
   /** It can't be used now: its colours fade too, as they aren't the glass. */
@@ -189,7 +196,17 @@ function BrandSurface({ glass, under, radius, interactive, dim, shown, dissolve,
 
   const colours = under
     ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, backgroundColor: under }, dim && styles.dim]} />
-    : <GreenFill radius={radius} style={dim && styles.dim} />;
+    : colors
+      ? (
+        <LinearGradient
+          pointerEvents="none"
+          colors={colors}
+          start={COLORS_FROM}
+          end={COLORS_TO}
+          style={[StyleSheet.absoluteFill, { borderRadius: radius }, dim && styles.dim]}
+        />
+      )
+      : <GreenFill radius={radius} style={dim && styles.dim} />;
   if (!glass) return <View style={[style, solidStyle]}>{colours}{children}</View>;
   const { width } = StyleSheet.flatten(style) ?? {};
   const on = !waiting && shown !== false;
@@ -212,9 +229,13 @@ function BrandSurface({ glass, under, radius, interactive, dim, shown, dissolve,
   );
 }
 
+/** `colors` runs corner to corner, as a chat's sent bubbles do. */
+const COLORS_FROM = { x: 0, y: 0 };
+const COLORS_TO = { x: 1, y: 1 };
+
 export default function GlassButton({
-  onPress, tint, under, brand = false, flat = false, pill = false, grow = false, size = PILL_H_XS, radius = size / 2, disabled = false, inert = false, needsConnection = false,
-  fill = false, still = false, ghost = false, shown, dissolve, fade,
+  onPress, tint, under, colors, clear = false, brand = false, flat = false, pill = false, grow = false, size = PILL_H_XS, radius = size / 2, disabled = false, inert = false, needsConnection = false,
+  fill = false, still = false, ghost = false, shown, dissolve, fade, repeat = false,
   style, contentStyle, solidStyle, badge, children,
   accessibilityLabel, accessibilityRole = "button", accessibilityState,
 }: {
@@ -224,6 +245,17 @@ export default function GlassButton({
    *  the grey buttons on the workout bar, beside its green Skip, and the
    *  timer's white and slate ones. Below iOS 26 it's the solid button's fill. Never with `brand` or `fill`. */
   under?: string;
+  /** A plain button in Apple's clear glass, the page showing through it, where
+   *  the regular glass is frosted: a quiet button among a page's own (My
+   *  Trainers' Remove a trainer and its Done, Connect's Copy and Share; user
+   *  request, 2026-12-23). Below iOS 26 it's the solid button as ever. Never
+   *  with `brand`, `under` or `tint`. */
+  clear?: boolean;
+  /** Two colours, corner to corner, behind clear glass, as `brand` lays its
+   *  green: a chat's send in the thread's own colours (its sent bubbles',
+   *  sentGradient; user request, 2026-12-23). Below iOS 26 the gradient with
+   *  its glow in the second. Never with `brand`, `under`, `tint` or `fill`. */
+  colors?: readonly [string, string];
   /** The app's green button, in the app icon's green and light blue (above).
    *  Never with `fill`. Its glow below iOS 26 is its own, unless `solidStyle`
    *  gives it another. */
@@ -275,6 +307,11 @@ export default function GlassButton({
    *  round it: its glass goes with `shown`, what's on it by the caller. Glass
    *  only, the solid one being the caller's to fade whole. */
   fade?: Animated.Value;
+  /** A tap made several times in a row in place (Focus Mode's ‹ ›): a run of
+   *  them all land, where every other tap holds every button for a moment
+   *  (one tap at a time, utils/tapGate.ts). Never on one that opens, pushes,
+   *  asks or saves, or whose tap moves what's under the finger. */
+  repeat?: boolean;
   /** Where the button sits: absolute placement, margins, a flex share. */
   style?: StyleProp<ViewStyle>;
   /** Lays out what's on it: a pill's padding, the row's gap, a minimum width. */
@@ -295,14 +332,16 @@ export default function GlassButton({
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const glass = GLASS && !(brand && flat);
-  const glow = greenButton(isDark).glow;
+  // Two colours behind the glass: the green's, or the caller's.
+  const graded = brand || !!colors;
+  const glow = colors ? colors[1] : greenButton(isDark).glow;
   // Filled under its gradient too, so iOS can work its glow out from the shape.
-  const solid = brand
+  const solid = graded
     ? [{ backgroundColor: glow }, pill ? pillGlow(glow, 0.4, isDark) : haloGlow(glow, 0.5, 8, isDark), solidStyle]
     : solidStyle;
   const blocked = needsConnection && offline;
   const off = disabled || blocked;
-  const colour = brand ? glow : tint;
+  const colour = graded ? glow : tint;
   const inked = typeof children === "function";
   const face = inked ? children(colour ? fillInk(colour, isDark, off) : off ? t.ts : t.tp) : children;
   // Off, what it's filled with fades and what's on it doesn't. Glass with no
@@ -340,12 +379,12 @@ export default function GlassButton({
     const extras = faded ? null : [solid, disabled && styles.dim];
     const drawn = (
       <>
-        {brand ? (
-          <BrandSurface glass={false} radius={radius} interactive={false} dim={faded} style={shape} solidStyle={extras}>
+        {graded ? (
+          <BrandSurface glass={false} colors={colors} radius={radius} interactive={false} dim={faded} style={shape} solidStyle={extras}>
             <View style={[content, contentStyle]}>{face}</View>
           </BrandSurface>
         ) : (
-          <GlassSurface tint={surfaceTint} shown={shown} dissolve={dissolve} style={shape} solidStyle={extras}>
+          <GlassSurface clear={clear} tint={surfaceTint} shown={shown} dissolve={dissolve} style={shape} solidStyle={extras}>
             <View style={[content, contentStyle]}>{face}</View>
           </GlassSurface>
         )}
@@ -357,6 +396,7 @@ export default function GlassButton({
         onPress={disabled || inert ? undefined : onPress}
         style={style}
         needsConnection={needsConnection}
+        repeat={repeat}
         accessibilityLabel={accessibilityLabel}
         accessibilityRole={accessibilityRole}
         accessibilityState={disabled || inert ? { ...accessibilityState, disabled: true } : accessibilityState}
@@ -369,6 +409,9 @@ export default function GlassButton({
 
   return (
     <Pressable
+      // One tap at a time (utils/tapGate.ts): a quick second tap here or on any
+      // other button does nothing, no haptic either.
+      repeat={repeat}
       onPress={() => {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         if (blocked) { alertOffline(); return; }
@@ -381,10 +424,11 @@ export default function GlassButton({
       accessibilityState={disabled || inert || blocked ? { ...accessibilityState, disabled: true } : accessibilityState}
       accessibilityHint={blocked ? "Needs a connection" : undefined}
     >
-      {brand || (under && glass) ? (
+      {graded || (under && glass) ? (
         <BrandSurface
           glass={glass}
-          under={brand ? undefined : under}
+          under={graded ? undefined : under}
+          colors={colors}
           radius={radius}
           interactive={!disabled && !inert && !still}
           dim={off}
@@ -398,6 +442,7 @@ export default function GlassButton({
         </BrandSurface>
       ) : (
         <GlassSurface
+          clear={clear}
           tint={surfaceTint}
           shown={shown}
           dissolve={dissolve}

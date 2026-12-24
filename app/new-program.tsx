@@ -5,18 +5,18 @@ import {
   View,
   Text,
   StyleSheet,
-  TextInput,
-  TouchableOpacity,
   Modal,
   Alert,
   Platform,
   Keyboard,
   Animated,
-  Pressable,
+  ScrollView,
+  useWindowDimensions,
   type GestureResponderEvent,
   type ScrollViewInstance,
   type TextInputInstance,
 } from "react-native";
+import { TouchableOpacity, Pressable, TextInput } from "../components/Touchables";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../constants/floatingBars";
 import { useFloatingBarsReach, usePinnedLift } from "../hooks/useFloatingBars";
@@ -28,7 +28,7 @@ import { Ionicons } from "@expo/vector-icons";
 import Svg, { Path } from "react-native-svg";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { APP_LIGHT, APP_DARK, FontFamily, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_DARK, NEU_BG, NEU_BG_DARK, PAUSED_ORANGE, WARMUP_ORANGE, accentTextColor, dangerTextColor, dropTextColor, tipFill, ON_FILL } from "../constants/theme";
-import { cardButton, CARD_BUTTON_BORDER, glowOpacity, pill, PILL_H_CHIP, PILL_H_SM, PILL_RADIUS, PILL_SHADOW, setInputSurface, PILL_H_XS } from "../constants/buttons";
+import { cardButton, CARD_BUTTON_BORDER, glowOpacity, pill, PILL_H_CHIP, PILL_H_SM, PILL_SHADOW, setInputSurface, PILL_H_XS } from "../constants/buttons";
 import { CUSTOM_KEY, type CarriedExercise, type CustomExercise } from "../constants/exercises";
 import { PROGRAMS_KEY, CYCLE_COACHMARK_KEY, WORKOUTS_COACHMARK_KEY, WARMUP_TIP_KEY, WORKOUT_DAY_OVERRIDE_KEY, WORKOUT_HISTORY_KEY, NEW_PROGRAM_DRAFT_KEY, type CompletedWorkout, type SavedProgram, type Exercise, type ProgramSet, type WorkoutMap, getCurrentWeek, normaliseSets, programFinishDate } from "../constants/programs";
 import { SAVED_WORKOUTS_MAX } from "../utils/savedWorkouts";
@@ -55,10 +55,12 @@ import { useOffline } from "../contexts/ConnectivityContext";
 import NeuCard from "../components/NeuCard";
 import BounceButton from "../components/BounceButton";
 import GlassButton, { GLASS, GlassSurface } from "../components/GlassButton";
+import GlassOrb from "../components/GlassOrb";
 import { ShrinkingSummaryPill } from "../components/ProgramActionFabs";
 import AuroraBackdrop from "../components/AuroraBackdrop";
 import ExercisePicker from "../components/ExercisePicker";
-import CollapsibleCard from "../components/CollapsibleCard";
+import CollapsibleCard, { CARD_FADE_MS } from "../components/CollapsibleCard";
+import DayTypeToggle, { DayTypePicture } from "../components/DayTypeToggle";
 import SupersetLink from "../components/SupersetLink";
 import ExpandReveal, { REVEAL_HEIGHT_MS, useReveal } from "../components/ExpandReveal";
 import NumberBadge from "../components/NumberBadge";
@@ -69,7 +71,6 @@ import ProgramExerciseSheet, { formatRest } from "../components/ProgramExerciseS
 import SimpleSheet from "../components/trainer/SimpleSheet";
 import { useSheetStep } from "../components/SheetSteps";
 import { GuideBody, GuideDemo, GuideGotIt, GuideOverlay, GuideTitle } from "../components/GuideCard";
-import DumbbellIcon from "../components/DumbbellIcon";
 import PenIcon from "../components/PenIcon";
 import ExerciseImage from "../components/ExerciseImage";
 import { useTheme } from "../contexts/ThemeContext";
@@ -83,19 +84,21 @@ import { formatStoredDate, todayYMD } from "../utils/dates";
 import { exerciseIdByName } from "../utils/exerciseLookup";
 import { musclesForExercise } from "../utils/muscleGroups";
 import { carriedIn, customIdentity, exerciseSummaryParams, knownCustomExercises, stampCustomDetails } from "../utils/customExerciseDetails";
+import { swapClears, swapInProgram } from "../utils/exerciseSwap";
 import { loadCarriedExercises } from "../lib/exerciseMedia";
 import { arrangeTrainingDays, canonicalizeWorkouts, dayLabel, forkChangedDayIds, normalizeDayIds, parseDayKey, readsAsRest, reorderCycleSlots, REST_NAME_TAKEN, trainingDayKeys, trainingDayName, type CycleSlots } from "../utils/programDays";
 import { fillDownRows } from "../utils/setRows";
 import {
-  badgeAfterTap, badgeInWords, dropSetCount, effortTargetOf, effortTargetText, isDropSet, isFailureSet, kindOf, prescribesDrop, setLabels, withBadgeTapped,
-  withDropSetAdded, withEffortTarget, withoutDropSets, withStraightSetAdded,
+  badgeAfterTap, badgeInWords, effortTargetOf, effortTargetText, isDropSet, isFailureSet, prescribesDrop, setLabels, withBadgeTapped,
+  withEffortTarget, withoutDropSets, withStraightSetAdded,
 } from "../utils/setMarks";
 import { useSetLogging } from "../hooks/useSetLogging";
+import { useKeyboardFirst } from "../hooks/useKeyboardFirst";
 import { DEFAULT_SET_LOGGING, type SetLogging } from "../utils/setLoggingStore";
 
 import { cleanSupersets, joinSuperset, leaveSuperset, moveKeepingSupersets, runOf, supersetChoicesFor, supersetLines, supersetPlaces } from "../utils/supersets";
 import { alertMessage } from "../utils/errors";
-import { exerciseIdentity, sameExercise } from "../utils/exerciseNames";
+import { exerciseIdentity } from "../utils/exerciseNames";
 import { newlyDeleted, withCurrentCustomNames, withoutCustomExercise } from "../utils/customExercises";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 
@@ -120,6 +123,18 @@ const PIN_CHEVRON_GAP = 6;
 
 // The gap between the floating + and Create Program under it (create mode).
 const PLUS_ABOVE_CREATE = 12;
+
+// The slide between Setup and Workouts: a spring with no bounce, at about the
+// pace of iOS's own push. A spring, never a timing: a timing goes by the clock,
+// so with the phone busy drawing a page as it began, it was over by its first
+// frame and the page changed at once (user report, 2026-12-23: "it still
+// instantly switches page rather than a swipe across and back"). A spring
+// moves at most a frame's worth each frame, so it slides however it began.
+const PANE_SLIDE = { damping: 26, stiffness: 170, mass: 1, overshootClamping: true } as const;
+// When Workouts is put up behind Setup: once the page has come in and the
+// program's been read. The first Next then slides at once, never waiting on
+// every card being drawn.
+const WORKOUTS_EARLY_MS = 700;
 
 // Dev-only warning helper. Compiled out of release builds via `__DEV__`.
 function warnStorage(op: string, key: string, err: unknown) {
@@ -322,6 +337,9 @@ interface ExerciseRowProps {
   onOpenOptions: (day: string, id: string) => void;
   onEditExercise: (day: string, id: string) => void;
   onInputFocus: (nextFn: (() => void) | null, prevFn: (() => void) | null) => void;
+  /** Its card is being removed, fading as it goes (CollapsibleCard): its
+   *  glass dissolves meanwhile. */
+  collapsing?: boolean;
   /** Lowercased exercise name → custom photo URI, for custom exercises. */
   customImageById: Record<string, string>;
   /** The warm-up tip under this exercise's sets, open or folding away: the
@@ -393,7 +411,7 @@ function WeightSetInput({
 // exercise's row, not every row in the day. All function props are stable, and
 // updateExerciseSets preserves the identity of untouched Exercise objects, so
 // the shallow compare bails for every row except the one being edited.
-const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExercises, isDark, onUpdateExercise, onUpdateExerciseSets, onOpenOptions, onEditExercise, onInputFocus, customImageById, warmupTip, onWarmupTipDone, restInRound = false }: ExerciseRowProps) {
+const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExercises, isDark, onUpdateExercise, onUpdateExerciseSets, onOpenOptions, onEditExercise, onInputFocus, customImageById, warmupTip, onWarmupTipDone, restInRound = false, collapsing = false }: ExerciseRowProps) {
   const router = useRouter();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const { isKg } = useUnit();
@@ -645,7 +663,7 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
           >
             {/* Set type badge */}
             <View style={styles.exSetBadgeCol}>
-              <TouchableOpacity
+              <TouchableOpacity repeat
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                   // A working set to W, W to a set to failure (F), F to a drop
@@ -747,44 +765,69 @@ const ExerciseRow = memo(function ExerciseRow({ day, exercise, exIndex, totalExe
 
       {warmupTip && <WarmupTip open={warmupTip === "open"} isDark={isDark} drops={drops} onDone={onWarmupTipDone} />}
 
-      {/* Add / Remove row */}
+      {/* Add / Remove row: glass over the card's button colour, as the notes
+          box's Reuse and Undo are (user request, 2026-12-23: "the remove set
+          and add set buttons are not glass"); below iOS 26 the card's button
+          as before. The card fades as it's removed (CollapsibleCard), and
+          glass under a fade draws wrongly, so its glass dissolves in the same
+          time. */}
       <View style={[styles.exAddRemoveRow, { borderTopColor: divider }]}>
-        <BounceButton
+        <GlassButton
+          pill
+          size={ADD_REMOVE_H}
+          under={t.cardCtrl}
+          solidStyle={cardButton(t)}
+          shown={GLASS ? !collapsing : undefined}
+          dissolve={CARD_FADE_MS}
+          disabled={sets.length <= 1}
           onPress={startRemoveSet}
-          style={{ opacity: sets.length <= 1 ? 0.35 : 1, flex: 1, marginRight: 6 }}
+          style={styles.exRemoveWrap}
+          contentStyle={styles.exAddRemoveBtn}
+          accessibilityLabel="Remove set"
         >
-          <View style={[styles.exAddRemoveBtn, cardButton(t)]}>
-            <Ionicons name="remove" size={14} color={t.ts} />
-            <Text style={[styles.exAddRemoveText, { color: t.ts }]}>Remove Set</Text>
-          </View>
-        </BounceButton>
-        <BounceButton
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            // Duplicate the last straight set's targets so a typed value
-            // carries into new sets (never a warm-up's or a drop set's), put
-            // before the drop set the exercise ends with (utils/setMarks.ts
-            // withStraightSetAdded).
-            onUpdateSets(withStraightSetAdded(sets));
-          }}
-          style={{ flex: 1, marginLeft: 6 }}
+          <Ionicons name="remove" size={14} color={t.ts} />
+          <Text style={[styles.exAddRemoveText, { color: t.ts }]}>Remove Set</Text>
+        </GlassButton>
+        <GlassButton
+          pill
+          size={ADD_REMOVE_H}
+          under={t.cardCtrl}
+          solidStyle={cardButton(t)}
+          shown={GLASS ? !collapsing : undefined}
+          dissolve={CARD_FADE_MS}
+          // Duplicate the last straight set's targets so a typed value carries
+          // into new sets (never a warm-up's or a drop set's), put before the
+          // drop set the exercise ends with (utils/setMarks.ts
+          // withStraightSetAdded).
+          onPress={() => onUpdateSets(withStraightSetAdded(sets))}
+          style={styles.exAddWrap}
+          contentStyle={styles.exAddRemoveBtn}
+          accessibilityLabel="Add set"
         >
-          {/* The card's button with GREEN text, not a green fill: the summary
-              FAB and the add-exercise button on this screen are both solid
-              green, and a third would leave nothing reading as the primary
-              action. */}
-          <View style={[styles.exAddRemoveBtn, cardButton(t)]}>
-            <Ionicons name="add" size={14} color={ACCT} />
-            <Text style={[styles.exAddRemoveText, { color: ACCT }]}>Add Set</Text>
-          </View>
-        </BounceButton>
+          {/* GREEN words, not a green fill: the summary FAB and the
+              add-exercise button on this screen are both green, and a third
+              would leave nothing reading as the primary action. */}
+          <Ionicons name="add" size={14} color={accentTextColor(isDark)} />
+          <Text style={[styles.exAddRemoveText, { color: accentTextColor(isDark) }]}>Add Set</Text>
+        </GlassButton>
       </View>
 
     </View>
   );
 });
 
+/** How much of the green buttons' green is behind From Other Programs' glass
+ *  (user pick A, 2026-12-23). */
+const REUSE_BRAND_STRENGTH = 0.8;
+
+/** Add Set and Remove Set's height: as they were, 10pt above and below their
+ *  13pt words. */
+const ADD_REMOVE_H = 38;
+
 // ─── Stepper ──────────────────────────────────────────────────────────────────
+
+/** A stepper's − and +. */
+const STEP_BTN = 36;
 
 function Stepper({
   label, value, onDecrement, onIncrement, isDark, atMin = false,
@@ -800,13 +843,31 @@ function Stepper({
       <View style={styles.stepperInner}>
         <Text style={[styles.fieldLabel, { color: t.ts }]}>{label}</Text>
         <View style={styles.stepperControls}>
-          <TouchableOpacity onPress={onDecrement} style={[styles.stepBtn, atMin && styles.stepBtnAtMin]} activeOpacity={0.7} accessibilityLabel={`Fewer ${label.toLowerCase()}`} accessibilityState={{ disabled: atMin }}>
-            <Ionicons name="remove" size={18} color={t.tp} />
-          </TouchableOpacity>
+          {/* Round glass buttons on the card, as Add Set is (user request,
+              2026-12-23); the solid ones below iOS 26 cardButton's. At its
+              lowest the minus is off, its icon faded, never its glass. */}
+          <GlassButton
+            repeat
+            size={STEP_BTN}
+            under={t.cardCtrl}
+            solidStyle={cardButton(t)}
+            disabled={atMin}
+            onPress={onDecrement}
+            accessibilityLabel={`Fewer ${label.toLowerCase()}`}
+          >
+            {ink => <Ionicons name="remove" size={18} color={ink} />}
+          </GlassButton>
           <Text style={[styles.stepValue, { color: t.tp }]}>{value}</Text>
-          <TouchableOpacity onPress={onIncrement} style={styles.stepBtn} activeOpacity={0.7}>
-            <Ionicons name="add" size={18} color={t.tp} />
-          </TouchableOpacity>
+          <GlassButton
+            repeat
+            size={STEP_BTN}
+            under={t.cardCtrl}
+            solidStyle={cardButton(t)}
+            onPress={onIncrement}
+            accessibilityLabel={`More ${label.toLowerCase()}`}
+          >
+            {ink => <Ionicons name="add" size={18} color={ink} />}
+          </GlassButton>
         </View>
       </View>
     </NeuCard>
@@ -814,6 +875,57 @@ function Stepper({
 }
 
 // ─── Step Indicator ───────────────────────────────────────────────────────────
+
+/** A step's dot: glass on iOS 26 (user request and pick A, 2026-12-23, of
+ *  four tried on the phone: "Not sure what colour"): a step reached is the
+ *  green buttons' green to light blue behind clear glass, its number white;
+ *  one not reached yet grey behind the same glass. Not picked: mint glass with
+ *  a green number (B), clear glass with a green number (C), the app's green
+ *  behind glass (D). Below iOS 26, the solid dot it was. Never faded by its
+ *  opacity: a step not open yet fades its number alone. */
+function StepDot({ n, reached, off, isDark, muted, divider, rim }: {
+  n: 1 | 2;
+  /** On it, or past it: in the colour. */
+  reached: boolean;
+  /** Can't be gone to yet. */
+  off: boolean;
+  isDark: boolean;
+  muted: string;
+  divider: string;
+  rim: string;
+}) {
+  if (!GLASS) {
+    return (
+      <View style={[styles.stepDot, reached ? {
+        backgroundColor: ACCT,
+        borderColor: rim,
+        shadowColor: ACCT,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: glowOpacity(0.55, isDark),
+        shadowRadius: 8,
+      } : { backgroundColor: divider, borderColor: rim }]}>
+        <Text style={[styles.stepDotText, { color: reached ? ON_FILL : muted }]}>{n}</Text>
+      </View>
+    );
+  }
+  // Reached: GlassOrb's own green to light blue (brand). Not yet: grey, no glow.
+  return (
+    <GlassOrb
+      size={STEP_DOT}
+      color={ACCT}
+      fill={divider}
+      brand={reached}
+      colors={reached ? undefined : [divider, divider]}
+      glow={reached ? undefined : null}
+      dimmed={off}
+    >
+      <Text style={[styles.stepDotText, { color: reached ? ON_FILL : muted }]}>{n}</Text>
+    </GlassOrb>
+  );
+}
+
+/** A step dot's size. */
+const STEP_DOT = 28;
 
 function StepIndicator({ step, isDark, canStep2, onStepPress }: {
   step: 1 | 2;
@@ -837,35 +949,18 @@ function StepIndicator({ step, isDark, canStep2, onStepPress }: {
       <View style={[styles.stepLine, { backgroundColor: step === 2 ? t.tp : divider }]} />
       <View style={styles.stepIndicatorRow}>
         <BounceButton style={styles.stepItem} onPress={() => onStepPress(1)} accessibilityLabel="Go to setup" accessibilityRole="button">
-          <View style={[styles.stepDot, {
-            backgroundColor: ACCT,
-            borderColor: rim,
-            shadowColor: ACCT,
-            shadowOffset: { width: 0, height: 3 },
-            shadowOpacity: glowOpacity(0.55, isDark),
-            shadowRadius: 8,
-          }]}>
-            <Text style={styles.stepDotText}>1</Text>
-          </View>
+          <StepDot n={1} reached off={false} isDark={isDark} muted={muted} divider={divider} rim={rim} />
           <Text style={[styles.stepDotLabel, { color: accent }]}>Setup</Text>
         </BounceButton>
         <BounceButton
-          style={[styles.stepItem, !canStep2 && { opacity: 0.4 }]}
+          // Off, its words fade and its dot's number, never the dot's glass.
+          style={[styles.stepItem, !canStep2 && !GLASS && { opacity: 0.4 }]}
           onPress={() => canStep2 && onStepPress(2)}
           accessibilityLabel="Go to workouts"
           accessibilityRole="button"
         >
-          <View style={[styles.stepDot, step === 2 ? {
-            backgroundColor: ACCT,
-            borderColor: rim,
-            shadowColor: ACCT,
-            shadowOffset: { width: 0, height: 3 },
-            shadowOpacity: glowOpacity(0.55, isDark),
-            shadowRadius: 8,
-          } : { backgroundColor: divider, borderColor: rim }]}>
-            <Text style={[styles.stepDotText, { color: step === 2 ? "#fff" : muted }]}>2</Text>
-          </View>
-          <Text style={[styles.stepDotLabel, { color: step === 2 ? accent : muted }]}>Workouts</Text>
+          <StepDot n={2} reached={step === 2} off={!canStep2 && GLASS} isDark={isDark} muted={muted} divider={divider} rim={rim} />
+          <Text style={[styles.stepDotLabel, { color: step === 2 ? accent : muted }, !canStep2 && GLASS && { opacity: 0.4 }]}>Workouts</Text>
         </BounceButton>
       </View>
     </View>
@@ -877,12 +972,12 @@ function StepIndicator({ step, isDark, canStep2, onStepPress }: {
  *  of another program. Outlines both, the bookmark as on Save Workout (user
  *  decision, 2026-11-22: a filled bookmark beside the outline layers looked
  *  out of place). */
-function FromMark({ kind, isDark, size = 13, label }: { kind: "saved" | "program"; isDark: boolean; size?: number; label?: string }) {
+function FromMark({ kind, isDark, size = 13, label, color }: { kind: "saved" | "program"; isDark: boolean; size?: number; label?: string; color?: string }) {
   return (
     <Ionicons
       name={kind === "saved" ? "bookmark-outline" : "layers-outline"}
       size={size}
-      color={accentTextColor(isDark)}
+      color={color ?? accentTextColor(isDark)}
       accessibilityLabel={label}
     />
   );
@@ -994,9 +1089,19 @@ function Step1({
   const reuseRow = (from: ReuseStep, title: string, sub: string, lined: boolean) => (
     <BounceButton key={from} onPress={() => onReuse(from)} accessibilityRole="button" accessibilityLabel={`${title}. ${sub}`}>
       <View style={[styles.reuseRow, lined && { borderTopWidth: 1, borderTopColor: t.div }]}>
-        <View style={[styles.reuseIcon, { backgroundColor: `${ACCT}24` }]}>
-          <FromMark kind={from === "saved" ? "saved" : "program"} size={18} isDark={isDark} />
-        </View>
+        {/* Glass on iOS 26 (components/GlassOrb.tsx): From Other Programs in
+            the green buttons' green to light blue, its icon white (user
+            request, 2026-12-23: "our blue/green glass"), at 80% so the glass
+            reads clearer (pick A of 100, 80, 65 and 50%, "a little clearer"),
+            From Saved Workouts the green. */}
+        <GlassOrb size={36} color={ACCT} fill={`${ACCT}24`} brand={from === "programs"} strength={REUSE_BRAND_STRENGTH}>
+          <FromMark
+            kind={from === "saved" ? "saved" : "program"}
+            size={18}
+            isDark={isDark}
+            color={from === "programs" && GLASS ? ON_FILL : undefined}
+          />
+        </GlassOrb>
         <View style={styles.reuseText}>
           <Text style={[styles.reuseTitle, { color: t.tp }]}>{title}</Text>
           <Text style={[styles.reuseSub, { color: t.ts }]}>{sub}</Text>
@@ -1119,25 +1224,13 @@ function Step1({
                     <Text style={[styles.restLabel, { color: t.ts }]}>Rest</Text>
                   )}
                 </View>
-                <TouchableOpacity
+                <DayTypeToggle
+                  training={isTraining}
                   onPress={() => onToggleDay(i)}
-                  style={[styles.togglePill, isTraining ? {
-                    backgroundColor: ACCT,
-                    shadowColor: ACCT,
-                    shadowOffset: { width: 0, height: 3 },
-                    shadowOpacity: glowOpacity(0.5, isDark),
-                    shadowRadius: 8,
-                  } : { backgroundColor: divider }]}
-                  activeOpacity={0.7}
-                >
-                  {isTraining
-                    ? <DumbbellIcon size={13} color="#fff" />
-                    : <Ionicons name="moon-outline" size={13} color={t.ts} />
-                  }
-                  <Text style={[styles.togglePillText, { color: isTraining ? "#fff" : t.ts }]}>
-                    {isTraining ? "Training" : "Rest"}
-                  </Text>
-                </TouchableOpacity>
+                  restFill={divider}
+                  gone={cycleCollapsingIdx === i}
+                  arriving={expandingIdx === i}
+                />
               </View>
               </CollapsibleCard>
               </Reanimated.View>
@@ -1629,6 +1722,7 @@ const DayCard = memo(function DayCard({
                   warmupTip={i === 0 ? warmupTip : null}
                   onWarmupTipDone={onWarmupTipDone}
                   restInRound={place === "first" || place === "middle"}
+                  collapsing={collapsingIds.has(ex.id)}
                 />
               </NeuCard>
             );
@@ -1806,6 +1900,25 @@ export default function NewProgramScreen() {
   }, [isReviewMode, isSharedEditMode, sharedId, loadReviewEntry]);
 
   const [step, setStep] = useState<1 | 2>(1);
+  // Setup and Workouts are two pages side by side, and a change of step
+  // slides from one to the other (user request, 2026-12-23: "I want to make it
+  // slide back and forth rather than an instant switch"): 0 is Setup in view,
+  // 1 Workouts. Workouts is put up behind Setup soon after the page opens
+  // (WORKOUTS_EARLY_MS), or at the first Next if that comes sooner, and kept,
+  // so each page is where it was left.
+  const [workoutsDrawn, setWorkoutsDrawn] = useState(false);
+  if (step === 2 && !workoutsDrawn) setWorkoutsDrawn(true);
+  useEffect(() => {
+    const id = setTimeout(() => setWorkoutsDrawn(true), WORKOUTS_EARLY_MS);
+    return () => clearTimeout(id);
+  }, []);
+  const { width: paneW } = useWindowDimensions();
+  const paneAt = useSharedValue(step - 1);
+  useEffect(() => {
+    paneAt.set(withSpring(step - 1, PANE_SLIDE));
+  }, [step, paneAt]);
+  const setupPaneStyle = useAnimatedStyle(() => ({ transform: [{ translateX: -paneW * paneAt.get() }] }));
+  const workoutsPaneStyle = useAnimatedStyle(() => ({ transform: [{ translateX: paneW * (1 - paneAt.get()) }] }));
   const [name, setName] = useState("");
   const [totalWeeks, setTotalWeeks] = useState(8);
   const [cycleDays, setCycleDays] = useState(7);
@@ -2526,6 +2639,9 @@ export default function NewProgramScreen() {
       if (prevKeys.length === days.length && days.every(d => d in prev)) return prev;
       return canonicalizeWorkouts(prev, cyclePattern, isTrainingDay);
     });
+    // Setup stays drawn beside Workouts now, so a box on it kept the keyboard
+    // up over a page it isn't on: it goes down with the page.
+    Keyboard.dismiss();
     setStep(2);
   }, [cyclePattern, isTrainingDay]);
 
@@ -2582,12 +2698,12 @@ export default function NewProgramScreen() {
   }, []);
 
   // Change an exercise for another IN ITS PLACE (the reorder sheet's Change, or
-  // a tap on its name): only the exercise changes. Its sets stay as they are,
-  // warm-ups, target weights, reps and ranges included, with its rest, Hold
-  // setting and notes, and so does its id, its place in the day, so it never
-  // needs deleting, re-adding at the bottom and dragging back up. Another
-  // custom exercise's carried details belong to the old name and go with it
-  // (the save's stamp would drop them too; this keeps the card right until then).
+  // a tap on its name): only the exercise changes (utils/exerciseSwap.ts
+  // swapInProgram). Its sets stay as they are, warm-ups, target weights, reps
+  // and ranges included, with its rest and Hold setting, and so does its id, its
+  // place in the day, so it never needs deleting, re-adding at the bottom and
+  // dragging back up. Its note goes with it, the question having said so: kept,
+  // the new exercise wore the old one's every week (user report, 2026-12-21).
   // Like removeExercise, a stale day key falls back to the day holding the id.
   const swapExercise = useCallback((day: string, id: string, name: string, customId?: string) => {
     setWorkouts(prev => {
@@ -2595,43 +2711,29 @@ export default function NewProgramScreen() {
         ? day
         : Object.keys(prev).find(k => prev[k]?.some(e => e.id === id));
       if (!owner) return prev;
-      const next = { name, customId };
       return {
         ...prev,
-        [owner]: prev[owner].map(e => {
-          if (e.id !== id || sameExercise(e, next)) return e;
-          const { customDetails, customId: _was, ...rest } = e;
-          const keepsDetails = customDetails && customIdentity(customDetails) === exerciseIdentity(next);
-          return { ...rest, name, ...(customId ? { customId } : {}), ...(keepsDetails ? { customDetails } : {}) };
-        }),
+        [owner]: prev[owner].map(e => (e.id === id ? swapInProgram(e, { name, customId }) : e)),
       };
     });
   }, []);
 
-  /** The exercise a swap is replacing, for the picker's "Replacing …" line. */
-  const exerciseNameById = (id: string) => {
+  /** The exercise a swap is replacing, for the picker's "Replacing …" line and
+   *  its question. */
+  const exerciseById = (id: string) => {
     for (const list of Object.values(workouts)) {
       const ex = list.find(e => e.id === id);
-      if (ex) return ex.name;
+      if (ex) return ex;
     }
-    return "";
+    return undefined;
   };
+  const replacing = pickerState?.replaceId ? exerciseById(pickerState.replaceId) : undefined;
 
   const updateExerciseSets = useCallback((day: string, id: string, sets: ProgramSet[]) => {
     setWorkouts(prev => {
       const list = prev[day];
       if (!list) return prev;
       return { ...prev, [day]: list.map(e => e.id === id ? { ...e, sets } : e) };
-    });
-  }, []);
-  // A change made to an exercise's sets as they are when it lands, not as the
-  // last render had them, so taps quicker than a render each count (Add Drop
-  // Set: three taps, three drop sets).
-  const changeExerciseSets = useCallback((day: string, id: string, change: (sets: ProgramSet[]) => ProgramSet[]) => {
-    setWorkouts(prev => {
-      const list = prev[day];
-      if (!list) return prev;
-      return { ...prev, [day]: list.map(e => e.id === id ? { ...e, sets: change(normaliseSets(e)) } : e) };
     });
   }, []);
 
@@ -2726,6 +2828,18 @@ export default function NewProgramScreen() {
     setPickerState(null);
     setOptionsFor({ day, id });
   }, []);
+  // The ··· sheet Change or Re-order was picked in, whose back (the picker's,
+  // the reorder sheet's) opens it again (user request, 2026-12-23: "I want
+  // back buttons to go back to the pop up for this exercise"); null when they
+  // were opened some other way (the +, a reorder row's Change), and they have
+  // none.
+  const [backToSheet, setBackToSheet] = useState<{ day: string; id: string } | null>(null);
+  // Opens it again on an exercise still in the program; nothing for one gone
+  // since (an options sheet on nothing would hold every other sheet back).
+  const reopenOptions = (to: { day: string; id: string }) => {
+    setBackToSheet(null);
+    if (Object.values(workouts).some(list => list?.some(e => e.id === to.id))) openOptions(to.day, to.id);
+  };
 
   // A superset member's rest is the superset's, after each round, so setting
   // it sets every member's (utils/supersets.ts).
@@ -3159,8 +3273,23 @@ export default function NewProgramScreen() {
       ]
     );
   }, [name, totalWeeks, cycleDays, cyclePattern, dayIds, isTrainingDay, workouts, originalEdit, leaveSaved, isEditMode, editId, isReviewMode, reviewId, isSharedEditMode, sharedId, loadReviewEntry, stampForSave, replaceWorkout]);
+  // Update and Create Program take the keyboard down first and save once it's
+  // gone (hooks/useKeyboardFirst.ts): iOS puts an exercise note's last word
+  // right only as the keyboard leaves its box, and Update, tapped with it up,
+  // saved the word as typed. What's saved is the program as it is by then,
+  // handleFinish's latest through its ref.
+  const keyboardFirst = useKeyboardFirst();
+  const handleFinishRef = useRef(handleFinish);
+  useLayoutEffect(() => { handleFinishRef.current = handleFinish; });
+  const onFinishTap = () => keyboardFirst(() => handleFinishRef.current());
 
-  const handleBack = () => { if (step === 2) setStep(1); else router.back(); };
+  const backToSetup = () => { Keyboard.dismiss(); setStep(1); };
+  const handleBack = () => { if (step === 2) backToSetup(); else router.back(); };
+  const onStepPress = (s: 1 | 2) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (s === 2) handleNext();
+    else backToSetup();
+  };
 
   // A training day can't be called Rest, in any case: the word marks a rest
   // day (utils/programDays.ts readsAsRest), and Step 1 says so under the days.
@@ -3184,18 +3313,15 @@ export default function NewProgramScreen() {
   // its icon alone, and is the pill again on a scroll back up (user request,
   // 2026-12-08). The tab bar's own rules (utils/tabBarCollapse.ts): a finger's
   // scroll and the glide after it, never the page's own scrolling (Go to Day,
-  // a field brought above the keyboard), and whole again at the page's top. A
-  // change of step shows it whole too: Step 1 has no Summary, and its
-  // scrolling isn't Step 2's. The tab bar itself now waits for the page's top
-  // and a scroll back up leaves it away; the Summary keeps the scroll back up
-  // (`backOnScrollUp`), having no tap that brings it back: a tap opens it.
+  // a field brought above the keyboard), and whole again at the page's top.
+  // The tab bar itself now waits for the page's top and a scroll back up
+  // leaves it away; the Summary keeps the scroll back up (`backOnScrollUp`),
+  // having no tap that brings it back: a tap opens it. Workouts keeps its own
+  // scroll while Setup is in view, so the Summary keeps its size with it, as
+  // it was left (it went whole on a change of step while the two pages shared
+  // one scroll).
   const [summarySmall, setSummarySmall] = useState(false);
   const [summaryScroll] = useState(() => tabBarScrollRules(setSummarySmall, { backOnScrollUp: true }));
-  const [summaryStep, setSummaryStep] = useState(step);
-  if (summaryStep !== step) {
-    setSummaryStep(step);
-    setSummarySmall(false);
-  }
   const dayOffsets = useRef<Record<string, number>>({});
   // What render reads of them: a copy, taken once a frame as they settle (the
   // ref itself is read only by handlers, never while rendering).
@@ -3239,8 +3365,9 @@ export default function NewProgramScreen() {
     lastScrollY.current = y;
     const docks = daysOrder.map(d => dayOffsets.current[d]);
     const widths = daysOrder.map(d => nameWidths[d]);
-    // Only on Workouts, so it's gone when Setup is and starts afresh back here.
-    const ready = step === 2 && docks.length > 0 && docks.every(o => o != null) && widths.every(w => w != null);
+    // Workouts keeps its place while Setup is in view, and the pin with it,
+    // sliding away and back with the page.
+    const ready = docks.length > 0 && docks.every(o => o != null) && widths.every(w => w != null);
     const at = ready ? docks.map(o => (o as number) - PIN_TOP) : [];   // scrollY at which each day docks
     const shown = ready && y >= at[0] - PIN_H / 2;
     if (shown !== pinShownRef.current) {
@@ -3257,7 +3384,7 @@ export default function NewProgramScreen() {
       w = ws[i - 1] + (ws[i] - ws[i - 1]) * t;
     }
     pinWidth.set(w);
-  }, [daysOrder, PIN_TOP, pinWidth, step, nameWidths]);
+  }, [daysOrder, PIN_TOP, pinWidth, nameWidths]);
   // Again whenever the days move or are renamed, from where the page is.
   useEffect(() => { placePin(lastScrollY.current); }, [placePin, offsets]);
   // A name measured anew: kept, and placePin changing with it puts the glass
@@ -3408,89 +3535,21 @@ export default function NewProgramScreen() {
 
       {(isEditMode || isReviewMode || isSharedEditMode) && (
         <Reanimated.View style={[{ position: "absolute", top: insets.top + BACK_TOP, right: 20, zIndex: 10 }, updateBtnStyle]} pointerEvents={hasChanges ? "box-none" : "none"}>
+          {/* The green buttons' green to light blue behind glass, editing your
+              own, reviewing someone's and changing one shared alike (user
+              request, 2026-12-23; it was slate). */}
           <GlassButton
+            brand
             pill
             size={BACK_SIZE}
-            tint={isDark ? BTN_SLATE_DARK : BTN_SLATE}
-            onPress={handleFinish}
+            onPress={onFinishTap}
             contentStyle={styles.updateContent}
-            solidStyle={styles.updateLift}
             accessibilityLabel="Save changes"
           >
-            <Text style={[styles.updateBtnText, { color: isDark ? APP_DARK.bg : "#fff" }]}>Update</Text>
+            {ink => <Text style={[styles.updateBtnText, { color: ink }]}>Update</Text>}
           </GlassButton>
         </Reanimated.View>
       )}
-
-      {/* Sticky day header — pins the current day's name next to the back button,
-          on a glass pill that stays put while the names roll over it. The
-          pill is a button, its chevron saying so: Go to Day (user request,
-          2026-11-07). */}
-      {step === 2 && daysOrder.length > 0 && (() => {
-        // The pill, and over it one filmstrip of all day names, clipped to
-        // the bar; translateY rolls the active one to centre. Each row fades
-        // off-centre so the roll dissolves (no clip lines). The names are
-        // inside the button so they bounce with the solid pill below iOS 26;
-        // they take no touches, the pill under them does.
-        const pin = (
-          <>
-            {/* Glass on iOS 26 (never faded or clipped, so no opacity on it
-                or above it), the solid control below that, fading in with
-                the first day's name. The chevron is what's on it: on glass it
-                fades in itself, as the glass dissolves in. The names fade on
-                their own, so they're outside the solid pill's fade. */}
-            <Reanimated.View style={pinWidthStyle}>
-              <Animated.View style={!GLASS && { opacity: solidPinOpacity }}>
-                <GlassSurface interactive shown={GLASS ? pinShown : undefined} style={styles.pinnedDayChip} solidStyle={PILL_SHADOW}>
-                  <Animated.View style={[styles.pinnedDayChevron, GLASS && { opacity: solidPinOpacity }]}>
-                    <Ionicons name="chevron-down" size={PIN_CHEVRON} color={t.ts} />
-                  </Animated.View>
-                </GlassSurface>
-              </Animated.View>
-            </Reanimated.View>
-            <View pointerEvents="none" style={[styles.pinnedDayNames, { width: pinBarW }]}>
-              <Animated.View style={{ transform: [{ translateY: stripTY }] }}>
-                {daysOrder.map((d, i) => (
-                  <Animated.View
-                    key={d}
-                    style={{ height: PIN_H, justifyContent: "center", alignItems: "flex-start", opacity: titleOpacity(i) }}
-                  >
-                    <View style={styles.pinnedDayName} onLayout={e => onMeasureName(d, e.nativeEvent.layout.width)}>
-                      <Text numberOfLines={1} style={[styles.dayHeading, { color: t.tp }]}>{dayLabel(d).toUpperCase()}</Text>
-                    </View>
-                  </Animated.View>
-                ))}
-              </Animated.View>
-            </View>
-          </>
-        );
-        return (
-          <View
-            pointerEvents="box-none"
-            onLayout={e => setPinBarW(e.nativeEvent.layout.width)}
-            style={{ position: "absolute", top: PIN_TOP, left: 92, right: updateBtnGap ? 116 : 20, height: PIN_H, zIndex: 9 }}
-          >
-            {/* Only there to tap once the first day has docked; until then
-                touches go through to the page. As GlassButton: the glass
-                swells under a finger on iOS 26, the solid pill bounces. */}
-            <View pointerEvents={pinShown ? "auto" : "none"} style={styles.pinnedDayPill}>
-              {GLASS ? (
-                <Pressable
-                  onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); openGoToDay(); }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Go to day"
-                >
-                  {pin}
-                </Pressable>
-              ) : (
-                <BounceButton onPress={openGoToDay} accessibilityRole="button" accessibilityLabel="Go to day">
-                  {pin}
-                </BounceButton>
-              )}
-            </View>
-          </View>
-        );
-      })()}
 
       <View pointerEvents="none" style={[styles.topGradient, { top: 0, height: insets.top + 10 }]}>
         <MaskedView style={StyleSheet.absoluteFill} maskElement={
@@ -3504,45 +3563,40 @@ export default function NewProgramScreen() {
         </MaskedView>
       </View>
 
-      {/* RN Animated.ScrollView (core RN Animated, NOT Reanimated.ScrollView) so the
-          sticky day header can read scrollY on the native thread. This is distinct
-          from Reanimated.ScrollView, which caused the set-overflow reflow bug — the
-          native scroll view still reflows its content normally. */}
-      <Animated.ScrollView
-        ref={scrollRef}
-        showsVerticalScrollIndicator
-        indicatorStyle={isDark ? "white" : "black"}
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
-        scrollEventThrottle={16}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true, listener: summaryScroll.onScroll })}
-        onScrollBeginDrag={summaryScroll.onScrollBeginDrag}
-        onScrollEndDrag={summaryScroll.onScrollEndDrag}
-        onMomentumScrollEnd={summaryScroll.onMomentumScrollEnd}
-        onScrollToTop={summaryScroll.onScrollToTop}
-        // Clearance for the floating pills, whose top edge sits at roughly
-        // insets.bottom + 68. Step 1 leaves ~22pt under the last card; Step 2
-        // keeps its longer-standing 120 because its content runs much further.
-        // Padding on the CONTENT, not a fixed height, so adding cycle days or
-        // exercises keeps the same gap rather than eating into it.
-        // Step 2's end clears the floating buttons: in create mode the + stands
-        // above Create Program, a button's height and its gap higher.
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: insets.top + BACK_TOP, paddingBottom: scrollEndPadding(insets.bottom + (step === 2 ? 120 + (isCreateMode ? PILL_H_SM + PLUS_ABOVE_CREATE : 0) : 90) + pinnedLift, barsReach) }}
+      {/* Setup and Workouts are two pages side by side, each its own scroll:
+          Next slides Setup out to the left as Workouts comes in from the right,
+          and Back the other way (user request, 2026-12-23: "I want to make it
+          slide back and forth rather than an instant switch"). Each keeps its
+          place, Workouts put up behind Setup soon after the page opens. The one
+          out of view takes no touches and isn't read out. */}
+      <Reanimated.View
+        style={[StyleSheet.absoluteFill, setupPaneStyle]}
+        pointerEvents={step === 1 ? "auto" : "none"}
+        accessibilityElementsHidden={step !== 1}
+        importantForAccessibility={step === 1 ? "auto" : "no-hide-descendants"}
       >
-        <View style={styles.header}>
-          <View style={{ width: 66 }} />
-          <Text style={[styles.screenTitle, { color: t.tp }]}>{isEditMode ? "EDIT PROGRAM" : "NEW PROGRAM"}</Text>
-          <View style={{ width: 66 }} />
-        </View>
+        <ScrollView
+          showsVerticalScrollIndicator
+          indicatorStyle={isDark ? "white" : "black"}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
+          scrollsToTop={step === 1}
+          // Clearance for its floating Next: ~22pt under the last card.
+          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: insets.top + BACK_TOP, paddingBottom: scrollEndPadding(insets.bottom + 90 + pinnedLift, barsReach) }}
+        >
+          <View style={styles.header}>
+            <View style={{ width: 66 }} />
+            <Text style={[styles.screenTitle, { color: t.tp }]}>{isEditMode ? "EDIT PROGRAM" : "NEW PROGRAM"}</Text>
+            <View style={{ width: 66 }} />
+          </View>
 
-        <StepIndicator
-          step={step}
-          isDark={isDark}
-          canStep2={canProceed}
-          onStepPress={(s) => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); if (s === 2) handleNext(); else setStep(1); }}
-        />
+          <StepIndicator
+            step={1}
+            isDark={isDark}
+            canStep2={canProceed}
+            onStepPress={onStepPress}
+          />
 
-        {step === 1 ? (
           <Step1
             name={name} setName={setName}
             totalWeeks={totalWeeks} setTotalWeeks={setTotalWeeks} minWeeks={minWeeks} weeksNote={weeksNote}
@@ -3554,70 +3608,288 @@ export default function NewProgramScreen() {
             onReuse={setReuseOpen} cameFrom={cameFrom}
             isDark={isDark}
           />
-        ) : (
-          <>
-          {/* The person on the other end logs in the other unit. Weights read
-              for them in the unit they're typed in, so say which one that is,
-              and let this program be written in theirs instead. */}
-          {otherUnit && otherUnit !== unitOf(ownIsKg) && (() => {
-            const inTheirs = unitOf(builderIsKg) === otherUnit;
-            const who = isReviewMode ? "the person who sent this" : "the person you sent this to";
-            return (
-              <NeuCard dark={isDark} radius={16} style={styles.unitBanner}>
-                <View style={styles.unitBannerRow}>
-                  <Ionicons name="alert-circle-outline" size={20} color={PAUSED_ORANGE} />
-                  <Text style={[styles.unitBannerText, { color: t.tp }]}>
-                    {inTheirs
-                      ? `Entering weights in ${unitLabel(otherUnit)}, the unit ${who} logs in.`
-                      : `${who[0].toUpperCase()}${who.slice(1)} logs in ${unitLabel(otherUnit)}. You're entering weights in ${unitLabel(unitOf(builderIsKg))}, and that's how they'll see them.`}
-                  </Text>
-                </View>
-                <BounceButton
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    setEntryIsKg(inTheirs ? null : otherUnit === "kg");
-                  }}
-                  accessibilityRole="button"
-                >
-                  <View style={[styles.unitBannerBtn, cardButton(t)]}>
-                    <Text style={[styles.unitBannerBtnText, { color: t.tp }]}>
-                      Enter in {unitLabel(inTheirs ? unitOf(ownIsKg) : otherUnit)}
+        </ScrollView>
+      </Reanimated.View>
+
+      {workoutsDrawn ? (
+        <Reanimated.View
+          style={[StyleSheet.absoluteFill, workoutsPaneStyle]}
+          pointerEvents={step === 2 ? "auto" : "none"}
+          accessibilityElementsHidden={step !== 2}
+          importantForAccessibility={step === 2 ? "auto" : "no-hide-descendants"}
+        >
+          {/* RN Animated.ScrollView (core RN Animated, NOT Reanimated.ScrollView) so the
+              sticky day header can read scrollY on the native thread. This is distinct
+              from Reanimated.ScrollView, which caused the set-overflow reflow bug — the
+              native scroll view still reflows its content normally. */}
+          <Animated.ScrollView
+            ref={scrollRef}
+            showsVerticalScrollIndicator
+            indicatorStyle={isDark ? "white" : "black"}
+            keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets
+            scrollEventThrottle={16}
+            onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true, listener: summaryScroll.onScroll })}
+            onScrollBeginDrag={summaryScroll.onScrollBeginDrag}
+            onScrollEndDrag={summaryScroll.onScrollEndDrag}
+            onMomentumScrollEnd={summaryScroll.onMomentumScrollEnd}
+            onScrollToTop={summaryScroll.onScrollToTop}
+            // Clearance for the floating pills, whose top edge sits at roughly
+            // insets.bottom + 68: Step 2 keeps its longer-standing 120 because its
+            // content runs much further (Step 1's own scroll leaves ~22pt under
+            // its last card). Padding on the CONTENT, not a fixed height, so
+            // adding exercises keeps the same gap rather than eating into it.
+            // Its end clears the floating buttons: in create mode the + stands
+            // above Create Program, a button's height and its gap higher.
+            // The one in view scrolls to the top on a tap on the status bar.
+            scrollsToTop={step === 2}
+            contentContainerStyle={{ paddingHorizontal: 20, paddingTop: insets.top + BACK_TOP, paddingBottom: scrollEndPadding(insets.bottom + 120 + (isCreateMode ? PILL_H_SM + PLUS_ABOVE_CREATE : 0) + pinnedLift, barsReach) }}
+          >
+            <View style={styles.header}>
+              <View style={{ width: 66 }} />
+              <Text style={[styles.screenTitle, { color: t.tp }]}>{isEditMode ? "EDIT PROGRAM" : "NEW PROGRAM"}</Text>
+              <View style={{ width: 66 }} />
+            </View>
+
+            <StepIndicator
+              step={2}
+              isDark={isDark}
+              canStep2={canProceed}
+              onStepPress={onStepPress}
+            />
+
+            {/* The person on the other end logs in the other unit. Weights read
+                for them in the unit they're typed in, so say which one that is,
+                and let this program be written in theirs instead. */}
+            {otherUnit && otherUnit !== unitOf(ownIsKg) && (() => {
+              const inTheirs = unitOf(builderIsKg) === otherUnit;
+              const who = isReviewMode ? "the person who sent this" : "the person you sent this to";
+              return (
+                <NeuCard dark={isDark} radius={16} style={styles.unitBanner}>
+                  <View style={styles.unitBannerRow}>
+                    <Ionicons name="alert-circle-outline" size={20} color={PAUSED_ORANGE} />
+                    <Text style={[styles.unitBannerText, { color: t.tp }]}>
+                      {inTheirs
+                        ? `Entering weights in ${unitLabel(otherUnit)}, the unit ${who} logs in.`
+                        : `${who[0].toUpperCase()}${who.slice(1)} logs in ${unitLabel(otherUnit)}. You're entering weights in ${unitLabel(unitOf(builderIsKg))}, and that's how they'll see them.`}
                     </Text>
                   </View>
-                </BounceButton>
-              </NeuCard>
+                  <BounceButton
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      setEntryIsKg(inTheirs ? null : otherUnit === "kg");
+                    }}
+                    accessibilityRole="button"
+                  >
+                    <View style={[styles.unitBannerBtn, cardButton(t)]}>
+                      <Text style={[styles.unitBannerBtnText, { color: t.tp }]}>
+                        Enter in {unitLabel(inTheirs ? unitOf(ownIsKg) : otherUnit)}
+                      </Text>
+                    </View>
+                  </BounceButton>
+                </NeuCard>
+              );
+            })()}
+            <UnitLens isKg={builderIsKg}>
+            <SetLoggingContext.Provider value={setLogging}>
+            <Step2
+              workouts={workouts}
+              onOpenPicker={openPickerForDay}
+              onEditExercise={editExerciseInPicker}
+              onUpdateExercise={updateExercise}
+              onUpdateExerciseSets={updateExerciseSets}
+              onRemoveExercise={removeExercise}
+              isDark={isDark}
+              collapsingIds={collapsingIds}
+              onInputFocus={handleInputFocus}
+              customImageById={customImageById}
+              onMeasureDay={onMeasureDay}
+              onOpenOptions={openOptions}
+              onOpenDays={openGoToDay}
+              warmupTip={warmupTip}
+              onWarmupTipDone={doneWithWarmupTip}
+              cameFrom={cameFrom}
+            />
+            </SetLoggingContext.Provider>
+            </UnitLens>
+          </Animated.ScrollView>
+        </Reanimated.View>
+      ) : null}
+
+      {/* Each page's own buttons, over everything on it, sliding with it. */}
+      <Reanimated.View
+        style={[StyleSheet.absoluteFill, styles.setupChrome, setupPaneStyle]}
+        pointerEvents={step === 1 ? "box-none" : "none"}
+        accessibilityElementsHidden={step !== 1}
+        importantForAccessibility={step === 1 ? "auto" : "no-hide-descendants"}
+      >
+        {/* Floating Next button — bottom RIGHT. Step 1 has no Summary pill, so the
+            right side is free and a forward arrow reads better there. Dimmed and
+            inert until the program has a name and at least one named training day. */}
+        {kbHeight === 0 && (
+          <Reanimated.View style={[{ position: "absolute", right: 20, bottom: insets.bottom + 24, zIndex: 8 }, pinnedStyle]}>
+            <GlassButton
+              pill
+              size={PILL_H_SM}
+              tint={isDark ? BTN_SLATE_DARK : BTN_SLATE}
+              onPress={handleNext}
+              disabled={!canProceed}
+              contentStyle={styles.createFab}
+              solidStyle={styles.createFabLift}
+              accessibilityLabel="Next step"
+            >
+              {ink => (
+                <>
+                  <Text style={[styles.createFabText, { color: ink }]}>Next</Text>
+                  <Ionicons name="arrow-forward" size={16} color={ink} />
+                </>
+              )}
+            </GlassButton>
+          </Reanimated.View>
+        )}
+      </Reanimated.View>
+      {workoutsDrawn ? (
+        <Reanimated.View
+          style={[StyleSheet.absoluteFill, styles.workoutsChrome, workoutsPaneStyle]}
+          pointerEvents={step === 2 ? "box-none" : "none"}
+          accessibilityElementsHidden={step !== 2}
+          importantForAccessibility={step === 2 ? "auto" : "no-hide-descendants"}
+        >
+          {/* Sticky day header — pins the current day's name next to the back button,
+              on a glass pill that stays put while the names roll over it. The
+              pill is a button, its chevron saying so: Go to Day (user request,
+              2026-11-07). */}
+          {daysOrder.length > 0 && (() => {
+            // The pill, and over it one filmstrip of all day names, clipped to
+            // the bar; translateY rolls the active one to centre. Each row fades
+            // off-centre so the roll dissolves (no clip lines). The names are
+            // inside the button so they bounce with the solid pill below iOS 26;
+            // they take no touches, the pill under them does.
+            const pin = (
+              <>
+                {/* Glass on iOS 26 (never faded or clipped, so no opacity on it
+                    or above it), the solid control below that, fading in with
+                    the first day's name. The chevron is what's on it: on glass it
+                    fades in itself, as the glass dissolves in. The names fade on
+                    their own, so they're outside the solid pill's fade. */}
+                <Reanimated.View style={pinWidthStyle}>
+                  <Animated.View style={!GLASS && { opacity: solidPinOpacity }}>
+                    <GlassSurface interactive shown={GLASS ? pinShown : undefined} style={styles.pinnedDayChip} solidStyle={PILL_SHADOW}>
+                      <Animated.View style={[styles.pinnedDayChevron, GLASS && { opacity: solidPinOpacity }]}>
+                        <Ionicons name="chevron-down" size={PIN_CHEVRON} color={t.ts} />
+                      </Animated.View>
+                    </GlassSurface>
+                  </Animated.View>
+                </Reanimated.View>
+                <View pointerEvents="none" style={[styles.pinnedDayNames, { width: pinBarW }]}>
+                  <Animated.View style={{ transform: [{ translateY: stripTY }] }}>
+                    {daysOrder.map((d, i) => (
+                      <Animated.View
+                        key={d}
+                        style={{ height: PIN_H, justifyContent: "center", alignItems: "flex-start", opacity: titleOpacity(i) }}
+                      >
+                        <View style={styles.pinnedDayName} onLayout={e => onMeasureName(d, e.nativeEvent.layout.width)}>
+                          <Text numberOfLines={1} style={[styles.dayHeading, { color: t.tp }]}>{dayLabel(d).toUpperCase()}</Text>
+                        </View>
+                      </Animated.View>
+                    ))}
+                  </Animated.View>
+                </View>
+              </>
+            );
+            return (
+              <View
+                pointerEvents="box-none"
+                onLayout={e => setPinBarW(e.nativeEvent.layout.width)}
+                style={{ position: "absolute", top: PIN_TOP, left: 92, right: updateBtnGap ? 116 : 20, height: PIN_H, zIndex: 9 }}
+              >
+                {/* Only there to tap once the first day has docked; until then
+                    touches go through to the page. As GlassButton: the glass
+                    swells under a finger on iOS 26, the solid pill bounces. */}
+                <View pointerEvents={pinShown ? "auto" : "none"} style={styles.pinnedDayPill}>
+                  {GLASS ? (
+                    <Pressable
+                      onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); openGoToDay(); }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Go to day"
+                    >
+                      {pin}
+                    </Pressable>
+                  ) : (
+                    <BounceButton onPress={openGoToDay} accessibilityRole="button" accessibilityLabel="Go to day">
+                      {pin}
+                    </BounceButton>
+                  )}
+                </View>
+              </View>
             );
           })()}
-          <UnitLens isKg={builderIsKg}>
-          <SetLoggingContext.Provider value={setLogging}>
-          <Step2
-            workouts={workouts}
-            onOpenPicker={openPickerForDay}
-            onEditExercise={editExerciseInPicker}
-            onUpdateExercise={updateExercise}
-            onUpdateExerciseSets={updateExerciseSets}
-            onRemoveExercise={removeExercise}
-            isDark={isDark}
-            collapsingIds={collapsingIds}
-            onInputFocus={handleInputFocus}
-            customImageById={customImageById}
-            onMeasureDay={onMeasureDay}
-            onOpenOptions={openOptions}
-            onOpenDays={openGoToDay}
-            warmupTip={warmupTip}
-            onWarmupTipDone={doneWithWarmupTip}
-            cameFrom={cameFrom}
-          />
-          </SetLoggingContext.Provider>
-          </UnitLens>
-          </>
-        )}
-      </Animated.ScrollView>
+
+          {/* Floating Create button — bottom LEFT, paired with Summary on the right.
+              Only in create mode: editing, reviewing and shared-edit each commit
+              through their own header action, not this one. */}
+          {kbHeight === 0 && !isEditMode && !isReviewMode && !isSharedEditMode && (
+            <Reanimated.View style={[{ position: "absolute", left: 20, bottom: insets.bottom + 24, zIndex: 8 }, pinnedStyle]}>
+              {/* The green buttons' green to light blue behind glass, as Update is
+                  (user request, 2026-12-23; it was slate). */}
+              <GlassButton
+                brand
+                pill
+                size={PILL_H_SM}
+                onPress={onFinishTap}
+                contentStyle={styles.createFab}
+                accessibilityLabel="Create program"
+              >
+                {ink => (
+                  <>
+                    <Ionicons name="checkmark" size={16} color={ink} />
+                    <Text style={[styles.createFabText, { color: ink }]}>Create Program</Text>
+                  </>
+                )}
+              </GlassButton>
+            </Reanimated.View>
+          )}
+
+          {/* The floating + — bottom LEFT, Step 2, every mode (a trainer's review
+              and shared edit included): a day, then exercises for it, wherever the
+              page is (openAddToDay). Clear, as Summary is: the slate is the commit.
+              In create mode it stands above Create Program, which keeps the
+              corner. */}
+          {kbHeight === 0 && (
+            <Reanimated.View style={[{ position: "absolute", left: 20, bottom: insets.bottom + 24 + (isCreateMode ? PILL_H_SM + PLUS_ABOVE_CREATE : 0), zIndex: 8 }, pinnedStyle]}>
+              <GlassButton
+                size={PILL_H_SM}
+                onPress={openAddToDay}
+                solidStyle={PILL_SHADOW}
+                accessibilityLabel="Add exercises to a day"
+              >
+                <Ionicons name="add" size={24} color={t.tp} />
+              </GlassButton>
+            </Reanimated.View>
+          )}
+
+          {/* Floating Workout Summary button — Step 2 only, where the full page gets
+              long. Hidden while the keyboard is up so it never overlaps the toolbar.
+              Clear, (components/ProgramActionFabs.tsx ShrinkingSummaryPill; user
+              request, 2026-11-12: it was green). Scrolled down
+              it's a round button with the icon alone (`summarySmall`, above); its
+              place stays the pill's size, so it lets taps through to the page
+              where the word was. */}
+          {kbHeight === 0 && (
+            <Reanimated.View
+              style={[{ position: "absolute", right: 20, bottom: insets.bottom + 24, zIndex: 8 }, pinnedStyle]}
+              pointerEvents="box-none"
+            >
+              <ShrinkingSummaryPill isDark={isDark} small={summarySmall} onPress={() => setSummaryOpen(true)} />
+            </Reanimated.View>
+          )}
+        </Reanimated.View>
+      ) : null}
 
       {/* Floating keyboard toolbar (back / forward / dismiss) */}
       {kbHeight > 0 && Platform.OS === "ios" && (
         <View style={{ position: "absolute", right: 10, bottom: kbHeight + 8, flexDirection: "row", gap: 8, zIndex: 999 }}>
-          <TouchableOpacity
+          <TouchableOpacity repeat
             onPress={() => prevFnRef.current?.()}
             activeOpacity={hasPrev ? 0.75 : 1}
             disabled={!hasPrev}
@@ -3625,7 +3897,7 @@ export default function NewProgramScreen() {
           >
             <Ionicons name="chevron-back" size={24} color={isDark ? "#fff" : "#333"} />
           </TouchableOpacity>
-          <TouchableOpacity
+          <TouchableOpacity repeat
             onPress={() => nextFnRef.current?.()}
             activeOpacity={hasNext ? 0.75 : 1}
             disabled={!hasNext}
@@ -3633,7 +3905,7 @@ export default function NewProgramScreen() {
           >
             <Ionicons name="chevron-forward" size={24} color={isDark ? "#fff" : "#333"} />
           </TouchableOpacity>
-          <TouchableOpacity
+          <TouchableOpacity repeat
             onPress={() => Keyboard.dismiss()}
             activeOpacity={0.75}
             style={[styles.kbFloatBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff" }]}
@@ -3641,85 +3913,6 @@ export default function NewProgramScreen() {
             <KeyboardDismissIcon color={isDark ? "#fff" : "#333"} />
           </TouchableOpacity>
         </View>
-      )}
-
-      {/* Floating Next button — bottom RIGHT. Step 1 has no Summary pill, so the
-          right side is free and a forward arrow reads better there. Dimmed and
-          inert until the program has a name and at least one named training day. */}
-      {step === 1 && kbHeight === 0 && (
-        <Reanimated.View style={[{ position: "absolute", right: 20, bottom: insets.bottom + 24, zIndex: 8 }, pinnedStyle]}>
-          <GlassButton
-            pill
-            size={PILL_H_SM}
-            tint={isDark ? BTN_SLATE_DARK : BTN_SLATE}
-            onPress={handleNext}
-            disabled={!canProceed}
-            contentStyle={styles.createFab}
-            solidStyle={styles.createFabLift}
-            accessibilityLabel="Next step"
-          >
-            {ink => (
-              <>
-                <Text style={[styles.createFabText, { color: ink }]}>Next</Text>
-                <Ionicons name="arrow-forward" size={16} color={ink} />
-              </>
-            )}
-          </GlassButton>
-        </Reanimated.View>
-      )}
-
-      {/* Floating Create button — bottom LEFT, paired with Summary on the right.
-          Only in create mode: editing, reviewing and shared-edit each commit
-          through their own header action, not this one. */}
-      {step === 2 && kbHeight === 0 && !isEditMode && !isReviewMode && !isSharedEditMode && (
-        <Reanimated.View style={[{ position: "absolute", left: 20, bottom: insets.bottom + 24, zIndex: 8 }, pinnedStyle]}>
-          <GlassButton
-            pill
-            size={PILL_H_SM}
-            tint={isDark ? BTN_SLATE_DARK : BTN_SLATE}
-            onPress={handleFinish}
-            contentStyle={styles.createFab}
-            solidStyle={styles.createFabLift}
-            accessibilityLabel="Create program"
-          >
-            <Ionicons name="checkmark" size={16} color={isDark ? APP_DARK.bg : "#fff"} />
-            <Text style={[styles.createFabText, { color: isDark ? APP_DARK.bg : "#fff" }]}>Create Program</Text>
-          </GlassButton>
-        </Reanimated.View>
-      )}
-
-      {/* The floating + — bottom LEFT, Step 2, every mode (a trainer's review
-          and shared edit included): a day, then exercises for it, wherever the
-          page is (openAddToDay). Clear, as Summary is: the slate is the commit.
-          In create mode it stands above Create Program, which keeps the
-          corner. */}
-      {step === 2 && kbHeight === 0 && (
-        <Reanimated.View style={[{ position: "absolute", left: 20, bottom: insets.bottom + 24 + (isCreateMode ? PILL_H_SM + PLUS_ABOVE_CREATE : 0), zIndex: 8 }, pinnedStyle]}>
-          <GlassButton
-            size={PILL_H_SM}
-            onPress={openAddToDay}
-            solidStyle={PILL_SHADOW}
-            accessibilityLabel="Add exercises to a day"
-          >
-            <Ionicons name="add" size={24} color={t.tp} />
-          </GlassButton>
-        </Reanimated.View>
-      )}
-
-      {/* Floating Workout Summary button — Step 2 only, where the full page gets
-          long. Hidden while the keyboard is up so it never overlaps the toolbar.
-          Clear, (components/ProgramActionFabs.tsx ShrinkingSummaryPill; user
-          request, 2026-11-12: it was green). Scrolled down
-          it's a round button with the icon alone (`summarySmall`, above); its
-          place stays the pill's size, so it lets taps through to the page
-          where the word was. */}
-      {step === 2 && kbHeight === 0 && (
-        <Reanimated.View
-          style={[{ position: "absolute", right: 20, bottom: insets.bottom + 24, zIndex: 8 }, pinnedStyle]}
-          pointerEvents="box-none"
-        >
-          <ShrinkingSummaryPill isDark={isDark} small={summarySmall} onPress={() => setSummaryOpen(true)} />
-        </Reanimated.View>
       )}
 
       <ProgramSummarySheet
@@ -3774,9 +3967,10 @@ export default function NewProgramScreen() {
         metaOf={ex => reorderLines.get(ex.id) ?? ""}
         move={moveKeepingSupersets}
         onReorder={exs => { if (reorderDay) reorderExercises(reorderDay, exs); }}
-        onChange={ex => { if (reorderDay) editExerciseInPicker(reorderDay, ex.id); }}
+        onChange={ex => { setBackToSheet(null); if (reorderDay) editExerciseInPicker(reorderDay, ex.id); }}
         onRemove={ex => { if (reorderDay) removeExercise(reorderDay, ex.id); }}
-        onClose={() => setReorderDay(null)}
+        onBack={backToSheet !== null ? () => reopenOptions(backToSheet) : undefined}
+        onClose={() => { setReorderDay(null); setBackToSheet(null); }}
       />
 
       {/* An exercise's ··· sheet. Rest, Rep Range and Timed Hold change it in
@@ -3807,14 +4001,21 @@ export default function NewProgramScreen() {
         effortTarget={effortTargetOf(optionsSets)}
         effortScale={setLogging.scale}
         onSetEffortTarget={rpe => { if (optionsEx && optionsDay) updateExerciseSets(optionsDay, optionsEx.id, withEffortTarget(optionsSets, rpe)); }}
-        // Add Drop Set, one a tap (user request, 2026-11-27): with Settings'
-        // Drop Sets on, never on a hold, and with a straight set to drop from.
-        dropCount={dropSetCount(optionsSets)}
-        canAddDrop={setLogging.drops && !optionsEx?.isIsometric && optionsSets.some(s => kindOf(s) === "working")}
-        onAddDrop={() => { if (optionsEx && optionsDay) changeExerciseSets(optionsDay, optionsEx.id, withDropSetAdded); }}
+        // Whether a set's number on the card taps on to a drop set, for the
+        // sheet's line saying so: its Add Drop Set went (user request,
+        // 2026-12-23), every drop set a tap on a number, as the card's own.
+        drops={setLogging.drops && !optionsEx?.isIsometric}
         onApplyRestToAll={secs => setTimeout(() => applyRestToAll(secs), 0)}
-        onMove={() => { if (optionsDay) openReorderForDay(optionsDay); }}
-        onChange={() => { if (optionsEx && optionsDay) editExerciseInPicker(optionsDay, optionsEx.id); }}
+        onMove={() => {
+          if (!optionsDay) return;
+          if (optionsEx) setBackToSheet({ day: optionsDay, id: optionsEx.id });
+          openReorderForDay(optionsDay);
+        }}
+        onChange={() => {
+          if (!optionsEx || !optionsDay) return;
+          setBackToSheet({ day: optionsDay, id: optionsEx.id });
+          editExerciseInPicker(optionsDay, optionsEx.id);
+        }}
         onRemove={() => { if (optionsEx && optionsDay) startCollapse(optionsDay, optionsEx.id); }}
         supersetChoices={optionsSupersets.choices}
         supersetWith={optionsSupersets.partners}
@@ -3848,7 +4049,8 @@ export default function NewProgramScreen() {
           subtitle={dayLabel(pickerState.day).toUpperCase()}
           customExercises={customExercises}
           withSetCount={!pickerState.replaceId}
-          changing={pickerState.replaceId ? exerciseNameById(pickerState.replaceId) : undefined}
+          changing={pickerState.replaceId ? replacing?.name ?? "" : undefined}
+          clears={replacing ? swapClears(replacing.name, [], replacing.programNotes) : ""}
           onSelectMultiple={(exNames, setCount, customIds) => {
             if (pickerState.replaceId) {
               swapExercise(pickerState.day, pickerState.replaceId, exNames[0], customIds[0]);
@@ -3858,18 +4060,25 @@ export default function NewProgramScreen() {
             // From the +: the page goes to the day they went into.
             if (pickerState.thenGo && exNames.length > 0) jumpToDayKey(pickerState.day);
             setPickerState(null);
+            setBackToSheet(null);
           }}
           onCreateCustom={query => {
             pendingPicker.current = pickerState;
             setPickerState(null);
+            setBackToSheet(null);
             router.navigate({ pathname: "/create-custom-exercise", params: { name: query } });
           }}
           onEditCustom={name => {
             pendingPicker.current = pickerState;
             setPickerState(null);
+            setBackToSheet(null);
             router.navigate({ pathname: "/create-custom-exercise", params: { edit: name } });
           }}
-          onClose={() => setPickerState(null)}
+          onBack={backToSheet !== null && pickerState.replaceId === backToSheet.id ? () => {
+            setPickerState(null);
+            reopenOptions(backToSheet);
+          } : undefined}
+          onClose={() => { setPickerState(null); setBackToSheet(null); }}
           isDark={isDark}
         />
       )}
@@ -3886,15 +4095,10 @@ export default function NewProgramScreen() {
 
               {/* Live demo of the two pill states */}
               <GuideDemo>
-                <View style={[styles.togglePill, { backgroundColor: ACCT }]}>
-                  <DumbbellIcon size={13} color="#fff" />
-                  <Text style={[styles.togglePillText, { color: "#fff" }]}>Training</Text>
-                </View>
+                {/* The pill's colours, without its glass: the pop-up fades in. */}
+                <DayTypePicture training restFill={isDark ? "rgba(255,255,255,0.12)" : t.div} />
                 <Ionicons name="swap-horizontal" size={20} color={t.ts} />
-                <View style={[styles.togglePill, { backgroundColor: isDark ? "rgba(255,255,255,0.12)" : t.div }]}>
-                  <Ionicons name="moon-outline" size={13} color={t.ts} />
-                  <Text style={[styles.togglePillText, { color: t.ts }]}>Rest</Text>
-                </View>
+                <DayTypePicture training={false} restFill={isDark ? "rgba(255,255,255,0.12)" : t.div} />
               </GuideDemo>
 
               <GuideGotIt onPress={dismissCycleCoach} />
@@ -3933,9 +4137,16 @@ export default function NewProgramScreen() {
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
-  root:             { flex: 1 },
+  // Clipped at its edges: the page out of view sits just past one of them,
+  // and would show over the page below as this one slides away (its back
+  // swipe, or the pop after Create Program).
+  root:             { flex: 1, overflow: "hidden" },
   kbFloatBtn:       { minWidth: 52, height: 42, borderRadius: 12, paddingHorizontal: 14, alignItems: "center", justifyContent: "center", shadowColor: "#000", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.15, shadowRadius: 4 },
   topGradient:      { position: "absolute", left: 0, right: 0, zIndex: 5 },
+  // Each page's floating buttons, over the blur at the top as they were before
+  // the two pages slid: Next, Create, + and Summary at 8, the pinned day at 9.
+  setupChrome:      { zIndex: 8 },
+  workoutsChrome:   { zIndex: 9 },
   header:           { flexDirection: "row", alignItems: "center", height: BACK_SIZE, marginBottom: 20 },
   screenTitle:      { fontFamily: FontFamily.bold, fontSize: 20, letterSpacing: 1.5, textAlign: "center", flex: 1 },
   unitBanner:       { marginBottom: 20 },
@@ -3968,8 +4179,6 @@ const styles = StyleSheet.create({
   stepperCard:      { borderRadius: 16 },
   stepperInner:     { padding: 16, alignItems: "center", gap: 12 },
   stepperControls:  { flexDirection: "row", alignItems: "center", gap: 20 },
-  stepBtn:          { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
-  stepBtnAtMin:     { opacity: 0.3 },
   stepValue:        { fontFamily: FontFamily.bold, fontSize: 24, minWidth: 36, textAlign: "center" },
   // Under the steppers, about TOTAL WEEKS on a program already run: when it
   // finishes, and why it goes no shorter.
@@ -3986,23 +4195,19 @@ const styles = StyleSheet.create({
   nameUnderline:    { position: "absolute", bottom: -6, left: 0, right: 20, height: 1 },
   dayNameInput:     { flex: 1, fontFamily: FontFamily.regular, fontSize: 14 },
   restLabel:        { flex: 1, fontFamily: FontFamily.regular, fontSize: 14 },
-  togglePill:       { flexDirection: "row", alignItems: "center", gap: 5, borderRadius: 20, paddingHorizontal: 10, paddingVertical: 6 },
-  togglePillText:   { fontFamily: FontFamily.semibold, fontSize: 12 },
 
   // Reusing a day: the card of two buttons above the cycle, its rows as
   // SavedWorkoutList draws a row that opens something.
   reuseCard:        { marginBottom: 24, borderRadius: 16 },
   reuseList:        { paddingHorizontal: 16 },
   reuseRow:         { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 64, paddingVertical: 10 },
-  reuseIcon:        { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   reuseText:        { flex: 1, gap: 1 },
   reuseTitle:       { fontFamily: FontFamily.bold, fontSize: 16 },
   reuseSub:         { fontFamily: FontFamily.regular, fontSize: 13 },
 
   // Primary button
-  // The Update pill (components/GlassButton.tsx); its lift is the solid one's.
+  // The Update pill (components/GlassButton.tsx, brand: its glow is its own).
   updateContent:    { paddingHorizontal: 14 },
-  updateLift:       { shadowColor: "#000", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.15, shadowRadius: 4 },
   updateBtnText:    { fontFamily: FontFamily.bold, fontSize: 13, letterSpacing: 0.3 },
 
   // Step 2 — workout days
@@ -4083,7 +4288,9 @@ const styles = StyleSheet.create({
   exAddRemoveRow:   { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 8, paddingHorizontal: 9, borderTopWidth: 1 },
   // Buttons inside the exercise card (cardButton), a point less padding for
   // its hairline.
-  exAddRemoveBtn:   { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 10 - CARD_BUTTON_BORDER, borderRadius: PILL_RADIUS },
+  exAddRemoveBtn:   { gap: 5 },
+  exRemoveWrap:     { flex: 1, marginRight: 6 },
+  exAddWrap:        { flex: 1, marginLeft: 6 },
   exAddRemoveText:  { fontFamily: FontFamily.semibold, fontSize: 13 },
   exNotesRow:       { borderTopWidth: 1, paddingVertical: 10, paddingLeft: 9 },
   exNotesInput:     { fontFamily: FontFamily.semibold, fontSize: 13, minHeight: 36, lineHeight: 20, paddingLeft: 0 },

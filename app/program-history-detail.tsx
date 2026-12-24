@@ -22,7 +22,8 @@
 // tell one session's story differently.
 
 import { useCallback, useMemo, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+import { View, Text, StyleSheet, ScrollView } from "react-native";
+import { TouchableOpacity } from "../components/Touchables";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
 import { LinearGradient } from "expo-linear-gradient";
@@ -118,6 +119,8 @@ function OverviewCard({ program, totals, isDark, isKg }: {
   // stays green and reads as running (Home's rule).
   const held = program.status === "active" && !!program.pausedAt;
   const accent = held ? PAUSED_ORANGE : ACCT;
+  // Its week bars: the bars' own lighter green (ACCT).
+  const bar = held ? PAUSED_ORANGE : ACCT;
   // Accent green washes out as small text on the light card; the chip takes
   // the deeper green there (see theme.ts).
   const ink = isDark ? accent : held ? PAUSED_ORANGE : ACCT_DEEP;
@@ -178,8 +181,8 @@ function OverviewCard({ program, totals, isDark, isKg }: {
               key={i}
               style={[
                 styles.progressSegment,
-                { backgroundColor: i < week ? accent : t.div },
-                i < week && { shadowColor: accent, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.7, shadowRadius: 4 },
+                { backgroundColor: i < week ? bar : t.div },
+                i < week && { shadowColor: bar, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.7, shadowRadius: 4 },
               ]}
             />
           ))}

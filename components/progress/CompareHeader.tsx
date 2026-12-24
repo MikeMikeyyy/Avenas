@@ -12,7 +12,8 @@
 // the rows unseen in their places for the dock to draw over and measure.
 
 import type { Ref } from "react";
-import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+import { View, Text, StyleSheet } from "react-native";
+import { TouchableOpacity } from "../Touchables";
 import type { ViewInstance } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";

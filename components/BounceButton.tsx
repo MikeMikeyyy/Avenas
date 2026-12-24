@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Animated, TouchableOpacity, StyleSheet, StyleProp, ViewStyle, AccessibilityRole, AccessibilityState } from "react-native";
+import { Animated, StyleSheet, StyleProp, ViewStyle, AccessibilityRole, AccessibilityState } from "react-native";
 import * as Haptics from "expo-haptics";
 import { alertOffline, useOffline } from "../contexts/ConnectivityContext";
+import { TouchableOpacity } from "./Touchables";
 
 interface BounceButtonProps {
   onPress?: () => void;
@@ -20,6 +21,11 @@ interface BounceButtonProps {
    *  touches this phone, and never around glass (it dims by opacity):
    *  GlassButton has its own, which never fades the glass. */
   needsConnection?: boolean;
+  /** A tap made several times in a row in place (+ and −, a set's tick): a run
+   *  of them all land, where every other tap holds every button for a moment
+   *  (one tap at a time, utils/tapGate.ts). Never on one that opens, pushes,
+   *  asks or saves, or whose tap moves what's under the finger. */
+  repeat?: boolean;
 }
 
 /** How far a button that can't work offline fades while offline. */
@@ -36,7 +42,7 @@ const OUTER_KEYS = new Set([
 ]);
 
 export default function BounceButton({
-  onPress, style, children, accessibilityLabel, accessibilityRole, accessibilityState, needsConnection,
+  onPress, style, children, accessibilityLabel, accessibilityRole, accessibilityState, needsConnection, repeat = false,
 }: BounceButtonProps) {
   // In state, not a ref read during render: that kept the React Compiler off
   // every button in the app.
@@ -65,11 +71,16 @@ export default function BounceButton({
       activeOpacity={1}
       onPressIn={onIn}
       onPressOut={onOut}
-      onPress={() => {
+      // One tap at a time (utils/tapGate.ts), so a quick second tap here or on
+      // any other button does nothing, no haptic either. With nothing to do (no
+      // onPress: GlassButton's and SheetPill's while they're off) it takes no
+      // tap, as the glass button doesn't, so it holds nothing.
+      repeat={repeat}
+      onPress={onPress || blocked ? () => {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         if (blocked) { alertOffline(); return; }
         onPress?.();
-      }}
+      } : undefined}
       style={outerStyle as StyleProp<ViewStyle>}
       accessibilityLabel={accessibilityLabel}
       accessibilityRole={accessibilityRole}

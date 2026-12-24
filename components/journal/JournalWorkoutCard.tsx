@@ -115,7 +115,7 @@ export function useJournalWorkoutInfo(
 
   return useCallback((w: CompletedWorkout): JournalWorkoutInfo => {
     const insteadOf = sessionTracks.insteadOfById[w.id] ?? null;
-    const changes = changesSummary(sessionChanges(w));
+    const changes = changesSummary(sessionChanges(w, { finished: true }));
     const prog = owningProgramByWorkoutId[w.id];
     if (!prog) return { program: null, insteadOf, changes };
     return {

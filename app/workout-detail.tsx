@@ -1,10 +1,9 @@
-import { Fragment, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "react";
+import { Fragment, type ReactNode, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "react";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  TouchableOpacity,
   TextInput,
   Alert,
   Keyboard,
@@ -13,6 +12,7 @@ import {
   type ScrollViewInstance,
   type TextInputInstance,
 } from "react-native";
+import { TouchableOpacity } from "../components/Touchables";
 import Reanimated from "react-native-reanimated";
 import { Svg, Path } from "react-native-svg";
 import { BlurView } from "expo-blur";
@@ -31,13 +31,14 @@ import CollapsibleCard from "../components/CollapsibleCard";
 import ExercisePicker from "../components/ExercisePicker";
 import ExerciseSheet, { type SheetSet } from "../components/ExerciseSheet";
 import { RevealWhen } from "../components/ExpandReveal";
-import NumberBadge from "../components/NumberBadge";
+import NumberBadge, { EXERCISE_HEADER, EXERCISE_NAME_LINE, ON_FIRST_LINE } from "../components/NumberBadge";
 import PopInOut from "../components/PopInOut";
 import PrTrophy from "../components/PrTrophy";
 import ReorderExercisesSheet from "../components/ReorderExercisesSheet";
 import SessionHeader from "../components/SessionHeader";
 import SessionNotesCard from "../components/SessionNotesCard";
 import SquarePenIcon from "../components/SquarePenIcon";
+import ExerciseNotesField from "../components/ExerciseNotesField";
 import SupersetLink from "../components/SupersetLink";
 import FadeScreen from "../components/FadeScreen";
 import AuroraBackdrop from "../components/AuroraBackdrop";
@@ -47,14 +48,18 @@ import WorkoutAchievements from "../components/WorkoutAchievements";
 import { stampSession } from "../components/TimeWheelPicker";
 import { APP_LIGHT, APP_DARK, FontFamily, DANGER_BRIGHT, ON_FILL, accentTextColor, dangerTextColor, dropTextColor } from "../constants/theme";
 import { setInputSurface } from "../constants/buttons";
-import { ABOVE_KEYBOARD_TOOLS, scrollEndPadding } from "../constants/floatingBars";
+import { ABOVE_KEYBOARD_TOOLS, BAR_INSET_X, scrollEndPadding } from "../constants/floatingBars";
 import { SessionCueLine, SkippedRow } from "../components/ChangeCue";
 import { sessionChanges } from "../utils/exerciseChanges";
 import { useFieldAboveKeyboard } from "../hooks/useFieldAboveKeyboard";
+import { useKeyboardFirst } from "../hooks/useKeyboardFirst";
+import { useSheetReturn } from "../hooks/useSheetReturn";
 import {
+  PROGRAMS_KEY,
   WORKOUT_HISTORY_KEY,
   WORKOUT_DATES_KEY,
   type CompletedWorkout,
+  type SavedProgram,
 } from "../constants/programs";
 import { CUSTOM_KEY, type CustomExercise } from "../constants/exercises";
 import { scheduleCloudPush } from "../lib/syncManager";
@@ -65,21 +70,21 @@ import { reopenIfUnfinished } from "../utils/programFinish";
 import { useUnit } from "../contexts/UnitContext";
 import { useClientUnit } from "../hooks/useClientUnit";
 import { unitLabel, unitOf, typedNumber } from "../utils/units";
-import { dropSetFits, effortMark, isDropSet, kindAfterTap, kindInWords, marksInWords, setLabels, withEffort, withKind } from "../utils/setMarks";
+import { dropSetFits, effortMark, isDropSet, kindInWords, kindTapsOf, marksInWords, setLabels, tapKindAt, withEffort, type KindTap } from "../utils/setMarks";
 import {
   addedExercise, editChanged, forHistory, inUnit, makeRowId, openExercises, savedEdit, withHoldSwitched, withoutSetId, withSetAdded,
-  type OpenExercise,
+  withSetTapped, type OpenExercise,
 } from "../utils/loggedEdit";
 import type { RowKind } from "../utils/setRows";
 import { useSetLogging } from "../hooks/useSetLogging";
 import { useTheme } from "../contexts/ThemeContext";
 import { loadCachedClientData } from "../utils/trainerStore";
-import { swapOrigin } from "../utils/workout";
+import { finishedSessionPrevNotes, prevFromName, swapOrigin } from "../utils/workout";
 import { customIdForName } from "../utils/customExercises";
 import { exercisePageParams } from "../utils/customExerciseDetails";
-import { fromYMD, sessionTimes, toYMD } from "../utils/dates";
+import { fromYMD, sessionTimes, todayYMD, toYMD } from "../utils/dates";
 import { displayWorkoutName } from "../utils/programDays";
-import { achievementsForWorkout, prSetsOfWorkout } from "../utils/achievements";
+import { achievementsForWorkout, prSetsOfWorkout, repPrRowsOfWorkout } from "../utils/achievements";
 import { repPrSetsOfWorkout } from "../utils/repPrs";
 import {
   joinSuperset, leaveSuperset, moveKeepingSupersets, supersetChoicesFor, supersetLines, supersetPlaces,
@@ -94,8 +99,15 @@ const EX_CARD_GAP = 20;
 const SET_ROW_H = 56;
 /** The room a card's shadow has as it glides shut: the page's side padding. */
 const CARD_ROOM = 20;
+
+/** A card the saved session never did: shut (its Skipped row in its place)
+ *  but while the workout's edited. Any other card as it is. */
+function ShutWhenLeft({ left, open, children }: { left: boolean; open: boolean; children: ReactNode }) {
+  return left ? <RevealWhen open={open} bleed={CARD_ROOM}>{children}</RevealWhen> : <>{children}</>;
+}
 /** The exercise sheet's sets while it's open on nothing. */
 const NO_SETS: readonly SheetSet[] = [];
+const NO_TAPS: readonly (KindTap | null)[] = [];
 // A set's row never closes itself: sets go from the exercise sheet.
 const NOOP = () => {};
 
@@ -212,6 +224,9 @@ export default function WorkoutDetailScreen() {
   // this flag switches it to multi-select append.
   const [addingExercise, setAddingExercise] = useState(false);
   const [customExercises, setCustomExercises] = useState<CustomExercise[]>([]);
+  // Your programs: which day this workout was, so its exercises' notes from
+  // the session before it are that day's, and what to call another's.
+  const [programs, setPrograms] = useState<SavedProgram[]>([]);
   // The set just added, whose row opens.
   const [addedSet, setAddedSet]             = useState<string | null>(null);
   // Workout-level session notes. Edited + persisted independently of the exercise
@@ -259,6 +274,12 @@ export default function WorkoutDetailScreen() {
     () => (workout ? achievementsForWorkout(workout, history) : []),
     [workout, history],
   );
+  // Every rep PR it set, each saying when the best it beat was last done
+  // (utils/achievements.ts repPrRowsOfWorkout): the rows its medals stand for.
+  const repPrRows = useMemo(
+    () => (workout ? repPrRowsOfWorkout(workout, history) : []),
+    [workout, history],
+  );
   // Which sets wear the PR trophy by their number, read the same way from the
   // saved copy (utils/achievements.ts). Index-aligned with the saved sets, so
   // drawn only while not editing, where the rows are the saved ones in order.
@@ -271,6 +292,16 @@ export default function WorkoutDetailScreen() {
     () => (workout ? repPrSetsOfWorkout(workout, history) : null),
     [workout, history],
   );
+  // Each exercise's note from the time before this workout, offered while
+  // it's edited as the Workout tab offers last time's: the Previous Note card
+  // over its notes box, with Reuse (utils/workout.ts finishedSessionPrevNotes;
+  // user request, 2026-12-23). By the exercise, so one added or changed in the
+  // edit reads its own. None on a client's: a trainer only reads it.
+  const prevNoteOf = useMemo(() => {
+    if (!workout || readOnly) return null;
+    const program = workout.programId ? programs.find(p => p.id === workout.programId) ?? null : null;
+    return finishedSessionPrevNotes(workout, history, program);
+  }, [workout, history, programs, readOnly]);
 
   /** Edits `from`, as they're saved: what's changed is always the workout as
    *  it stands, its weights in the unit it's read in. */
@@ -305,8 +336,13 @@ export default function WorkoutDetailScreen() {
         if (edit === "1" && !clientId) startEditing(open);
       }
     }).catch(() => {});
-    // Only the edit mode's exercise picker uses these.
+    // Only the edit mode uses these: its exercise picker, and last time's notes.
     if (clientId) return;
+    AsyncStorage.getItem(PROGRAMS_KEY).then(v => {
+      if (!v) return;
+      const parsed: unknown = JSON.parse(v);
+      if (Array.isArray(parsed)) setPrograms(parsed as SavedProgram[]);
+    }).catch(() => {});
     AsyncStorage.getItem(CUSTOM_KEY).then(v => {
       if (!v) return;
       const parsed: unknown = JSON.parse(v);
@@ -321,9 +357,10 @@ export default function WorkoutDetailScreen() {
 
   // Correcting which exercise was done. It keeps its place in the program
   // (programExerciseId) and records what the program had there, exactly like a
-  // swap on the Workout screen, so the next session's hint still finds that
-  // place (utils/workout.ts buildPrevNoteLookup). The note is kept: this is an
-  // edit of a record, and the note may be exactly what was meant.
+  // swap on the Workout screen. The note is kept, unlike a swap's
+  // (utils/exerciseSwap.ts): this is an edit of a record, the note was written
+  // about the exercise that was done, and it's that one's last time from here
+  // on (utils/workout.ts buildPrevNoteLookup).
   const changeExercise = (key: string, newName: string, customId?: string) => {
     editExercise(key, ex => ({ ...ex, name: newName, customId, ...swapOrigin(ex, { name: newName, customId }) }));
   };
@@ -368,6 +405,15 @@ export default function WorkoutDetailScreen() {
     stopEditing();
     return true;
   };
+  // The tick takes the keyboard down first and saves once it's gone
+  // (hooks/useKeyboardFirst.ts), and Unsaved Changes puts it down as it
+  // asks: iOS puts a note's last word right only as the keyboard leaves its
+  // box, and read at the tap, the word as typed was saved while the box went
+  // on to say it put right. Both save the page as it is by then, handleSave's
+  // latest through its ref.
+  const keyboardFirst = useKeyboardFirst();
+  const handleSaveRef = useRef(handleSave);
+  useLayoutEffect(() => { handleSaveRef.current = handleSave; });
 
   const handleCancel = () => {
     if (workout) {
@@ -476,16 +522,14 @@ export default function WorkoutDetailScreen() {
     });
   };
 
-  // A tap on a set's number while editing: 1 → W → D → 1, the D with
-  // Settings' Drop Sets on, never on a hold, and only after a straight set,
-  // as in the builder (utils/setMarks.ts kindAfterTap; user request,
-  // 2026-11-27). A warm-up is never a drop set (withKind).
-  const toggleSetType = (key: string, setId: string) => {
-    editExercise(key, ex => {
-      const at = ex.sets.findIndex(s => s.id === setId);
-      const kind = kindAfterTap(ex.sets, at, { drops: setLogging.drops, hold: !!ex.isIsometric });
-      return { ...ex, sets: ex.sets.map(s => (s.id === setId ? withKind(s, kind) : s)) };
-    });
+  // A tap on a set's number while editing, on its card or in its sheet: 1 → W
+  // → D → 1 where it stands, the D with Settings' Drop Sets on, never on a
+  // hold, and only after a straight set, as in the builder; the exercise's
+  // last straight set keeps its number (utils/setMarks.ts tapKindAt; user
+  // requests, 2026-11-27 and 2026-12-23). A warm-up is never a drop set, nor
+  // rated (withKind).
+  const toggleSetType = (key: string | null, setId: string) => {
+    editExercise(key, ex => ({ ...ex, sets: withSetTapped(ex.sets, setId, { drops: setLogging.drops, hold: !!ex.isIsometric }) }));
   };
 
   // The exercise sheet, from ··· on a card while editing, as on the Workout tab
@@ -501,6 +545,21 @@ export default function WorkoutDetailScreen() {
     Keyboard.dismiss();
     setSheetKey(key);
   };
+  // The pop-up Change or Re-order was picked in, whose back (the picker's,
+  // the reorder sheet's) opens it again, as the Workout tab's (user request,
+  // 2026-12-23); null when they were opened some other way.
+  const [backToSheet, setBackToSheet] = useState<string | null>(null);
+  // Opens the pop-up again on an exercise still in the edit; false for one
+  // gone since.
+  const reopenSheet = (key: string) => {
+    if (!edited.some(ex => ex.key === key)) return false;
+    Keyboard.dismiss();
+    setSheetKey(key);
+    return true;
+  };
+  // History holds the way back, and the pop-up opens again as the page is
+  // come back to (hooks/useSheetReturn.ts).
+  const sheetReturnParams = useSheetReturn(reopenSheet);
   const sheetAt = edited.findIndex(ex => ex.key === sheetKey);
   const sheetEx = sheetAt < 0 ? null : edited[sheetAt];
   const sheetSupersets = supersetChoicesFor(edited, sheetAt, ex => ex.key);
@@ -534,13 +593,14 @@ export default function WorkoutDetailScreen() {
     || editedDurationSeconds !== workout.durationSeconds
   );
   usePreventRemove(!leaving && editsUnsaved, ({ repeat }) => {
+    Keyboard.dismiss();
     Alert.alert(
       "Unsaved Changes",
       "Would you like to save your changes or discard them?",
       [
         { text: "Cancel", style: "cancel" },
         { text: "Discard", style: "destructive", onPress: () => { setLeaving(true); repeat(); } },
-        { text: "Save", onPress: () => { void handleSave().then(saved => { if (saved) { setLeaving(true); repeat(); } }); } },
+        { text: "Save", onPress: () => { void handleSaveRef.current().then(saved => { if (saved) { setLeaving(true); repeat(); } }); } },
       ],
     );
   });
@@ -552,10 +612,27 @@ export default function WorkoutDetailScreen() {
   const reorderLines = supersetLines(edited, ex => ex.key);
   // What the session did with its program day, read against the plan it saved
   // (utils/exerciseChanges.ts): a line under each exercise it moved, swapped or
-  // added, and a Skipped slot where it left one out. Off the list as shown, so an
-  // edit reads straight away; the skipped rows are shut until the edit is done,
-  // since the list itself is what's being changed then.
-  const changes = workout ? sessionChanges({ dayId: workout.dayId, plan: workout.plan, exercises }) : null;
+  // added, and a Skipped slot where it left one out, or kept one and never did
+  // it. Off the list as shown, so an edit reads straight away; the skipped rows
+  // are shut until the edit is done, since the list itself is what's being
+  // changed then.
+  const changes = workout ? sessionChanges({ dayId: workout.dayId, plan: workout.plan, exercises }, { finished: true }) : null;
+  // The cards of exercises the session as saved never did: shut but for an
+  // edit, their Skipped row in their place. Off the saved list, so a card being
+  // filled in stays where it is till it's saved.
+  // An exercise's page, from its name or its number (a client's own, on a
+  // trainer's view of their session).
+  const openExercisePage = (ex: Parameters<typeof exercisePageParams>[0]) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    router.navigate({ pathname: "/exercise-summary", params: exercisePageParams({ name: ex.name, customId: ex.customId }, clientId) });
+  };
+  const leftKeys = useMemo(() => {
+    const saved = workout ? sessionChanges({ dayId: workout.dayId, plan: workout.plan, exercises: opened }, { finished: true }) : null;
+    return new Set(opened.filter((_, i) => saved?.left[i]).map(ex => ex.key));
+  }, [workout, opened]);
+  // Each card's number: out of editing, counting only the cards drawn.
+  let shownCount = 0;
+  const cardNumbers = exercises.map(ex => (isEditing || !leftKeys.has(ex.key) ? ++shownCount : 0));
   const skippedRows = (i: number) => (changes?.skipped ?? []).filter(s => s.before === i).map(s => (
     <RevealWhen key={s.id} open={!isEditing}>
       <SkippedRow name={s.name} isDark={isDark} style={styles.skippedGap} />
@@ -592,7 +669,7 @@ export default function WorkoutDetailScreen() {
             <GlassButton onPress={handleCancel} size={BACK_SIZE} accessibilityLabel="Cancel editing">
               <Ionicons name="close" size={22} color={t.tp} />
             </GlassButton>
-            <GlassButton brand onPress={handleSave} size={BACK_SIZE} accessibilityLabel="Save changes">
+            <GlassButton brand onPress={() => keyboardFirst(() => { void handleSaveRef.current(); })} size={BACK_SIZE} accessibilityLabel="Save changes">
               <Ionicons name="checkmark" size={22} color={ON_FILL} />
             </GlassButton>
           </>
@@ -651,7 +728,14 @@ export default function WorkoutDetailScreen() {
             {/* What this session earned, first thing under its name. Not while
                 editing: the numbers it's about are the ones being changed. */}
             <RevealWhen open={!isEditing} bleed={CARD_ROOM}>
-              <WorkoutAchievements achievements={earned} isDark={isDark} isKg={isKg} />
+              <WorkoutAchievements
+                achievements={earned}
+                repPrs={repPrRows}
+                on={fromYMD(workout.date) ? workout.date : toYMD(new Date(workout.completedAt))}
+                today={todayYMD()}
+                isDark={isDark}
+                isKg={isKg}
+              />
             </RevealWhen>
 
             {/* Session Notes, workout-level: the card they're read and written in,
@@ -675,10 +759,15 @@ export default function WorkoutDetailScreen() {
               const isIsometric = !!ex.isIsometric;
               const cue = changes?.cues[ei] ?? null;
               const labels = setLabels(ex.sets);
+              // What a tap on each set's number makes it while editing, null
+              // where it can't change (utils/setMarks.ts tapKindAt).
+              const tapsTo = isEditing ? ex.sets.map((_, j) => tapKindAt(ex.sets, j, { drops: setLogging.drops, hold: isIsometric })) : [];
               const note = ex.notes?.trim() ?? "";
+              const prevNote = prevNoteOf?.(ex);
               return (
                 <Fragment key={ex.key}>
                 {skippedRows(ei)}
+                <ShutWhenLeft left={leftKeys.has(ex.key)} open={isEditing}>
                 <CollapsibleCard
                   isCollapsing={collapsing.has(ex.key)}
                   onCollapsed={() => {
@@ -691,7 +780,17 @@ export default function WorkoutDetailScreen() {
 
                     {/* Exercise name */}
                     <View style={styles.exHeader}>
-                      <NumberBadge n={ei + 1} isDark={isDark} />
+                      {/* A card left out comes and goes by fading (RevealWhen): no glass. */}
+                      {/* Out of editing its number opens the exercise's page too, as the name does. */}
+                      <NumberBadge
+                        n={cardNumbers[ei]}
+                        isDark={isDark}
+                        flat={leftKeys.has(ex.key)}
+                        gone={collapsing.has(ex.key)}
+                        onPress={isEditing ? undefined : () => openExercisePage(ex)}
+                        accessibilityLabel={`View ${ex.name} summary`}
+                        firstLine
+                      />
                       {isEditing ? (
                         <TextInput
                           style={[styles.exName, { color: t.tp, flex: 1, padding: 0 }]}
@@ -708,10 +807,7 @@ export default function WorkoutDetailScreen() {
                         // client's own, on a trainer's view of their session.
                         <TouchableOpacity
                           style={{ flex: 1 }}
-                          onPress={() => {
-                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                            router.navigate({ pathname: "/exercise-summary", params: exercisePageParams({ name: ex.name, customId: ex.customId }, clientId) });
-                          }}
+                          onPress={() => openExercisePage(ex)}
                           activeOpacity={0.7}
                           accessibilityRole="button"
                           accessibilityLabel={`View ${ex.name} summary`}
@@ -723,6 +819,7 @@ export default function WorkoutDetailScreen() {
                           it's read, so a long name never wraps again as Edit
                           is tapped. */}
                       {readOnly ? null : (
+                        <View style={ON_FIRST_LINE}>
                         <PopInOut shown={isEditing}>
                           <TouchableOpacity
                             onPress={() => openSheet(ex.key)}
@@ -733,6 +830,7 @@ export default function WorkoutDetailScreen() {
                             <Ionicons name="ellipsis-horizontal" size={22} color={t.ts} />
                           </TouchableOpacity>
                         </PopInOut>
+                        </View>
                       )}
                     </View>
                     {cue ? <SessionCueLine cue={cue} isDark={isDark} style={styles.changeCue} /> : null}
@@ -758,6 +856,8 @@ export default function WorkoutDetailScreen() {
                       {ex.sets.map((set, j) => {
                         const isWU = set.type === "warmup";
                         const label = labels[j];
+                        const spokenSet = isWU ? "Warm-up set" : isDropSet(set) ? "Drop set" : `Set ${label}`;
+                        const tapTo = tapsTo[j] ?? null;
                         // A drop set's D in violet; a set's effort, "@8" or
                         // "F", at its reps box's edge (utils/setMarks.ts).
                         const labelColor = isWU ? WARMUP_ORANGE : isDropSet(set) ? dropTextColor(isDark) : t.tp;
@@ -773,12 +873,13 @@ export default function WorkoutDetailScreen() {
                           <View style={styles.setRow}>
                             <View style={[styles.setCol, { alignItems: "center", justifyContent: "center" }]}>
                               {isEditing ? (
-                                <TouchableOpacity
+                                <TouchableOpacity repeat
                                   onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); toggleSetType(ex.key, set.id); }}
                                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                                   activeOpacity={0.6}
                                   accessibilityRole="button"
-                                  accessibilityLabel={`${isWU ? "Warm-up set" : isDropSet(set) ? "Drop set" : `Set ${label}`}, make it ${kindInWords(kindAfterTap(ex.sets, j, { drops: setLogging.drops, hold: isIsometric }))}`}
+                                  disabled={!tapTo}
+                                  accessibilityLabel={tapTo ? `${spokenSet}, make it ${kindInWords(tapTo)}` : spokenSet}
                                 >
                                   <View style={[styles.setBadge, { borderColor: isWU ? WARMUP_ORANGE : isDropSet(set) ? labelColor : divider }]}>
                                     <Text style={[styles.setBadgeText, { color: labelColor }]}>{label}</Text>
@@ -853,34 +954,24 @@ export default function WorkoutDetailScreen() {
                       })}
                     </View>
 
-                    {/* Its notes, or the box for them while it's edited, the
-                        room for the pen kept so they never wrap again. With
-                        none, the box stays in it as it shuts. */}
+                    {/* Its notes in the Workout tab's notes box
+                        (components/ExerciseNotesField.tsx; user request,
+                        2026-12-23: it was a box of its own with a pen beside
+                        it): to read, and to write while it's edited, with the
+                        note from the time before over it, its Reuse and Undo.
+                        With none, the box stays in it as it shuts. */}
                     {readOnly && !note ? null : (
                       <RevealWhen open={isEditing || note !== ""}>
                         <View style={[styles.notesEditRow, { borderTopColor: divider }]}>
-                          <View style={{ flex: 1 }}>
-                            <Text style={[styles.notesLabel, { color: t.tp }]}>Notes</Text>
-                            {isEditing || !note ? (
-                              <TextInput
-                                style={[styles.notesInput, { color: t.tp }]}
-                                value={ex.notes ?? ""}
-                                onChangeText={v => updateNote(ex.key, v)}
-                                onFocus={() => handleInputFocus(null, null)}
-                                placeholder="Add note..."
-                                placeholderTextColor={t.ts}
-                                editable={isEditing}
-                                multiline
-                              />
-                            ) : (
-                              <Text style={[styles.notesInput, { color: t.ts }]}>{note}</Text>
-                            )}
-                          </View>
-                          {readOnly ? null : (
-                            <View style={styles.notesMark}>
-                              <PopInOut shown={isEditing}><SquarePenIcon size={14} color={t.ts} /></PopInOut>
-                            </View>
-                          )}
+                          <ExerciseNotesField
+                            value={ex.notes ?? ""}
+                            onChange={v => updateNote(ex.key, v)}
+                            prevNote={prevNote?.text}
+                            prevFrom={prevNote?.from && workout ? prevFromName(prevNote.from, programs, { programId: workout.programId, name: workout.workoutName }) : undefined}
+                            editable={isEditing && !readOnly}
+                            onFocus={() => handleInputFocus(null, null)}
+                            isDark={isDark}
+                          />
                         </View>
                       </RevealWhen>
                     )}
@@ -891,6 +982,7 @@ export default function WorkoutDetailScreen() {
                   <SupersetLink gap={EX_CARD_GAP} x={SUPERSET_LINE_X} isDark={isDark} />
                 ) : null}
                 </CollapsibleCard>
+                </ShutWhenLeft>
                 </Fragment>
               );
             })}
@@ -902,10 +994,11 @@ export default function WorkoutDetailScreen() {
       </KeyboardAvoidingView>
 
       {/* Add an exercise to this logged workout: a floating round green +, pinned
-          bottom-left while editing. History edits never touch the program, only
-          this CompletedWorkout. */}
+          bottom-right while editing, where Log Workout's and the Workout tab's
+          + are (user request, 2026-12-23: it was bottom-left). History edits
+          never touch the program, only this CompletedWorkout. */}
       {isEditing && (
-        <Reanimated.View style={[{ position: "absolute", left: 20, bottom: insets.bottom + 24, zIndex: 6 }, pinnedStyle]}>
+        <Reanimated.View style={[{ position: "absolute", right: BAR_INSET_X, bottom: insets.bottom + 24, zIndex: 6 }, pinnedStyle]}>
           <GlassButton
             brand
             onPress={() => setAddingExercise(true)}
@@ -932,15 +1025,18 @@ export default function WorkoutDetailScreen() {
         effortScale={setLogging.scale}
         onRateSet={(setId, pick) => editExercise(sheetKey, ex => ({ ...ex, sets: ex.sets.map(s => (s.id === setId ? withEffort(s, pick) : s)) }))}
         onRemoveSet={setId => editExercise(sheetKey, ex => ({ ...ex, sets: withoutSetId(ex.sets, setId) }))}
+        // A tap on a set's number, as on its card (toggleSetType).
+        kindTaps={sheetEx ? kindTapsOf(sheetEx.sets, { drops: setLogging.drops, hold: !!sheetEx.isIsometric }) : NO_TAPS}
+        onKindTap={setId => toggleSetType(sheetKey, setId)}
         onToggleHold={() => editExercise(sheetKey, withHoldSwitched)}
         supersetChoices={sheetSupersets.choices}
         supersetWith={sheetSupersets.partners}
         onSuperset={joinTo}
         onLeaveSuperset={leaveIts}
-        onMove={() => setReorderOpen(true)}
-        onChange={() => setChangingKey(sheetKey)}
+        onMove={() => { setBackToSheet(sheetKey); setReorderOpen(true); }}
+        onChange={() => { setChangingKey(sheetKey); setBackToSheet(sheetKey); }}
         onHistory={() => {
-          if (sheetEx) router.navigate({ pathname: "/exercise-history", params: exercisePageParams({ name: sheetEx.name, customId: sheetEx.customId }) });
+          if (sheetEx) router.navigate({ pathname: "/exercise-history", params: { ...exercisePageParams({ name: sheetEx.name, customId: sheetEx.customId }), ...sheetReturnParams(sheetEx.key) } });
         }}
         onRemove={() => { if (sheetKey !== null) startCollapse(sheetKey); }}
         removeNote="It comes out of this workout, with everything logged on it."
@@ -957,12 +1053,18 @@ export default function WorkoutDetailScreen() {
           } else {
             if (names.length > 0 && changingKey !== null) changeExercise(changingKey, names[0], customIds[0]);
             setChangingKey(null);
+            setBackToSheet(null);
           }
         }}
         // Deleted everywhere it's used, its logged sessions kept
         // (utils/customExerciseStore.ts).
         onCreateCustom={() => {}}
-        onClose={() => { setChangingKey(null); setAddingExercise(false); }}
+        onBack={!addingExercise && backToSheet !== null && backToSheet === changingKey ? () => {
+          setChangingKey(null);
+          setBackToSheet(null);
+          reopenSheet(backToSheet);
+        } : undefined}
+        onClose={() => { setChangingKey(null); setAddingExercise(false); setBackToSheet(null); }}
         isDark={isDark}
       />
       {/* A move is one change of the edit, saved with the rest by the tick. It
@@ -978,10 +1080,11 @@ export default function WorkoutDetailScreen() {
         metaOf={ex => reorderLines.get(ex.key) ?? ""}
         move={moveKeepingSupersets}
         onReorder={setEdited}
-        onChange={ex => setChangingKey(ex.key)}
+        onChange={ex => { setBackToSheet(null); setChangingKey(ex.key); }}
         onRemove={ex => startCollapse(ex.key)}
         closeOnRemove
-        onClose={() => setReorderOpen(false)}
+        onBack={backToSheet !== null ? () => { setBackToSheet(null); reopenSheet(backToSheet); } : undefined}
+        onClose={() => { setReorderOpen(false); setBackToSheet(null); }}
       />
       {workout && editedCompletedAt !== "" && (
         <TimeEditSheet
@@ -1009,17 +1112,17 @@ export default function WorkoutDetailScreen() {
               Workout tab: notes and the exercise name get the dismiss key alone. */}
           {(hasPrev || hasNext) && (
             <>
-              <TouchableOpacity onPress={() => prevFnRef.current?.()} activeOpacity={hasPrev ? 0.75 : 1} disabled={!hasPrev} style={[styles.kbDismissBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff", opacity: hasPrev ? 1 : 0.35 }]}>
+              <TouchableOpacity repeat onPress={() => prevFnRef.current?.()} activeOpacity={hasPrev ? 0.75 : 1} disabled={!hasPrev} style={[styles.kbDismissBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff", opacity: hasPrev ? 1 : 0.35 }]}>
                 <Ionicons name="chevron-back" size={24} color={isDark ? "#fff" : "#333"} />
               </TouchableOpacity>
-              <TouchableOpacity onPress={() => nextFnRef.current?.()} activeOpacity={hasNext ? 0.75 : 1} disabled={!hasNext} style={[styles.kbDismissBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff", opacity: hasNext ? 1 : 0.35 }]}>
+              <TouchableOpacity repeat onPress={() => nextFnRef.current?.()} activeOpacity={hasNext ? 0.75 : 1} disabled={!hasNext} style={[styles.kbDismissBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff", opacity: hasNext ? 1 : 0.35 }]}>
                 <Ionicons name="chevron-forward" size={24} color={isDark ? "#fff" : "#333"} />
               </TouchableOpacity>
             </>
           )}
           {/* Typing session notes, this is their card's tick (as on the Workout
               tab): losing the keyboard saves them and shuts the card. */}
-          <TouchableOpacity onPress={() => Keyboard.dismiss()} activeOpacity={0.75} style={[styles.kbDismissBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff" }]}>
+          <TouchableOpacity repeat onPress={() => Keyboard.dismiss()} activeOpacity={0.75} style={[styles.kbDismissBtn, { backgroundColor: isDark ? "rgba(58,58,60,0.97)" : "#fff" }]}>
             <KeyboardDismissIcon color={isDark ? "#fff" : "#333"} />
           </TouchableOpacity>
         </View>
@@ -1034,8 +1137,9 @@ const styles = StyleSheet.create({
 
   unitNote: { fontFamily: FontFamily.regular, fontSize: 12, marginTop: 6 },
 
-  exHeader:    { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 12 },
-  exName:{ fontFamily: FontFamily.bold, fontSize: 22 },
+  // Its number and ··· centred on the name's first line (components/NumberBadge.tsx).
+  exHeader:    { ...EXERCISE_HEADER, gap: 10, marginBottom: 12 },
+  exName:{ fontFamily: FontFamily.bold, fontSize: 22, lineHeight: EXERCISE_NAME_LINE },
   // Under the name, past the number badge (32 + the header's gap of 10), 4
   // below it: the header's margin is 12.
   changeCue:   { marginTop: -8, marginBottom: 12, paddingLeft: 42 },
@@ -1063,14 +1167,12 @@ const styles = StyleSheet.create({
   effortMark: { position: "absolute", right: 6, top: 3, fontFamily: FontFamily.bold, fontSize: 10 },
   inputText: { fontFamily: FontFamily.bold, fontSize: 15, textAlign: "center", flex: 1, paddingVertical: 0 },
 
-  notes:        { fontFamily: FontFamily.regular, fontSize: 13, fontStyle: "italic", paddingTop: 10, marginTop: 8, borderTopWidth: 1 },
-  notesEditRow: { flexDirection: "row", alignItems: "flex-start", borderTopWidth: 1, marginTop: 8, paddingTop: 10, paddingBottom: 10, gap: 6 },
-  notesInput:   { fontFamily: FontFamily.regular, fontSize: 13, fontStyle: "italic", flex: 1, paddingVertical: 0 },
+  // The notes box (components/ExerciseNotesField.tsx) under the sets, as on
+  // the Workout tab's card.
+  notesEditRow: { borderTopWidth: 1, marginTop: 8, paddingTop: 10 },
 
   scrollTitleRow: { flexDirection: "row", alignItems: "center", height: BACK_SIZE, marginBottom: 16 },
   navTitle:       { flex: 1, textAlign: "center", fontFamily: FontFamily.bold, fontSize: 17, letterSpacing: 1.5, textTransform: "uppercase" },
 
   kbDismissBtn:  { minWidth: 52, height: 42, borderRadius: 12, paddingHorizontal: 14, alignItems: "center", justifyContent: "center", shadowColor: "#000", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.15, shadowRadius: 4 },
-  notesLabel:    { fontFamily: FontFamily.semibold, fontSize: 13, marginBottom: 6 },
-  notesMark:     { marginTop: 2 },
 });

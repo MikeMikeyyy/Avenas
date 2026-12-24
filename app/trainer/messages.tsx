@@ -302,7 +302,7 @@ export default function MessagesScreen() {
         {rows.length === 0 ? (
           <NeuCard dark={isDark} radius={20} style={{ marginTop: 16 }}>
             <View style={styles.emptyInner}>
-              <View style={[styles.emptyIcon, { backgroundColor: isDark ? "rgba(29,236,160,0.1)" : "rgba(29,236,160,0.14)" }]}>
+              <View style={[styles.emptyIcon, { backgroundColor: isDark ? "rgba(97,242,189,0.1)" : "rgba(97,242,189,0.14)" }]}>
                 <ChatIcon size={26} color={ACCT} />
               </View>
               <Text style={[styles.emptyTitle, { color: t.tp }]}>No one to message yet</Text>

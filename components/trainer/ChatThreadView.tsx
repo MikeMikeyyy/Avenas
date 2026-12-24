@@ -60,30 +60,29 @@
 
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import {
-  View, Text, StyleSheet, TextInput, TouchableOpacity, Platform, Alert, Keyboard,
+  View, Text, StyleSheet, TextInput, Platform, Alert, Keyboard,
   type FlatList, type NativeSyntheticEvent, type NativeScrollEvent, type TextInputInstance, type ViewInstance,
 } from "react-native";
+import { TouchableOpacity } from "../Touchables";
 import Animated, {
   useAnimatedStyle, useSharedValue, withTiming, interpolate, Extrapolation, Easing, Keyframe,
   ZoomIn, ZoomOut, FadeIn, FadeOut,
 } from "react-native-reanimated";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import * as Clipboard from "expo-clipboard";
 import { useFocusEffect } from "expo-router";
 
 import { APP_DARK, APP_LIGHT, DANGER_BRIGHT, FontFamily, ON_FILL } from "../../constants/theme";
-import { pillGlow, PILL_RADIUS } from "../../constants/buttons";
+import { PILL_RADIUS } from "../../constants/buttons";
 import {
   sentGradient, type ChatTone, type MediaAttachment, type MessageAttachment, type QuotedMessage,
 } from "../../constants/chat";
 import { useTheme } from "../../contexts/ThemeContext";
 import { alertOffline, useOffline } from "../../contexts/ConnectivityContext";
 import GlassButton from "../GlassButton";
-import BounceButton from "../BounceButton";
 import FoldAway from "../FoldAway";
 import UndoToast from "../UndoToast";
 import SelectableMessageRow from "./SelectableMessageRow";
@@ -450,10 +449,10 @@ export default function ChatThreadView<T extends ThreadMessage>({
     });
   }, [endFlight]);
 
+  // The light haptic is the button's (GlassButton).
   const send = useCallback(() => {
     const text = input.trim();
     if (!text) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const answering = replyTo;
     const localId = `local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     // One still flying lands at once: this one takes over.
@@ -929,34 +928,32 @@ export default function ChatThreadView<T extends ThreadMessage>({
                   Instagram's way): the mic and the + while the box is empty,
                   send alone once something's typed, each folding away and back
                   (FoldAway). The mic records a voice message. */}
+              {/* Glass, the three (user request, 2026-12-23): the mic and the
+                  + plain glass, send the thread's own colours (its sent
+                  bubbles', sentGradient) behind clear glass, as the AI chat's
+                  send has the green. Below iOS 26 the white circles and the
+                  gradient with its glow, as before. */}
               <FoldAway shown={!canSend && voiceOn} size={FIELD_H} gap={styles.inputBar.gap}>
-                <BounceButton onPress={recordVoice} accessibilityRole="button" accessibilityLabel="Record a voice message">
-                  <View style={[styles.roundBtn, { backgroundColor: t.ctrl, borderColor: t.div }]}>
-                    <MicIcon size={20} color={t.ts} />
-                  </View>
-                </BounceButton>
+                <GlassButton size={FIELD_H} solidStyle={[styles.roundEdge, { borderColor: t.div }]} onPress={recordVoice} accessibilityLabel="Record a voice message">
+                  <MicIcon size={20} color={t.ts} />
+                </GlassButton>
               </FoldAway>
               <FoldAway shown={!canSend && attach.length > 0} size={FIELD_H} gap={styles.inputBar.gap}>
                 {/* What this chat may send (AttachMenu), the keyboard put away
-                    first. Drawn as the idle mic. */}
-                <BounceButton
+                    first. Drawn as the mic. */}
+                <GlassButton
+                  size={FIELD_H}
+                  solidStyle={[styles.roundEdge, { borderColor: t.div }]}
                   onPress={() => { Keyboard.dismiss(); setAttachOpen(true); }}
-                  accessibilityRole="button"
                   accessibilityLabel="Send something else"
                 >
-                  <View style={[styles.roundBtn, { backgroundColor: t.ctrl, borderColor: t.div }]}>
-                    <Ionicons name="add" size={24} color={t.ts} />
-                  </View>
-                </BounceButton>
+                  <Ionicons name="add" size={24} color={t.ts} />
+                </GlassButton>
               </FoldAway>
               <FoldAway shown={canSend} size={FIELD_H} gap={styles.inputBar.gap}>
-                <TouchableOpacity onPress={send} disabled={!canSend} activeOpacity={0.8} accessibilityLabel="Send message" accessibilityRole="button">
-                  <View style={[styles.sendGlow, pillGlow(grad[1], 0.4, isDark)]}>
-                    <LinearGradient colors={grad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.sendBtn}>
-                      <SendIcon size={18} color={ON_FILL} />
-                    </LinearGradient>
-                  </View>
-                </TouchableOpacity>
+                <GlassButton colors={grad} size={FIELD_H} onPress={send} accessibilityLabel="Send message">
+                  <SendIcon size={18} color={ON_FILL} />
+                </GlassButton>
               </FoldAway>
             </View>
             )}
@@ -1073,11 +1070,7 @@ const styles = StyleSheet.create({
   // height. maxHeight stops it eating the thread.
   inputBox:   { flex: 1, flexDirection: "row", alignItems: "center", minHeight: FIELD_H, maxHeight: 120, paddingHorizontal: 14, paddingVertical: Platform.OS === "ios" ? 10 : 4, borderRadius: PILL_RADIUS, borderWidth: 1 },
   input:      { flex: 1, fontFamily: FontFamily.regular, fontSize: 15, padding: 0, maxHeight: 100 },
-  // The +: the idle mic's circle (t.ctrl, a t.div hairline), the field's height.
-  roundBtn:   { width: FIELD_H, height: FIELD_H, borderRadius: FIELD_H / 2, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  // Square to the field's height, so the two read as one control pair rather
-  // than a button that outgrew its input. The glow sits on an outer view: a
-  // gradient that clips its corners can't cast a shadow of its own.
-  sendGlow:   { width: FIELD_H, height: FIELD_H, borderRadius: FIELD_H / 2 },
-  sendBtn:    { width: FIELD_H, height: FIELD_H, borderRadius: FIELD_H / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  // The mic's and the +'s hairline below iOS 26 (t.ctrl circles, the field's
+  // height, as send is).
+  roundEdge:  { borderWidth: 1 },
 });

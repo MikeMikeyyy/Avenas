@@ -9,6 +9,14 @@
 // page's Programs tab (?clientId=&programId=): the same header card, day
 // breakdown, and nothing else. It's the client's program, so there
 // is nothing here to edit, remove or accept.
+//
+// And one of my own programs, picked to send (?programId= alone, from a send
+// picker's View: components/trainer/ProgramPickerSheet.tsx, My Trainers'
+// menu; user request, 2026-12-24: "take us to the proper view program page
+// and if i click back take us back to the pop up"). The same page, with the
+// picker's Send pinned at its foot (?send= says its words): Back goes back to
+// the picker, up again with it picked, and Send goes back and sends it from
+// there, the picker staying shut (utils/sheetReturn.ts).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -33,9 +41,10 @@ import ProgramSnapshotView from "../components/ProgramSnapshotView";
 import OpenInBuilderFab from "../components/ProgramActionFabs";
 import SquarePenIcon from "../components/SquarePenIcon";
 import TrashIcon from "../components/TrashIcon";
+import SendIcon from "../components/icons/SendIcon";
 import RecipientPickerSheet from "../components/trainer/RecipientPickerSheet";
 import { NOTE_LABEL } from "../components/trainer/ReviewNote";
-import { APP_DARK, APP_LIGHT, FontFamily, BTN_SLATE, BTN_SLATE_DARK, DANGER, DANGER_BRIGHT, dangerTextColor, ON_FILL } from "../constants/theme";
+import { APP_DARK, APP_LIGHT, FontFamily, DANGER, DANGER_BRIGHT, dangerTextColor, ON_FILL } from "../constants/theme";
 import { PILL_H_SM } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import { alertOffline, useOffline } from "../contexts/ConnectivityContext";
@@ -55,6 +64,7 @@ import {
   loadSentPrograms,
   loadSharedPrograms,
   removeGroupSharedProgramBatch,
+  removeReceivedShare,
   removeSharedProgram,
   ReviewChangedError,
   setSendBatchArchived,
@@ -66,20 +76,30 @@ import {
 import { takeFailedTitle, takeReturnedReview, type TakenReview } from "../utils/reviewAccept";
 import { getJSON } from "../utils/storage";
 import { resolveTrainerRoster } from "../utils/roster";
-import { reviewNoteOf, sentToSummary, shareEntriesFor, type RecipientChoice } from "../utils/trainerLists";
+import { firstName, reviewNoteOf, sentToSummary, shareEntriesFor, type RecipientChoice } from "../utils/trainerLists";
 import { acceptedWords } from "../utils/programCopies";
+import { declineWords } from "../utils/chatPrograms";
 import { archiveShareChoice, removeShareConfirm } from "../utils/removeShare";
 import { askArchiveOrDelete } from "../utils/archiveChoice";
 import { PROGRAMS_KEY, type SavedProgram } from "../constants/programs";
 import { alertMessage } from "../utils/errors";
+import { SHEET_RETURN_PARAM, answerSheetReturn, armSheetReturn } from "../utils/sheetReturn";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 import { UnitLens } from "../contexts/UnitContext";
 import { useClientUnit } from "../hooks/useClientUnit";
 
 export default function ProgramViewScreen() {
   const router = useRouter();
-  const { sharedId, sentId, groupId, clientId, programId } = useLocalSearchParams<{
+  const { sharedId, sentId, groupId, clientId, programId, from, send, [SHEET_RETURN_PARAM]: sheetReturn } = useLocalSearchParams<{
     sharedId?: string; sentId?: string; groupId?: string; clientId?: string; programId?: string;
+    /** Who sent a program waiting on me, for its Decline's words (a chat's
+     *  View hands it over); "They" without it. */
+    from?: string;
+    /** One of mine from a send picker's View: its Send's words, for the one
+     *  pinned at the foot here. */
+    send?: string;
+    /** That picker's way back (utils/sheetReturn.ts). */
+    [SHEET_RETURN_PARAM]?: string;
   }>();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
@@ -102,9 +122,12 @@ export default function ProgramViewScreen() {
   //    ?clientId=...&programId=... and read from the copy the client page just
   //    loaded (loadCachedClientData), because every backup the client makes
   //    re-mints their program ids.
+  //  - `own`: one of my own programs, picked to send. Reached via
+  //    ?programId=... alone, from a send picker's View.
   const [share, setShare] = useState<SharedProgram | null>(null);
   const [sent, setSent] = useState<SentProgram | null>(null);
   const [clientProgram, setClientProgram] = useState<SavedProgram | null>(null);
+  const [ownProgram, setOwnProgram] = useState<SavedProgram | null>(null);
   const [clients, setClients] = useState<Client[]>([]);
   const [myUid, setMyUid] = useState<string | null>(null);
   const [passDownTarget, setPassDownTarget] = useState<SavedProgram | null>(null);
@@ -114,6 +137,12 @@ export default function ProgramViewScreen() {
     if (clientId) {
       const data = await loadCachedClientData(clientId);
       setClientProgram(data.programs.find(p => p.id === programId) ?? null);
+      setLoaded(true);
+      return;
+    }
+    if (programId && !sharedId && !sentId) {
+      const mine = await getJSON<SavedProgram[]>(PROGRAMS_KEY, []);
+      setOwnProgram((Array.isArray(mine) ? mine : []).find(p => p.id === programId) ?? null);
       setLoaded(true);
       return;
     }
@@ -151,6 +180,10 @@ export default function ProgramViewScreen() {
     })();
     return () => { cancelled = true; };
   }, [reload]));
+
+  // Opened from a send picker's View: back from here opens it again, armed
+  // while this page is in view (utils/sheetReturn.ts).
+  useFocusEffect(useCallback(() => { armSheetReturn(sheetReturn); }, [sheetReturn]));
 
   // A share is "outgoing" (this trainer sent it to one of their clients) when
   // the share's clientId is "all" or matches a Client in this trainer's roster.
@@ -212,8 +245,8 @@ export default function ProgramViewScreen() {
   const topChromeW = isOutgoing ? 88 : 44;
 
   // Snapshot + title come from whichever record was loaded.
-  const snapshot = share?.programSnapshot ?? sent?.programSnapshot ?? clientProgram ?? null;
-  const headerName = share?.programName ?? sent?.programName ?? clientProgram?.name ?? "Program";
+  const snapshot = share?.programSnapshot ?? sent?.programSnapshot ?? clientProgram ?? ownProgram ?? null;
+  const headerName = share?.programName ?? sent?.programName ?? clientProgram?.name ?? ownProgram?.name ?? "Program";
   const accepted = !!share?.acceptedAtISO;
 
   // Sent-program-specific flags. `returned` = trainer has reviewed and sent
@@ -233,6 +266,11 @@ export default function ProgramViewScreen() {
   const showFloatingAcceptProgram = !isOutgoing && !isSent && !!share && !accepted;
   const showFloatingAcceptChanges = sentReturned && !sentApplied;
   const showFloatingAccept = showFloatingAcceptProgram || showFloatingAcceptChanges;
+  // A program sent to me that I haven't taken: declined from here, the bin at
+  // the top right, as a chat's card's View brings you here to choose (user
+  // request, 2026-12-23: the card had Decline). Not one I've declined already,
+  // nor where the bin is the sender's or a group trainer's Remove.
+  const canDecline = showFloatingAcceptProgram && !canDelete && !share?.deletedByRecipientAtISO;
   // Got it, on my program back reviewed with no changes: nothing to accept.
   const floatingAcceptLabel = !showFloatingAcceptChanges ? "Accept program" : sent?.noChanges ? "Got it" : "Accept changes";
   // Only the sender edits: a program sent TO you becomes yours to change once
@@ -240,8 +278,18 @@ export default function ProgramViewScreen() {
   // copy. Nor on See Changes (my program back from a review), which isn't mine
   // to edit until I take the changes. So it's never there with Accept.
   const showBuilder = !!snapshot && isOutgoing && !sentReturned;
-  // Whichever of the two is there stands on the workout bar while it shows.
-  const { lift: pinnedLift, liftStyle: pinnedStyle } = usePinnedLift(insets.bottom + (showFloatingAccept ? 16 : 24));
+  // One of mine picked to send: the picker's Send, at the foot as Accept is
+  // on a program sent to me.
+  const sendWords = ownProgram && send && sheetReturn ? send : null;
+  // Whichever of them is there stands on the workout bar while it shows.
+  const { lift: pinnedLift, liftStyle: pinnedStyle } = usePinnedLift(insets.bottom + (showFloatingAccept || sendWords ? 16 : 24));
+
+  /** Back to the picker, which sends it, the picker staying shut. */
+  const handleSendPicked = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    answerSheetReturn(sheetReturn, "send");
+    router.back();
+  }, [sheetReturn, router]);
 
   // A second tap on Accept while the first is on its way would otherwise say
   // "added" twice (the store adds it once either way).
@@ -295,6 +343,30 @@ export default function ProgramViewScreen() {
     if (!share) return;
     router.navigate({ pathname: "/new-program", params: { sharedId: share.id } });
   }, [router, share]);
+
+  /** Turn it down: the sender sees it declined (removeReceivedShare), and it
+   *  comes back if they send an update. The chat's card says so on the way
+   *  back (it reads again as it comes into view). */
+  const handleDecline = useCallback(() => {
+    if (!share) return;
+    const words = declineWords(share.programName, (from && firstName(from)) || "They");
+    Alert.alert(words.title, words.body, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Decline",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            await removeReceivedShare(share);
+          } catch (e) {
+            Alert.alert("Couldn't decline it", alertMessage(e, "Check your connection and try again."));
+            return;
+          }
+          router.back();
+        },
+      },
+    ]);
+  }, [share, from, router]);
 
   const handleDelete = useCallback(async () => {
     if (!share) return;
@@ -458,16 +530,23 @@ export default function ProgramViewScreen() {
           </GlassButton>
         </View>
       )}
+      {canDecline && (
+        <View style={[styles.topActions, { top: insets.top + BACK_TOP }]}>
+          <GlassButton onPress={handleDecline} needsConnection size={BACK_SIZE} accessibilityLabel="Decline program">
+            <TrashIcon size={20} color={DANGER_BRIGHT} />
+          </GlassButton>
+        </View>
+      )}
 
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingTop: insets.top + BACK_TOP,
-          // Clears whichever floats over its foot: Open in Builder, Accept, or
-          // nothing at all.
+          // Clears whichever floats over its foot: Open in Builder, Accept,
+          // Send, or nothing at all.
           paddingBottom: scrollEndPadding(
-            insets.bottom + (showBuilder || showFloatingAccept ? 100 : 40) + pinnedLift,
+            insets.bottom + (showBuilder || showFloatingAccept || sendWords ? 100 : 40) + pinnedLift,
             barsReach,
           ),
         }}
@@ -485,7 +564,7 @@ export default function ProgramViewScreen() {
         </View>
         <OfflineBanner />
 
-        {!loaded ? null : (!share && !sent && !clientProgram) ? (
+        {!loaded ? null : (!share && !sent && !clientProgram && !ownProgram) ? (
           <NeuCard dark={isDark} radius={16}>
             <Text style={[styles.bodyText, { color: t.ts, padding: 18, textAlign: "center" }]}>
               This program is no longer available.
@@ -529,9 +608,10 @@ export default function ProgramViewScreen() {
                 {/* Action row — contextual to which record (shared vs sent) and
                     its current state. Skipped for outgoing shares (Edit + Delete
                     live in the top-right header), for any state with a floating
-                    bottom Accept CTA (handled below), and for a client's own
-                    program, which has no action at all. */}
-                {!isOutgoing && !showFloatingAccept && !clientProgram && (
+                    bottom Accept CTA (handled below), for a client's own
+                    program, which has no action at all, and for one of mine
+                    picked to send, whose Send floats at the foot. */}
+                {!isOutgoing && !showFloatingAccept && !clientProgram && !ownProgram && (
                 <View style={styles.actionsWrap}>
                   {isSent ? (
                     sentReturned ? (
@@ -551,10 +631,11 @@ export default function ProgramViewScreen() {
                     ) : sent?.removedUnreviewedAtISO ? (
                       // A trainer took it off their list without sending it
                       // back: said here as on Sent for Review (user request,
-                      // 2026-10-29), rather than "Awaiting" for good.
+                      // 2026-10-29), rather than "Awaiting" for good, as
+                      // declined (2026-12-24, as their Remove became Decline).
                       <View style={[styles.statusInfo, { backgroundColor: `${DANGER}1A` }]}>
                         <Ionicons name="close-circle-outline" size={16} color={dangerTextColor(isDark)} />
-                        <Text style={[styles.statusInfoText, { color: dangerTextColor(isDark) }]}>Removed by the trainer without a review</Text>
+                        <Text style={[styles.statusInfoText, { color: dangerTextColor(isDark) }]}>{sent.groupId ? "Declined by the group" : "Declined by the trainer"}</Text>
                       </View>
                     ) : (
                       <View style={[styles.statusInfo, { backgroundColor: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)" }]}>
@@ -604,18 +685,44 @@ export default function ProgramViewScreen() {
           pointerEvents="box-none"
           style={[styles.floatingBtnWrap, { bottom: insets.bottom + 16 }, pinnedStyle]}
         >
-          {/* Slate, the app's other primary colour, the same as the builder's
-              Create pill and "Open in Builder". */}
+          {/* The app's green button, as Join and Vote for This on a group's
+              Board and the rows' Accept (user request, 2026-12-23: it was the
+              slate): Accept program, Accept changes, and Got it. */}
           <GlassButton
             pill
             size={PILL_H_SM}
-            tint={isDark ? BTN_SLATE_DARK : BTN_SLATE}
+            brand
             onPress={showFloatingAcceptChanges ? handleApplyReturned : handleAccept}
             needsConnection
-            solidStyle={styles.slateLift}
             accessibilityLabel={floatingAcceptLabel}
           >
             {ink => <Text style={[styles.primaryBtnText, { color: ink }]}>{floatingAcceptLabel}</Text>}
+          </GlassButton>
+        </Reanimated.View>
+      )}
+
+      {sendWords !== null && (
+        <Reanimated.View
+          pointerEvents="box-none"
+          style={[styles.floatingBtnWrap, { bottom: insets.bottom + 16 }, pinnedStyle]}
+        >
+          {/* The picker's own Send (Send Program for Review, or Send Program),
+              the green as Accept is here. */}
+          <GlassButton
+            pill
+            size={PILL_H_SM}
+            brand
+            contentStyle={styles.primaryContent}
+            onPress={handleSendPicked}
+            needsConnection
+            accessibilityLabel={sendWords}
+          >
+            {ink => (
+              <>
+                <SendIcon size={16} color={ink} />
+                <Text style={[styles.primaryBtnText, { color: ink }]}>{sendWords}</Text>
+              </>
+            )}
           </GlassButton>
         </Reanimated.View>
       )}
@@ -675,9 +782,5 @@ const styles = StyleSheet.create({
   commentBody: { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 19 },
   primaryContent: { gap: 8 },
   primaryBtnText: { fontFamily: FontFamily.bold, fontSize: 16, color: ON_FILL, letterSpacing: 0.3 },
-  // The slate pill's own shadow (components/ProgramActionFabs.tsx): a neutral
-  // drop rather than a coloured glow, which is reserved for accent buttons.
-  // The solid one's: the glass Accept is lit by the glass.
-  slateLift: { shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 10 },
   floatingBtnWrap: { position: "absolute", left: 20, right: 20, zIndex: 20 },
 });

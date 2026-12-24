@@ -9,7 +9,8 @@
 // (the toggles still persist, so choices apply as soon as permission returns).
 
 import { useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Platform, Alert, Linking } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Platform, Alert, Linking } from "react-native";
+import { TouchableOpacity } from "../components/Touchables";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
 import { LinearGradient } from "expo-linear-gradient";

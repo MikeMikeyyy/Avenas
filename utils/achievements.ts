@@ -13,7 +13,10 @@
 //             user request 2026-11-14). Its own card, earned only by a
 //             session with no weight PR, and never a notification: rep PRs
 //             come most weeks, and a notification after almost every
-//             session is what the PR rule above was written to end.
+//             session is what the PR rule above was written to end. A
+//             workout's own Achievements card lists every one, weight PRs
+//             or not, with when the best it beat was last done
+//             (repPrRowsOfWorkout, user request 2026-12-23).
 //   Workouts  the 10th, 25th, 50th, 100th, 250th and 500th workout, once each.
 //   Program   finishing a program that ran its full length. Marking one
 //             complete early isn't an achievement.
@@ -35,8 +38,10 @@ import {
 } from "../constants/achievements";
 import { computeSessionRecords, isRepRecord } from "./workoutSummary";
 import { exerciseIdentity } from "./exerciseNames";
-import { clearlyBeats, isAssistedIdentity, liftBeats } from "./assisted";
+import { clearlyBeats, isAssisted, isAssistedIdentity, liftBeats } from "./assisted";
 import { loggedKg, toDisplayWeight, trimNumber } from "./units";
+import { lastRepBest, sessionRepPrs, type RepBestDone } from "./repPrs";
+import { fmtDayBefore } from "./dates";
 
 const DAY_MS = 86400000;
 
@@ -331,10 +336,71 @@ export function withMilestoneCardMoved(
  * nothing rather than throwing.
  */
 export function achievementsForWorkout(workout: CompletedWorkout, history: CompletedWorkout[]): Achievement[] {
+  const prior = sessionsBefore(workout, history);
+  if (!prior) return [];
+  return detectWorkoutAchievements(workout, prior, EMPTY_ACHIEVEMENTS, new Date(Date.parse(workout.completedAt)));
+}
+
+/** The sessions completed before `workout` (`history` may hold it), what a
+ *  saved workout's records are measured against (achievementsForWorkout,
+ *  prSetsOfWorkout); null when its completedAt is unreadable. */
+function sessionsBefore(workout: CompletedWorkout, history: readonly CompletedWorkout[]): CompletedWorkout[] | null {
   const at = Date.parse(workout.completedAt);
-  if (!Number.isFinite(at)) return [];
-  const prior = history.filter(w => w.id !== workout.id && Date.parse(w.completedAt) < at);
-  return detectWorkoutAchievements(workout, prior, EMPTY_ACHIEVEMENTS, new Date(at));
+  if (!Number.isFinite(at)) return null;
+  return history.filter(w => w.id !== workout.id && Date.parse(w.completedAt) < at);
+}
+
+/** A rep PR as a workout's Achievements card lists it: its record, and when
+ *  the best it beat was last done (utils/repPrs.ts lastRepBest). */
+export type RepPrRow = RepPRDetail & { before: RepBestDone | null };
+
+/**
+ * EVERY rep PR `workout` set, in its order, each with when the best it beat
+ * was last done: the rows under the medals on its cards, on its Achievements
+ * card (components/WorkoutAchievements.tsx, on its Journal page and on the
+ * Workout tab once it's finished; user request, 2026-12-23: a medal said
+ * nothing of why it was there). A session's weight PRs don't hide them here,
+ * as they do on Home's card (detectWorkoutAchievements), which keeps Home
+ * quiet; the records are the same ones, read against the same sessions
+ * (sessionsBefore), so a row is never a medal the cards don't wear.
+ */
+export function repPrRowsOfWorkout(workout: CompletedWorkout, history: readonly CompletedWorkout[]): RepPrRow[] {
+  const prior = sessionsBefore(workout, history);
+  if (!prior) return [];
+  const prs = sessionRepPrs(workout, prior);
+  const out: RepPrRow[] = [];
+  const seen = new Set<string>();
+  for (const ex of workout.exercises) {
+    const identity = ex.name ? exerciseIdentity(ex) : "";
+    const r = identity && !seen.has(identity) ? prs.get(identity) : undefined;
+    seen.add(identity);
+    if (!r) continue;
+    out.push({
+      exerciseName: ex.name, weightKg: r.weightKg, reps: r.reps, prevReps: r.prevReps,
+      ...(r.hold ? { hold: true as const } : {}), ...(isAssisted(ex) ? { assisted: true as const } : {}),
+      before: lastRepBest(prior, { identity, hold: r.hold, weightKg: r.weightKg, prevReps: r.prevReps }),
+    });
+  }
+  return out;
+}
+
+/**
+ * The line under a rep PR's row, what it beat and when that was last done
+ * (user decision, 2026-12-23: in words for the weeks just gone, the date
+ * before them, utils/dates.ts fmtDayBefore): "Up from 8 reps last week", "Up
+ * from 45 s on 3 Nov". When the best was at a better weight than the PR's, it
+ * says which, or "8 reps" would read as the PR's own weight's: "Up from 8 reps
+ * at 85 kg the week before", assisted "with 15 kg assistance" ("with no
+ * assistance"). `on` is the session's day, `today` the app's.
+ */
+export function formatRepPrBefore(r: RepPrRow, on: string, today: string, isKg: boolean): string {
+  const done = r.hold ? `${count(r.prevReps)} s` : `${count(r.prevReps)} ${r.prevReps === 1 ? "rep" : "reps"}`;
+  const kg = r.before?.weightKg ?? null;
+  const at = kg === null ? ""
+    : r.assisted ? (kg > 0 ? ` with ${formatWeight(kg, isKg)} assistance` : " with no assistance")
+      : kg > 0 ? ` at ${formatWeight(kg, isKg)}` : "";
+  const when = r.before ? fmtDayBefore(r.before.date, on, today) : null;
+  return `Up from ${done}${at}${when ? ` ${when}` : ""}`;
 }
 
 /**

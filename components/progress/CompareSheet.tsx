@@ -7,7 +7,8 @@
 // the first. With only one program that can be green, it opens on the second.
 // While comparing, each row of the compare header opens it for its own side.
 // Each run is a SheetPill with its status, length and workouts; a program run
-// more than once lists each run ("Push Pull Legs, 1st run"). One sheet for
+// more than once, or a copy of it, says which time through it is ("Push Pull
+// Legs, 2nd time", runTimes), as My Programs does. One sheet for
 // every step, so the page never has two up at once, and a step moves on in
 // place rather than sliding away and back, the sheet gliding to its height
 // (components/trainer/SimpleSheet.tsx). While there's nothing to compare it
@@ -26,7 +27,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { ACCT, APP_DARK, APP_LIGHT, CUE_INK, CUE_INK_DARK, FontFamily, accentTextColor, compareBlue } from "../../constants/theme";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
 import { useTheme } from "../../contexts/ThemeContext";
-import { runDates, runName, runStatus, runSummary } from "../../utils/programCompare";
+import { runDates, runName, runStatus, runSummary, type RunTimes } from "../../utils/programCompare";
 import { sameRun, type ProgramRunView, type RunRef } from "../../utils/programRuns";
 
 /** "first": a comparison's first pick, green; "blue": the one it's compared
@@ -38,6 +39,8 @@ interface Props {
   /** Which step is up; null closes the sheet. */
   side: CompareSheetSide | null;
   options: ProgramRunView[];
+  /** Which time through its program each run is, for its name. */
+  times: RunTimes;
   /** The run that side shows now, ticked. */
   selected: RunRef | null;
   /** The other side, named under the title. */
@@ -178,7 +181,7 @@ function LockedPreview({ readiness, forClient }: { readiness: Readiness; forClie
   );
 }
 
-export default function CompareSheet({ side, options, selected, other, todayYMD, locked, forClient, onPick, onBack, onClose }: Props) {
+export default function CompareSheet({ side, options, times, selected, other, todayYMD, locked, forClient, onPick, onBack, onClose }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   // The step it's on, whether it opened locked, and whether the first pick was
@@ -250,7 +253,7 @@ export default function CompareSheet({ side, options, selected, other, todayYMD,
             <View style={styles.otherRow}>
               <Marker side={otherSide} isDark={isDark} />
               <Text style={[styles.other, { color: t.ts }]}>
-                {`${shown === "blue" ? "" : "Compared with "}${runName(other)}, ${when(other)}`}
+                {`${shown === "blue" ? "" : "Compared with "}${runName(other, times)}, ${when(other)}`}
               </Text>
             </View>
           ) : null}
@@ -275,7 +278,7 @@ export default function CompareSheet({ side, options, selected, other, todayYMD,
             return (
               <SheetPill
                 key={`${v.ref.programId}|${v.ref.run}`}
-                label={runName(v)}
+                label={runName(v, times)}
                 sub={v.finished ? runSummary(v, todayYMD) : `${runStatus(v, todayYMD)} · ${v.sessions.length} ${v.sessions.length === 1 ? "workout" : "workouts"}`}
                 selected={sel}
                 icon={() => <Marker side={markerSide} isDark={isDark} />}

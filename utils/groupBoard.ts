@@ -22,6 +22,13 @@
 // Who picked an answer is shown on it, and who's doing a program on its post,
 // with their faces (user request, 2026-12-13).
 //
+// Anyone in the group but whoever put a program up can Decline it (0085; user
+// request and picks, 2026-12-24): whoever put it up and the group's owner and
+// trainers see who has, beside who's doing it, and Join stays on the card, for
+// joining later. A post is pinned and unpinned by whoever put it up, or the
+// owner, and only the owner pins over someone else's (same day; it was any
+// trainer, on any post).
+//
 // Copy rule: no em dashes.
 
 import type { GroupMember } from "../constants/groups";
@@ -30,6 +37,7 @@ import { addDaysYMD, daysBetweenYMD, fmtAgo, fromYMD, MONTH_FULL, MONTH_NAMES, t
 import { alertMessage } from "./errors";
 import { copiesOf, copyInUse, finishedOn, lastFinished } from "./programCopies";
 import { startDay, startOptions, startsLabel, startsLater } from "./programStart";
+import { firstName } from "./trainerLists";
 
 // ─── Limits (the server's, 0081 to 0083) ─────────────────────────────────────
 
@@ -66,6 +74,11 @@ export type BoardProgram = ProgramLine & {
   startsOn: string | null;
   /** Who's doing it, the first to join first. */
   joined: string[];
+  /** Who has declined it, the first to first (0085): everyone's to whoever put
+   *  it up and the group's owner and trainers, my own alone to anyone else.
+   *  Absent when nobody has, and on a group page saved on this phone before
+   *  it was read with them (utils/groupPage.ts keeps the board as it was). */
+  declined?: string[];
   /** When the group stopped it (Cancel program). */
   cancelledAt?: string;
   /** On the program that took the place of one the group stopped: the name of
@@ -144,10 +157,12 @@ function programOf(raw: unknown): BoardProgram | null {
   if (!p || !line) return null;
   const cancelledAt = moment(p.cancelledAt);
   const stillOn = text(p.stillOn, 200);
+  const declined = people(p.declined);
   return {
     ...line,
     startsOn: typeof p.startsOn === "string" && fromYMD(p.startsOn) ? p.startsOn : null,
     joined: people(p.joined),
+    ...(declined.length > 0 ? { declined } : {}),
     ...(cancelledAt ? { cancelledAt } : {}),
     ...(stillOn ? { stillOn } : {}),
   };
@@ -345,13 +360,21 @@ export type BoardMe = { uid: string | null; owns: boolean; coaches: boolean };
  *  so from), and `delete` takes it off the board before its week is up. */
 export type PostAction = "poll" | "edit" | "pin" | "unpin" | "cancel" | "end" | "close" | "leave" | "report" | "delete";
 
-/** What I may do to a post, in the order its menu lists it. Nothing on my own
- *  that only the server would refuse, and nothing at all for someone whose
- *  account isn't known yet. */
-export function postActions(post: BoardPost, me: BoardMe, now: number): PostAction[] {
+/** Whether I may pin a post (a new one, or `post`) with `pinned` up there:
+ *  over nothing, over my own, or, the group's owner, over anyone's (0085). */
+export function pinFree(me: BoardMe, pinned: BoardPost | null | undefined, post?: BoardPost): boolean {
+  return me.owns || !pinned || pinned.id === post?.id || pinned.author.id === me.uid;
+}
+
+/** What I may do to a post, in the order its menu lists it, with `pinned` the
+ *  board's pinned post (left out where only whether there's anything matters,
+ *  ··· itself). Nothing on my own that only the server would refuse, and
+ *  nothing at all for someone whose account isn't known yet. */
+export function postActions(post: BoardPost, me: BoardMe, now: number, pinned?: BoardPost | null): PostAction[] {
   if (!me.uid) return [];
   const mine = post.author.id === me.uid;
-  /** A poll and a program are run by whoever put them up, or the owner. */
+  /** A poll and a program are run by whoever put them up, or the owner, and
+   *  so is a post's pin (0085). */
   const runs = me.owns || (mine && me.coaches);
   const stopped = !!post.program?.cancelledAt;
   const actions: PostAction[] = [];
@@ -360,8 +383,8 @@ export function postActions(post: BoardPost, me: BoardMe, now: number): PostActi
   } else {
     if (post.pinned && me.coaches) actions.push("poll");
     if (mine && me.coaches && !stopped) actions.push("edit");
-    if (me.coaches && post.pinned) actions.push("unpin");
-    if (me.coaches && !post.pinned && !stopped) actions.push("pin");
+    if (runs && post.pinned) actions.push("unpin");
+    if (runs && !post.pinned && !stopped && pinFree(me, pinned, post)) actions.push("pin");
     if (post.program && runs && !isOver(post.program, toYMD(new Date(now)))) actions.push("cancel");
   }
   if (stopped && post.program!.joined.includes(me.uid)) actions.push("leave");
@@ -428,23 +451,25 @@ export function stageLabel(program: Pick<BoardProgram, "startsOn" | "weeks">, st
 }
 
 /** How many are doing it, in words, of the `of` people in the group: "5 of 8
- *  have joined" while it's still to start (or has no day), "are doing it" once
- *  it has. "Be the first to join" at none. Null for one that's over with
- *  nobody on it. */
+ *  have joined" while it's still to start (or has no day), "are in" once it
+ *  has, as its list is "Who's In" (peopleTitle; user pick, 2026-12-23: "doing
+ *  it" read oddly). "Be the first to join" at none. Null for one that's over
+ *  with nobody on it. */
 export function joinedLine(joined: number, of: number, stage: ProgramStage): string | null {
   const one = joined === 1;
   if (stage.at === "finished") return joined > 0 ? `${joined} did it` : null;
-  if (stage.at === "cancelled") return joined > 0 ? `${joined} ${one ? "is" : "are"} still doing it` : null;
+  if (stage.at === "cancelled") return joined > 0 ? `${joined} ${one ? "is" : "are"} still in` : null;
   if (joined === 0) return "Be the first to join";
   // Never "8 of 7", with a member list read a moment before the board was.
   const all = Math.max(joined, of);
-  if (stage.at === "running") return `${joined} of ${all} ${one ? "is" : "are"} doing it`;
+  if (stage.at === "running") return `${joined} of ${all} ${one ? "is" : "are"} in`;
   return `${joined} of ${all} ${one ? "has" : "have"} joined`;
 }
 
-/** Over the list of who's on it: "Doing It", "Joined" before it has started. */
+/** Over the list of who's on it: "Who's In" (user pick, 2026-12-23; it was
+ *  "Doing It", which read oddly), "Joined" before it has started. */
 export const peopleTitle = (stage: ProgramStage): string =>
-  stage.at === "cancelled" ? "Still Doing It" : stage.at === "running" ? "Doing It" : "Joined";
+  stage.at === "cancelled" ? "Who's Still In" : stage.at === "running" ? "Who's In" : "Joined";
 
 /** The people with these ids, as far as the group's list has them. */
 export const facesOf = (ids: readonly string[], members: ReadonlyMap<string, GroupMember>): GroupMember[] =>
@@ -596,28 +621,73 @@ export function withMyVote(post: BoardPost, choice: number | null, uid: string |
   };
 }
 
+// ─── Declining ───────────────────────────────────────────────────────────────
+
+/** Whether the card offers me Decline on a post's program: anyone in the group
+ *  but whoever put it up (0085; user request, 2026-12-24: "unless you created
+ *  it"), while the group is still to start it or doing it, until I've joined
+ *  it. Not while I'm asked about the one the group stopped for it: Keep Going
+ *  is my no there. */
+export function canDecline(post: BoardPost, uid: string | null, today: string): boolean {
+  const p = post.program;
+  if (!uid || !p || post.author.id === uid || p.stillOn) return false;
+  if (p.joined.includes(uid)) return false;
+  const at = programStage(p, today).at;
+  return at !== "finished" && at !== "cancelled";
+}
+
+/** I've declined a post's program. */
+export const declinedIt = (post: BoardPost, uid: string | null): boolean =>
+  !!uid && !!post.program?.declined?.includes(uid);
+
+/** The program with me (`uid`) among who declined it, or not: shown as it's
+ *  tapped, put back if the server says no. */
+export function withMyDecline(post: BoardPost, declined: boolean, uid: string | null): BoardPost {
+  if (!post.program || !uid) return post;
+  const others = (post.program.declined ?? []).filter(u => u !== uid);
+  return { ...post, program: { ...post.program, declined: declined ? [...others, uid] : others } };
+}
+
+/** What Decline asks first: who'll see it, and that Join stays (user request,
+ *  2026-12-24: "we might choose to join later"). */
+export function boardDeclineWords(programName: string): { title: string; body: string } {
+  return {
+    title: "Decline Program",
+    body: `Decline "${programName}"? The group's owner and trainers will see you declined it. You can still join it later.`,
+  };
+}
+
+/** How many have declined, beside how many are in, for whoever may see them
+ *  (whoever put it up, the group's owner and trainers): "2 declined". Null at
+ *  none, and to anyone else, who sees only their own. */
+export function declinedLine(post: BoardPost, me: BoardMe): string | null {
+  const n = post.program?.declined?.length ?? 0;
+  const sees = me.coaches || (!!me.uid && post.author.id === me.uid);
+  return sees && n > 0 ? `${n} declined` : null;
+}
+
 /**
- * Sends votes one at a time for each poll, the last tap winning: someone who
+ * Sends one post's taps one at a time, the last tap winning: someone who
  * changes their mind before the first one's answered has the second sent after
- * it, whatever was tapped between. Answers with the poll as the server has it
+ * it, whatever was tapped between. Answers with the post as the server has it
  * once the last is in, or null when an earlier tap is still sending and will
  * answer for this one. What fails, fails the tap that began it, which knows the
- * poll as it was before any of them.
+ * post as it was before any of them. A poll's votes, and Decline and Declined.
  */
-export function voteSender(send: (postId: string, choice: number | null) => Promise<BoardPost>) {
-  const sending = new Map<string, { next: { choice: number | null } | null }>();
-  return async (postId: string, choice: number | null): Promise<BoardPost | null> => {
+export function lastTapSender<T>(send: (postId: string, value: T) => Promise<BoardPost>) {
+  const sending = new Map<string, { next: { value: T } | null }>();
+  return async (postId: string, value: T): Promise<BoardPost | null> => {
     const under = sending.get(postId);
     if (under) {
-      under.next = { choice };
+      under.next = { value };
       return null;
     }
-    const turn: { next: { choice: number | null } | null } = { next: { choice } };
+    const turn: { next: { value: T } | null } = { next: { value } };
     sending.set(postId, turn);
     try {
       let post: BoardPost | null = null;
       while (turn.next) {
-        const picked = turn.next.choice;
+        const picked = turn.next.value;
         turn.next = null;
         post = await send(postId, picked);
       }
@@ -627,6 +697,10 @@ export function voteSender(send: (postId: string, choice: number | null) => Prom
     }
   };
 }
+
+/** A poll's votes, one at a time (lastTapSender). */
+export const voteSender = (send: (postId: string, choice: number | null) => Promise<BoardPost>) =>
+  lastTapSender<number | null>(send);
 
 /** "5 of 8 voted" while it's open, "7 votes" once it's over: who's in the group
  *  changes after that, and the result doesn't. */
@@ -691,10 +765,18 @@ export function endsOnLabel(ymd: string): string {
 
 /** Whether a new post starts with its pin on: one with a program, while nothing
  *  else is up there that people still need (a program the group has finished or
- *  stopped isn't). Whoever writes it can say otherwise. */
+ *  stopped isn't). Whoever writes it can say otherwise, where they may pin over
+ *  what's there at all (pinFree). */
 export function pinsByItself(hasProgram: boolean, pinned: BoardPost | null, today: string): boolean {
   if (!hasProgram) return false;
   return !pinned || (pinned.program !== null && isOver(pinned.program, today));
+}
+
+/** Under a new post's Pin to the Top: what pinning it does, or why it's off,
+ *  where only the group's owner may pin over what's there (0085). */
+export function pinRowSub(me: BoardMe, pinned: BoardPost | null, pin: boolean): string {
+  if (pinned && !pinFree(me, pinned)) return `${firstName(pinned.author.name)}'s post is pinned. Only the group's owner can pin over it.`;
+  return pin && pinned ? "In place of what's pinned now" : "Stays first until you pin another";
 }
 
 /** An answer being written. Its box goes by its id, so it keeps its words and
@@ -813,11 +895,15 @@ export function wordsOf(post: BoardPost): string {
   ].filter(Boolean).join("\n");
 }
 
-/** What the server refuses, in plain words (the errors 0081 to 0083 raise). */
+/** What the server refuses, in plain words (the errors 0081 to 0085 raise). */
 const REFUSED: readonly (readonly [RegExp, string])[] = [
   [/post_gone/, "It isn't on the board any more. It may have been deleted."],
   [/poll_closed/, "This poll has closed."],
   [/program_cancelled/, "The group has stopped this program, so there's nothing to join."],
+  [/program_stopped/, "The group has stopped this program, so there's nothing to decline."],
+  [/program_joined/, "You've joined this program. Leave it first to decline it."],
+  [/own_program/, "It's your program, so there's nothing to decline."],
+  [/pin_taken/, "Only the group's owner can pin over someone else's post."],
   [/board_limit/, "You've posted as many times as you can in a day. Try again tomorrow."],
   [/polls_running/, POLLS_FULL_MESSAGE],
   [/not_your_post/, "You can't change this one any more."],

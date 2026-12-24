@@ -23,6 +23,9 @@
 //      changes as a new program, his own left as it was, and its View opens
 //      the new one; taken again when its accept never reached the server, it's
 //      the same copy; her update after goes into his own, and View follows.
+//   7. Tara swaps two days of Cara's program, which Cara's been training on,
+//      and Cara puts the changes into it: every session she logged stays on
+//      its day (2026-12-23: matched by place, they were cut off).
 //
 // Run:  npx tsx scripts/verify-trainer-reviews.ts
 
@@ -37,8 +40,10 @@ import {
   sentForReviewList,
   trainerProgramLists,
 } from "../utils/trainerLists";
-import { getJSON } from "../utils/storage";
-import { PROGRAMS_KEY, type SavedProgram } from "../constants/programs";
+import { getJSON, setJSON } from "../utils/storage";
+import { programDays } from "../utils/programDays";
+import { workoutMatchesDay } from "../utils/progressStats";
+import { PROGRAMS_KEY, WORKOUT_HISTORY_KEY, type CompletedWorkout, type SavedProgram } from "../constants/programs";
 import type { SentProgram } from "../utils/trainerStore";
 
 declare const process: { exitCode?: number };
@@ -126,6 +131,40 @@ async function gymReviews(p: Person) {
 }
 
 const programsOf = (p: Person) => on(p, async () => (await getJSON<SavedProgram[]>(PROGRAMS_KEY, [])).map(x => `${x.name} (${x.totalWeeks}w)`));
+
+/** A program whose days are `pattern`, with their ids, a lift on each. */
+const LIFT_OF: Record<string, string> = { Upper: "Bench Press", Lower: "Back Squat", Push: "Overhead Press" };
+function withDays(base: SavedProgram, pattern: string[], ids: string[]): SavedProgram {
+  const workouts: Record<string, unknown> = {};
+  pattern.forEach((d, i) => {
+    if (d !== "Rest") workouts[`${i}:${d}`] = [{ id: `e_${d}`, name: LIFT_OF[d], sets: [{ reps: "8", weight: "" }] }];
+  });
+  return {
+    ...base, cycleDays: pattern.length, trainingDays: pattern.filter(d => d !== "Rest").length,
+    cyclePattern: pattern, dayIds: ids, workouts: workouts as SavedProgram["workouts"],
+  };
+}
+
+/** A session logged on each of `program`'s days, on `p`'s phone. */
+async function logEachDay(p: Person, programId: string) {
+  await on(p, async () => {
+    const program = (await getJSON<SavedProgram[]>(PROGRAMS_KEY, [])).find(x => x.id === programId)!;
+    await setJSON(WORKOUT_HISTORY_KEY, programDays(program).map((d, i) => ({
+      id: `w_${d.dayId}`, programId, programName: program.name, dayId: d.dayId, workoutName: d.label,
+      date: `0${i + 1} Dec 2026`, completedAt: `2026-12-0${i + 1}T12:00:00.000Z`,
+      exercises: [{ name: LIFT_OF[d.label], sets: [{ reps: 8, weight: 60, completed: true }] }],
+    })));
+  });
+}
+
+/** Each day of the program, with the sessions the Progress page puts on it. */
+async function sessionsByDay(p: Person, programId: string): Promise<string[]> {
+  return on(p, async () => {
+    const program = (await getJSON<SavedProgram[]>(PROGRAMS_KEY, [])).find(x => x.id === programId)!;
+    const history = await getJSON<CompletedWorkout[]>(WORKOUT_HISTORY_KEY, []);
+    return programDays(program).map(d => `${d.label}: ${history.filter(w => workoutMatchesDay(w, d)).map(w => w.workoutName).join(", ")}`);
+  });
+}
 
 async function main() {
   await setupWorld();
@@ -245,6 +284,21 @@ async function main() {
   await take("update");
   eq(await programsOf(COLE), ["Cole Plan (8w)", "Cole Plan (7w)"], "6: Tara's update taken into his own program, never the one kept apart");
   eq(await viewOpens(), "Cole Plan (8w), his own", "6: its View opens his own program again");
+
+  // ── 7. Tara swaps two of Cara's days, and Cara takes it into her program ──
+  const CARA_DAYS = withDays({ ...CARA_P, id: "p_days", name: "Cara Days" }, ["Upper", "Lower", "Rest"], ["dU", "dL", "dR"]);
+  CARA.programs = [CARA_DAYS]; COLE.programs = []; TARA.programs = [];
+  await resetWorld();
+  await logEachDay(CARA, CARA_DAYS.id);
+  await ask(CARA, CARA_DAYS, T1, TARA.uid);
+  const daysAsked = await reviewOf(TARA, T1);
+  const swapped = withDays(daysAsked.programSnapshot!, ["Lower", "Upper", "Rest"], ["dL", "dU", "dR"]);
+  await on(TARA, async () => {
+    await TARA.app.updateSentProgram(daysAsked.id, { programSnapshot: swapped, programName: swapped.name, lastEditedAtISO: new Date().toISOString() });
+    await TARA.app.returnReview(daysAsked.id, "");
+  });
+  await on(CARA, async () => CARA.app.applyReturnedProgram((await reviewOf(CARA, T1)).id, "update"));
+  eq(await sessionsByDay(CARA, CARA_DAYS.id), ["Lower: Lower", "Upper: Upper"], "7: Tara's swap taken in, every session still on its day");
 
   eq(warnings, [], "no phone logged a swallowed error");
   await closeWorld();

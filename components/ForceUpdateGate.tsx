@@ -129,7 +129,7 @@ export default function ForceUpdateGate({ children }: { children: React.ReactNod
 
   return (
     <View style={[styles.root, styles.gate, { backgroundColor: t.bg }]}>
-      <View style={[styles.icon, { backgroundColor: isDark ? "rgba(29,236,160,0.1)" : "rgba(29,236,160,0.14)" }]}>
+      <View style={[styles.icon, { backgroundColor: isDark ? "rgba(97,242,189,0.1)" : "rgba(97,242,189,0.14)" }]}>
         <Ionicons name="arrow-up-circle" size={40} color={ACCT} />
       </View>
       <Text style={[styles.title, { color: t.tp }]}>{TITLE}</Text>

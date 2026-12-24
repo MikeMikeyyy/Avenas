@@ -9,7 +9,7 @@
 // Exits non-zero (throws) if any assertion fails.
 
 import {
-  catchUpLine, isDismissed, missedCard, missedCopy, missedDayName, missedOn, missedPickQuestion, missedRun,
+  catchUpLine, isDismissed, keepMissedQuestion, missedCard, missedCopy, missedDayName, missedOn, missedPickQuestion, missedRun,
   planCatchUp, planRestDays, type MissedRun,
 } from "../utils/missedWorkouts";
 import { getWorkoutForDate, normalizeDriftDates } from "../utils/workout";
@@ -321,6 +321,30 @@ function soundPlan(before: SavedProgram, after: SavedProgram, run: MissedRun, la
   }, "pick: another workout, two missed");
   // The second of two missed is another workout: Catch Up starts at the first.
   eq(two("d3")?.title, "Instead of the 2 you missed?", "pick: the second of two missed is another workout");
+}
+
+// ─── The card's X ────────────────────────────────────────────────────────────
+
+{
+  // Closing the card can't be undone, so the X asks first, saying the way
+  // left to catch up: the first one missed, picked on Change Workout Day.
+  const one = keepMissedQuestion(missedOn(base, [logged(MON, "d0"), logged(TUE, "d1")], FRI)!);
+  eq(one, {
+    title: "Keep It Missed?",
+    message: "Full Body stays missed and this card won't ask about it again. This can't be undone. To catch up later, pick Full Body on Change Workout Day.",
+    confirm: "Keep It Missed",
+  }, "X: one missed");
+  const two = keepMissedQuestion(missedOn(base, [logged(MON, "d0")], FRI)!);
+  eq(two, {
+    title: "Keep Them Missed?",
+    message: "Lower and Full Body stay missed and this card won't ask about them again. This can't be undone. To catch up later, pick Lower on Change Workout Day.",
+    confirm: "Keep Them Missed",
+  }, "X: two missed, named");
+  const four = keepMissedQuestion(missedOn(base, [], SUN)!);
+  eq(four.message.startsWith("All 4 stay missed"), true, "X: four missed, counted");
+  eq(four.confirm, "Keep Them Missed", "X: four missed, its button");
+  // Its words keep the copy's rule: no em dash.
+  eq([one, two, four].some(q => Object.values(q).some(w => w.includes("\u2014"))), false, "X: no em dash");
 }
 
 // ─── A hold, and the week before it ──────────────────────────────────────────

@@ -106,7 +106,7 @@ export default function GroupWinsScreen() {
 
         <View style={styles.filters}>
           {FILTERS.map(f => (
-            <FilterChip key={f.key} label={f.label} picked={filter === f.key} onPress={() => setFilter(f.key)} />
+            <FilterChip repeat key={f.key} label={f.label} picked={filter === f.key} onPress={() => setFilter(f.key)} />
           ))}
         </View>
 

@@ -24,7 +24,8 @@
 // since and can undo it. One that replaces any of yours asks first.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Platform } from "react-native";
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, Platform } from "react-native";
+import { TouchableOpacity } from "../components/Touchables";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
 import { LinearGradient } from "expo-linear-gradient";

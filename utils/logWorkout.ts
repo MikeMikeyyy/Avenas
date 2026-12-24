@@ -6,7 +6,8 @@
 //
 // Supersets (utils/supersets.ts; user request, 2026-11-15): the day's come
 // with it, so a session logged afterwards is joined as one done on the Workout
-// tab is, and Superset With on a card (components/SupersetSheet.tsx) pairs
+// tab is, and Superset With in a card's exercise sheet (components/
+// ExerciseSheet.tsx, from its ···, as on the Workout tab) pairs
 // exercises for this log alone, like a swap: the program keeps its own. There's
 // no rest or round order here, only the numbers after the fact, so a superset
 // is the pairing saved.
@@ -21,7 +22,8 @@
 import { normaliseSets, type CompletedExercise, type Exercise, type ProgramSet, type SavedProgram } from "../constants/programs";
 import { parseWeightToKg } from "./units";
 import { cleanSupersets, supersetIdsOf } from "./supersets";
-import { marksFor } from "./setMarks";
+import { marksFor, programSetsForRows, withEffort, withKindTapped, type EffortPick } from "./setMarks";
+import { setRowKey } from "./setRows";
 import { indexOfDayId, workoutKey } from "./programDays";
 import { withFreshIds } from "./savedWorkouts";
 
@@ -76,9 +78,19 @@ export function firstOpenExercise(exercises: readonly LogExercise[]): number {
 }
 
 /** A set as a card holds it: the numbers as typed, in the log's unit, and the
- *  program's target, shown as its placeholders. A drop set the program
- *  prescribes is one here too, and is saved as one (utils/setMarks.ts). */
-export type LogSet = { type: "warmup" | "working"; weight: string; reps: string; done: boolean; programSet?: ProgramSet; drop?: true; failure?: true; rpe?: number };
+ *  program's set it was opened from (`programSet`). A drop set the program
+ *  prescribes is one here too, and is saved as one (utils/setMarks.ts). What
+ *  its placeholders show is the target of its kind and number among those its
+ *  exercise's sets carry (logTargetsOf), so a set whose number is tapped to a
+ *  warm-up reads the program's warm-up, and the sets after it their own.
+ *
+ *  `id` is the page's own, never saved (loggedExercises writes the set field by
+ *  field): what its row on the card and in the exercise sheet go by, so a set
+ *  added among the warm-ups or taken out of the middle in the sheet is always
+ *  that one, and the rows round it keep their boxes. Absent only on a set from
+ *  a draft kept before it was there, given one as the draft's read
+ *  (withLogSetIds). */
+export type LogSet = { id?: string; type: "warmup" | "working"; weight: string; reps: string; done: boolean; programSet?: ProgramSet; drop?: true; failure?: true; rpe?: number };
 
 export type LogExercise = {
   id: string;
@@ -106,6 +118,90 @@ export function makeLogId(): string {
   return `lex_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+let setsMade = 0;
+/** A set's own id on the page (LogSet.id). */
+export function makeLogSetId(): string {
+  setsMade += 1;
+  return `lset_${Date.now()}_${setsMade}`;
+}
+
+/** `exercises` with an id on every set: a draft kept before sets had them. The
+ *  same list when every set has one. */
+export function withLogSetIds(exercises: LogExercise[], makeId: () => string = makeLogSetId): LogExercise[] {
+  if (exercises.every(ex => ex.sets.every(s => !!s.id))) return exercises;
+  return exercises.map(ex => (ex.sets.every(s => !!s.id) ? ex : { ...ex, sets: ex.sets.map(s => (s.id ? s : { ...s, id: makeId() })) }));
+}
+
+/** A set added on the page (an exercise added, or a set from its sheet): empty
+ *  with no target, and ticked, as Log Workout's added sets have always been,
+ *  the workout being done already. */
+export function addedLogSet(kind: "warmup" | "working" | "drop", makeId: () => string = makeLogSetId): LogSet {
+  return {
+    id: makeId(),
+    type: kind === "warmup" ? "warmup" : "working",
+    weight: "", reps: "", done: true,
+    ...(kind === "drop" ? { drop: true as const } : {}),
+  };
+}
+
+/** `sets` with an added one (addedLogSet) from the exercise sheet, where the
+ *  Workout tab adds it (utils/loggedEdit.ts withSetAdded): a warm-up after the
+ *  last warm-up, a working set or a drop set at the end. */
+export function withLogSetAdded(sets: readonly LogSet[], kind: "warmup" | "working" | "drop", makeId: () => string = makeLogSetId): LogSet[] {
+  const set = addedLogSet(kind, makeId);
+  if (kind !== "warmup") return [...sets, set];
+  let at = sets.length;
+  while (at > 0 && sets[at - 1].type !== "warmup") at -= 1;
+  return [...sets.slice(0, at), set, ...sets.slice(at)];
+}
+
+/** `sets` without the one whose row the exercise sheet took out, by its row
+ *  key (utils/setRows.ts setRowKey: its id). An exercise keeps its only set. */
+export function withoutLogSet(sets: readonly LogSet[], rowKey: string): LogSet[] {
+  if (sets.length <= 1) return [...sets];
+  const keys = logSetKeys(sets);
+  return sets.filter((_, i) => keys[i] !== rowKey);
+}
+
+/** `sets` with the one the exercise sheet's Rate step is on rated `pick` (an
+ *  RPE, failure, or null to clear it; utils/setMarks.ts withEffort), by its
+ *  row key, as a logged workout's page rates one (user request, 2026-12-23:
+ *  the same there and here). Never a warm-up: nobody rates one (asWarmUp), and
+ *  the sheet offers no Rate on it. Saved with the set's other marks
+ *  (loggedExercises, marksFor), stored as RPE whichever way it reads. */
+export function withLogSetRated(sets: readonly LogSet[], rowKey: string, pick: EffortPick): LogSet[] {
+  const keys = logSetKeys(sets);
+  return sets.map((s, i) => (keys[i] === rowKey && s.type !== "warmup" ? withEffort(s, pick) : s));
+}
+
+/** `sets` with the one whose number was tapped in the exercise sheet, by its
+ *  row key: 1 → W → D → 1 where it stands (utils/setMarks.ts withKindTapped;
+ *  user request, 2026-12-23), as a logged workout's. A set made a warm-up
+ *  loses its effort; the exercise keeps a straight set. */
+export function withLogSetTapped(sets: readonly LogSet[], rowKey: string, opts: { drops: boolean; hold: boolean }): LogSet[] {
+  const at = logSetKeys(sets).indexOf(rowKey);
+  return at < 0 ? [...sets] : withKindTapped(sets, at, opts);
+}
+
+/** Each set's target: the program's set of its kind and number among those
+ *  the exercise's sets were opened from (utils/setMarks.ts programSetsForRows),
+ *  never the one it was opened from, so a set tapped to a warm-up reads the
+ *  program's warm-up (none, for most) and the straight sets after it the
+ *  targets of their numbers; tapped back, each has its own again. A set added
+ *  here has none of its own, and reads the target of its number if one is
+ *  left over. */
+export function logTargetsOf(sets: readonly LogSet[]): (ProgramSet | undefined)[] {
+  return programSetsForRows(sets.flatMap(s => (s.programSet ? [s.programSet] : [])), sets);
+}
+
+/** Each set's row key, as the exercise sheet makes it (utils/setRows.ts
+ *  setRowKey, its place among the sets of its type where it has no id): what
+ *  the card's rows go by and what the sheet takes a set out by. */
+export function logSetKeys(sets: readonly LogSet[]): string[] {
+  const seen = { warmup: 0, working: 0 };
+  return sets.map(s => setRowKey(s, s.type, seen[s.type]++));
+}
+
 /** A program day's exercises as Log Workout opens them: each set empty and
  *  unticked with the program's target as its placeholder, and the day's
  *  supersets. */
@@ -115,6 +211,7 @@ export function logExercisesFor(template: readonly Exercise[], makeId: () => str
     name: ex.name,
     ...(ex.customId ? { customId: ex.customId } : {}),
     sets: normaliseSets(ex).map((ps): LogSet => ({
+      id: makeLogSetId(),
       type: ps.type, weight: "", reps: "", done: false, programSet: ps,
       ...(ps.drop && ps.type === "working" ? { drop: true as const } : {}),
     })),

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { View, Text, StyleSheet, Pressable, LayoutChangeEvent, StyleProp, ViewStyle } from "react-native";
+import { View, Text, StyleSheet, LayoutChangeEvent, StyleProp, ViewStyle } from "react-native";
+import { Pressable } from "./Touchables";
 import Reanimated, { useSharedValue, useAnimatedStyle, withTiming, Easing, interpolate, Extrapolation, type SharedValue } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import { APP_DARK, APP_LIGHT, BUBBLE_LIGHT, FontFamily } from "../constants/theme";
 import { useTheme } from "../contexts/ThemeContext";
+import { GLASS, GlassSurface } from "./GlassButton";
 
 export type SegmentOption<K extends string> = { key: K; label: string };
 
@@ -17,6 +19,14 @@ interface Props<K extends string> {
   /** What VoiceOver reads for a segment: "Show <label>" unless given (the
    *  Progress charts' metric). */
   segmentLabel?: (label: string) => string;
+  /** The picked segment in Liquid Glass, sliding as the white one does: the
+   *  Progress page's charts (user request, 2026-12-23) and the client page's
+   *  Progress / Journal / Programs (2026-12-24). Never inside anything that
+   *  fades. Below iOS 26 it's the white thumb. */
+  glass?: boolean;
+  /** The track's height, the thumb's going with it. Left out, a card's
+   *  switch (TRACK_HEIGHT); a page's own is taller (the client page's). */
+  height?: number;
 }
 
 // iOS-native segmented-control track: a translucent gray wash (reads correctly
@@ -35,8 +45,8 @@ const DIVIDER_HEIGHT = 16;
 // control. `gap` is the boundary index (between segment gap and gap+1); it fades
 // out whenever the sliding thumb sits on (or passes over) either adjacent
 // segment, so a divider never shows next to the selected pill.
-function SegDivider({ gap, animIdx, segW, color }: {
-  gap: number; animIdx: SharedValue<number>; segW: number; color: string;
+function SegDivider({ gap, animIdx, segW, top, color }: {
+  gap: number; animIdx: SharedValue<number>; segW: number; top: number; color: string;
 }) {
   const style = useAnimatedStyle(
     () => ({
@@ -50,19 +60,23 @@ function SegDivider({ gap, animIdx, segW, color }: {
     }),
     [gap, segW],
   );
-  return <Reanimated.View pointerEvents="none" style={[styles.divider, { backgroundColor: color }, style]} />;
+  return <Reanimated.View pointerEvents="none" style={[styles.divider, { top, backgroundColor: color }, style]} />;
 }
 
 /**
  * iOS-style segmented control: gray pill track, white (light) / lifted-navy
  * (dark) thumb that slides to the selected segment on the UI thread, with hairline
  * dividers between segments. Used below the Progress charts to switch the metric,
- * and on each set in the exercise sheet (warm-up or working).
+ * on each set in the exercise sheet (warm-up or working), and as the client
+ * page's Progress / Journal / Programs.
  */
-export default function SegmentedControl<K extends string>({ options, value, onChange, style, disabled, segmentLabel }: Props<K>) {
+export default function SegmentedControl<K extends string>({ options, value, onChange, style, disabled, segmentLabel, glass = false, height = TRACK_HEIGHT }: Props<K>) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
+  const onGlass = glass && GLASS;
   const [trackW, setTrackW] = useState(0);
+  // The thumb fills the track but for its padding, round-ended at any height.
+  const thumbH = height - TRACK_PAD * 2;
 
   const segW = trackW > 0 ? (trackW - TRACK_PAD * 2) / options.length : 0;
   const idx = Math.max(0, options.findIndex(o => o.key === value));
@@ -86,7 +100,7 @@ export default function SegmentedControl<K extends string>({ options, value, onC
   return (
     <View
       onLayout={onTrackLayout}
-      style={[styles.track, { backgroundColor: isDark ? TRACK_DARK : TRACK_LIGHT }, style]}
+      style={[styles.track, { height, borderRadius: height / 2, backgroundColor: isDark ? TRACK_DARK : TRACK_LIGHT }, style]}
       accessibilityRole="tablist"
     >
       {segW > 0 && options.slice(1).map((_, g) => (
@@ -95,16 +109,26 @@ export default function SegmentedControl<K extends string>({ options, value, onC
           gap={g}
           animIdx={animIdx}
           segW={segW}
+          top={(height - DIVIDER_HEIGHT) / 2}
           color={isDark ? "rgba(255,255,255,0.22)" : "rgba(60,60,67,0.29)"}
         />
       ))}
-      {segW > 0 && (
+      {segW > 0 && onGlass ? (
+        // Moved by a transform alone (never faded), the glass iOS's own: no
+        // fill or shadow of ours under it.
+        <Reanimated.View pointerEvents="none" style={[styles.thumbSlot, { width: segW, height: thumbH }, thumbStyle]}>
+          <GlassSurface style={[styles.glassThumb, { borderRadius: thumbH / 2 }]}>{null}</GlassSurface>
+        </Reanimated.View>
+      ) : null}
+      {segW > 0 && !onGlass && (
         <Reanimated.View
           pointerEvents="none"
           style={[
             styles.thumb,
             {
               width: segW,
+              height: thumbH,
+              borderRadius: thumbH / 2,
               // White thumb in both modes (dark mode sits on the t.div track),
               // matching the Settings unit toggle.
               backgroundColor: BUBBLE_LIGHT,
@@ -136,8 +160,9 @@ export default function SegmentedControl<K extends string>({ options, value, onC
               style={[
                 styles.label,
                 active
-                  // Dark text on the white thumb (both modes).
-                  ? { color: APP_LIGHT.tp, fontFamily: FontFamily.bold }
+                  // Dark text on the white thumb (both modes); the page's ink
+                  // on glass, which is dark in dark mode.
+                  ? { color: onGlass ? t.tp : APP_LIGHT.tp, fontFamily: FontFamily.bold }
                   : { color: t.ts, fontFamily: FontFamily.semibold },
                 off && styles.labelOff,
               ]}
@@ -154,29 +179,33 @@ export default function SegmentedControl<K extends string>({ options, value, onC
 const styles = StyleSheet.create({
   // No overflow:"hidden" — the thumb's travel is bounded by the track's
   // padding, and clipping would flatten its soft drop shadow.
+  // Its height and round ends, and the thumb's, are the `height` given.
   track: {
     flexDirection: "row",
-    height: TRACK_HEIGHT,
-    borderRadius: TRACK_HEIGHT / 2,
     padding: TRACK_PAD,
   },
   thumb: {
     position: "absolute",
     top: TRACK_PAD,
     left: TRACK_PAD,
-    height: TRACK_HEIGHT - TRACK_PAD * 2,
-    borderRadius: (TRACK_HEIGHT - TRACK_PAD * 2) / 2,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
     shadowRadius: 4,
     elevation: 3,
   },
+  thumbSlot: {
+    position: "absolute",
+    top: TRACK_PAD,
+    left: TRACK_PAD,
+  },
+  glassThumb: {
+    flex: 1,
+  },
   // Hairline separator, centered on a segment boundary (translateX positions it)
-  // and vertically within the track. Rendered under the thumb so the pill covers
-  // any it passes over.
+  // and vertically within the track (its `top`, from the height). Rendered
+  // under the thumb so the pill covers any it passes over.
   divider: {
     position: "absolute",
-    top: (TRACK_HEIGHT - DIVIDER_HEIGHT) / 2,
     left: TRACK_PAD - 0.5,
     width: 1,
     height: DIVIDER_HEIGHT,

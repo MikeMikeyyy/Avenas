@@ -4,13 +4,13 @@ import {
   Text,
   StyleSheet,
   Modal,
-  TouchableWithoutFeedback,
   ScrollView,
   Animated,
   Easing,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { TouchableWithoutFeedback } from "./Touchables";
 import Svg, { Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import GlassButton from "./GlassButton";
@@ -32,6 +32,9 @@ interface Props {
   /** Every session: which program Current program is turns on whether the
    *  active one has a workout logged (currentScopeProgram). */
   history: CompletedWorkout[];
+  /** Whose programs these are (a trainer's view of a client: the client's),
+   *  for which time through a copy is; the one signed in when left out. */
+  ownerId?: string | null;
   onChange: (s: ProgramScope) => void;
   /** Some sessions are in no program (free workouts, imported ones, a deleted
    *  program's): Custom workouts is offered. */
@@ -66,11 +69,12 @@ const ChevronDown = ({ color, size = 16 }: { color: string; size?: number }) => 
   </Svg>
 );
 
-export default function ProgramScopePicker({ scope, programs, history, onChange, hasCustom = false, style, open: openProp, onOpenChange, ghost = false }: Props) {
+export default function ProgramScopePicker({ scope, programs, history, ownerId, onChange, hasCustom = false, style, open: openProp, onOpenChange, ghost = false }: Props) {
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
   const insets = useSafeAreaInsets();
   const { userId } = useAuth();
+  const owner = ownerId ?? userId ?? null;
   const [ownOpen, setOwnOpen] = useState(false);
   const open = openProp ?? ownOpen;
   const setOpen = (next: boolean) => (onOpenChange ? onOpenChange(next) : setOwnOpen(next));
@@ -267,7 +271,7 @@ export default function ProgramScopePicker({ scope, programs, history, onChange,
                       : "Not started";
                   // One done again goes by the finished one's name, so it says
                   // which time through it is, as its card does (My Programs).
-                  const time = timeLabel(timeThrough(p, programs, userId ?? null));
+                  const time = timeLabel(timeThrough(p, programs, owner));
                   return (
                     <ScopeCardRow
                       key={p.id}

@@ -11,7 +11,9 @@ import NeuCard from "./NeuCard";
 import BounceButton from "./BounceButton";
 import DumbbellIcon from "./DumbbellIcon";
 import SheetPill from "./SheetPill";
-import { APP_DARK, APP_LIGHT, FontFamily } from "../constants/theme";
+import GlassButton, { GLASS } from "./GlassButton";
+import { ACCT, APP_DARK, APP_LIGHT, FontFamily, accentTextColor } from "../constants/theme";
+import { PILL_H_XS } from "../constants/buttons";
 import { useTheme } from "../contexts/ThemeContext";
 import { collectLoggedExercisesForDay, sessionCountForDay } from "../utils/progressStats";
 import type { CompletedWorkout, ProgramDayRef } from "../constants/programs";
@@ -129,9 +131,12 @@ export const RotatingChevron = ({ color, rotated }: { color: string; rotated: bo
 };
 
 /**
- * An exercise in the Exercise Progress list: a pill, the white control-surface
- * button the Trainer page puts inside its cards; the one being charted is
- * `selected` (accent ring + tick). Under a day and under "All programs" alike.
+ * An exercise in the Exercise Progress list: a pill in clear glass (user
+ * request, 2026-12-23), the one being charted `selected`: its name green and a
+ * tick after it, with no ring, as nothing is painted over glass. Below iOS 26
+ * the card's button (SheetPill compact), the selected one ringed. Under a day
+ * and under "All programs" alike; never in anything that fades (a day's panel
+ * opens by its height alone).
  */
 export function ExercisePill({ row, deleted, selected, onPress }: {
   row: LoggedExerciseRow;
@@ -146,30 +151,48 @@ export function ExercisePill({ row, deleted, selected, onPress }: {
   // "Swapped out"; it says what happened instead, which also tells it apart
   // from a new exercise later given its name.
   const note = deleted ? "Deleted" : row.inProgram ? null : "Swapped out";
+  const label = deleted ? `${row.name}, a deleted exercise`
+    : row.inProgram ? row.name
+      : `${row.name}, swapped out of this day`;
+  // Logged on this day, but the program doesn't prescribe it any
+  // more. Shown so a trend that stops mid-run reads as a change to
+  // the programming rather than as someone quietly dropping the
+  // exercise. Deliberately quiet — a soft fill and the muted text
+  // colour, never the accent — so it annotates the row instead of
+  // flagging it as a problem.
+  const badge = note ? (
+    <View style={[styles.swappedChip, { backgroundColor: isDark ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0.05)" }]}>
+      <Ionicons name={deleted ? "trash-outline" : "swap-horizontal"} size={11} color={t.ts} />
+      <Text style={[styles.swappedText, { color: t.ts }]}>{note}</Text>
+    </View>
+  ) : null;
+  if (GLASS) {
+    return (
+      <GlassButton
+        clear
+        pill
+        grow
+        size={PILL_H_XS}
+        contentStyle={styles.pillFace}
+        onPress={onPress}
+        accessibilityLabel={label}
+        accessibilityState={{ selected }}
+      >
+        <Text style={[styles.pillText, { color: selected ? accentTextColor(isDark) : t.tp }]} numberOfLines={1}>{row.name}</Text>
+        {badge}
+        {selected ? <Ionicons name="checkmark-circle" size={16} color={ACCT} /> : null}
+      </GlassButton>
+    );
+  }
   return (
     <SheetPill
       compact
       label={row.name}
       selected={selected}
       onPress={onPress}
-      accessibilityLabel={
-        deleted ? `${row.name}, a deleted exercise`
-          : row.inProgram ? row.name
-            : `${row.name}, swapped out of this day`
-      }
+      accessibilityLabel={label}
       accessibilityState={{ selected }}
-      badge={note ? (
-        // Logged on this day, but the program doesn't prescribe it any
-        // more. Shown so a trend that stops mid-run reads as a change to
-        // the programming rather than as someone quietly dropping the
-        // exercise. Deliberately quiet — a soft fill and the muted text
-        // colour, never the accent — so it annotates the row instead of
-        // flagging it as a problem.
-        <View style={[styles.swappedChip, { backgroundColor: isDark ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0.05)" }]}>
-          <Ionicons name={deleted ? "trash-outline" : "swap-horizontal"} size={11} color={t.ts} />
-          <Text style={[styles.swappedText, { color: t.ts }]}>{note}</Text>
-        </View>
-      ) : null}
+      badge={badge}
     />
   );
 }
@@ -381,6 +404,9 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
     gap: 10,
   },
+  // SheetPill's compact pill, value for value.
+  pillFace: { gap: 8, paddingHorizontal: 16 },
+  pillText: { flexShrink: 1, fontFamily: FontFamily.bold, fontSize: 14, letterSpacing: 0.2 },
   swappedChip: {
     flexDirection: "row",
     alignItems: "center",

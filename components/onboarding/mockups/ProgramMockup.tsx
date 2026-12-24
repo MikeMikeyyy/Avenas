@@ -160,7 +160,7 @@ export default function ProgramMockup({ dark, active }: MockupProps) {
           <View style={styles.builderInner}>
             <View style={styles.builderHead}>
               {/* The Builder's badge, as on My Programs' Build with AI. */}
-              <AiBadge Mark={BuilderMark} size={26} radius={9} markSize={15} isDark={dark} />
+              <AiBadge Mark={BuilderMark} size={26} radius={9} markSize={15} isDark={dark} flat />
               <Text style={[styles.builderName, { color: t.tp }]}>Program Builder</Text>
             </View>
             {/* The person's message, as the Builder's chat draws it. */}

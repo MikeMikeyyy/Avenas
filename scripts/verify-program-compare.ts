@@ -15,10 +15,11 @@ import { activateProgram, deactivateProgram } from "../utils/programLifecycle";
 import { marksAfterEdit } from "../utils/skippedDates";
 import { addDaysYMD, formatStoredDate, fromYMD, toYMD } from "../utils/dates";
 import { endingRun, programRunViews, sameRun, type RunRef } from "../utils/programRuns";
+import { timeThrough } from "../utils/programCopies";
 import {
   aheadAtSamePoint, compareCandidates, compareFirstPicks, compareLifts, compareReadiness, compareStartGreen, glanceStats, greenRunFor, liftChange, liftSlots, missedDates, type LiftSlot,
   lineChange, lineValue, liftsByMuscle, muscleStatsPerWeek, plannedThen, plannedWhenSkipped, programDayOf, runDates, runDays, runName,
-  runStatus, runSummary, sessionsWithin, sharedStrength, spanCaption, spanDays, weekOfDay, weeklyTotals, wholeGroupsShown, type CompareLift,
+  runStatus, runTimes, runSummary, sessionsWithin, sharedStrength, spanCaption, spanDays, weekOfDay, weeklyTotals, wholeGroupsShown, type CompareLift,
 } from "../utils/programCompare";
 import {
   compareOpenX, compareWindowAxis, missedBarValue, missedBars, missedRuns, progressLine, progressScale, strengthLine,
@@ -113,6 +114,7 @@ const history: CompletedWorkout[] = [
   ...ulLowerDates.map((d, i) => session("UL", d, "d1", [ex("Barbell Back Squat", [[ulSquat[i], 5], [ulSquat[i], 5]])])),
 ];
 const programs = [PPL, UL];
+const times = runTimes(programs, history, null);
 
 // ─── the two sides ───────────────────────────────────────────────────────────
 const green = greenRunFor({ kind: "current" }, programs, history)!;
@@ -221,7 +223,7 @@ eq(greenRunFor({ kind: "all" }, programs, history)?.ref, { programId: "PPL", run
 const candidates = compareCandidates(programs, history, green.ref);
 eq(candidates.map(c => c.ref), [{ programId: "UL", run: "latest" }], "blue: finished runs only, never green itself");
 const blue = candidates[0];
-eq([runName(green), runName(blue)], ["Push Pull Legs", "Upper Lower"], "names: a program with one run by its name alone");
+eq([runName(green, times), runName(blue, times)], ["Push Pull Legs", "Upper Lower"], "names: a program done once by its name alone");
 eq(runStatus(green, TODAY), "Week 5 of 8", "green's status: its week");
 eq(runStatus(blue, TODAY), "Finished 26 Jul", "blue's status: when it finished");
 eq(runSummary(blue, TODAY), "Finished 26 Jul · 8 weeks · 14 workouts", "the picker's line for a finished run");
@@ -254,23 +256,24 @@ eq(spanDays(green, blue, "whole", TODAY), { green: 31, blue: 56 }, "whole progra
 eq(sessionsWithin(blue, 31).length, 10, "blue's first 31 days hold ten sessions");
 
 // ─── what At a glance says it reads ──────────────────────────────────────────
-eq(spanCaption(green, blue, "same", TODAY),
+eq(spanCaption(green, blue, "same", TODAY, times),
   "First 5 weeks of the current Push Pull Legs program, against the first 5 weeks of Upper Lower",
   "same point: both programs named, the current one as current");
-eq(spanCaption(green, blue, "whole", TODAY),
+eq(spanCaption(green, blue, "whole", TODAY, times),
   "All 5 weeks of the current Push Pull Legs program so far, against all 8 weeks of Upper Lower",
   "whole program: each to its end, the current one so far");
 {
   const named = greenRunFor({ kind: "current" }, [{ ...PPL, name: "Strength Program" }, UL], history)!;
-  eq(spanCaption(named, blue, "same", TODAY).startsWith("First 5 weeks of the current Strength Program,"), true,
+  eq(spanCaption(named, blue, "same", TODAY, times).startsWith("First 5 weeks of the current Strength Program,"), true,
     "a name already ending in \"program\" isn't given a second");
   // Green finished too, and the shorter of the two: read to its end.
   const done = { ...PPL, status: "completed" as const, completedDate: "14 Oct 2026" };
   const pplDone = programRunViews(done, history).find(v => v.ref.run === "latest")!;
   const ulRun = programRunViews(UL, history).find(v => v.ref.run === "latest")!;
-  eq(spanCaption(pplDone, ulRun, "same", TODAY),
+  const bothDone = runTimes([done, UL], history, null);
+  eq(spanCaption(pplDone, ulRun, "same", TODAY, bothDone),
     "All 5 weeks of Push Pull Legs, against the first 5 weeks of Upper Lower", "a finished green read to its end says all");
-  eq(spanCaption(ulRun, pplDone, "same", TODAY),
+  eq(spanCaption(ulRun, pplDone, "same", TODAY, bothDone),
     "First 5 weeks of Upper Lower, against all 5 weeks of Push Pull Legs", "a shorter blue read to its end says all");
 }
 
@@ -397,12 +400,18 @@ near(liftChange(bench.green), (87.5 / 80 - 1) * 100, "green's bench, first to la
   const views = programRunViews(ul, history);
   eq(views.map(v => [v.ref.run, v.number, v.sessions.length, v.finished]), [[0, 1, 14, true], ["latest", 2, 0, false]],
     "two runs, numbered, each with its own sessions");
-  eq(runName(views[0]), "Upper Lower, 1st run", "an earlier run by its number");
-  eq(compareCandidates(next, history, views[1].ref).map(c => runName(c)), ["Upper Lower, 1st run"],
+  // Named as My Programs names them (timeThrough): the first time by its
+  // name, from the second which time through it is. "1st run" here read
+  // beside "2nd time" there (bug testing, 2026-12-23).
+  const ulTimes = runTimes(next, history, null);
+  eq([runName(views[0], ulTimes), runName(views[1], ulTimes)], ["Upper Lower", "Upper Lower, 2nd time"],
+    "run again: its first time by its name, the run on the go its 2nd time");
+  eq(ulTimes.of(views[1]), timeThrough(ul, next, null), "the run on the go is the time through My Programs says it is");
+  eq(compareCandidates(next, history, views[1].ref).map(c => runName(c, ulTimes)), ["Upper Lower"],
     "a program's own earlier run can be compared with");
   eq(sameRun(views[0].ref, { programId: "UL", run: 0 }), true, "runs are told apart by their place");
-  eq(spanCaption(views[1], views[0], "same", TODAY),
-    "First week of the current Upper Lower program, against the first week of its 1st run",
+  eq(spanCaption(views[1], views[0], "same", TODAY, ulTimes),
+    "First week of the current Upper Lower program, against the first week of its 1st time through",
     "a program against its own earlier run: \"its\", and one week said as one");
 
   // Run a third time: runs accumulate, oldest first.
@@ -413,6 +422,12 @@ near(liftChange(bench.green), (87.5 / 80 - 1) * 100, "green's bench, first to la
     history,
   );
   eq(third.find(p => p.id === "UL")!.runs?.map(r => r.endDate), ["2026-07-26", "2026-12-10"], "every earlier run, oldest first");
+  const thirdTimes = runTimes(third, history, null);
+  const thirdViews = programRunViews(third.find(p => p.id === "UL")!, history);
+  eq(thirdViews.map(v => runName(v, thirdTimes)), ["Upper Lower", "Upper Lower, 2nd time", "Upper Lower, 3rd time"],
+    "run a third time: each run by which time through it is");
+  eq(spanCaption(thirdViews[2], thirdViews[1], "same", TODAY, thirdTimes).endsWith("of its 2nd time through"), true,
+    "against its 2nd time: \"its 2nd time through\"");
 
   // A shelved run is kept too, ending the day before it starts again; it
   // isn't offered to compare with (only finished ones are).
@@ -466,9 +481,42 @@ near(liftChange(bench.green), (87.5 / 80 - 1) * 100, "green's bench, first to la
   const rerun: SavedProgram = { ...UL, status: "active", startDate: "05 Oct 2026", completedDate: "26 Jul 2026", currentWeek: 2 };
   const views = programRunViews(rerun, history);
   eq(views.map(v => v.ref.run), ["earlier", "latest"], "the sessions from before its run read as an earlier run");
-  eq([runName(views[0]), views[0].sessions.length, views[0].finished], ["Upper Lower, earlier run", 14, true], "named, with its sessions");
+  // My Programs can't see a run from before runs were kept (timeThrough reads
+  // no history), so only here does the run on the go say its 2nd time.
+  const rerunTimes = runTimes([rerun], history, null);
+  eq([runName(views[0], rerunTimes), runName(views[1], rerunTimes), views[0].sessions.length, views[0].finished],
+    ["Upper Lower", "Upper Lower, 2nd time", 14, true], "named by which time through each is, with its sessions");
   eq(missedDates(views[0], "Barbell Back Squat", compareLifts(views[0], views[0]).both[1].blue, TODAY), [],
     "an earlier run has no schedule to miss sessions on");
+}
+
+// ─── copies of one program ────────────────────────────────────────────────────
+// Joined again on a group's Board, or accepted again: a new copy beside the
+// finished one, of one name (utils/programCopies.ts). Compare named both
+// "Upper Lower" (bug testing, 2026-12-23): which time through each is now, as
+// My Programs says it.
+{
+  const origin = "tara|ul";
+  const first: SavedProgram = { ...UL, shareOrigin: origin };
+  const again: SavedProgram = { ...UL, id: "UL2", shareOrigin: origin, status: "active", startDate: "05 Oct 2026", completedDate: undefined, currentWeek: 1 };
+  const copies = [first, again];
+  const t = runTimes(copies, history, null);
+  const firstRun = programRunViews(first, history).find(v => v.ref.run === "latest")!;
+  const againRun = programRunViews(again, history).find(v => v.ref.run === "latest")!;
+  eq([runName(firstRun, t), runName(againRun, t)], ["Upper Lower", "Upper Lower, 2nd time"], "two copies: the second says its time through");
+  eq([t.of(firstRun), t.of(againRun)], [timeThrough(first, copies, null), timeThrough(again, copies, null)], "as My Programs counts them");
+  eq(spanCaption(againRun, firstRun, "same", TODAY, t).endsWith("of its 1st time through"), true, "a copy against the one finished: \"its\"");
+  // A program of my own and a copy of it, named by whose they are.
+  const mine: SavedProgram = { ...UL, id: "mine" };
+  const mineAgain: SavedProgram = { ...again, shareOrigin: "me|mine" };
+  const mt = runTimes([mine, mineAgain], history, "me");
+  eq(runName(programRunViews(mineAgain, history).find(v => v.ref.run === "latest")!, mt), "Upper Lower, 2nd time", "a copy of one of my own");
+  eq(runName(programRunViews(mineAgain, history).find(v => v.ref.run === "latest")!, runTimes([mine, mineAgain], history, "someone")),
+    "Upper Lower", "...only when it's mine");
+  // Only sharing a name, or a duplicate: another program.
+  const dup: SavedProgram = { ...again, shareOrigin: undefined };
+  const dt = runTimes([UL, dup], history, null);
+  eq(runName(programRunViews(dup, history).find(v => v.ref.run === "latest")!, dt), "Upper Lower", "a program of the same name is another program");
 }
 
 // ─── the exercise chart's places, one day at a time ──────────────────────────

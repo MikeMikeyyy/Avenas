@@ -1,12 +1,14 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
 import Reanimated, { useSharedValue, useAnimatedStyle, useAnimatedReaction, withTiming, Easing as ReEasing } from "react-native-reanimated";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity,
+  View, Text, StyleSheet, ScrollView,
   TextInput, Modal, Animated, Easing, KeyboardAvoidingView,
   Platform, Alert, Keyboard, useWindowDimensions,
   type ScrollViewInstance, type TextInputInstance,
 } from "react-native";
+import { TouchableOpacity } from "../components/Touchables";
+import NumberBadge, { EXERCISE_HEADER, EXERCISE_NAME_LINE, ON_FIRST_LINE } from "../components/NumberBadge";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
 import { LinearGradient } from "expo-linear-gradient";
@@ -30,26 +32,27 @@ import CollapsibleCard from "../components/CollapsibleCard";
 import ExerciseNotesField, { LastNoteCard, PrevNoteTag, ReuseNoteChip, prevNotePlaceholder, useLastNote } from "../components/ExerciseNotesField";
 import FadeScreen from "../components/FadeScreen";
 import AuroraBackdrop from "../components/AuroraBackdrop";
-import TrashIcon from "../components/TrashIcon";
 import ExercisePicker from "../components/ExercisePicker";
-import ReorderExercisesSheet, { DragHandleIcon } from "../components/ReorderExercisesSheet";
+import ReorderExercisesSheet from "../components/ReorderExercisesSheet";
 import SupersetLink from "../components/SupersetLink";
-import SupersetSheet from "../components/SupersetSheet";
+import ExerciseSheet, { type SheetSet } from "../components/ExerciseSheet";
 import { SHEET_DIM, SHEET_TOP_ROW, SheetCloseButton, SheetGlass, sheetFootGap, sheetSurface } from "../components/SheetChrome";
 import { TimeRow, stampSession, type WorkoutTime } from "../components/TimeWheelPicker";
 import SessionDurationLine from "../components/SessionDurationLine";
 import SessionHeader from "../components/SessionHeader";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, DANGER_BRIGHT, ON_FILL, CARD_SHADE, CARD_SHADE_DARK, accentTextColor, dropTextColor } from "../constants/theme";
-import { isDropSet, kindAfterTap, kindInWords, setLabels, withKind } from "../utils/setMarks";
+import { APP_LIGHT, APP_DARK, FontFamily, ACCT, BTN_SLATE, BTN_SLATE_DARK, DANGER_BRIGHT, ON_FILL, CARD_SHADE, CARD_SHADE_DARK, accentTextColor, dangerTextColor, dropTextColor } from "../constants/theme";
+import { dropSetFits, effortMark, isDropSet, isFailureSet, kindTapsOf, marksInWords, setLabels, type EffortScale, type KindTap } from "../utils/setMarks";
 import { useSetLogging } from "../hooks/useSetLogging";
-import { cardButton, CARD_BUTTON_BORDER, darkGlow, glowOpacity, pillGlow, PILL_H, PILL_H_XS, PILL_RADIUS, setInputSurface } from "../constants/buttons";
+import { useSheetReturn } from "../hooks/useSheetReturn";
+import { glowOpacity, pillGlow, PILL_H, PILL_H_XS, setInputSurface } from "../constants/buttons";
 import {
   PROGRAMS_KEY, WORKOUT_HISTORY_KEY, WORKOUT_VIEW_MODE_KEY, logDraftKey,
   type SavedProgram, type CompletedWorkout, type PlannedExercise, type ProgramDayRef,
 } from "../constants/programs";
 import {
-  firstOpenExercise, logExercisesOfDay, logHasEntries, loggedExercises, makeLogId, sameLogDay,
-  type LogExercise, type LogOpening, type LogSet,
+  addedLogSet, firstOpenExercise, logExercisesOfDay, logHasEntries, logSetKeys, logTargetsOf, loggedExercises, makeLogId, sameLogDay,
+  withLogSetAdded, withLogSetIds, withLogSetRated, withLogSetTapped, withoutLogSet,
+  type LogExercise, type LogOpening,
 } from "../utils/logWorkout";
 import {
   blocksOf, cleanSupersets, joinSuperset, leaveSuperset, moveKeepingSupersets, supersetChoicesFor, supersetLines, supersetPlaces,
@@ -61,13 +64,14 @@ import { programsAfterPastLog } from "../utils/programLifecycle";
 import { completeIfFinished } from "../utils/programFinish";
 import { takesSessionOn } from "../utils/programRuns";
 import { confirmLogGoes } from "../utils/sessionPrompts";
-import { buildPrevSetsLookup, buildPrevNoteLookup, buildPrevSessionNote, getEffectiveToday, prevDayScopeFor, prevFromName, prevHintsForRows, swapOrigin, type PrevExerciseKey, type PrevNote, type PrevSets, type PrevSource } from "../utils/workout";
+import { buildPrevSetsLookup, buildPrevNoteLookup, buildPrevSessionNote, getEffectiveToday, prevDayScopeFor, prevFromName, prevHintsForRows, type PrevExerciseKey, type PrevNote, type PrevSets, type PrevSource } from "../utils/workout";
 import { PrevFromLine } from "../components/ChangeCue";
 import { parseWeightToKg, formatPrevHint, loggedKg, reinterpretWeightUnit, prescribedPlaceholder, typedNumber } from "../utils/units";
-import { fillDownRows } from "../utils/setRows";
+import { fillDownRows, firstRows, nextRows, rowsChanged } from "../utils/setRows";
 import { bestLiftsBefore, prTrophySets } from "../utils/achievements";
 import { repBestsBefore, repPrSets } from "../utils/repPrs";
 import { exerciseIdentity } from "../utils/exerciseNames";
+import { programNoteOf, swapClears, swapInLog } from "../utils/exerciseSwap";
 import { isAssistedIdentity } from "../utils/assisted";
 import { setsToCheck } from "../utils/weightCheck";
 import { askWeightChecks } from "../utils/weightCheckPrompt";
@@ -82,6 +86,7 @@ import { useTheme } from "../contexts/ThemeContext";
 import BackButton, { BACK_TOP, BACK_SIZE } from "../components/BackButton";
 import { ABOVE_KEYBOARD_TOOLS, BAR_INSET_X, FOCUS_NAV_BTN, SCROLL_CLEAR_GAP, WORKOUT_PLUS_BTN, scrollEndPadding } from "../constants/floatingBars";
 import { useFieldAboveKeyboard } from "../hooks/useFieldAboveKeyboard";
+import { useKeyboardFirst } from "../hooks/useKeyboardFirst";
 import { useSheetDrag } from "../hooks/useSheetDrag";
 
 const WARMUP_ORANGE = "#ffbf0f";
@@ -107,9 +112,12 @@ const NOTES_OPEN = { duration: 320, easing: ReEasing.out(ReEasing.cubic) };
 // A card's exercise and sets, and what the page loads and saves, are
 // utils/logWorkout.ts's (pure, so the solo flows run them).
 
-function defaultSet(type: "warmup" | "working" = "working"): LogSet {
-  return { type, weight: "", reps: "", done: true };
-}
+/** The sheet's sets while none is open, and its F's: one list each, so the
+ *  memoised sheet isn't handed a new one every render. */
+const NO_SETS: readonly SheetSet[] = [];
+const NO_FAILURE: readonly boolean[] = [];
+const NO_TAPS: readonly (KindTap | null)[] = [];
+const NOOP = () => {};
 
 // ─── Time helpers + wheel ────────────────────────────────────────────────────────
 // WheelPicker / TimeRow and the time-math helpers live in the shared
@@ -243,66 +251,6 @@ function KeyboardDismissIcon({ color }: { color: string }) {
   );
 }
 
-// ─── ExpandablePanel ───────────────────────────────────────────────────────────
-
-function ExpandablePanel({ expanded, children, duration = 280, clip = false }: {
-  expanded: boolean; children: React.ReactNode; duration?: number; clip?: boolean;
-}) {
-  const height = useSharedValue(0);
-  const opacity = useSharedValue(0);
-  const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (measuredHeight === null) return;
-    if (expanded) {
-      height.value = withTiming(measuredHeight, { duration, easing: ReEasing.out(ReEasing.cubic) });
-      if (!clip) opacity.value = withTiming(1, { duration: duration * 0.8, easing: ReEasing.out(ReEasing.cubic) });
-    } else {
-      if (!clip) opacity.value = withTiming(0, { duration: duration * 0.5 });
-      height.value = withTiming(0, { duration, easing: ReEasing.out(ReEasing.cubic) });
-    }
-  }, [expanded, measuredHeight]);
-
-  const animStyle = useAnimatedStyle(() =>
-    clip
-      ? { height: height.value, overflow: "hidden" }
-      : { height: height.value, opacity: opacity.value }
-  );
-
-  const clipWrap: object | null = clip ? { paddingHorizontal: 12, paddingBottom: 14 } : null;
-
-  return (
-    <View>
-      {measuredHeight === null && (
-        <View
-          style={{ position: "absolute", left: clip ? -12 : 0, right: clip ? -12 : 0, top: 0, opacity: 0 }}
-          pointerEvents="none"
-          onLayout={e => { const h = e.nativeEvent?.layout?.height; if (h != null && h > 0) setMeasuredHeight(h); }}
-        >
-          {clip ? <View style={clipWrap!}>{children}</View> : children}
-        </View>
-      )}
-      <Reanimated.View style={[animStyle, clip && { marginHorizontal: -12 }]}>
-        {clip ? (
-          <View style={clipWrap!}>{children}</View>
-        ) : (
-          <View
-            style={{ position: "absolute", left: 0, right: 0, top: 0 }}
-            onLayout={e => {
-              const h = e.nativeEvent?.layout?.height;
-              if (h == null || h <= 0 || measuredHeight === null || h === measuredHeight) return;
-              setMeasuredHeight(h);
-              if (expanded) height.set(withTiming(h, { duration: 200, easing: ReEasing.out(ReEasing.cubic) }));
-            }}
-          >
-            {children}
-          </View>
-        )}
-      </Reanimated.View>
-    </View>
-  );
-}
-
 // ─── CheckboxCell ──────────────────────────────────────────────────────────────
 
 function CheckboxCell({ done, isDark, onToggle }: { done: boolean; isDark: boolean; onToggle: () => void }) {
@@ -320,7 +268,7 @@ function CheckboxCell({ done, isDark, onToggle }: { done: boolean; isDark: boole
   }, [done, scale]);
 
   return (
-    <TouchableOpacity
+    <TouchableOpacity repeat
       onPress={() => {
         Haptics.impactAsync(done ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Medium);
         onToggle();
@@ -360,20 +308,13 @@ interface ExerciseCardProps {
   /** `cascade` marks typed input, which fills down to the sets below. */
   onUpdateSet: (setIdx: number, field: "weight" | "reps", value: string, cascade?: boolean) => void;
   onToggleDone: (setIdx: number) => void;
-  onToggleType: (setIdx: number) => void;
-  /** Settings' Drop Sets, for what a set's tap is said to make it. */
-  drops: boolean;
-  onAddSet: () => void;
-  onRemoveLastSet: () => void;
-  onRemoveExercise: () => void;
-  onOpenReorder: () => void;
-  onChangeExercise: () => void;
-  /** In a superset (utils/supersets.ts): its chip says Edit Superset, in green. */
-  inSuperset: boolean;
-  /** Superset With (components/SupersetSheet.tsx). */
-  onOpenSuperset: () => void;
-  onToggleIsometric: () => void;
+  /** ··· tapped: its exercise sheet (components/ExerciseSheet.tsx), where its
+   *  sets are added and taken out and the exercise moved, changed, put in a
+   *  superset, made a timed hold or removed, as on the Workout tab. */
+  onOpenOptions: () => void;
   onUpdateNotes: (notes: string) => void;
+  /** How a rated set's effort reads at its reps box (Settings' Effort As). */
+  effortScale: EffortScale;
   onInputFocus: (nextFn: (() => void) | null, prevFn: (() => void) | null) => void;
   prevSets?: string[];
   /** The note written on this exercise the time before this date
@@ -397,8 +338,7 @@ interface ExerciseCardProps {
 
 function ExerciseCard({
   ex, exIndex, totalExercises, showIndex, isDark,
-  onUpdateSet, onToggleDone, onToggleType, drops, onAddSet, onRemoveLastSet,
-  onRemoveExercise, onOpenReorder, onChangeExercise, inSuperset, onOpenSuperset, onToggleIsometric, onUpdateNotes,
+  onUpdateSet, onToggleDone, onOpenOptions, onUpdateNotes, effortScale,
   onInputFocus, prevSets, prevNote, prevFrom, prevNoteFrom, prSets, repSets,
 }: ExerciseCardProps) {
   const { isKg } = useUnit();
@@ -407,23 +347,28 @@ function ExerciseCard({
   const divider = t.div;
   // A set's boxes, as the Workout tab draws them (setInputSurface).
   const inputSurface = setInputSurface(t, isDark);
-  const [editing, setEditing] = useState(false);
   const weightRefs = useRef<(TextInputInstance | null)[]>([]);
   const repsRefs = useRef<(TextInputInstance | null)[]>([]);
 
-  const [collapsingSetIdx, setCollapsingSetIdx] = useState<number | null>(null);
-  // The set just added grows open (CollapsibleCard reads `expanding` as it
-  // mounts), as tall as a set row was measured: in state, set as the count
-  // changes, not refs read during render (the program builder's rows do the same).
-  const [setCount, setSetCount] = useState(ex.sets.length);
-  const [newlyAddedIdx, setNewlyAddedIdx] = useState<number | null>(null);
-  if (ex.sets.length !== setCount) {
-    setSetCount(ex.sets.length);
-    setNewlyAddedIdx(ex.sets.length > setCount ? ex.sets.length - 1 : null);
-  }
+  // Rows by their set's own id (LogSet.id; utils/setRows.ts), as the Workout
+  // tab's card: a row opens when its set is added in the sheet, wherever it
+  // goes (a warm-up among the warm-ups), and the rest keep their boxes as one
+  // is taken out of the middle. It went by position, opening the last row for
+  // any set added. Opened as tall as a set row was measured.
+  const rowKeys = logSetKeys(ex.sets);
+  const [drawn, setDrawn] = useState(() => firstRows(rowKeys));
+  if (rowsChanged(drawn, rowKeys)) setDrawn(nextRows(drawn, rowKeys));
   const [setRowHeight, setSetRowHeight] = useState(0);
 
   const labels = setLabels(ex.sets);
+  // Each set's target, by its kind and number (logTargetsOf): a set tapped to a
+  // warm-up in the sheet reads the program's warm-up, not the set it was.
+  const targets = logTargetsOf(ex.sets);
+  const programNote = programNoteOf(ex);
+  const openPage = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    router.navigate({ pathname: "/exercise-summary", params: exercisePageParams({ name: ex.name, customId: ex.customId }) });
+  };
 
   return (
     <NeuCard dark={isDark} style={s.exCard}>
@@ -431,36 +376,35 @@ function ExerciseCard({
 
         {/* Header */}
         <View style={s.exHeader}>
+          {/* Its place in the workout, the Workout tab's number (user request,
+              2026-12-23: the numbering the same everywhere; it said EXERCISE 2
+              OF 5 over the name), opening the exercise's page as the name does. */}
+          {showIndex ? (
+            <NumberBadge n={exIndex + 1} isDark={isDark} onPress={openPage} accessibilityLabel={`View ${ex.name} summary`} firstLine />
+          ) : null}
           {/* The name opens the exercise's page, as on the Workout tab (user
               request, 2026-10-30). */}
           <TouchableOpacity
             style={{ flex: 1 }}
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              router.navigate({ pathname: "/exercise-summary", params: exercisePageParams({ name: ex.name, customId: ex.customId }) });
-            }}
+            onPress={openPage}
             activeOpacity={0.7}
             accessibilityRole="button"
             accessibilityLabel={`View ${ex.name} summary`}
           >
-            {showIndex ? <Text style={[s.exNumLabel, { color: t.ts }]}>EXERCISE {exIndex + 1} OF {totalExercises}</Text> : null}
             <Text style={[s.exName, { color: t.tp }]}>{ex.name}</Text>
           </TouchableOpacity>
+          {/* Its exercise sheet, as on the Workout tab (user request,
+              2026-12-23): it opened a panel of chips under the sets (Move
+              exercise, Add Set, Superset With, Reps, Change, Remove) and turned
+              the set numbers into toggles. */}
           <TouchableOpacity
-            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setEditing(e => !e); }}
+            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onOpenOptions(); }}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            style={ON_FIRST_LINE}
+            accessibilityRole="button"
+            accessibilityLabel={`${ex.name} options`}
           >
-            {editing ? (
-              <View style={{
-                width: 22, height: 22, borderRadius: 11, backgroundColor: ACCT,
-                alignItems: "center", justifyContent: "center",
-                shadowColor: ACCT, shadowOffset: { width: 1, height: 1 }, shadowOpacity: glowOpacity(0.5, isDark), shadowRadius: 3,
-              }}>
-                <Ionicons name="checkmark" size={14} color="#fff" />
-              </View>
-            ) : (
-              <Ionicons name="ellipsis-horizontal" size={22} color={t.ts} />
-            )}
+            <Ionicons name="ellipsis-horizontal" size={22} color={t.ts} />
           </TouchableOpacity>
         </View>
 
@@ -468,10 +412,10 @@ function ExerciseCard({
             Upper Lower"), tucked up under the name as on the Workout tab. */}
         {prevFrom ? <PrevFromLine from={prevFrom} isDark={isDark} style={s.prevFrom} /> : null}
 
-        {/* Program notes */}
-        {ex.programNotes ? (
+        {/* Program notes, never on an exercise swapped in (utils/exerciseSwap.ts) */}
+        {programNote ? (
           <Text style={{ fontFamily: FontFamily.regular, fontSize: 13, color: t.ts, lineHeight: 19, paddingHorizontal: 2, paddingBottom: 10 }}>
-            {ex.programNotes}
+            {programNote}
           </Text>
         ) : null}
 
@@ -490,48 +434,36 @@ function ExerciseCard({
             const isWU = set.type === "warmup";
             // W, the straight sets numbered, D for a drop set (utils/setMarks.ts).
             const setLabel = labels[idx];
-            const isLast = idx === ex.sets.length - 1;
             const prMark = prSets?.[idx] ? "weight" : repSets?.[idx] ? (ex.isIsometric ? "hold" : "reps") : null;
+            const key = rowKeys[idx];
+            const isNew = !!drawn.added?.has(key) && setRowHeight > 0;
+            const effort = effortMark(set, effortScale);
 
             return (
               <CollapsibleCard
-                key={idx}
-                isCollapsing={idx === collapsingSetIdx}
-                onCollapsed={() => { setCollapsingSetIdx(null); onRemoveLastSet(); }}
-                expanding={idx === newlyAddedIdx}
-                naturalHeight={idx === newlyAddedIdx ? setRowHeight : undefined}
+                key={key}
+                isCollapsing={false}
+                onCollapsed={NOOP}
+                expanding={isNew}
+                naturalHeight={isNew ? setRowHeight : undefined}
               >
                 <View
                   style={s.setRow}
-                  onLayout={(idx !== newlyAddedIdx && idx !== collapsingSetIdx) ? e => {
+                  onLayout={!isNew ? e => {
                     const h = e.nativeEvent?.layout?.height;
                     if (h != null && h > 0) setSetRowHeight(h);
                   } : undefined}
                 >
-                  {/* Type badge */}
-                  {editing ? (
-                    <TouchableOpacity
-                      onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onToggleType(idx); }}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      activeOpacity={0.6}
-                      style={s.setCol}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${isWU ? "Warm-up set" : isDropSet(set) ? "Drop set" : `Set ${setLabel}`}, make it ${kindInWords(kindAfterTap(ex.sets, idx, { drops, hold: !!ex.isIsometric }))}`}
-                    >
-                      <View style={[s.setEditBadge, { borderColor: isWU ? WARMUP_ORANGE : isDropSet(set) ? dropTextColor(isDark) : divider, alignSelf: "center" }]}>
-                        <Text style={[s.setText, { color: isWU ? WARMUP_ORANGE : isDropSet(set) ? dropTextColor(isDark) : t.tp }]}>{setLabel}</Text>
-                      </View>
-                    </TouchableOpacity>
-                  ) : (
-                    <View style={s.setCell}>
-                      {/* The trophy hangs off the number's own left edge
-                          (components/PrTrophy.tsx). */}
-                      <View>
-                        <Text style={[s.setText, { color: isWU ? WARMUP_ORANGE : isDropSet(set) ? dropTextColor(isDark) : t.tp }]}>{setLabel}</Text>
-                        <PrTrophy mark={prMark} />
-                      </View>
+                  {/* Its number, W or D, changed by a tap on it in the
+                      exercise sheet, as on the Workout tab: none here. */}
+                  <View style={s.setCell}>
+                    {/* The trophy hangs off the number's own left edge
+                        (components/PrTrophy.tsx). */}
+                    <View>
+                      <Text style={[s.setText, { color: isWU ? WARMUP_ORANGE : isDropSet(set) ? dropTextColor(isDark) : t.tp }]}>{setLabel}</Text>
+                      <PrTrophy mark={prMark} />
                     </View>
-                  )}
+                  </View>
 
                   {/* PREV */}
                   <View style={s.prevCol}>
@@ -552,7 +484,7 @@ function ExerciseCard({
                         () => repsRefs.current[idx]?.focus(),
                         idx > 0 ? () => repsRefs.current[idx - 1]?.focus() : null,
                       )}
-                      placeholder={set.programSet?.weightKg ? prescribedPlaceholder(set.programSet.weightKg, set.programSet.weightUnit, isKg) : "—"}
+                      placeholder={targets[idx]?.weightKg ? prescribedPlaceholder(targets[idx].weightKg, targets[idx].weightUnit, isKg) : "—"}
                       placeholderTextColor={`${t.tp}66`}
                       selectTextOnFocus
                     />
@@ -573,147 +505,48 @@ function ExerciseCard({
                           onInputFocus(null, () => weightRefs.current[idx]?.focus());
                         }
                       }}
-                      placeholder={set.programSet?.reps || "—"}
+                      placeholder={targets[idx]?.reps || "—"}
                       placeholderTextColor={`${t.tp}66`}
                       selectTextOnFocus
                     />
+                    {/* Its rating from the sheet, "@8" or "F", at the box's
+                        edge, as a logged workout's card shows it. */}
+                    {effort ? (
+                      <Text
+                        style={[s.effortMark, { color: effort.failure ? dangerTextColor(isDark) : accentTextColor(isDark) }]}
+                        accessibilityLabel={marksInWords(set, effortScale)}
+                      >
+                        {effort.text}
+                      </Text>
+                    ) : null}
                   </View>
 
-                  {/* Checkbox or remove-set button */}
+                  {/* Its tick */}
                   <View style={s.checkCol}>
-                    {editing && isLast && ex.sets.length > 1 ? (
-                      <TouchableOpacity
-                        onPress={() => {
-                          if (collapsingSetIdx !== null || ex.sets.length <= 1) return;
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                          setCollapsingSetIdx(ex.sets.length - 1);
-                        }}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      >
-                        <View style={[s.removeSetBtn, darkGlow(s.removeSetBtn, isDark)]}>
-                          <Ionicons name="remove" size={13} color="#fff" />
-                        </View>
-                      </TouchableOpacity>
-                    ) : (
-                      <CheckboxCell
-                        done={set.done}
-                        isDark={isDark}
-                        onToggle={() => {
-                          if (!set.done && !set.weight.trim() && !set.reps.trim()) {
-                            const prev = prevSets?.[idx];
-                            if (prev && prev !== "—") {
-                              const parts = prev.split("×");
-                              onUpdateSet(idx, "weight", parts[0] ?? "");
-                              onUpdateSet(idx, "reps", parts[1] ?? "");
-                              // updateSet auto-marks the set done once both fields
-                              // are filled; toggling here too would untick it again.
-                              if ((parts[0] ?? "").trim() && (parts[1] ?? "").trim()) return;
-                            }
+                    <CheckboxCell
+                      done={set.done}
+                      isDark={isDark}
+                      onToggle={() => {
+                        if (!set.done && !set.weight.trim() && !set.reps.trim()) {
+                          const prev = prevSets?.[idx];
+                          if (prev && prev !== "—") {
+                            const parts = prev.split("×");
+                            onUpdateSet(idx, "weight", parts[0] ?? "");
+                            onUpdateSet(idx, "reps", parts[1] ?? "");
+                            // updateSet auto-marks the set done once both fields
+                            // are filled; toggling here too would untick it again.
+                            if ((parts[0] ?? "").trim() && (parts[1] ?? "").trim()) return;
                           }
-                          onToggleDone(idx);
-                        }}
-                      />
-                    )}
+                        }
+                        onToggleDone(idx);
+                      }}
+                    />
                   </View>
                 </View>
               </CollapsibleCard>
             );
           })}
         </View>
-
-        {/* Edit mode controls */}
-        <ExpandablePanel expanded={editing} duration={500} clip>
-          <>
-            {/* Move row + Add Set */}
-            <View style={[s.editMoveRow, { borderTopColor: divider }]}>
-              {/* Icon AND label in one target, and leaves edit mode, both as in workout.tsx. */}
-              <TouchableOpacity
-                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setEditing(false); onOpenReorder(); }}
-                activeOpacity={0.7}
-                style={s.exReorderBtn}
-                accessibilityLabel="Reorder exercises"
-                accessibilityRole="button"
-              >
-                <View style={s.exReorderIcon}>
-                  <DragHandleIcon color={t.ts} />
-                </View>
-                <Text style={[s.editMoveLabel, { color: t.ts }]}>Move exercise</Text>
-              </TouchableOpacity>
-              <View style={{ flex: 1 }} />
-              <TouchableOpacity
-                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onAddSet(); }}
-                activeOpacity={0.8}
-                style={[s.editChip, cardButton(t), { flex: 0, paddingHorizontal: 14 - CARD_BUTTON_BORDER }]}
-              >
-                <Ionicons name="add" size={13} color={ACCT} />
-                <Text style={[s.editChipText, { color: ACCT }]}>Add Set</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Superset With, by Move: both are about where it's done in the
-                workout (user request, 2026-11-15). In one, it opens Add to
-                Superset and Remove from Superset; it leaves edit mode as Move
-                does, so the cards are seen joined. One line in either state:
-                the panel's height is measured once. */}
-            <View style={s.editSupersetRow}>
-              <TouchableOpacity
-                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setEditing(false); onOpenSuperset(); }}
-                activeOpacity={0.8}
-                style={{ flex: 1 }}
-                accessibilityRole="button"
-              >
-                <View style={[s.editChip, cardButton(t)]}>
-                  <Ionicons name="link-outline" size={13} color={inSuperset ? accentTextColor(isDark) : t.ts} />
-                  <Text style={[s.editChipText, { color: inSuperset ? accentTextColor(isDark) : t.ts }]}>
-                    {inSuperset ? "Edit Superset" : "Superset With"}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            </View>
-
-            {/* Three chips */}
-            <View style={s.editChipsRow}>
-              {[
-                {
-                  onPress: () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onToggleIsometric(); },
-                  icon: <Ionicons name="timer-outline" size={13} color={ex.isIsometric ? ACCT : t.ts} />,
-                  label: ex.isIsometric ? "Hold" : "Reps",
-                  color: ex.isIsometric ? ACCT : t.ts,
-                },
-                {
-                  onPress: () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onChangeExercise(); },
-                  icon: <Ionicons name="swap-horizontal" size={13} color={t.ts} />,
-                  label: "Change",
-                  color: t.ts,
-                },
-                {
-                  onPress: () => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                    Alert.alert(
-                      "Remove Exercise",
-                      `Remove "${ex.name}" from this workout?`,
-                      [
-                        { text: "Cancel", style: "cancel" },
-                        { text: "Remove", style: "destructive", onPress: onRemoveExercise },
-                      ]
-                    );
-                  },
-                  icon: <TrashIcon size={13} color={ON_FILL} />,
-                  label: "Remove",
-                  color: ON_FILL,
-                  danger: true,
-                },
-              ].map(({ onPress, icon, label, color, danger }) => (
-                <TouchableOpacity key={label} onPress={onPress} activeOpacity={0.8} style={{ flex: 1 }}>
-                  <View style={[s.editChip, cardButton(t), danger && s.editChipDanger]}>
-                    {icon}
-                    <Text style={[s.editChipText, { color }]}>{label}</Text>
-                  </View>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </>
-        </ExpandablePanel>
 
         {/* Exercise notes */}
         <View style={[s.exNotesRow, { borderTopColor: divider }]}>
@@ -832,9 +665,9 @@ export default function LogWorkoutScreen() {
   const { isDark } = useTheme();
   const { isKg } = useUnit();
   const t = isDark ? APP_DARK : APP_LIGHT;
-  // Settings' Drop Sets: the D a set's number taps to (utils/setMarks.ts
-  // kindAfterTap).
-  const { drops } = useSetLogging();
+  // Settings' Drop Sets: whether the exercise sheet offers + Drop Set
+  // (utils/setMarks.ts dropSetFits); and Effort As, how a set's rating reads.
+  const { drops, scale: effortScale } = useSetLogging();
 
   const [exercises, setExercises] = useState<LogExercise[]>([]);
   // The exercise Focus Mode is on (below): a superset's, all of its.
@@ -854,8 +687,9 @@ export default function LogWorkoutScreen() {
   const [addExVisible, setAddExVisible] = useState(false);
   const [changingExId, setChangingExId] = useState<string | null>(null);
   const [reorderOpen, setReorderOpen] = useState(false);
-  // The card whose Superset With is open (components/SupersetSheet.tsx).
-  const [supersetExId, setSupersetExId] = useState<string | null>(null);
+  // The card whose exercise sheet is open (components/ExerciseSheet.tsx, from
+  // its ···), by its id.
+  const [sheetExId, setSheetExId] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const [showNotes, setShowNotes] = useState(false);
   // Last session's note, at the top as on the Workout tab (the Previous
@@ -1109,7 +943,7 @@ export default function LogWorkoutScreen() {
         // unit was kept is in this one). Its supersets as the page left them,
         // only where they're real.
         const unit = logUnitRef.current;
-        const restored = cleanSupersets(inUnit(draft.exercises, draft.unitIsKg ?? unit, unit));
+        const restored = withLogSetIds(cleanSupersets(inUnit(draft.exercises, draft.unitIsKg ?? unit, unit)));
         setExercises(restored);
         // Focus Mode opens where it was up to, as the Workout tab's does: the
         // first exercise with a set still to tick.
@@ -1217,40 +1051,16 @@ export default function LogWorkoutScreen() {
     }));
   }, []);
 
-  // A tap on a set's number while editing: 1 → W → D → 1, the D with Drop Sets
-  // on, never on a hold, and only after a straight set, as in the builder and
-  // the Journal (utils/setMarks.ts kindAfterTap; user request, 2026-11-27). A
-  // warm-up is never a drop set (withKind).
-  const toggleType = useCallback((exId: string, setIdx: number) => {
-    setExercises(prev => prev.map(ex => {
-      if (ex.id !== exId) return ex;
-      const kind = kindAfterTap(ex.sets, setIdx, { drops, hold: !!ex.isIsometric });
-      return { ...ex, sets: ex.sets.map((s, i) => (i === setIdx ? withKind(s, kind) : s)) };
-    }));
-  }, [drops]);
-
-  const addSet = useCallback((exId: string) => {
-    setExercises(prev => prev.map(ex => {
-      if (ex.id !== exId) return ex;
-      const lastType = ex.sets.length > 0 ? ex.sets[ex.sets.length - 1].type : "working";
-      return { ...ex, sets: [...ex.sets, defaultSet(lastType)] };
-    }));
-  }, []);
-
-  const removeLastSet = useCallback((exId: string) => {
-    setExercises(prev => prev.map(ex => {
-      if (ex.id !== exId || ex.sets.length <= 1) return ex;
-      return { ...ex, sets: ex.sets.slice(0, -1) };
-    }));
-  }, []);
-
-  // A superset it leaves with one in it is none (utils/supersets.ts).
-  const removeExercise = useCallback((exId: string) => {
+  // A superset it leaves with one in it is none (utils/supersets.ts). Focus
+  // Mode stays on the exercise it's showing as one before it goes.
+  const removeExercise = (exId: string) => {
+    const at = exercises.findIndex(ex => ex.id === exId);
+    if (at >= 0) setFocusIndex(i => (at < i ? i - 1 : i));
     setExercises(prev => cleanSupersets(prev.filter(ex => ex.id !== exId)));
-  }, []);
+  };
 
   const addExercise = useCallback((name: string, customId?: string) => {
-    setExercises(prev => [...prev, { id: makeLogId(), name, ...(customId ? { customId } : {}), sets: [defaultSet("working")], notes: "" }]);
+    setExercises(prev => [...prev, { id: makeLogId(), name, ...(customId ? { customId } : {}), sets: [addedLogSet("working")], notes: "" }]);
   }, []);
 
   // Superset With and Remove from Superset (utils/supersets.ts), for this log
@@ -1270,25 +1080,13 @@ export default function LogWorkoutScreen() {
     });
   }, []);
 
-  // As on the Workout screen: the numbers and the note were written about the
-  // old exercise, so they go. The sets keep their count, type and the program's
-  // targets (the placeholders), and start empty and unticked like a program
-  // day's, so typing weight and reps ticks them as usual. The swap remembers
-  // what it replaced, so the note written on the new one becomes the original's
-  // "Previous:" hint (buildPrevNoteLookup). programExerciseId stays: same
-  // place in the program, different exercise in it.
+  // As on the Workout screen: the numbers and the note were the old
+  // exercise's, so they go with it (utils/exerciseSwap.ts), the question having
+  // said so (swapClears).
   const changeExercise = useCallback((exId: string, newName: string, customId?: string) => {
-    setExercises(prev => prev.map(ex => ex.id === exId
-      ? {
-          ...ex,
-          name: newName,
-          customId,
-          sets: ex.sets.map(s => ({ type: s.type, weight: "", reps: "", done: false, programSet: s.programSet })),
-          notes: "",
-          ...swapOrigin(ex, { name: newName, customId }),
-        }
-      : ex));
+    setExercises(prev => prev.map(ex => (ex.id === exId ? swapInLog(ex, { name: newName, customId }) : ex)));
   }, []);
+  const changing = changingExId ? exercises.find(ex => ex.id === changingExId) : undefined;
 
   const toggleIsometric = useCallback((exId: string) => {
     setExercises(prev => prev.map(ex => ex.id === exId ? { ...ex, isIsometric: !ex.isIsometric } : ex));
@@ -1298,15 +1096,59 @@ export default function LogWorkoutScreen() {
     setExercises(prev => prev.map(ex => ex.id === exId ? { ...ex, notes: exNotes } : ex));
   }, []);
 
-  // Each card's place in its superset (the line joining them), each member's
-  // line in the reorder sheet, and the open Superset With's choices.
+  // Each card's place in its superset (the line joining them), and each
+  // member's line in the reorder sheet.
   const supersetPlaceAt = useMemo(() => supersetPlaces(exercises), [exercises]);
   const reorderLines = useMemo(() => supersetLines(exercises, ex => ex.id), [exercises]);
-  const supersetEx = supersetExId ? exercises.find(ex => ex.id === supersetExId) : undefined;
-  const supersetSheet = useMemo(
-    () => supersetChoicesFor(exercises, exercises.findIndex(ex => ex.id === supersetExId), ex => ex.id),
-    [exercises, supersetExId],
+
+  // ── The exercise sheet ──
+  // From ··· on a card, the Workout tab's (components/ExerciseSheet.tsx; user
+  // request, 2026-12-23: Log Workout's ··· still opened the old panel of
+  // chips). Everything it does changes this log alone, the program keeping its
+  // own, and goes in the draft with the rest. Each change is made to the
+  // exercise by its id, never its place, so a card moved, or one removed above
+  // it while the sheet's up, is never the one changed; and to its sets by
+  // theirs (LogSet.id). The keyboard goes down first, or it would sit over the
+  // sheet: what was typed stays as typed, the box only losing its focus.
+  const openSheet = useCallback((exId: string) => { Keyboard.dismiss(); setSheetExId(exId); }, []);
+  // The pop-up Change or Re-order was picked in, whose back (the picker's,
+  // the reorder sheet's) opens it again, as the Workout tab's (user request,
+  // 2026-12-23); null when they were opened some other way.
+  const [backToSheet, setBackToSheet] = useState<string | null>(null);
+  // Opens the pop-up again on an exercise still on the page; false for one
+  // gone since.
+  const reopenSheet = useCallback((exId: string) => {
+    if (!exercises.some(ex => ex.id === exId)) return false;
+    openSheet(exId);
+    return true;
+  }, [exercises, openSheet]);
+  // History holds the way back, and the pop-up opens again as the page is
+  // come back to (hooks/useSheetReturn.ts); by its draft, so the Progress
+  // tab's Back, which opens this page again with what it had, keeps it.
+  const sheetReturnParams = useSheetReturn(reopenSheet, draftKey ? `log-workout:${draftKey}` : undefined);
+  const sheetAt = sheetExId ? exercises.findIndex(ex => ex.id === sheetExId) : -1;
+  const sheetEx = sheetAt < 0 ? null : exercises[sheetAt];
+  const sheetSupersets = useMemo(
+    () => supersetChoicesFor(exercises, sheetAt, ex => ex.id),
+    [exercises, sheetAt],
   );
+  // Which of its working sets the program says to take to failure: the
+  // sheet's F on them, by number (logTargetsOf), as the Workout tab has them.
+  const sheetToFailure = useMemo(() => {
+    if (!sheetEx) return NO_FAILURE;
+    const targets = logTargetsOf(sheetEx.sets);
+    return sheetEx.sets.flatMap((st, i) => (st.type === "working" ? [isFailureSet(targets[i])] : []));
+  }, [sheetEx]);
+  // What a tap on each set's number does there: 1 → W → D → 1 where it stands
+  // (utils/setMarks.ts tapKindAt; user request, 2026-12-23).
+  const sheetKindTaps = useMemo(
+    () => (sheetEx ? kindTapsOf(sheetEx.sets, { drops, hold: !!sheetEx.isIsometric }) : NO_TAPS),
+    [sheetEx, drops],
+  );
+  const editSheetEx = (change: (ex: LogExercise) => LogExercise) => {
+    if (!sheetExId) return;
+    setExercises(prev => prev.map(ex => (ex.id === sheetExId ? change(ex) : ex)));
+  };
 
   // ── Focus Mode ──
   // One exercise at a time, a superset's together, as on the Workout tab
@@ -1406,8 +1248,8 @@ export default function LogWorkoutScreen() {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const menuOptions: MenuOption[] = [
     { key: "options", label: "Workout Options", onPress: () => setOptionsOpen(true) },
-    { key: "notes", label: "Add Session Notes", onPress: openNotes },
-    { key: "exercise", label: "Add Exercise", onPress: () => setAddExVisible(true) },
+    { key: "notes", label: "+ Session Notes", spoken: "Add session notes", onPress: openNotes },
+    { key: "exercise", label: "+ Exercise", spoken: "Add an exercise", onPress: () => setAddExVisible(true) },
   ];
   const plusMenu = (
     <WorkoutPlusMenu
@@ -1646,6 +1488,16 @@ export default function LogWorkoutScreen() {
       onConfirm: checkSets,
     });
   };
+  // Save takes the keyboard down first and saves once it's gone
+  // (hooks/useKeyboardFirst.ts): iOS puts a note's last word right only as
+  // the keyboard leaves its box, and read at the tap, the word as typed went
+  // into the history as the page closed on it, or, Incomplete Sets asked
+  // first, while the box said it put right. What's saved is the page as it
+  // is by then, saveWorkout's latest through its ref.
+  const keyboardFirst = useKeyboardFirst();
+  const saveWorkoutRef = useRef(saveWorkout);
+  useLayoutEffect(() => { saveWorkoutRef.current = saveWorkout; });
+  const onSaveTap = () => keyboardFirst(() => saveWorkoutRef.current());
 
   return (
     <FadeScreen style={{ backgroundColor: t.bg }}>
@@ -1673,7 +1525,9 @@ export default function LogWorkoutScreen() {
         <BackButton />
       </View>
 
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1, backgroundColor: t.bg }}>
+      {/* No fill of its own: the page's colour is the FadeScreen's, and one
+          here painted over the blush glow (user report, 2026-12-23). */}
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
         <ScrollView
           ref={scrollRef}
           showsVerticalScrollIndicator={false}
@@ -1771,17 +1625,9 @@ export default function LogWorkoutScreen() {
                 isDark={isDark}
                 onUpdateSet={(setIdx, field, value, cascade) => updateSet(ex.id, setIdx, field, value, cascade)}
                 onToggleDone={setIdx => toggleDone(ex.id, setIdx)}
-                onToggleType={setIdx => toggleType(ex.id, setIdx)}
-                drops={drops}
-                onAddSet={() => addSet(ex.id)}
-                onRemoveLastSet={() => removeLastSet(ex.id)}
-                onRemoveExercise={() => removeExercise(ex.id)}
-                onOpenReorder={() => setReorderOpen(true)}
-                onChangeExercise={() => setChangingExId(ex.id)}
-                inSuperset={supersetPlaceAt[idx] !== null}
-                onOpenSuperset={() => setSupersetExId(ex.id)}
-                onToggleIsometric={() => toggleIsometric(ex.id)}
+                onOpenOptions={() => openSheet(ex.id)}
                 onUpdateNotes={exNotes => updateExNotes(ex.id, exNotes)}
+                effortScale={effortScale}
                 onInputFocus={handleListFieldFocus}
                 // Last time's sets lined up with this card's rows by kind
                 // (prevHintsForRows). A set turned into a warm-up here stays
@@ -1904,7 +1750,7 @@ export default function LogWorkoutScreen() {
               Workout tab: a notes box gets the dismiss key alone. */}
           {(hasPrev || hasNext) && (
             <>
-              <TouchableOpacity
+              <TouchableOpacity repeat
                 onPress={() => prevFnRef.current?.()}
                 activeOpacity={hasPrev ? 0.75 : 1}
                 disabled={!hasPrev}
@@ -1912,7 +1758,7 @@ export default function LogWorkoutScreen() {
               >
                 <Ionicons name="chevron-back" size={24} color={isDark ? "#fff" : "#333"} />
               </TouchableOpacity>
-              <TouchableOpacity
+              <TouchableOpacity repeat
                 onPress={() => nextFnRef.current?.()}
                 activeOpacity={hasNext ? 0.75 : 1}
                 disabled={!hasNext}
@@ -1926,7 +1772,7 @@ export default function LogWorkoutScreen() {
               it doesn't come back on the keyboard's way down): its Save stands
               in this key's place, below. */}
           {!notesMounted && (
-            <TouchableOpacity
+            <TouchableOpacity repeat
               onPress={() => Keyboard.dismiss()}
               accessibilityRole="button"
               accessibilityLabel="Hide keyboard"
@@ -1965,7 +1811,7 @@ export default function LogWorkoutScreen() {
                   pill
                   size={PILL_H}
                   tint={isDark ? BTN_SLATE_DARK : BTN_SLATE}
-                  onPress={saveWorkout}
+                  onPress={onSaveTap}
                   disabled={saving}
                   style={s.focusSave}
                   contentStyle={s.saveContent}
@@ -1989,7 +1835,7 @@ export default function LogWorkoutScreen() {
             pill
             size={PILL_H}
             tint={isDark ? BTN_SLATE_DARK : BTN_SLATE}
-            onPress={saveWorkout}
+            onPress={onSaveTap}
             disabled={saving}
             contentStyle={s.saveContent}
             solidStyle={s.saveGlow}
@@ -2047,23 +1893,30 @@ export default function LogWorkoutScreen() {
 
       {/* Change exercise picker */}
       <ExercisePicker
-        visible={!!changingExId}
+        visible={!!changingExId && sheetExId === null}
         subtitle="CHANGE EXERCISE"
-        changing={exercises.find(ex => ex.id === changingExId)?.name ?? ""}
+        changing={changing?.name ?? ""}
+        clears={changing ? swapClears(changing.name, changing.sets, changing.notes) : ""}
         customExercises={customExercises}
         onSelectMultiple={(names, _sets, customIds) => {
           if (names.length > 0 && changingExId) changeExercise(changingExId, names[0], customIds[0]);
           setChangingExId(null);
+          setBackToSheet(null);
         }}
         onCreateCustom={() => {}}
-        onClose={() => setChangingExId(null)}
+        onBack={backToSheet !== null && backToSheet === changingExId ? () => {
+          setChangingExId(null);
+          setBackToSheet(null);
+          reopenSheet(backToSheet);
+        } : undefined}
+        onClose={() => { setChangingExId(null); setBackToSheet(null); }}
         isDark={isDark}
       />
 
       {/* Reorder sheet. Its Change runs once it has slid away, so the change
           picker never presents over it; Remove takes the row out in place. */}
       <ReorderExercisesSheet
-        visible={reorderOpen}
+        visible={reorderOpen && sheetExId === null}
         subtitle={workoutName ?? undefined}
         items={exercises}
         keyOf={ex => ex.id}
@@ -2073,20 +1926,48 @@ export default function LogWorkoutScreen() {
         // into the middle of another lands just past it.
         move={moveKeepingSupersets}
         onReorder={setExercises}
-        onChange={ex => setChangingExId(ex.id)}
+        onChange={ex => { setBackToSheet(null); setChangingExId(ex.id); }}
         onRemove={ex => removeExercise(ex.id)}
-        onClose={() => setReorderOpen(false)}
+        onBack={backToSheet !== null ? () => { setBackToSheet(null); reopenSheet(backToSheet); } : undefined}
+        onClose={() => { setReorderOpen(false); setBackToSheet(null); }}
       />
 
-      {/* Superset With: what's picked happens once it has slid away. */}
-      <SupersetSheet
-        visible={supersetExId !== null}
-        onClose={() => setSupersetExId(null)}
-        name={supersetEx?.name ?? ""}
-        choices={supersetSheet.choices}
-        partners={supersetSheet.partners}
-        onJoin={key => { if (supersetExId) joinExerciseSuperset(supersetExId, key); }}
-        onLeave={() => { if (supersetExId) leaveExerciseSuperset(supersetExId); }}
+      {/* The exercise sheet, from ··· on a card, as the Workout tab's. Its
+          Move and Change open the reorder sheet and the picker once it has
+          closed, and those wait on it besides, so two sheets are never up at
+          once. Rate on each working set, as a logged workout's sheet has it;
+          no plate calculator, as the page has none. */}
+      <ExerciseSheet
+        visible={sheetEx !== null}
+        onClose={() => setSheetExId(null)}
+        name={sheetEx?.name ?? ""}
+        position={sheetEx ? `EXERCISE ${sheetAt + 1} OF ${exercises.length}` : undefined}
+        sets={sheetEx?.sets ?? NO_SETS}
+        isHold={!!sheetEx?.isIsometric}
+        onAddSet={kind => editSheetEx(ex => ({ ...ex, sets: withLogSetAdded(ex.sets, kind) }))}
+        // As the Workout tab's: Settings' Drop Sets on, never on a hold.
+        canAddDrop={drops && dropSetFits({ hold: !!sheetEx?.isIsometric })}
+        toFailure={sheetToFailure}
+        // Each working set's Rate, as a logged workout's page has it (user
+        // request, 2026-12-23: "so it is the same"): there's no tick here to
+        // rate one at, the workout being done already.
+        effortScale={effortScale}
+        onRateSet={(rowKey, pick) => editSheetEx(ex => ({ ...ex, sets: withLogSetRated(ex.sets, rowKey, pick) }))}
+        onRemoveSet={rowKey => editSheetEx(ex => ({ ...ex, sets: withoutLogSet(ex.sets, rowKey) }))}
+        kindTaps={sheetKindTaps}
+        onKindTap={rowKey => editSheetEx(ex => ({ ...ex, sets: withLogSetTapped(ex.sets, rowKey, { drops, hold: !!ex.isIsometric }) }))}
+        onToggleHold={() => { if (sheetExId) toggleIsometric(sheetExId); }}
+        supersetChoices={sheetSupersets.choices}
+        supersetWith={sheetSupersets.partners}
+        onSuperset={key => { if (sheetExId) joinExerciseSuperset(sheetExId, key); }}
+        onLeaveSuperset={() => { if (sheetExId) leaveExerciseSuperset(sheetExId); }}
+        onMove={() => { setBackToSheet(sheetExId); setReorderOpen(true); }}
+        onChange={() => { if (sheetExId) { setChangingExId(sheetExId); setBackToSheet(sheetExId); } }}
+        onHistory={() => {
+          if (sheetEx) router.navigate({ pathname: "/exercise-history", params: { ...exercisePageParams({ name: sheetEx.name, customId: sheetEx.customId }), ...sheetReturnParams(sheetEx.id) } });
+        }}
+        onRemove={() => { if (sheetExId) removeExercise(sheetExId); }}
+        removeNote="It comes out of this workout, with anything you've entered on it."
       />
 
       {/* Time picker */}
@@ -2111,11 +1992,11 @@ const s = StyleSheet.create({
   // Exercise card
   exCard:     { marginBottom: 20, borderRadius: 20 },
   exInner:    { padding: 16, gap: 10 },
-  exHeader:   { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 2 },
+  // Its number and ··· centred on the name's first line (components/NumberBadge.tsx).
+  exHeader:   { ...EXERCISE_HEADER, gap: 10, marginBottom: 2 },
   // Tucked up under the name, as the Workout tab's lines are.
   prevFrom:   { marginTop: -6 },
-  exNumLabel: { fontFamily: FontFamily.semibold, fontSize: 13 },
-  exName:     { fontFamily: FontFamily.bold, fontSize: 22, flex: 1 },
+  exName:     { fontFamily: FontFamily.bold, fontSize: 22, lineHeight: EXERCISE_NAME_LINE, flex: 1 },
 
   // Prev column
   prevCol:  { width: 72, alignItems: "center", justifyContent: "center" },
@@ -2132,25 +2013,12 @@ const s = StyleSheet.create({
   // Set rows
   setRow:      { flexDirection: "row", alignItems: "center", height: 56, paddingHorizontal: 4, gap: 6 },
   setText:     { fontFamily: FontFamily.semibold, fontSize: 15, textAlign: "center" },
-  setEditBadge:{ width: 28, height: 28, borderRadius: 6, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   inputBox:    { flex: 1, height: 40, borderRadius: 10, borderWidth: 1, justifyContent: "center" },
   inputText:   { fontFamily: FontFamily.bold, fontSize: 15, textAlign: "center", flex: 1, paddingVertical: 0 },
   checkCircle: { width: 24, height: 24, borderRadius: 13, alignItems: "center", justifyContent: "center" },
-  removeSetBtn:{ width: 24, height: 24, borderRadius: 13, backgroundColor: DANGER_BRIGHT, alignItems: "center", justifyContent: "center", shadowColor: DANGER_BRIGHT, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.5, shadowRadius: 6 },
-
-  // Edit mode
-  editMoveRow:  { flexDirection: "row", alignItems: "center", gap: 10, borderTopWidth: 1, paddingTop: 10 },
-  editMoveLabel:{ fontFamily: FontFamily.regular, fontSize: 12, marginLeft: 2 },
-  exReorderBtn: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 36, paddingRight: 14 },
-  exReorderIcon:{ width: 36, height: 36, alignItems: "center", justifyContent: "center" },
-  editSupersetRow: { flexDirection: "row", marginTop: 10 },
-  editChipsRow: { flexDirection: "row", gap: 8, marginTop: 10, marginBottom: 6 },
-  // A button inside the exercise card (cardButton), a point less padding for
-  // its hairline.
-  editChip:     { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 10 - CARD_BUTTON_BORDER, paddingHorizontal: 8 - CARD_BUTTON_BORDER, borderRadius: PILL_RADIUS },
-  // Remove: red with white words, as every delete button.
-  editChipDanger: { backgroundColor: DANGER_BRIGHT, borderColor: DANGER_BRIGHT },
-  editChipText: { fontFamily: FontFamily.semibold, fontSize: 12 },
+  // A set's effort at its reps box's right edge, in points (CLAUDE.md), as a
+  // logged workout's card has it.
+  effortMark:  { position: "absolute", right: 6, top: 3, fontFamily: FontFamily.bold, fontSize: 10 },
 
   // Exercise notes
   exNotesRow:   { borderTopWidth: 1, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 6 },

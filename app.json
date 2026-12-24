@@ -2,7 +2,7 @@
   "expo": {
     "name": "avenas",
     "slug": "avenas",
-    "version": "2.15.1",
+    "version": "2.15.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "avenas",
@@ -27,7 +27,7 @@
       },
       "bundleIdentifier": "com.avenas.app",
       "appleTeamId": "8X55YH783A",
-      "buildNumber": "77",
+      "buildNumber": "78",
       "usesAppleSignIn": true
     },
     "android": {
@@ -72,7 +72,7 @@
         "expo-notifications",
         {
           "icon": "./assets/images/notification-icon.png",
-          "color": "#1DECA0"
+          "color": "#61F2BD"
         }
       ],
       "@bacons/apple-targets",

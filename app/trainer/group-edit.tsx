@@ -34,9 +34,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, Keyboard, StyleSheet, Text, TextInput, TouchableOpacity, View,
+  ActivityIndicator, Alert, Keyboard, StyleSheet, Text, TextInput, View,
   type TextInputInstance,
 } from "react-native";
+import { TouchableOpacity } from "../../components/Touchables";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import Reanimated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -707,7 +708,7 @@ export default function GroupEditScreen() {
                       }
                       const leaving = !selected.has(m.id);
                       return (
-                        <PersonRow
+                        <PersonRow repeat
                           key={m.id}
                           person={m}
                           first={i === 0}
@@ -738,7 +739,7 @@ export default function GroupEditScreen() {
               {isNew && !hasConnections ? (
                 <NeuCard dark={isDark} radius={16}>
                   <View style={styles.emptyInner}>
-                    <View style={[styles.emptyIcon, { backgroundColor: isDark ? "rgba(29,236,160,0.1)" : "rgba(29,236,160,0.14)" }]}>
+                    <View style={[styles.emptyIcon, { backgroundColor: isDark ? "rgba(97,242,189,0.1)" : "rgba(97,242,189,0.14)" }]}>
                       <PeopleIcon size={26} color={ACCT} />
                     </View>
                     <Text style={[styles.emptyTitle, { color: t.tp }]}>No connections yet</Text>
@@ -758,7 +759,7 @@ export default function GroupEditScreen() {
                   ) : candidates.map((c, i) => {
                     const joining = selected.has(c.id);
                     return (
-                      <PersonRow
+                      <PersonRow repeat
                         key={c.id}
                         person={c}
                         first={i === 0}

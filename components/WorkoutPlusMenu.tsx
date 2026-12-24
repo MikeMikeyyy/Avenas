@@ -27,7 +27,8 @@
 // menu's room stays, empty, for it to go in.
 
 import { type ComponentProps, type ReactNode, useEffect } from "react";
-import { Keyboard, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Keyboard, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Pressable } from "./Touchables";
 import Reanimated, {
   Easing, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSpring, withTiming,
 } from "react-native-reanimated";

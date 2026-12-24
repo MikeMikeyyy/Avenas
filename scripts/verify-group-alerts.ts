@@ -1,10 +1,12 @@
 // scripts/verify-group-alerts.ts
 //
-// What the badge on a group counts, and what it must never count.
+// What the badge on a group counts, and what it must never count; and a
+// program sent to me there counting only till the group's page has shown it
+// (user request, 2026-12-24).
 //
 // Run: npx tsx scripts/verify-group-alerts.ts
 
-import { groupAlertCounts } from "../utils/groupAlerts";
+import { groupAlertCounts, offersSeenIn } from "../utils/groupAlerts";
 import type { SharedProgram, SentProgram } from "../utils/trainerStore";
 
 let passed = 0;
@@ -114,6 +116,49 @@ eq(
   { [G]: 4, "group-2": 1 },
   "unread + a program + a review, each group counted separately",
 );
+
+// ─── seen on the group's page ────────────────────────────────────────────────
+{
+  const sent = share({ id: "s1" });
+  const seen = offersSeenIn([sent], G, ME);
+  eq(seen, { "o:s1": sent.sentAtISO }, "the group's page marks each program waiting on me as it was offered");
+  eq(count({ shares: [sent], marks: seen })[G], undefined, "a program the group's page has shown stops counting");
+  eq(count({ shares: [sent], marks: {} })[G], 1, "...one it hasn't shown yet still counts");
+  eq(count({ shares: [sent] })[G], 1, "...and with no marks at all, every one counts");
+
+  const updated = { ...sent, lastEditedAtISO: "2026-09-05T10:00:00.000Z" };
+  eq(count({ shares: [updated], marks: seen })[G], 1, "an update sent since it was seen offers it again, so it counts again");
+  eq(offersSeenIn([updated], G, ME), { "o:s1": updated.lastEditedAtISO }, "...marked as updated once the page shows it");
+  eq(count({ shares: [updated], marks: offersSeenIn([updated], G, ME) })[G], undefined, "...and then it stops counting");
+
+  // Sent after the first was seen, from a phone whose clock is a month behind:
+  // a time for the whole group would have read it as seen before it came.
+  const behind = share({ id: "s2", sentAtISO: "2026-08-01T10:00:00.000Z" });
+  eq(count({ shares: [sent, behind], marks: seen })[G], 1, "each program has its own mark: one from a phone whose clock is behind still counts");
+
+  eq(
+    count({ unreadByGroup: { [G]: 2 }, shares: [sent], reviews: [review()], marks: seen })[G],
+    3,
+    "seeing the group clears its programs only: unread messages and a review to do still count",
+  );
+  eq(
+    Object.keys(offersSeenIn([
+      share({ id: "a" }),
+      share({ id: "b", clientId: THEM }),
+      share({ id: "c", groupId: "group-2" }),
+      share({ id: "d", acceptedAtISO: "2026-09-02T10:00:00.000Z" }),
+      share({ id: "e", deletedByRecipientAtISO: "2026-09-03T10:00:00.000Z" }),
+    ], G, ME)),
+    ["o:a"],
+    "a page marks only what's waiting on me in that group: never someone else's, another group's, one taken or turned down",
+  );
+  eq(offersSeenIn([sent], G, null), {}, "signed out, it marks nothing");
+  eq(
+    count({ shares: [sent, share({ id: "s3", groupId: "group-2" })], marks: seen }),
+    { "group-2": 1 },
+    "one group's page seen leaves another group's programs counting",
+  );
+}
 
 // ─── signed out ──────────────────────────────────────────────────────────────
 eq(

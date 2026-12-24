@@ -20,9 +20,9 @@ import {
   Text,
   StyleSheet,
   TextInput,
-  TouchableOpacity,
   Alert,
 } from "react-native";
+import { TouchableOpacity } from "../components/Touchables";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { BlurView } from "expo-blur";
 import MaskedView from "../components/MaskedView";
@@ -529,7 +529,7 @@ export default function CreateCustomExerciseScreen() {
               {SELECTABLE.map(muscle => {
                 const on = selectedMuscles.includes(muscle);
                 return (
-                  <TouchableOpacity
+                  <TouchableOpacity repeat
                     key={muscle}
                     onPress={() => toggleMuscle(muscle)}
                     activeOpacity={0.7}
@@ -632,7 +632,7 @@ export default function CreateCustomExerciseScreen() {
           <ExpandReveal progress={platesReveal.progress} open={platesOn}>
             <View style={styles.plateKinds}>
               {PLATE_KINDS.map(k => (
-                <FilterChip key={k} label={PLATE_KIND_LABEL[k]} picked={plateKind === k} onPress={() => setPlateKind(k)} />
+                <FilterChip repeat key={k} label={PLATE_KIND_LABEL[k]} picked={plateKind === k} onPress={() => setPlateKind(k)} />
               ))}
             </View>
           </ExpandReveal>

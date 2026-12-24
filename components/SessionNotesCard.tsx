@@ -31,7 +31,8 @@
 // A client's notes, on a trainer's view of their session, are read alone.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Keyboard, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { Keyboard, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { Pressable } from "./Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import Reanimated, {

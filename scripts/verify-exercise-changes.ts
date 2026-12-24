@@ -30,8 +30,9 @@ const PLAN: PlannedExercise[] = [
   { id: "e4", name: "Dumbbell Shoulder Press" },
   { id: "e5", name: "Lateral Raise" },
 ];
+const DONE_SET = { type: "working" as const, weight: "60", reps: "8", done: true };
 const ex = (name: string, pid?: string, swappedFrom?: string): CompletedExercise =>
-  ({ name, sets: [], notes: "", ...(pid ? { programExerciseId: pid } : {}), ...(swappedFrom ? { swappedFrom } : {}) });
+  ({ name, sets: [DONE_SET], notes: "", ...(pid ? { programExerciseId: pid } : {}), ...(swappedFrom ? { swappedFrom } : {}) });
 const asPlanned = (p: PlannedExercise) => ex(p.name, p.id);
 const session = (exercises: CompletedExercise[], extra: Partial<CompletedWorkout> = {}): CompletedWorkout => ({
   id: "w", date: "2026-10-06", completedAt: "2026-10-06T08:00:00.000Z", workoutName: "Push",
@@ -40,7 +41,7 @@ const session = (exercises: CompletedExercise[], extra: Partial<CompletedWorkout
 const cuesOf = (w: CompletedWorkout) => sessionChanges(w)?.cues ?? null;
 
 // ─── nothing to read against ─────────────────────────────────────────────────
-eq(sessionChanges(session(PLAN.map(asPlanned))), { cues: [null, null, null, null, null], skipped: [], counts: { moved: 0, swapped: 0, skipped: 0, added: 0 } },
+eq(sessionChanges(session(PLAN.map(asPlanned))), { cues: [null, null, null, null, null], skipped: [], left: [false, false, false, false, false], counts: { moved: 0, swapped: 0, skipped: 0, added: 0 } },
   "done as planned: no cues");
 eq(changesSummary(sessionChanges(session(PLAN.map(asPlanned)))), null, "...and no summary");
 eq(sessionChanges(session([ex("Bench"), ex("Rows")], { dayId: undefined, plan: undefined, programId: "" })), null,
@@ -89,6 +90,25 @@ eq(changesSummary(sessionChanges(session([b2, b1, pecDeck, b4, ex("Dips")]))), "
 eq(cuesOf(session([b1, ex("Cable Crossover", "e2", "Incline Bench Press")], { plan: undefined })),
   [null, { kind: "swapped", from: "Incline Bench Press" }],
   "no plan: a swap still says so (no Planned or Skipped without one)");
+
+// ─── kept on the list and never done (user request, 2026-12-23) ─────────────
+const untouched = (e: CompletedExercise): CompletedExercise => ({ ...e, sets: [{ type: "working", weight: "", reps: "", done: false }] });
+const keptUndone = session([b1, b2, untouched(b3), b4, b5]);
+eq(sessionChanges(keptUndone), sessionChanges(session(PLAN.map(asPlanned))), "under way (not finished): an untouched card is no skip");
+const finishedUndone = sessionChanges(keptUndone, { finished: true })!;
+eq(finishedUndone.skipped, [{ id: "e3", name: "Cable Fly", plannedPosition: 3, before: 3 }], "finished: an untouched planned exercise is skipped, in its place");
+eq(finishedUndone.left, [false, false, true, false, false], "...and its card is the one left");
+eq(finishedUndone.cues, [null, null, null, null, null], "...moving nothing round it");
+eq(changesSummary(finishedUndone), "1 skipped", "...and the Journal card says so");
+eq(sessionChanges(session([b1, b2, { ...untouched(b3), notes: "shoulder sore, left it" }, b4, b5]), { finished: true })!.skipped, [],
+  "one left with a note isn't skipped: its card shows the note");
+eq(sessionChanges(session([b1, b2, { ...untouched(b3), sets: [{ type: "working", weight: "60", reps: "", done: false }] }, b4, b5]), { finished: true })!.skipped, [],
+  "one with a number typed was done");
+eq(sessionChanges(session([b1, b2, b3, b4, b5, untouched(ex("Dips"))]), { finished: true })!.counts, { moved: 0, swapped: 0, skipped: 0, added: 1 },
+  "one added and never done stays an add: it was never planned");
+eq(sessionChanges(session([b1, untouched(b2), b3, b4, b5], { plan: undefined }), { finished: true })!.counts.skipped, 0,
+  "no plan: no Skipped, as ever");
+eq(lastTimeCues(keptUndone, PLAN), { e3: { kind: "skipped" } }, "next time: Last session: skipped");
 
 // ─── the Workout tab: last session against today's plan ──────────────────────
 const last = session([b2, b1, pecDeck, b4]);

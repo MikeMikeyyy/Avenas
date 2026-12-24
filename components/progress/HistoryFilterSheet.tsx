@@ -12,12 +12,12 @@ import {
   Text,
   StyleSheet,
   Modal,
-  TouchableWithoutFeedback,
   ScrollView,
   Animated,
   Easing,
   useWindowDimensions,
 } from "react-native";
+import { TouchableWithoutFeedback } from "../Touchables";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import SheetPill from "../SheetPill";

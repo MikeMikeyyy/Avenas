@@ -29,7 +29,7 @@ import {
 import { planOf } from "../../../utils/exerciseChanges";
 import { LB_PER_KG, UNIT_KEY, parseWeightToKg, trimNumber } from "../../../utils/units";
 import { MONTH_NAMES, addDaysYMD, formatStoredDate, parseStoredDate, toYMD } from "../../../utils/dates";
-import { getEffectiveToday, getWorkoutForDate, resolveWorkoutForDate, swapOrigin, type DayOverride } from "../../../utils/workout";
+import { getEffectiveToday, getWorkoutForDate, resolveWorkoutForDate, sessionShownOn, swapOrigin, type DayOverride } from "../../../utils/workout";
 import { joinSuperset, supersetIdsOf } from "../../../utils/supersets";
 import { logExercisesFor } from "../../../utils/logWorkout";
 import { earliestStart, startOptions, startsLater, storedStart } from "../../../utils/programStart";
@@ -243,6 +243,8 @@ export class Lifter {
    *  chances, apart from `rand` so whether a lifter has one never changes
    *  what anyone else does. */
   private readonly hevyRand: () => number;
+  /** The chances of a card nobody got to, apart like them. */
+  private readonly undoneRand: () => number;
   private readonly hevy: { from: number; to: number } | null;
   /** The day (dayIndex) the Hevy file is next imported. */
   private hevyDue = 0;
@@ -257,6 +259,7 @@ export class Lifter {
     this.rand = rng(seed);
     this.shortRand = rng(seed ^ 0x5e75);
     this.hevyRand = rng(seed ^ 0x4e7f1);
+    this.undoneRand = rng(seed ^ 0x0d0e5);
     if (this.hevyRand() < 0.4) {
       const from = 15 + Math.floor(this.hevyRand() * 60);
       this.hevy = { from, to: from + 10 + Math.floor(this.hevyRand() * 25) };
@@ -300,7 +303,7 @@ export class Lifter {
     const resolved = active ? resolveWorkoutForDate(active, override, today, programs) : null;
     return {
       today, active, programs,
-      completed: history.find(w => w.date === today) ?? null,
+      completed: sessionShownOn(history, today),
       shows: resolved ? { name: resolved.name, exercises: resolved.exercises, programId: resolved.programId, dayId: resolved.dayId } : null,
     };
   }
@@ -379,7 +382,12 @@ export class Lifter {
         // day may have gone by, and it's finished, nothing to pause.
         await this.openApp(date);
         const { active, today } = await this.workoutTab();
-        if (active && !active.pausedAt) {
+        // As My Programs offers Pause Program: never on one set to start later
+        // (utils/programStart.ts), which has nothing to hold. Held anyway, its
+        // resume moved the start on by the whole holiday, and Compare read
+        // the run as a day long (found by verify-training-months --deep,
+        // 2026-12-23).
+        if (active && !active.pausedAt && !startsLater(active, date)) {
           const programs = await this.readPrograms();
           // From the day after, once today's workout is logged (holdStartsOn).
           const paused = pauseProgram(programs, active.id, today, await this.readHistory());
@@ -475,7 +483,7 @@ export class Lifter {
     // What Hevy's export has of each card: its sets done with something in
     // them, and the card only when it has one.
     const kept = day.exercises
-      .map(e => ({ e, sets: this.setsFor(e.name, e).filter(s => s.done && (Number(s.weight) > 0 || Number(s.reps) > 0)), note: this.exerciseNote() }))
+      .map(e => ({ e, sets: this.setsFor(e.name, e).filter(s => s.done && (Number(s.weight) > 0 || Number(s.reps) > 0)), note: this.exerciseNote(e.name) }))
       .filter(x => x.sets.length > 0);
     const supersets = supersetIdsOf(kept.map(x => x.e));
     const exercises: LedgerExercise[] = kept.map((x, i) => ({
@@ -908,8 +916,10 @@ export class Lifter {
     });
   }
 
-  private exerciseNote(): string {
-    return this.chance(0.12) ? this.pick(["felt strong", "grip went", "shoulder a bit tight", "slow on the last set", "machine taken, did it after"]) : "";
+  /** Now and then a note on the exercise, naming it: one that turns up on
+   *  another exercise gives itself away (user report, 2026-12-21). */
+  private exerciseNote(name: string): string {
+    return this.chance(0.12) ? `${name}: ${this.pick(["felt strong", "grip went", "shoulder a bit tight", "slow on the last set", "machine taken, did it after"])}` : "";
   }
 
   // ─── Logging ───────────────────────────────────────────────────────────────
@@ -977,6 +987,11 @@ export class Lifter {
     const supersets = supersetIdsOf(cards);
     // A set short on a card now and then (shortOf).
     const shorts = cards.map(c => this.shortOf(c.template));
+    // A card nobody got to, now and then ("Finish Anyway"): saved as it stood,
+    // every set empty, so it's no last time for next week's card (found with
+    // the notes, 2026-12-21). It keeps its note, when it has one.
+    const left = cards.length > 1 && this.undoneRand() < 0.12 ? Math.floor(this.undoneRand() * cards.length) : -1;
+    const asFound = (sets: LedgerSet[]) => sets.map((s): LedgerSet => ({ type: s.type, weight: "", reps: "", done: false }));
     // The plan as the Workout tab set the session up: the day's exercises, in
     // the program's order (workout.tsx `planOf`, saved as CompletedWorkout.plan).
     const plan = day.dayId ? planOf(day.exercises) : undefined;
@@ -996,15 +1011,18 @@ export class Lifter {
       plan,
     });
 
-    const exercises: LedgerExercise[] = cards.map((c, i) => ({
-      name: c.name,
-      place: c.programExerciseId,
-      swappedFrom: c.swappedFrom,
-      kind: c.kind,
-      sets: oneShort(this.setsFor(c.name, c.template), shorts[i]),
-      note: this.exerciseNote(),
-      ...(supersets[i] ? { superset: supersets[i] } : {}),
-    }));
+    const exercises: LedgerExercise[] = cards.map((c, i) => {
+      const sets = oneShort(this.setsFor(c.name, c.template), shorts[i]);
+      return {
+        name: c.name,
+        place: c.programExerciseId,
+        swappedFrom: c.swappedFrom,
+        kind: c.kind,
+        sets: i === left ? asFound(sets) : sets,
+        note: this.exerciseNote(c.name),
+        ...(supersets[i] ? { superset: supersets[i] } : {}),
+      };
+    });
     const finish = new Date();
     const minutes = this.between(45, 95);
     await this.save({
@@ -1024,7 +1042,7 @@ export class Lifter {
     await this.thenEnds(date, () => completeIfFinished());
     for (const c of cards) if (!c.swappedFrom) this.progress(c.name);
     const fewer = cards.flatMap((c, i) => (shorts[i] ? [`${c.name} a ${shorts[i] === "warmup" ? "warm-up" : "working set"} short`] : []));
-    this.note(date, `logs ${day.name}${day.dayId ? ` (${day.dayId})` : ""} on ${tab.today}, done ${hm(finish)}${cards.some(c => c.swappedFrom) ? `, swapped ${cards.filter(c => c.swappedFrom).map(c => `${c.swappedFrom}→${c.name}`).join(", ")}` : ""}${reordered.length ? `, ${reordered.join(", ")}` : ""}${fewer.length ? `, ${fewer.join(", ")}` : ""}`);
+    this.note(date, `logs ${day.name}${day.dayId ? ` (${day.dayId})` : ""} on ${tab.today}, done ${hm(finish)}${cards.some(c => c.swappedFrom) ? `, swapped ${cards.filter(c => c.swappedFrom).map(c => `${c.swappedFrom}→${c.name}`).join(", ")}` : ""}${reordered.length ? `, ${reordered.join(", ")}` : ""}${fewer.length ? `, ${fewer.join(", ")}` : ""}${left >= 0 ? `, left ${cards[left].name} undone` : ""}`);
   }
 
   /** The Workout tab's custom workout: named, exercises picked, maybe added
@@ -1038,7 +1056,7 @@ export class Lifter {
     const name = CUSTOM_WORKOUT.name;
     await this.run(() => setJSON(WORKOUT_DAY_OVERRIDE_KEY, customPick(tab.today, name)));
     const exercises: LedgerExercise[] = CUSTOM_WORKOUT.exercises.map(n => ({
-      name: n, kind: LIFTS[n].kind, sets: this.setsFor(n, null), note: this.exerciseNote(),
+      name: n, kind: LIFTS[n].kind, sets: this.setsFor(n, null), note: this.exerciseNote(n),
     }));
     const finish = new Date();
     await this.save({
@@ -1095,7 +1113,7 @@ export class Lifter {
       const e = fromDay.get(c.id)!;
       return {
         name: e.name, place: e.id || undefined, kind: LIFTS[e.name]?.kind ?? "weighted",
-        sets: this.setsFor(e.name, e), note: this.exerciseNote(),
+        sets: this.setsFor(e.name, e), note: this.exerciseNote(e.name),
         ...(supersets[i] ? { superset: supersets[i] } : {}),
       };
     });

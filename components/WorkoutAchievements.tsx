@@ -1,11 +1,17 @@
-// What a workout earned, at the top of its detail screen (app/workout-detail.tsx):
-// every PR it set, with the new weight, what it beat and by how much (or, for a
-// session with no weight PR, its rep PRs: utils/repPrs.ts), and the workout
-// milestone if it was one. Nothing renders for a session that earned nothing.
+// What a workout earned, at the top of its Journal page (app/workout-detail.tsx)
+// and under Edit Workout on the Workout tab once it's finished: every PR it set,
+// with the new weight, what it beat and by how much, every rep PR under them
+// (utils/repPrs.ts), saying what it beat and when that was last done ("Up from
+// 8 reps last week", user request, 2026-12-23: the medals on its sets said
+// nothing of why), and the workout milestone if it was one. Nothing renders
+// for a session that earned nothing.
 //
-// The achievements come from utils/achievements.ts achievementsForWorkout, the
-// same answer the program page's rows and Home's cards give, so a session
-// can't show one PR here and another there.
+// The PRs and milestone come from utils/achievements.ts achievementsForWorkout,
+// the same answer the program page's rows and Home's cards give, so a session
+// can't show one PR here and another there; the rep PRs from
+// repPrRowsOfWorkout, every one the cards' medals mark, where Home's card has
+// them only for a session with no weight PR. With both, each row wears its
+// mark, the trophy or the medal, so a medal on a set reads as its row.
 //
 // Gold for records, as on Home's PR badge and the program page's PR pill; the
 // app's green for a milestone. Only the badge carries it: the card itself is
@@ -23,19 +29,24 @@ import { ACCT, ACCT_DEEP, APP_DARK, APP_LIGHT, FontFamily, GOLD, GOLD_DARK } fro
 import { PILL_RADIUS } from "../constants/buttons";
 import { TROPHY_ICON } from "../constants/icons";
 import type { Achievement } from "../constants/achievements";
-import { formatRepGain, formatRepPRLine, formatRepSet, formatWeight } from "../utils/achievements";
+import { formatRepGain, formatRepPrBefore, formatRepSet, formatWeight, type RepPrRow } from "../utils/achievements";
 import { ordinal } from "../utils/workoutSummary";
-import { trimNumber } from "../utils/units";
 
-function WorkoutAchievements({ achievements, isDark, isKg }: {
+function WorkoutAchievements({ achievements, repPrs, on, today, isDark, isKg }: {
+  /** achievementsForWorkout's: its PRs and milestone (its rep PR card,
+   *  which only a session with no weight PR has, is `repPrs`' already). */
   achievements: Achievement[];
+  /** repPrRowsOfWorkout's, every rep PR the session set. */
+  repPrs: readonly RepPrRow[];
+  /** The session's day and the app's today, "YYYY-MM-DD": when a rep PR's
+   *  best was last done is said from them (formatRepPrBefore). */
+  on: string;
+  today: string;
   isDark: boolean;
   isKg: boolean;
 }) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   const prs = achievements.flatMap(a => (a.category === "pr" ? a.prs : []));
-  // Only a session with no weight PR has these (detectWorkoutAchievements).
-  const repPrs = achievements.flatMap(a => (a.category === "reps" ? a.repPrs : []));
   const milestone = achievements.find(a => a.category === "workouts");
   const records = prs.length + repPrs.length;
   if (records === 0 && !milestone) return null;
@@ -47,11 +58,18 @@ function WorkoutAchievements({ achievements, isDark, isKg }: {
   // the milestone is all there is.
   const tone = records > 0 ? gold : ACCT;
   const repKind = repPrs.length > 0 && repPrs.every(r => r.hold) ? "hold" : "rep";
-  const title = prs.length > 0
-    ? prs.length === 1 ? "New personal record" : `${prs.length} new personal records`
-    : repPrs.length > 0
-      ? repPrs.length === 1 ? `New ${repKind} PR` : `${repPrs.length} new ${repKind} PRs`
-      : "Workout milestone";
+  const plural = (n: number) => (n === 1 ? "PR" : "PRs");
+  const title = prs.length > 0 && repPrs.length > 0
+    ? `${prs.length} ${plural(prs.length)} and ${repPrs.length} ${repKind} ${plural(repPrs.length)}`
+    : prs.length > 0
+      ? prs.length === 1 ? "New personal record" : `${prs.length} new personal records`
+      : repPrs.length > 0
+        ? repPrs.length === 1 ? `New ${repKind} PR` : `${repPrs.length} new ${repKind} PRs`
+        : "Workout milestone";
+  // Each row its own mark when the card has both kinds: the header's badge
+  // is the trophy's then, and the medal rows say which sets they are.
+  const marked = prs.length > 0 && repPrs.length > 0;
+  const lines = repPrs.map(r => formatRepPrBefore(r, on, today, isKg));
   const count = milestone && milestone.category === "workouts" ? milestone.count : null;
 
   return (
@@ -61,7 +79,7 @@ function WorkoutAchievements({ achievements, isDark, isKg }: {
         accessibilityLabel={[
           title,
           ...prs.map(pr => `${pr.exerciseName}, ${formatWeight(pr.valueKg, isKg)}, up from ${formatWeight(pr.prevKg, isKg)}`),
-          ...repPrs.map(r => `${r.exerciseName}, ${formatRepPRLine(r, isKg)}`),
+          ...repPrs.map((r, i) => `${r.exerciseName}, ${formatRepSet(r, isKg)}, ${lines[i]}`),
           ...(count ? [`${ordinal(count)} workout logged`] : []),
         ].join(". ")}
       >
@@ -84,6 +102,11 @@ function WorkoutAchievements({ achievements, isDark, isKg }: {
 
         {prs.map(pr => (
           <View key={pr.exerciseName} style={[styles.row, { borderTopColor: t.div }]}>
+            {marked && (
+              <View style={[styles.miniBadge, { backgroundColor: `${gold}26` }]}>
+                <Image source={TROPHY_ICON} style={styles.miniTrophy} contentFit="contain" />
+              </View>
+            )}
             <View style={{ flex: 1 }}>
               <Text style={[styles.rowName, { color: t.tp }]} numberOfLines={1}>{pr.exerciseName}</Text>
               <Text style={[styles.rowSub, { color: t.ts }]} numberOfLines={1}>
@@ -102,11 +125,15 @@ function WorkoutAchievements({ achievements, isDark, isKg }: {
 
         {repPrs.map((r, i) => (
           <View key={`${r.exerciseName}-${i}`} style={[styles.row, { borderTopColor: t.div }]}>
+            {marked && (
+              <View style={[styles.miniBadge, { backgroundColor: `${gold}26` }]}>
+                <MedalIcon size={16} tight />
+              </View>
+            )}
             <View style={{ flex: 1 }}>
               <Text style={[styles.rowName, { color: t.tp }]} numberOfLines={1}>{r.exerciseName}</Text>
-              <Text style={[styles.rowSub, { color: t.ts }]} numberOfLines={1}>
-                Up from {r.hold ? `${trimNumber(r.prevReps, 1)} s` : `${trimNumber(r.prevReps, 1)} ${r.prevReps === 1 ? "rep" : "reps"}`}
-              </Text>
+              {/* What it beat and when, whole: it wraps rather than cut short. */}
+              <Text style={[styles.rowSub, { color: t.ts }]}>{lines[i]}</Text>
             </View>
             <View style={styles.rowRight}>
               <Text style={[styles.rowValue, { color: t.tp }]}>{formatRepSet(r, isKg)}</Text>
@@ -157,4 +184,5 @@ const styles = StyleSheet.create({
   delta: { flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 7, paddingVertical: 2, borderRadius: PILL_RADIUS },
   deltaText: { fontFamily: FontFamily.bold, fontSize: 11 },
   miniBadge: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" },
+  miniTrophy: { width: 16, height: 16 },
 });

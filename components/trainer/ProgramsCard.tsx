@@ -14,6 +14,7 @@
 import { StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import BounceButton from "../BounceButton";
+import GlassOrb from "../GlassOrb";
 import NeuCard from "../NeuCard";
 import ProgramsIcon from "../icons/ProgramsIcon";
 import SendIcon from "../icons/SendIcon";
@@ -56,9 +57,10 @@ export default function ProgramsCard({ newPrograms, notReviewed, toReview, sent,
       <NeuCard dark={isDark} radius={20}>
         <TourMark id="trainer.programs" />
         <View style={styles.row}>
-          <View style={[styles.icon, { backgroundColor: `${mark}24` }]}>
+          {/* Glass on iOS 26, its colour behind it (components/GlassOrb.tsx). */}
+          <GlassOrb size={40} color={mark} fill={`${mark}24`}>
             <ProgramsIcon size={22} color={mark} />
-          </View>
+          </GlassOrb>
           <View style={styles.body}>
             <Text style={[styles.title, { color: t.tp }]}>Programs</Text>
             {fresh || dropped || waiting || sent > 0 ? (
@@ -102,7 +104,6 @@ export default function ProgramsCard({ newPrograms, notReviewed, toReview, sent,
 const styles = StyleSheet.create({
   wrap: { marginTop: 16 },
   row: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 14, paddingHorizontal: 16 },
-  icon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   body: { flex: 1, gap: 6 },
   title: { fontFamily: FontFamily.bold, fontSize: 16, lineHeight: 21 },
   tags: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },

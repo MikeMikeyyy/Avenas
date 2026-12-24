@@ -174,7 +174,7 @@ export const TOUR_COPY: Record<TourStepId, StepCopy & { pt?: Partial<StepCopy> }
   superset: {
     start: {
       title: "Pair up a superset",
-      body: "Do two exercises back to back. Tap ··· on the first, then Superset With.",
+      body: "Do two exercises back to back. Tap ··· on the first, then Superset.",
     },
     nearly: {
       title: "That's a superset!",
@@ -222,7 +222,7 @@ export const TOUR_COPY: Record<TourStepId, StepCopy & { pt?: Partial<StepCopy> }
     start: {
       title: "More under the +",
       body: "Change the day, add an exercise or a note, or use Focus Mode to see one exercise at a time.",
-      tip: "Tap a set's number for a warm-up or drop set, or ··· for a superset.",
+      tip: "In an exercise's ···, tap a set's number for a warm-up or drop set.",
     },
   },
   progress: {
@@ -329,11 +329,11 @@ export const TOUR_COMPARE = {
 } as const;
 
 /** The Workout tab's + menu, row by row, as its step draws it open. */
-export const TOUR_PLUS_MENU = ["Workout Options", "Add Session Notes", "Add Exercise"] as const;
+export const TOUR_PLUS_MENU = ["Workout Options", "+ Session Notes", "+ Exercise"] as const;
 
 /** The hidden extras. */
 export const TOUR_EXTRAS = [
-  { id: "reorder", name: "Reorder your week", what: "Tap a day in This Week's Schedule" },
+  { id: "reorder", name: "Re-order your week", what: "Tap a day in This Week's Schedule" },
   { id: "copy", name: "Copy a workout day", what: "Bring one in from another program" },
   { id: "how", name: "See how it's done", what: "Tap an exercise's name" },
   { id: "plates", name: "Plate calculator", what: "What to load on each side" },

@@ -13,6 +13,11 @@ interface Props {
   dark: boolean;
   /** Off: nothing to save yet, or saving it. Its colour fades, its words don't. */
   disabled?: boolean;
+  /** Off, it keeps its colour, as onboarding's Next does, and only takes no
+   *  taps: Log In and Continue with Email, which read as a grey button while
+   *  the boxes were still empty and while they said "Please wait…" (user
+   *  request, 2026-12-23). */
+  solid?: boolean;
   /** The action needs the server (BounceButton's). */
   needsConnection?: boolean;
   /** As tall as the app's other pills. */
@@ -23,7 +28,7 @@ interface Props {
   accessibilityLabel?: string;
 }
 
-export default function PrimaryButton({ label, onPress, dark, disabled = false, needsConnection, short = false, style, accessibilityLabel }: Props) {
+export default function PrimaryButton({ label, onPress, dark, disabled = false, solid = false, needsConnection, short = false, style, accessibilityLabel }: Props) {
   const fill = dark ? BTN_SLATE_DARK : BTN_SLATE;
   const cast: ViewStyle = { ...SHADOW, shadowColor: dark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.45)" };
 
@@ -34,12 +39,17 @@ export default function PrimaryButton({ label, onPress, dark, disabled = false, 
       style={style}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={disabled ? { disabled: true } : undefined}
     >
-      {blocked => (
-        <View style={[short ? styles.short : styles.btn, filledSurface(fill, cast, blocked || disabled)]}>
-          <Text style={[styles.text, { color: fillInk(fill, dark, blocked || disabled) }]}>{label}</Text>
-        </View>
-      )}
+      {blocked => {
+        // Offline it still fades: a tap there says why.
+        const off = blocked || (disabled && !solid);
+        return (
+          <View style={[short ? styles.short : styles.btn, filledSurface(fill, cast, off)]}>
+            <Text style={[styles.text, { color: fillInk(fill, dark, off) }]}>{label}</Text>
+          </View>
+        );
+      }}
     </BounceButton>
   );
 }

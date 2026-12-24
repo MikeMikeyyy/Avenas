@@ -14,7 +14,8 @@ import { getJSON, setJSON } from "./storage";
 import { clearOverrideFor, commitProgram } from "./restDay";
 import { getEffectiveToday } from "./workout";
 import {
-  missedOn, planCatchUp, planRestDays, type MissedDismissal, type MissedPickAnswer, type MissedPickQuestion,
+  missedOn, planCatchUp, planRestDays,
+  type KeepMissedQuestion, type MissedDismissal, type MissedPickAnswer, type MissedPickQuestion,
 } from "./missedWorkouts";
 
 /** The run whose card was closed, if any. */
@@ -23,7 +24,7 @@ export function loadMissedDismissal(): Promise<MissedDismissal | null> {
 }
 
 /** Close the card for `dismissal`'s run: those days stay missed. One at a
- *  time: a later run is asked about afresh. */
+ *  time: a later run is asked about afresh. Asked first (askKeepMissed). */
 export function dismissMissed(dismissal: MissedDismissal): Promise<void> {
   return setJSON(MISSED_DISMISSED_KEY, dismissal);
 }
@@ -70,6 +71,22 @@ export async function makeMissedRestDays(programId: string): Promise<SavedProgra
     return planRestDays(p, run);
   });
   return done ? programs : null;
+}
+
+/** Ask before the card's X closes it (utils/missedWorkouts.ts
+ *  keepMissedQuestion): true to close, false on Cancel. */
+export function askKeepMissed(question: KeepMissedQuestion): Promise<boolean> {
+  return new Promise<boolean>(resolve => {
+    Alert.alert(
+      question.title,
+      question.message,
+      [
+        { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+        { text: question.confirm, style: "destructive", onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    );
+  });
 }
 
 /** Ask `question` (utils/missedWorkouts.ts missedPickQuestion). Null on

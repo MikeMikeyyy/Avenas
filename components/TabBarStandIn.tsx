@@ -45,7 +45,8 @@
 // as it does the bar.
 
 import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
+import { StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
+import { Pressable } from "./Touchables";
 import Reanimated, { useAnimatedStyle } from "react-native-reanimated";
 import { useRouter, useSegments } from "expo-router";
 import * as Haptics from "expo-haptics";

@@ -17,8 +17,8 @@
 
 import type { CompletedWorkout, SavedProgram } from "../constants/programs";
 import {
-  completedFromDraft, draftIsOver, forgottenMessage, forgottenReminderAt, hasEnteredSets, lastActivityAt, looksForgotten,
-  noticeFor, noticeMessage, pastDayWords, REMINDER_LEAD_MS, sessionSpan, setsDone, setsOfLog,
+  asConfirmed, completedFromDraft, draftIsOver, forgottenMessage, forgottenReminderAt, hasEnteredSets, hasExerciseNotes, lastActivityAt, looksForgotten,
+  noticeFor, noticeMessage, pastDayWords, REMINDER_LEAD_MS, sessionSpan, setsDone, setsOfLog, somethingToLose,
   type WorkoutDraft,
 } from "../utils/unfinishedSession";
 import { FORGOTTEN_AFTER_MS } from "../utils/heldSession";
@@ -246,12 +246,47 @@ function customBegun(): WorkoutDraft {
   eq(heldCustomWorkout(pushDraft()), null, "a program's day isn't one");
   eq(heldCustomWorkout(customBegun()), { name: "Arms", started: false }, "a custom workout begun, not started: nothing to ask");
   eq(heldCustomWorkout({ ...customBegun(), planned: undefined }), { name: "Arms", started: true }, "...under way: asked about");
+  eq(heldCustomWorkout({ ...customBegun(), log: { x1: { warmup: [], working: [empty()], notes: "seat 6" } } }), { name: "Arms", started: true },
+    "...not started but a note typed on an exercise: asked about too, never gone without a word");
   eq(heldCustomWorkout({ ...customBegun(), workoutInfo: { name: "Custom WorkoutLegs", exercises: [] } })?.name, "Legs",
     "named as the screens name it (a name glued on before 2026-10-22)");
   eq(customPick("2026-10-14", "Arms"), { date: "2026-10-14", workoutName: "Arms", custom: true }, "its pick says it's a custom workout");
   for (const words of [customWorkoutGoes("Arms", "Push Pull", false), customWorkoutGoes("Arms", "Push Pull", true)]) {
     eq(/[—–]/.test(words), false, `the prompt's words, no dashes: ${words}`);
   }
+}
+
+// Something to lose, so another workout put in its place asks first (user
+// request, 2026-12-21: nothing tapped may touch a note).
+{
+  const noNotes = customBegun().log;
+  const noted = { x1: { warmup: [], working: [empty()], notes: "seat 6" } };
+  eq(hasExerciseNotes(noNotes), false, "lose: no note typed");
+  eq(hasExerciseNotes({ x1: { warmup: [], working: [], notes: "   " } }), false, "lose: ...spaces aren't a note");
+  eq(hasExerciseNotes(noted), true, "lose: a note typed on an exercise");
+  eq(hasEnteredSets(noted), false, "lose: ...which doesn't start the session (no lock-screen card)");
+  eq(somethingToLose(false, noNotes), false, "lose: not started, nothing typed: nothing to ask about");
+  eq(somethingToLose(false, noted), true, "lose: not started with a note typed: asked about");
+  eq(somethingToLose(true, noNotes), true, "lose: started: asked about");
+}
+
+// What Finish saves: the session as its times are confirmed, not as it was
+// when Complete Workout was pressed (found tapping the real page, 2026-12-21:
+// the keyboard put a note's last word right as the sheet came up, and the
+// word before it was saved).
+{
+  const pressed = completedFromDraft(pushDraft(), CLOCK_6PM, "workout_1", true) as CompletedWorkout;
+  const typedOn = pushDraft();
+  typedOn.log.e1 = { ...typedOn.log.e1, notes: "elbows in" };
+  const now = { ...completedFromDraft({ ...typedOn, notes: "" }, CLOCK_6PM, "workout_2", true) as CompletedWorkout, id: "workout_2" };
+  const confirmed = asConfirmed(pressed, now);
+  eq(confirmed.exercises[0].notes, "elbows in", "confirmed: a note as it is now");
+  eq(confirmed.sessionNotes, undefined, "confirmed: ...and the session note, cleared since");
+  eq([confirmed.id, confirmed.completedAt, confirmed.durationSeconds], [pressed.id, pressed.completedAt, pressed.durationSeconds],
+    "confirmed: ...its id and times as pressed (the times are the sheet's)");
+  eq(asConfirmed(pressed, null), pressed, "confirmed: no session on the page: as pressed");
+  eq(asConfirmed(pressed, { ...now, date: "2026-10-15" }), pressed, "confirmed: the tab on another day since: as pressed");
+  eq(asConfirmed(pressed, { ...now, workoutName: "Pull", dayId: "d1" }), pressed, "confirmed: another workout on the page: as pressed");
 }
 
 // ─── 2. The store, on an in-memory phone ─────────────────────────────────────

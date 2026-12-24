@@ -38,9 +38,10 @@
 
 import { ReactNode, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
-  Animated, Easing, Keyboard, KeyboardAvoidingView, Modal, Platform, StyleSheet, TouchableOpacity, View,
+  Animated, Easing, Keyboard, KeyboardAvoidingView, Modal, Platform, StyleSheet, View,
   useWindowDimensions, type ScrollViewInstance, type ViewInstance,
 } from "react-native";
+import { TouchableOpacity } from "../Touchables";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ABOVE_KEYBOARD_TOOLS } from "../../constants/floatingBars";
 import { APP_DARK, APP_LIGHT } from "../../constants/theme";
@@ -79,8 +80,10 @@ interface Props {
   /** On a step after another (who a program goes to, after which one): a glass
    *  back chevron in the top left corner, facing the X (user request,
    *  2026-10-30), the sheet staying up while its content goes back a step.
-   *  Never a Back pill in the footer (user request, 2026-12-03). */
-  onStepBack?: () => void;
+   *  Never a Back pill in the footer (user request, 2026-12-03). Handed the
+   *  sheet's own close, for a back that leaves it for the pop-up before it
+   *  (the reorder sheet's, back to an exercise's ··· pop-up). */
+  onStepBack?: (close: () => void) => void;
   /** Which step the content is on, for a sheet of several: the sheet glides
    *  to each one's height, and each starts at its top, however far down the
    *  one before was. Every step that changes what's on the sheet is a key of
@@ -272,7 +275,7 @@ export default function SimpleSheet({
                 {typeof children === "function" ? children(dismiss) : children}
               </RevealField.Provider>
             </SheetSteps>
-            {onStepBack ? <SheetBackButton onPress={onStepBack} /> : null}
+            {onStepBack ? <SheetBackButton onPress={() => onStepBack(dismiss)} /> : null}
             <SheetCloseButton onPress={dismiss} />
           </Animated.View>
         </View>

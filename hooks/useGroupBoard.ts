@@ -1,8 +1,8 @@
 // hooks/useGroupBoard.ts
 //
 // What a page showing a group's board needs round its posts (utils/groupBoard.ts):
-// the clock a poll counts down and closes by, voting, Join (useBoardJoin) and
-// Keep Going, the sheet that writes and changes posts
+// the clock a poll counts down and closes by, voting, Join (useBoardJoin),
+// Decline and Keep Going, the sheet that writes and changes posts
 // (components/trainer/BoardSheet.tsx), and the board read again when the app's
 // come back to or something's posted while it's on screen. The group's page
 // (components/trainer/BoardSection.tsx) and its Board page
@@ -15,10 +15,13 @@ import { useFocusEffect, useRouter } from "expo-router";
 
 import { useBoardJoin } from "./useBoardJoin";
 import type { BoardSheetOpen } from "../components/trainer/BoardSheet";
-import { fetchGroupBoard, keepBoardProgram, voteBoardPoll } from "../lib/groupBoard";
+import { declineBoardPost, fetchGroupBoard, keepBoardProgram, voteBoardPoll } from "../lib/groupBoard";
 import { onPushArrived } from "../lib/push";
 import { toYMD } from "../utils/dates";
-import { boardSays, isPostGone, pollOpen, voteSender, withMyVote, type BoardPost, type GroupBoard } from "../utils/groupBoard";
+import {
+  boardDeclineWords, boardSays, declinedIt, isPostGone, lastTapSender, pollOpen, voteSender, withMyDecline, withMyVote,
+  type BoardPost, type GroupBoard,
+} from "../utils/groupBoard";
 
 /** How often the clock moves on with nothing else to wait for. */
 const TICK_MS = 30000;
@@ -27,6 +30,8 @@ const CHECK_CONNECTION = "Check your connection and try again.";
 
 /** Every vote goes through the one sender, whichever page it's tapped on. */
 const sendVote = voteSender(voteBoardPoll);
+/** And every Decline and Declined. */
+const sendDecline = lastTapSender(declineBoardPost);
 
 /** My answer (`uid`'s) shows as it's tapped, and goes back if the server won't
  *  have it. Null takes it back. On the board, and on a poll's program opened
@@ -121,6 +126,35 @@ export function useGroupBoard({ groupId, uid, posts, onPost, onGone, onBoard }: 
     );
   };
 
+  /** Decline, asked first, or Declined, tapped to take it back with nothing
+   *  to ask (0085): the card shows it as it's tapped, and it's put back if the
+   *  server never hears of it. Join stays on the card either way (user request,
+   *  2026-12-24: "we might choose to join later"). */
+  const decline = (post: BoardPost) => {
+    if (!post.program || !uid) return;
+    const undo = declinedIt(post, uid);
+    const send = () => {
+      onPost(withMyDecline(post, !undo, uid));
+      sendDecline(post.id, !undo).then(
+        after => { if (after) onPost(after); },
+        (e: unknown) => {
+          onPost(post);
+          Alert.alert(undo ? "Couldn't do that" : "Couldn't decline it", boardSays(e, CHECK_CONNECTION));
+          if (isPostGone(e)) onGone(post.id);
+        },
+      );
+    };
+    if (undo) {
+      send();
+      return;
+    }
+    const words = boardDeclineWords(post.program.name);
+    Alert.alert(words.title, words.body, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Decline", style: "destructive", onPress: send },
+    ]);
+  };
+
   const view = (post: BoardPost) =>
     router.navigate({ pathname: "/trainer/group/[id]/program", params: { id: groupId, post: post.id } });
   /** One of a poll's programs, to look through and vote for. */
@@ -134,6 +168,7 @@ export function useGroupBoard({ groupId, uid, posts, onPost, onGone, onBoard }: 
     join,
     vote,
     keep,
+    decline,
     view,
     viewAnswer,
     sheet,

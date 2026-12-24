@@ -138,9 +138,11 @@ export function RestTime({ seconds, size, isDark }: { seconds: number; size: num
  *  drawn wrongly in anything fading, so nothing round it may fade: it comes and
  *  goes by itself, its word and its colour fading while iOS dissolves its glass
  *  in the same time. `open` left out, it's always there. */
-function RestButton({ label, green = false, open, fade, isDark, onPress, accessibilityLabel }: {
+function RestButton({ label, green = false, open, fade, isDark, onPress, repeat = false, accessibilityLabel }: {
   label: string;
   green?: boolean;
+  /** −15s and +15s, tapped several in a row (GlassButton's `repeat`). */
+  repeat?: boolean;
   open?: boolean;
   fade: Animated.Value;
   isDark: boolean;
@@ -157,6 +159,7 @@ function RestButton({ label, green = false, open, fade, isDark, onPress, accessi
         pill
         size={BAR_BTN}
         onPress={onPress}
+        repeat={repeat}
         shown={GLASS ? open : undefined}
         dissolve={open ? ACTIONS_WAIT_MS + ACTIONS_IN_MS : ACTIONS_OUT_MS}
         fade={GLASS ? fade : undefined}
@@ -191,8 +194,8 @@ export function RestActions({ isDark, open }: { isDark: boolean; open?: boolean 
   const shared = { open, fade, isDark };
   return (
     <View style={styles.actions}>
-      <RestButton {...shared} label="−15s" onPress={() => adjustRestTimer(-15)} accessibilityLabel="15 seconds less rest" />
-      <RestButton {...shared} label="+15s" onPress={() => adjustRestTimer(15)} accessibilityLabel="15 seconds more rest" />
+      <RestButton {...shared} repeat label="−15s" onPress={() => adjustRestTimer(-15)} accessibilityLabel="15 seconds less rest" />
+      <RestButton {...shared} repeat label="+15s" onPress={() => adjustRestTimer(15)} accessibilityLabel="15 seconds more rest" />
       <RestButton {...shared} green label="Skip" onPress={dismissRestTimer} accessibilityLabel="Skip the rest" />
     </View>
   );

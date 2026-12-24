@@ -8,17 +8,22 @@
 // Each row says who it's from. It was "From Jordan" at first, page and tile,
 // which didn't say it was programs (user feedback, 2026-10-21).
 //
-// Each row opens in place, as on the trainer's Programs page
-// (components/trainer/ProgramRow.tsx): its cycle, what the trainer wrote, and
-// View (See Changes for a review) with Remove. Remove only takes it off this
-// list, on this phone: an accepted program stays in My Programs, and the
-// trainer's view doesn't change.
+// Each program is a card of its own, always open, as a program sent to a
+// trainer is on their Programs page (components/trainer/ProgramRow.tsx
+// ProgramCard; user request, 2026-12-24, when they were rows in one card that
+// opened on a tap): its cycle, what the trainer wrote, View (See Changes for a
+// review) and the green Accept along its foot, and a bin at its top right.
+// Remove only takes it off this list, on this phone: an accepted program stays
+// in My Programs, and the trainer's view doesn't change. The search at the top
+// right (components/PageSearch.tsx) finds one by its name.
 //
 // It reads and saves the same page copy as the Trainer tab (utils/trainerHub.ts),
 // so it opens at once on what the tab last saw.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  Alert, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, Text, View, type ScrollViewInstance,
+} from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scrollEndPadding } from "../../constants/floatingBars";
@@ -26,14 +31,15 @@ import { useFloatingBarsReach } from "../../hooks/useFloatingBars";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import MaskedView from "../../components/MaskedView";
-import * as Haptics from "expo-haptics";
 
 import FadeScreen from "../../components/FadeScreen";
 import NeuCard from "../../components/NeuCard";
 import BackButton, { BACK_SIZE, BACK_TOP } from "../../components/BackButton";
 import OfflineBanner from "../../components/OfflineBanner";
+import KeyboardDismissButton from "../../components/KeyboardDismissButton";
+import { PageSearchButton, PageSearchField, cornerRoom, usePageSearch } from "../../components/PageSearch";
 import ProgramsIcon from "../../components/icons/ProgramsIcon";
-import ProgramRow, { AcceptButton, CycleStrip, RowActions } from "../../components/trainer/ProgramRow";
+import { CycleStrip, ProgramCard, ProgramList, RowActions } from "../../components/trainer/ProgramRow";
 import ReviewNote from "../../components/trainer/ReviewNote";
 import { ACCT, APP_DARK, APP_LIGHT, FontFamily, compareBlue } from "../../constants/theme";
 import { useTheme } from "../../contexts/ThemeContext";
@@ -51,7 +57,7 @@ import {
   type SharedProgram,
 } from "../../utils/trainerStore";
 import { takeFailedTitle, takeReturnedReview, type TakenReview } from "../../utils/reviewAccept";
-import { firstName, fromTrainerLists, shareRejected, type FromTrainerItem } from "../../utils/trainerLists";
+import { firstName, fromTrainerLists, nameMatches, shareRejected, type FromTrainerItem } from "../../utils/trainerLists";
 import { acceptedWords } from "../../utils/programCopies";
 import { removeReceivedWords } from "../../utils/removeShare";
 import { askRemoveReturned } from "../../utils/reviewRemoval";
@@ -97,15 +103,16 @@ export default function ReceivedProgramsScreen() {
 
   const { waiting, added } = useMemo(() => fromTrainerLists(received, sent, dismissed), [received, sent, dismissed]);
 
-  const [openRows, setOpenRows] = useState<Set<string>>(new Set());
-  const toggleRow = useCallback((key: string) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setOpenRows(prev => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return next;
-    });
-  }, []);
+  // The search at the top right: both lists, by the program's name
+  // (components/PageSearch.tsx). It goes back to the page's top as it opens.
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const search = usePageSearch(scrollRef);
+  const { query } = search;
+  const shownWaiting = useMemo(
+    () => waiting.filter(item => nameMatches(item.kind === "review" ? item.review.programName : item.share.programName, query)),
+    [waiting, query],
+  );
+  const shownAdded = useMemo(() => added.filter(s => nameMatches(s.programName, query)), [added, query]);
 
   const groupName = useCallback(
     (id: string) => groups.find(g => g.group.id === id)?.group.name ?? "A group",
@@ -224,7 +231,7 @@ export default function ReceivedProgramsScreen() {
     Alert.alert(words.title, words.body, [
       { text: "Cancel", style: "cancel" },
       {
-        text: "Remove",
+        text: words.action,
         style: "destructive",
         onPress: async () => {
           const key = batchKeyOf(entry);
@@ -232,7 +239,7 @@ export default function ReceivedProgramsScreen() {
             // Hides this version: a Send Update brings it back (dismissKeyOf).
             await removeReceivedShare(entry);
           } catch (e) {
-            Alert.alert("Couldn't remove it", alertMessage(e, "Check your connection and try again."));
+            Alert.alert(`Couldn't ${words.action.toLowerCase()} it`, alertMessage(e, "Check your connection and try again."));
             return;
           }
           // The group badges count from `shares` too, so a removed program
@@ -263,66 +270,61 @@ export default function ReceivedProgramsScreen() {
     );
   }, [router]);
 
-  const renderWaiting = (item: FromTrainerItem, i: number) => {
+  const renderWaiting = (item: FromTrainerItem) => {
     if (item.kind === "review") {
       const r = item.review;
-      const key = `r:${r.id}`;
       return (
-        <ProgramRow
-          key={key}
-          first={i === 0}
-          open={openRows.has(key)}
-          onToggle={() => toggleRow(key)}
-          accessibilityLabel={`${r.programName}, your program back reviewed`}
+        <ProgramCard
+          key={`r:${r.id}`}
+          accessibilityLabel={`${r.programName}, your program back reviewed, ${reviewMeta(r)}`}
           title={r.programName}
           meta={reviewMeta(r)}
-          trailing={r.noChanges
-            ? <AcceptButton label="Got it" onPress={() => handleApplyReturned(r)} accessibilityLabel={`Got it: ${r.programName} was reviewed with no changes`} />
-            : <AcceptButton onPress={() => handleApplyReturned(r)} accessibilityLabel={`Accept the changes to ${r.programName}`} />}
+          onRemove={() => handleRemoveReview(r)}
+          removeLabel={`Remove ${r.programName} from this list`}
+          removeNeedsConnection={false}
         >
           {/* What the trainer wrote as they sent it back (Send Back's box). */}
           <ReviewNote review={r} />
           <CycleStrip cycle={r.programSnapshot?.cyclePattern ?? []} />
           <RowActions
-            label={r.noChanges ? "View" : "See Changes"}
+            label={r.noChanges ? undefined : "See Changes"}
             onOpen={() => router.navigate({ pathname: "/program-view", params: { sentId: r.id } })}
-            onRemove={() => handleRemoveReview(r)}
             accessibilityLabel={r.noChanges ? `View ${r.programName}` : `See the changes to ${r.programName}`}
-            removeLabel={`Remove ${r.programName} from this list`}
-            removeNeedsConnection={false}
+            // Got it, when it came back with no changes: nothing to take.
+            accept={r.noChanges
+              ? { label: "Got it", onPress: () => handleApplyReturned(r), accessibilityLabel: `Got it: ${r.programName} was reviewed with no changes` }
+              : { onPress: () => handleApplyReturned(r), accessibilityLabel: `Accept the changes to ${r.programName}` }}
           />
-        </ProgramRow>
+        </ProgramCard>
       );
     }
     const s = item.share;
-    const key = `p:${s.id}`;
     return (
-      <ProgramRow
-        key={key}
-        first={i === 0}
-        open={openRows.has(key)}
-        onToggle={() => toggleRow(key)}
+      <ProgramCard
+        key={`p:${s.id}`}
         accessibilityLabel={`${s.programName}, ${programMeta(s)}`}
         title={s.programName}
         meta={programMeta(s)}
-        trailing={<AcceptButton onPress={() => handleAccept(s)} accessibilityLabel={`Accept ${s.programName}`} />}
+        onRemove={() => handleRemoveProgram(s)}
+        removeLabel={`Decline ${s.programName}`}
+        // Not accepted: it's turned down, which the trainer has to hear
+        // (removeReceivedShare), so it says Decline.
+        removeNeedsConnection
+        decline
       >
         <CycleStrip cycle={s.programSnapshot?.cyclePattern ?? []} />
         <RowActions
-          label="View"
           onOpen={() => viewProgram(s)}
-          onRemove={() => handleRemoveProgram(s)}
           accessibilityLabel={`View ${s.programName}`}
-          removeLabel={`Remove ${s.programName} from this list`}
-          // Not accepted: removing it turns it down, which the trainer has to
-          // hear (removeReceivedShare).
-          removeNeedsConnection
+          accept={{ onPress: () => handleAccept(s), accessibilityLabel: `Accept ${s.programName}` }}
         />
-      </ProgramRow>
+      </ProgramCard>
     );
   };
 
   const nothingYet = loaded && waiting.length === 0 && added.length === 0;
+  // Something typed that no program's name has.
+  const noMatch = loaded && !nothingYet && query.trim() !== "" && shownWaiting.length === 0 && shownAdded.length === 0;
 
   return (
     <FadeScreen style={{ backgroundColor: t.bg }}>
@@ -339,9 +341,16 @@ export default function ReceivedProgramsScreen() {
       </View>
 
       <BackButton />
+      <PageSearchButton search={search} disabled={!loaded} />
 
+      {/* Searching, the page ends at the keyboard, so every card is still in
+          reach (components/PageSearch.tsx). */}
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.fill}>
       <ScrollView
+        ref={scrollRef}
         showsVerticalScrollIndicator={false}
+        // A tap on a card's button lands while the search has the keyboard.
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: insets.top + BACK_TOP, paddingBottom: scrollEndPadding(insets.bottom + 40, barsReach) }}
         refreshControl={
           <RefreshControl
@@ -354,52 +363,47 @@ export default function ReceivedProgramsScreen() {
         }
       >
         <View style={styles.header}>
-          <View style={{ width: 44 }} />
+          <View style={{ width: cornerRoom(1) }} />
           <Text style={[styles.screenTitle, { color: t.tp }]} numberOfLines={1}>Programs</Text>
-          <View style={{ width: 44 }} />
+          <View style={{ width: cornerRoom(1) }} />
         </View>
+
+        <PageSearchField search={search} />
 
         <OfflineBanner />
 
-        {waiting.length > 0 ? (
+        {shownWaiting.length > 0 ? (
           <>
             <Text style={[styles.sectionLabel, { color: t.ts }]}>TO ACCEPT</Text>
-            <NeuCard dark={isDark} radius={16}>
-              {waiting.map(renderWaiting)}
-            </NeuCard>
+            <ProgramList>{shownWaiting.map(renderWaiting)}</ProgramList>
           </>
         ) : null}
 
-        {added.length > 0 ? (
+        {shownAdded.length > 0 ? (
           <>
             <Text style={[styles.sectionLabel, { color: t.ts }]}>ADDED</Text>
-            <NeuCard dark={isDark} radius={16}>
-              {added.map((s, i) => {
-                const key = `p:${s.id}`;
-                return (
-                  <ProgramRow
-                    key={key}
-                    first={i === 0}
-                    open={openRows.has(key)}
-                    onToggle={() => toggleRow(key)}
-                    accessibilityLabel={`${s.programName}, added to your programs`}
-                    title={s.programName}
-                    meta={programMeta(s)}
-                  >
-                    <CycleStrip cycle={s.programSnapshot?.cyclePattern ?? []} />
-                    <RowActions
-                      label="View"
-                      onOpen={() => viewProgram(s)}
-                      onRemove={() => handleRemoveProgram(s)}
-                      accessibilityLabel={`Open ${s.programName} in your programs`}
-                      removeLabel={`Remove ${s.programName} from this list`}
-                      removeNeedsConnection={false}
-                    />
-                  </ProgramRow>
-                );
-              })}
-            </NeuCard>
+            <ProgramList>
+              {shownAdded.map(s => (
+                <ProgramCard
+                  key={`p:${s.id}`}
+                  accessibilityLabel={`${s.programName}, added to your programs, ${programMeta(s)}`}
+                  title={s.programName}
+                  meta={programMeta(s)}
+                  onRemove={() => handleRemoveProgram(s)}
+                  removeLabel={`Remove ${s.programName} from this list`}
+                  // A hide on this phone: my copy stays in My Programs.
+                  removeNeedsConnection={false}
+                >
+                  <CycleStrip cycle={s.programSnapshot?.cyclePattern ?? []} />
+                  <RowActions onOpen={() => viewProgram(s)} accessibilityLabel={`Open ${s.programName} in your programs`} />
+                </ProgramCard>
+              ))}
+            </ProgramList>
           </>
+        ) : null}
+
+        {noMatch ? (
+          <Text style={[styles.noMatch, { color: t.ts }]}>{`No programs match “${query.trim()}”.`}</Text>
         ) : null}
 
         {/* Only once we've looked: before that, "none" would be a lie. */}
@@ -418,15 +422,22 @@ export default function ReceivedProgramsScreen() {
           </NeuCard>
         ) : null}
       </ScrollView>
+      </KeyboardAvoidingView>
+
+      {/* Down with nothing typed, the search shuts too. */}
+      <KeyboardDismissButton onPress={search.onKeyboardDown} />
     </FadeScreen>
   );
 }
 
 const styles = StyleSheet.create({
   topGradient: { position: "absolute", left: 0, right: 0, zIndex: 5 },
+  fill: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", height: BACK_SIZE, marginBottom: 18 },
   screenTitle: { fontFamily: FontFamily.bold, fontSize: 22, textAlign: "center", flex: 1 },
   sectionLabel: { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 0.6, marginTop: 24, marginBottom: 8, marginLeft: 4 },
+  // My Programs' words for a search that finds nothing, where the lists begin.
+  noMatch: { fontFamily: FontFamily.regular, fontSize: 14, textAlign: "center", marginTop: 32 },
   emptyInner: { padding: 28, alignItems: "center", gap: 10 },
   emptyIcon: { width: 64, height: 64, borderRadius: 20, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   emptyTitle: { fontFamily: FontFamily.bold, fontSize: 17 },

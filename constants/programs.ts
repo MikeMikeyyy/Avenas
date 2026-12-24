@@ -103,10 +103,11 @@ export type CompletedExercise = {
    * The exercise this one was swapped in for during the session: what the
    * program had in its place. Absent when nothing was swapped.
    *
-   * Next week the program shows the original again, and this is how the note
-   * written on the swap-in reaches it as the "Previous:" hint
-   * (utils/workout.ts buildPrevNotesByName). Only notes follow it: previous
-   * WEIGHTS stay by name, since another lift's numbers would be wrong.
+   * It's what "Instead of Bench Press" and next week's "Last session: Dumbbell
+   * Press instead" are said from (utils/exerciseChanges.ts), and never whose
+   * last time this was: neither its numbers nor its note answer for the
+   * exercise it replaced (user request, 2026-12-21; utils/workout.ts
+   * buildPrevNoteLookup).
    */
   swappedFrom?: string;
   /** `customId` of the exercise in `swappedFrom`, when that was a custom one
@@ -261,6 +262,10 @@ export type Exercise = {
   sets: ProgramSet[];
   isIsometric?: boolean;
   restSeconds?: number;
+  /** The program's own note on it (typed in the builder, by a trainer, or the
+   *  AI's), under its name every time the day comes round. It's this exercise's:
+   *  the builder's swap takes it with it, and a session's card shows it through
+   *  `programNoteOf`, never on one swapped in (utils/exerciseSwap.ts). */
   programNotes?: string;
   /** Someone's custom exercise, carried with the program so it reads the same
    *  on every phone it reaches: the author's muscles, steps, photo and video.

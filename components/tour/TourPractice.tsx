@@ -5,7 +5,8 @@
 // reaches the phone's storage, the backup, a streak, a chart or anybody else.
 
 import { useEffect, type ReactNode } from "react";
-import { StyleSheet, Text, TouchableOpacity, View, type StyleProp, type ViewStyle } from "react-native";
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { TouchableOpacity } from "../Touchables";
 import Reanimated, {
   Easing, FadeIn, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSpring, withTiming,
 } from "react-native-reanimated";
@@ -13,7 +14,8 @@ import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 
 import BounceButton from "../BounceButton";
-import GlassButton from "../GlassButton";
+import GlassButton, { GLASS } from "../GlassButton";
+import { DayMint } from "../DayTypeToggle";
 import DumbbellIcon from "../DumbbellIcon";
 import NumberBadge from "../NumberBadge";
 import PrTrophy from "../PrTrophy";
@@ -100,7 +102,7 @@ export function DaysPractice({ days, onFlip }: { days: readonly boolean[]; onFli
           <View key={name} style={[styles.dayRow, i > 0 && [styles.lined, { borderTopColor: t.div }]]}>
             <Say style={[styles.dayNumber, { color: t.ts }]}>{`Day ${i + 1}`}</Say>
             <Say style={[styles.dayName, { color: on ? t.tp : t.ts }]}>{on ? name : "Rest"}</Say>
-            <BounceButton
+            <BounceButton repeat
               onPress={() => onFlip(i)}
               accessibilityRole="button"
               accessibilityLabel={`Day ${i + 1}, ${on ? "training" : "rest"}`}
@@ -108,11 +110,14 @@ export function DaysPractice({ days, onFlip }: { days: readonly boolean[]; onFli
             >
               {/* As tall as its row, so there's room for a finger. */}
               <View style={styles.toggleRoom}>
-                <View style={[styles.toggle, on ? [styles.toggleOn, haloGlow(ACCT, 0.35, 6, isDark)] : { backgroundColor: quiet }]}>
+                {/* The builder's pill (components/DayTypeToggle.tsx): on iOS 26
+                    its mint without the glass, which the tour can't hold. */}
+                <View style={[styles.toggle, on && !GLASS ? [styles.toggleOn, haloGlow(ACCT, 0.35, 6, isDark)] : { backgroundColor: quiet }]}>
+                  {on && GLASS ? <DayMint radius={styles.toggle.borderRadius} /> : null}
                   {on
-                    ? <DumbbellIcon size={14} color={ON_FILL} />
+                    ? <DumbbellIcon size={14} color={GLASS ? accentTextColor(isDark) : ON_FILL} />
                     : <Ionicons name="moon-outline" size={13} color={t.ts} />}
-                  <Say style={[styles.toggleText, { color: on ? ON_FILL : t.ts }]}>{on ? "Training" : "Rest"}</Say>
+                  <Say style={[styles.toggleText, { color: !on ? t.ts : GLASS ? accentTextColor(isDark) : ON_FILL }]}>{on ? "Training" : "Rest"}</Say>
                 </View>
               </View>
             </BounceButton>
@@ -168,7 +173,7 @@ export function ExercisePractice({ picked, onPick, onAdd }: {
         {TOUR_EXERCISES.map((e, i) => {
           const at = picked.indexOf(i);
           return (
-            <TouchableOpacity
+            <TouchableOpacity repeat
               key={e.id}
               activeOpacity={0.7}
               onPress={() => onPick(i)}
@@ -245,7 +250,7 @@ export function KindsPractice({ exercise, sets, tried, onTap }: {
         const { name, what } = TOUR_SET_KINDS[kind];
         return (
           <View key={i} style={[styles.kind, styles.lined, { borderTopColor: t.div }]}>
-            <BounceButton
+            <BounceButton repeat
               style={styles.badgePlace}
               onPress={() => onTap(i)}
               accessibilityRole="button"
@@ -432,7 +437,7 @@ export function WorkoutPractice({ isKg, ticks, onTick, onFinish }: {
     <>
       <DemoCard style={styles.workout}>
         <View style={styles.exercise}>
-          <NumberBadge n={1} isDark={isDark} size={28} />
+          <NumberBadge n={1} isDark={isDark} size={28} flat />
           <Say style={[styles.exerciseName, { color: t.tp }]}>Bench Press</Say>
           <Ionicons name="ellipsis-horizontal" size={20} color={t.ts} />
         </View>
@@ -534,7 +539,7 @@ export function SendPractice({ picks, onFlip, onSend }: {
         </View>
         {CLIENTS.map((c, i) => (
           <View key={c.id} style={[styles.lined, { borderTopColor: t.div }]}>
-            <PersonRow
+            <PersonRow repeat
               person={c}
               first
               tags={[]}

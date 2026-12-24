@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
-import { View, Text, StyleSheet, Modal, Animated, Easing, TouchableOpacity } from "react-native";
+import { View, Text, StyleSheet, Modal, Animated, Easing } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";

@@ -1,5 +1,6 @@
 import { useState, useCallback, useMemo, type ReactNode } from "react";
-import { View, Text, StyleSheet, Image, Animated, TouchableOpacity, Alert } from "react-native";
+import { View, Text, StyleSheet, Image, Animated, Alert } from "react-native";
+import { TouchableOpacity } from "../../components/Touchables";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 
@@ -15,10 +16,11 @@ import Svg, { Path, Circle, Defs, Filter, FeGaussianBlur, Line } from "react-nat
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import NeuCard from "../../components/NeuCard";
 import FadeScreen from "../../components/FadeScreen";
-import { APP_LIGHT, APP_DARK, NEU_BG, CARD_SHADE, CARD_GLOW, FontFamily, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_SHADE, ON_FILL, ORB_PASTELS, ORB_PASTEL_EDGE, ORB_PASTEL_GLOW, PAUSED_ORANGE } from "../../constants/theme";
+import { APP_LIGHT, APP_DARK, NEU_BG, CARD_SHADE, CARD_GLOW, FontFamily, ACCT, ACCT_DEEP, BTN_SLATE, BTN_SLATE_SHADE, ON_FILL, ORB_PASTELS, PAUSED_ORANGE } from "../../constants/theme";
 import { CARD_BUTTON_BORDER, pill, pillGlow, PILL_RADIUS } from "../../constants/buttons";
 import ProgramsIcon from "../../components/icons/ProgramsIcon";
 import BounceButton from "../../components/BounceButton";
+import QuickActionOrb from "../../components/QuickActionOrb";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useStreak } from "../../contexts/StreakContext";
 import { useWorkoutTimer } from "../../contexts/WorkoutTimerContext";
@@ -33,7 +35,7 @@ import {
 import { PROGRAMS_KEY, WORKOUT_DATES_KEY, WORKOUT_HISTORY_KEY, WORKOUT_DAY_OVERRIDE_KEY, SavedProgram, CompletedWorkout, getCurrentWeek } from "../../constants/programs";
 import { sessionTimeRange } from "../../utils/dates";
 import { toDisplayWeight } from "../../utils/units";
-import { resolveWorkoutForDate, getEffectiveToday, type DayOverride } from "../../utils/workout";
+import { resolveWorkoutForDate, getEffectiveToday, sessionShownOn, type DayOverride } from "../../utils/workout";
 import { buildWeekSchedule, weekStartFor, weekTotals, type WeekDayPlan } from "../../utils/weekSchedule";
 import { startDay, startsLabel, startsLater } from "../../utils/programStart";
 import { applyRestDay, clearRestDay } from "../../utils/restDay";
@@ -181,7 +183,7 @@ function weekdayIndex(ymd: string): number {
 type QuickAction = {
   id: string;
   label: string;
-  route?: string;
+  route: string;
   grad: keyof typeof ORB_PASTELS;
   /** Its card, for the app tour to light (components/tour). */
   mark: TourMarkId;
@@ -287,9 +289,6 @@ function HomeScreen() {
   const router = useRouter();
   const { isDark } = useTheme();
   const t = isDark ? APP_DARK : APP_LIGHT;
-  // The quick actions' bubbles: dark's have more of the colour in them than
-  // light's, no rim and a fainter glow (constants/theme.ts ORB_PASTELS).
-  const orbMode = isDark ? "dark" : "light";
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good Morning" : hour < 18 ? "Good Afternoon" : "Good Evening";
 
@@ -410,9 +409,10 @@ function HomeScreen() {
   const workoutInfoOf = useJournalWorkoutInfo(workoutHistory, programs);
 
   // Today's logged session, found as the Workout tab finds it (the newest
-  // logged for the effective day), so the card's times are its banner's.
+  // logged for the effective day, sessionShownOn), so the card's times are its
+  // banner's.
   const todaysSession = useMemo(
-    () => workoutHistory.find(w => w.date === effectiveToday) ?? null,
+    () => sessionShownOn(workoutHistory, effectiveToday),
     [workoutHistory, effectiveToday],
   );
   const isTodayCompleted = todaysSession !== null;
@@ -644,6 +644,7 @@ function HomeScreen() {
               </View>
             </View>
           </NeuCard>
+
           );
         })()}
 
@@ -652,30 +653,12 @@ function HomeScreen() {
             <View key={a.id} style={{ flex: 1 }}>
               <NeuCard dark={isDark} style={styles.quickCard}>
                 <View style={styles.quickInner}>
-                  <BounceButton
-                    onPress={a.route !== undefined ? () => router.navigate(a.route as Parameters<typeof router.push>[0]) : undefined}
+                  <QuickActionOrb
+                    grad={a.grad}
+                    onPress={() => router.navigate(a.route as Parameters<typeof router.push>[0])}
+                    renderIcon={a.renderIcon}
                     accessibilityLabel={a.label.replace("\n", " ")}
-                    accessibilityRole="button"
-                  >
-                    {/* The glow's View is filled solid with the bubble's own
-                        light end, so iOS draws the glow from the circle's
-                        outline at full strength; only its edge shows past the
-                        gradient. */}
-                    <View style={[styles.quickOrbGlow, {
-                      backgroundColor: ORB_PASTELS[a.grad][orbMode].colors[0],
-                      shadowColor: ORB_PASTELS[a.grad].glow,
-                      shadowOpacity: ORB_PASTEL_GLOW[orbMode],
-                    }]}>
-                      <LinearGradient
-                        colors={ORB_PASTELS[a.grad][orbMode].colors}
-                        start={{ x: 0.1, y: 0 }}
-                        end={{ x: 0.9, y: 1 }}
-                        style={[styles.quickOrb, { borderColor: ORB_PASTEL_EDGE[orbMode] }]}
-                      >
-                        {a.renderIcon(ORB_PASTELS[a.grad][orbMode].ink)}
-                      </LinearGradient>
-                    </View>
-                  </BounceButton>
+                  />
                   <Text style={[styles.quickLabel, { color: t.ts }]}>{a.label}</Text>
                 </View>
               </NeuCard>
@@ -968,12 +951,6 @@ const styles = StyleSheet.create({
   quickRow: { flexDirection: "row", gap: 12, marginBottom: 28 },
   quickCard: { borderRadius: 20 },
   quickInner: { alignItems: "center", paddingVertical: 18, paddingHorizontal: 8, gap: 10 },
-  // The glow is small and soft (user request, 2026-11-05: round the pastel
-  // orbs the usual one read too big), the same size in both themes; how strong
-  // it is, is the theme's (ORB_PASTEL_GLOW; dark had a bigger one, 10pt and
-  // 5pt down, till 2026-12-08).
-  quickOrbGlow: { width: 56, height: 56, borderRadius: 28, shadowOffset: { width: 0, height: 3 }, shadowRadius: 6 },
-  quickOrb: { width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center", borderWidth: 1 },
   quickLabel: { fontFamily: FontFamily.regular, fontSize: 14, color: TS, textAlign: "center", lineHeight: 18 },
   sectionTitle: { fontFamily: FontFamily.bold, fontSize: 18, color: TP, marginBottom: 12 },
   weekRow:             { flexDirection: "row", gap: 12, marginBottom: 28 },

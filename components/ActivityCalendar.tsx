@@ -1,7 +1,7 @@
 import React, { useMemo } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
-import { APP_LIGHT, APP_DARK, FontFamily, ACCT, NEU_BG, NEU_BG_DARK } from "../constants/theme";
+import { APP_LIGHT, APP_DARK, FontFamily, NEU_BG, NEU_BG_DARK, ACCT } from "../constants/theme";
 import NeuCard from "./NeuCard";
 import BounceButton from "./BounceButton";
 import type { CompletedWorkout, SavedProgram } from "../constants/programs";

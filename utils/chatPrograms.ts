@@ -83,8 +83,9 @@ export function programAttachmentOf(raw: unknown): ProgramAttachment | undefined
   };
 }
 
-/** What Decline asks on a program sent to me in a chat: the sender sees it
- *  turned down, as Remove on my Programs page does to one I haven't taken. */
+/** What Decline asks on a program sent to me (a chat's card, View Program,
+ *  and the Programs pages' cards: utils/removeShare.ts removeReceivedWords):
+ *  the sender sees it turned down. */
 export function declineWords(programName: string, sender: string): { title: string; body: string } {
   return {
     title: "Decline Program",

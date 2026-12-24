@@ -12,6 +12,12 @@
 //   * the rows a send writes for what the send sheet picked: every client, a
 //     group (everyone in it, tagged with it), clients one by one (straight to
 //     them, even when a group picked has them), everyone once.
+//   * the Programs page's search and filter: a name typed keeps the programs
+//     whose names hold it (any case, no accents, either apostrophe); a client
+//     picked keeps everything between us, either way, and each client's count
+//     is what picking them shows;
+//   * TO REVIEW's own search: each word typed is in who asked or in the
+//     program's name.
 //
 // And a gym user's Trainer tab:
 //
@@ -31,12 +37,15 @@ import {
   reviewTargets,
   firstName,
   fromLine,
+  filterTrainerPage,
   fromTrainerLists,
   groupMemberOrder,
   gymTileCounts,
   isReturnedDismissed,
   myTrainersBadge,
+  nameMatches,
   programsSummary,
+  programsWithCount,
   receivedReviews,
   returnedKeyOf,
   reviewStage,
@@ -47,6 +56,7 @@ import {
   sentToSummary,
   shareEntriesFor,
   sortByFavourite,
+  textsMatch,
   trainerProgramLists,
   trainerReceivedLists,
   type RecipientChoice,
@@ -242,6 +252,94 @@ eq(myTrainersBadge({ jordan: 2, casey: 1, sam: 5 }, ["jordan", "casey", "sam"], 
   "pill: someone connected who isn't a trainer counts too (they're on My Trainers)");
 eq(myTrainersBadge({ casey: 1 }, ["casey", "casey"], null, 0), 1, "pill: a trainer listed twice counts once");
 eq(myTrainersBadge({}, [], null, 0), 0, "pill: nothing waiting");
+
+// ─── A program page's search (components/PageSearch.tsx) ─────────────────────
+eq(nameMatches("Push Pull Legs", ""), true, "search: nothing typed, every program shows");
+eq(nameMatches("Push Pull Legs", "   "), true, "search: only spaces typed is nothing typed");
+eq(nameMatches("Push Pull Legs", "pull"), true, "search: any case, anywhere in the name");
+eq(nameMatches("Push Pull Legs", "  LEGS "), true, "search: the spaces round what's typed don't count");
+eq(nameMatches("Rückentag", "ruck"), true, "search: accents don't count, in the name");
+eq(nameMatches("Ruckentag", "rück"), true, "search: or in what's typed");
+eq(nameMatches("Push Pull Legs", "upper"), false, "search: a name without it doesn't show");
+eq(nameMatches("Sam’s Plan", "sam's"), true, "search: a curly apostrophe in the name is the straight one typed");
+eq(nameMatches("Sam's Plan", "sam’s"), true, "search: and the other way round");
+
+// TO REVIEW's search (user decision, 2026-12-24): one field for who asked and
+// the program, each word typed in either.
+{
+  const sams = ["Sam's Comeback Plan", "Sam Carter"];
+  eq(textsMatch(sams, ""), true, "section search: nothing typed, every review shows");
+  eq(textsMatch(sams, "   "), true, "section search: only spaces typed is nothing typed");
+  eq(textsMatch(sams, "carter"), true, "section search: the person's name alone");
+  eq(textsMatch(sams, "comeback"), true, "section search: the program's name alone");
+  eq(textsMatch(sams, "  Carter   COMEBACK "), true, "section search: a word from each, any case, any order");
+  eq(textsMatch(sams, "carter ash"), false, "section search: every word typed has to be there");
+  eq(textsMatch(sams, "sam’s"), true, "section search: either apostrophe");
+  eq(textsMatch(["Rückentag", "Zoë Lane"], "zoe ruck"), true, "section search: accents don't count");
+  eq(textsMatch([undefined, null, "Push Pull"], "push"), true, "section search: a name not known is left out");
+  eq(textsMatch([undefined, null], "push"), false, "section search: nothing known, nothing typed matches");
+}
+
+// ─── The trainer's Programs page's filter (components/trainer/ProgramFilter.tsx) ─
+{
+  const at = "2026-12-01T00:00:00.000Z";
+  const sp = (id: string, programName: string, extra: Partial<SharedProgram> = {}): SharedProgram =>
+    ({ id, clientId: "me", programId: `p_${id}`, programName, sentAtISO: at, ...extra });
+  const rq = (id: string, programName: string, extra: Partial<SentProgram> = {}): SentProgram =>
+    ({ id, programId: `p_${id}`, programName, sentAtISO: at, status: "sent", ...extra });
+  // Sam is a client; Casey is a client who's a trainer too (TRAINER), so
+  // things go both ways with them; Jordan is a trainer coaching me.
+  const sends = sendBatches([
+    { ...sp("s1", "Summer Shred"), clientId: "sam" },
+    { ...sp("s2", "Summer Shred"), clientId: "ash" },
+    { ...sp("s3", "5x5 Beginner", { sentAtISO: "2026-12-02T00:00:00.000Z" }), clientId: "ash" },
+    // Through a group: Sam got it with everyone else in it.
+    { ...sp("s4", "Group Strength", { sentAtISO: "2026-12-03T00:00:00.000Z", groupId: "g1" }), clientId: "sam" },
+    { ...sp("s5", "Group Strength", { sentAtISO: "2026-12-03T00:00:00.000Z", groupId: "g1" }), clientId: "stranger" },
+  ]);
+  const lists = {
+    toAccept: [
+      { kind: "program" as const, share: sp("a1", "Casey's Split", { receivedFromCoachId: "casey" }) },
+      { kind: "review" as const, review: rq("a2", "My Hybrid Plan", { status: "returned", recipientId: "jordan" }) },
+    ],
+    toReview: [rq("v1", "Sam's Comeback", { senderId: "sam" }), rq("v2", "Ash's Plan", { senderId: "ash" })],
+    added: [sp("d1", "Upper Lower", { receivedFromCoachId: "jordan", acceptedAtISO: at })],
+    reviewed: [rq("v3", "Sam's Old Plan", { senderId: "sam", status: "returned" })],
+    sentForReview: [
+      rq("q1", "Marathon Prep", { recipientId: "casey" }),
+      // To a group I'm in: no one person has it.
+      rq("q2", "Group Ask", { recipientId: "casey", groupId: "g2" }),
+    ],
+    batches: sends,
+  };
+  const ids = (l: ReturnType<typeof filterTrainerPage>) => ({
+    toAccept: l.toAccept.map(i => (i.kind === "program" ? i.share.id : i.review.id)),
+    toReview: l.toReview.map(r => r.id),
+    added: l.added.map(s => s.id),
+    reviewed: l.reviewed.map(r => r.id),
+    sentForReview: l.sentForReview.map(r => r.id),
+    batches: l.batches.map(b => b.programName),
+  });
+  eq(ids(filterTrainerPage(lists, { personId: null, query: "" })), ids(lists), "filter: nothing picked or typed keeps everything");
+  eq(ids(filterTrainerPage(lists, { personId: "sam", query: "" })),
+    { toAccept: [], toReview: ["v1"], added: [], reviewed: ["v3"], sentForReview: [], batches: ["Group Strength", "Summer Shred"] },
+    "filter: a client keeps what I sent them (alone or through a group) and theirs sent to me for review, nothing else");
+  eq(ids(filterTrainerPage(lists, { personId: "casey", query: "" })),
+    { toAccept: ["a1"], toReview: [], added: [], reviewed: [], sentForReview: ["q1"], batches: [] },
+    "filter: a client who's a trainer too, what they sent me and my request to them; a request to a group isn't theirs");
+  eq(ids(filterTrainerPage(lists, { personId: "sam", query: "shred" })),
+    { toAccept: [], toReview: [], added: [], reviewed: [], sentForReview: [], batches: ["Summer Shred"] },
+    "filter: a client and a name keep what both do");
+  eq(ids(filterTrainerPage(lists, { personId: null, query: "plan" })),
+    { toAccept: ["a2"], toReview: ["v2"], added: [], reviewed: ["v3"], sentForReview: [], batches: [] },
+    "filter: a name alone, every list by the program's name");
+  eq(ids(filterTrainerPage(lists, { personId: "nobody", query: "" })),
+    { toAccept: [], toReview: [], added: [], reviewed: [], sentForReview: [], batches: [] },
+    "filter: someone with nothing on the page keeps nothing");
+  eq([programsWithCount(lists, "sam"), programsWithCount(lists, "ash"), programsWithCount(lists, "casey"), programsWithCount(lists, "nobody")],
+    [4, 3, 2, 0], "filter: each client's count in the list is what picking them shows");
+  eq(lists.toReview.map(r => r.id), ["v1", "v2"], "filter: the lists it was given are left alone");
+}
 
 // ─── A group's programs (its Programs page and the tile on its page) ─────────
 {

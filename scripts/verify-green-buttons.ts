@@ -56,8 +56,9 @@ const filesWith = (has: RegExp) =>
 {
   ok(sources.length > 100, "the app's screens and components were read");
   eq(filesWith(/pillGlow\(ACCT\b/), [], "no pill is drawn by hand in the plain green: GlassButton `brand`, or SheetPill `primary`");
-  // The week filter is a filter, green while a week's picked, as a picked chip is.
-  eq(filesWith(/tint=\{[^}]*\bACCT\b/), ["components/journal/WeekFilter.tsx"], "nor a glass one: the green tint is a filter's alone");
+  // The week filter is a filter, green while a week's picked, as a picked chip is;
+  // the AI chat's mic is green glass while it listens, on as a switch is.
+  eq(filesWith(/tint=\{[^}]*\bACCT\b/), ["components/MicButton.tsx", "components/journal/WeekFilter.tsx"], "nor a glass one: the green tint is a filter's, and the listening mic's, alone");
   eq(filesWith(/greenButton\(isDark\)\.colors|GREEN_BUTTON/), ["components/GlassButton.tsx"], "the two colours are drawn in one place");
   ok(/variant === "primary"[\s\S]{0,900}<GlassButton\s+brand\b/.test(read("components/SheetPill.tsx")), "a sheet's main button is the same one");
 }
@@ -108,14 +109,25 @@ const filesWith = (has: RegExp) =>
   // Each of these sits in something that fades by its opacity.
   const FADING: [string, RegExp, string][] = [
     ["components/AchievementCard.tsx", /<GlassButton[^<]*?accessibilityLabel="View the workout/, "Home's achievement card, which opens with a fade"],
-    ["components/trainer/ProgramRow.tsx", /\{accept \? \(\s*<GlassButton[^<]*/, "a program row's buttons, which open with a fade"],
     ["components/tour/TourPractice.tsx", /<GlassButton[^<]*/, "the app tour's steps"],
-    ["components/trainer/ProgramMessageCard.tsx", /const GREEN = \{[^}]*/, "a chat's messages"],
   ];
   for (const [file, where, what] of FADING) {
     const button = where.exec(read(file))?.[0] ?? "";
     ok(/\bbrand\b/.test(button) && /\bflat\b/.test(button), `no glass on the green button in ${what} (\`flat\`)`);
   }
+  // A program sent in a chat: its Accept and Review the green glass (user
+  // request, 2026-12-23), so its bubble never dims it under a finger.
+  const card = read("components/trainer/ProgramMessageCard.tsx");
+  const green = /const GREEN = \{[^}]*/.exec(card)?.[0] ?? "";
+  ok(/\bbrand\b/.test(green) && !/\bflat\b/.test(green), "a chat's program card's green is glass, not `flat`");
+  ok(/pressed && msg\.attachment\?\.kind !== "program"/.test(read("components/trainer/ChatBubble.tsx")),
+    "a chat's program card isn't dimmed under a finger, its buttons being glass (ChatBubble)");
+  // A program row's buttons are glass, its Accept the green glass (user
+  // request, 2026-12-23), so the row opens by its height alone, never a fade.
+  const row = read("components/trainer/ProgramRow.tsx");
+  const reveal = /<ExpandReveal\b[^>]*>/.exec(row)?.[0] ?? "";
+  ok(reveal !== "" && !/\bfade=/.test(reveal), "a program row opens with no fade, its buttons being glass (ProgramRow's ExpandReveal)");
+  ok(/\{accept \? \(\s*<GlassButton\s+brand\s+pill/.test(row) && !/\{accept \? \(\s*<GlassButton[^<]*\bflat\b/.test(row), "a program row's Accept is green glass, not `flat`");
 
   // Skip on a rest is glass, as −15s and +15s beside it are, so the workout bar fades what's round it, never
   // the section it's in, and it comes and goes by itself.

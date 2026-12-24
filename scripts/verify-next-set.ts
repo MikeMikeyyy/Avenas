@@ -5,7 +5,7 @@
 // Run:  npx tsx scripts/verify-next-set.ts
 // Exits non-zero (throws) if any assertion fails.
 
-import { nextSetOf, pendingSetsInOrder } from "../utils/nextSet";
+import { nextSetOf, pendingSetsInOrder, restBackAfterUntick } from "../utils/nextSet";
 import { buildLiveActivityQueue } from "../utils/liveActivity";
 
 let passed = 0;
@@ -223,6 +223,28 @@ eq(
   eq(queue.map(q => q.setDone), [[false, false], [false, false], [false, false], [true, false]],
     "lock screen dots: ...and the working sets stay open through the warmups");
   eq(log.A.warmup.map(s => s.done), [false, false], "lock screen dots: the warmups in the log are left alone");
+}
+
+{
+  // An untick that takes a session out of every set done gives back the rest
+  // the last tick took away (user report, 2026-12-23): a double tap on the
+  // lock screen at the second last set ticked the last one too, said All sets
+  // done and threw the rest away, and unticking it left no rest.
+  const exs = [{ id: "A", restSeconds: 90 }, { id: "B", restSeconds: 120 }];
+  const all = { A: ex([t(1000), t(2000)]), B: ex([t(10_000), t(11_000)]) };
+  const back = { A: ex([t(1000), t(2000)]), B: ex([t(10_000), o()]) };
+  eq(restBackAfterUntick(exs, all, back, 12_000), { endMs: 130_000, totalSec: 120 },
+    "rest back: unticking the last set brings back the rest of the set ticked before it, from when it was ticked");
+  eq(restBackAfterUntick(exs, all, back, 129_500), null, "rest back: ...none once it has run out");
+  const notAll = { A: ex([t(1000), t(2000)]), B: ex([t(10_000), t(11_000), o()]) };
+  const notAllBack = { A: ex([t(1000), t(2000)]), B: ex([t(10_000), o(), o()]) };
+  eq(restBackAfterUntick(exs, notAll, notAllBack, 12_000), null, "rest back: an untick mid-session leaves the rest alone");
+  const ssExs = [{ id: "A", restSeconds: 90, supersetId: "s" }, { id: "B", restSeconds: 90, supersetId: "s" }];
+  const ssAll = { A: ex([t(1000)]), B: ex([t(2000)]) };
+  eq(restBackAfterUntick(ssExs, ssAll, { A: ex([t(1000)]), B: ex([o()]) }, 3000), null,
+    "rest back: a superset's set with its partner still to do rests none, so none comes back");
+  eq(restBackAfterUntick(exs, { A: ex([t(), t()]) }, { A: ex([t(), o()]) }, 3000), null,
+    "rest back: a set ticked with no time gives no rest back");
 }
 
 if (failures.length > 0) {

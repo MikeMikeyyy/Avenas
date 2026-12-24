@@ -80,7 +80,7 @@ export function FocusNavButtons({ isFirst, isLast, onPrev, onNext, end, isDark }
   const t = isDark ? APP_DARK : APP_LIGHT;
   return (
     <>
-      <GlassButton
+      <GlassButton repeat
         onPress={onPrev}
         disabled={isFirst}
         size={FOCUS_NAV_BTN}
@@ -90,7 +90,7 @@ export function FocusNavButtons({ isFirst, isLast, onPrev, onNext, end, isDark }
         <Ionicons name="chevron-back" size={22} color={t.tp} />
       </GlassButton>
       {isLast ? end : (
-        <GlassButton brand onPress={onNext} size={FOCUS_NAV_BTN} accessibilityLabel="Next exercise">
+        <GlassButton repeat brand onPress={onNext} size={FOCUS_NAV_BTN} accessibilityLabel="Next exercise">
           <Ionicons name="chevron-forward" size={22} color={ON_FILL} />
         </GlassButton>
       )}

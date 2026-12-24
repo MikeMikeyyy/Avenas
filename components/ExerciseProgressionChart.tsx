@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+import { View, Text, StyleSheet } from "react-native";
+import { TouchableOpacity } from "./Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
@@ -306,7 +307,7 @@ export default function ExerciseProgressionChart({
         {/* The tabs: an iOS-style segmented control with a sliding thumb,
             the same control as VolumeBarChart's metric row so the two charts
             feel consistent. */}
-        <SegmentedControl<ExerciseMetricKey>
+        <SegmentedControl<ExerciseMetricKey> glass
           options={assisted ? ASSISTED_METRIC_OPTIONS : EXERCISE_METRIC_OPTIONS}
           value={metric}
           onChange={onMetricChange}

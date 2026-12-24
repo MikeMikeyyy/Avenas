@@ -45,6 +45,7 @@ import {
   computeWorkoutTonnage, currentScopeProgram, workoutBelongsToProgram,
 } from "./progressStats";
 import { programRunViews, sameRun, type ProgramRunView, type RunRef } from "./programRuns";
+import { sameProgram, timeLabel } from "./programCopies";
 import { placeSessions, placingOccurrences } from "./sessionTrack";
 import { ordinal } from "./workoutSummary";
 
@@ -149,13 +150,51 @@ export function compareReadiness(
   };
 }
 
-/** A run's name: the program's, with which run when it's had more than one
- *  ("Push Pull Legs, 1st run"); the one it's on now goes by the name alone. */
-export function runName(view: ProgramRunView): string {
-  const base = view.program.name;
-  if (view.ref.run === "earlier") return `${base}, earlier run`;
-  if (view.ref.run === "latest" && !view.finished) return base;
-  return view.number !== null ? `${base}, ${ordinal(view.number)} run` : base;
+/** Which time through its program each run is, and which runs are of one
+ *  program (runTimes). */
+export type RunTimes = {
+  /** From 1. */
+  of: (view: ProgramRunView) => number;
+  /** The same program, or a copy of it (utils/programCopies.ts sameProgram). */
+  same: (a: ProgramRunView, b: ProgramRunView) => boolean;
+};
+
+/**
+ * Which time through its program each run is, counted as My Programs counts a
+ * copy (utils/programCopies.ts timeThrough): one more than the times it was
+ * finished before, as a run of the same program (an earlier run included) or
+ * as another copy of it, a run going on or shelved after them all. Two copies
+ * of one program (joined again on a Board, accepted again) were two runs of
+ * one name, both "Block" in the sheet; and a program's own runs said "1st
+ * run" where My Programs said "2nd time" (found in bug testing, 2026-12-23).
+ * `uid`: whose programs these are.
+ */
+export function runTimes(programs: readonly SavedProgram[], history: readonly CompletedWorkout[], uid: string | null): RunTimes {
+  const all = programs.flatMap((p, i) => programRunViews(p, history).map((v, j) => ({ p, v, i, j })));
+  const sameAs = (a: SavedProgram, b: SavedProgram) => a.id === b.id || sameProgram(a, b, uid);
+  return {
+    of: view => {
+      const me = all.find(x => sameRun(x.v.ref, view.ref));
+      if (!me) return 1;
+      const end = me.v.finished ? me.v.endYMD ?? "" : null;
+      let time = 1;
+      for (const x of all) {
+        if (x === me || !x.v.finished || !sameAs(x.p, me.p)) continue;
+        const day = x.v.endYMD ?? "";
+        // Finished on the same day: the one before it in the list came first.
+        if (end === null || day < end || (day === end && (x.i < me.i || (x.i === me.i && x.j < me.j)))) time += 1;
+      }
+      return time;
+    },
+    same: (a, b) => sameAs(a.program, b.program),
+  };
+}
+
+/** A run's name: the program's, with which time through it is from the second
+ *  on ("Push Pull Legs, 2nd time"), as My Programs' card says it. */
+export function runName(view: ProgramRunView, times: RunTimes): string {
+  const time = timeLabel(times.of(view));
+  return time ? `${view.program.name}, ${time}` : view.program.name;
 }
 
 /** "26 Jul", or "3 May 2025" when it isn't this year. */
@@ -256,18 +295,16 @@ export function spanDays(
 }
 
 /** A run as a sentence names it: "the current Push Pull Legs program", "the
- *  1st run of Upper Lower", "an earlier run of Upper Lower", or its name. A run
- *  of the program `other` is a run of goes by "its": "its 1st run". */
-function runPhrase(view: ProgramRunView, other?: ProgramRunView): string {
+ *  2nd time through Upper Lower", or its name. Set beside `other`, a run of
+ *  the same program (or a copy of it) goes by "its": "its 1st time through". */
+function runPhrase(view: ProgramRunView, times: RunTimes, other?: ProgramRunView): string {
   const name = view.program.name.trim();
   if (view.ref.run === "latest" && !view.finished && view.program.status === "active") {
     return `the current ${/\bprogram(me)?$/i.test(name) ? name : `${name} program`}`;
   }
-  const own = other?.program.id === view.program.id;
-  if (view.ref.run === "earlier") return own ? "its earlier run" : `an earlier run of ${name}`;
-  if (view.ref.run === "latest" && !view.finished) return name;
-  if (view.number === null) return name;
-  return own ? `its ${ordinal(view.number)} run` : `the ${ordinal(view.number)} run of ${name}`;
+  const time = times.of(view);
+  if (other && times.same(view, other)) return `its ${ordinal(time)} time through`;
+  return time > 1 ? `the ${ordinal(time)} time through ${name}` : name;
 }
 
 /**
@@ -277,7 +314,7 @@ function runPhrase(view: ProgramRunView, other?: ProgramRunView): string {
  * and which run it is; a side read to its end says "all", one still going "so
  * far".
  */
-export function spanCaption(green: ProgramRunView, blue: ProgramRunView, span: CompareSpan, todayYMD: string): string {
+export function spanCaption(green: ProgramRunView, blue: ProgramRunView, span: CompareSpan, todayYMD: string, times: RunTimes): string {
   const days = spanDays(green, blue, span, todayYMD);
   const part = (view: ProgramRunView, read: number, phrase: string) => {
     const n = weekOfDay(read);
@@ -288,8 +325,8 @@ export function spanCaption(green: ProgramRunView, blue: ProgramRunView, span: C
     }
     return `the first ${n === 1 ? "week" : `${n} weeks`} of ${phrase}`;
   };
-  const lead = part(green, days.green, runPhrase(green)).replace(/^the first/, "first").replace(/^the one/, "one");
-  return `${lead.charAt(0).toUpperCase()}${lead.slice(1)}, against ${part(blue, days.blue, runPhrase(blue, green))}`;
+  const lead = part(green, days.green, runPhrase(green, times)).replace(/^the first/, "first").replace(/^the one/, "one");
+  return `${lead.charAt(0).toUpperCase()}${lead.slice(1)}, against ${part(blue, days.blue, runPhrase(blue, times, green))}`;
 }
 
 /** `view`'s sessions in its first `days` program days, oldest first. */

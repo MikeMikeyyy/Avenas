@@ -12,7 +12,11 @@
 // have any number of drop sets, anywhere after a straight set (user request,
 // 2026-11-27): the builder adds them one a tap, and a tap on a set's number
 // goes 1 → W → D → 1 (kindAfterTap), the builder's 1 → W → F → D → 1, F a set
-// the program says to take to failure (badgeAfterTap; 2026-12-09, below).
+// the program says to take to failure (badgeAfterTap; 2026-12-09, below). In
+// the exercise sheet every page's numbers tap that way again (user request,
+// 2026-12-23: "I want to add that back", after adding a warm-up, removing the
+// set that had been one and typing its numbers in again): tapKindAt, and on
+// the Workout tab, whose warm-ups come first, tabKindTap.
 //
 // A drop set is a working set with a mark, never a kind of its own
 // (CompletedSet.drop): about 30 files ask whether a set is a working set, and
@@ -193,8 +197,9 @@ export function kindOf(s: Pick<CompletedSet, "type" | "drop">): RowKind {
  * What a tap on set `idx`'s number makes it (user request, 2026-11-27: "click
  * the set number similar to it going to warm up where if we click again it
  * will go to the drop set"): a numbered set a warm-up, a warm-up a drop set,
- * a drop set a numbered set again, 1 → W → D → 1. The same in Log Workout and
- * the Journal's workout page; the builder's has a set to failure before the
+ * a drop set a numbered set again, 1 → W → D → 1. The same in every exercise
+ * sheet and on a logged workout's card (tapKindAt, which keeps an exercise's
+ * last straight set); the builder's has a set to failure before the
  * drop set, 1 → W → F → D → 1 (badgeAfterTap). A drop set only where one fits
  * (dropFitsAt), so the top set goes W → 1. Otherwise a warm-up goes back to a
  * numbered set, as it always did.
@@ -214,6 +219,148 @@ export function kindAfterTap(
  *  a timed hold, and only after a straight set, the one it drops from. */
 function dropFitsAt(sets: readonly Pick<CompletedSet, "type" | "drop">[], idx: number, opts: { drops: boolean; hold: boolean }): boolean {
   return opts.drops && !opts.hold && sets.slice(0, idx).some(x => kindOf(x) === "working");
+}
+
+/** What a tap on a set's number in the exercise sheet does (components/
+ *  ExerciseSheet.tsx): the kind it makes it, and whether its row stays where
+ *  it is. It does everywhere but on the Workout tab, where a set made a
+ *  warm-up goes up among the warm-ups and one made a working set again goes
+ *  back down among the working sets (tabKindTap). */
+export type KindTap = { to: RowKind; stays: boolean };
+
+type Kinded = Pick<CompletedSet, "type" | "drop">;
+type TapOpts = { drops: boolean; hold: boolean };
+
+/**
+ * What a tap on set `idx`'s number makes it where it stands (kindAfterTap),
+ * or null where it can't change it: an exercise keeps one straight set, as
+ * its − does in the sheet, and every drop set a straight set before it to drop
+ * from (user request, 2026-12-23). So the last straight set never becomes a
+ * warm-up, nor the first while a drop set after it has no other straight set
+ * before it. A drop set and a warm-up can always change.
+ */
+export function tapKindAt(sets: readonly Kinded[], idx: number, opts: TapOpts): RowKind | null {
+  if (!sets[idx]) return null;
+  const kind = kindAfterTap(sets, idx, opts);
+  return kind !== "warmup" || canStopBeingStraight(sets, idx) ? kind : null;
+}
+
+/** Whether straight set `idx` can stop being one: another is left, and no drop
+ *  set after it is left with none before it. A drop set already with none
+ *  before it (an import's) is no reason to keep it. */
+function canStopBeingStraight(sets: readonly Kinded[], idx: number): boolean {
+  if (!sets.some((s, i) => i !== idx && kindOf(s) === "working")) return false;
+  let straightBefore = sets.slice(0, idx).some(s => kindOf(s) === "working");
+  for (const s of sets.slice(idx + 1)) {
+    const kind = kindOf(s);
+    if (kind === "working") straightBefore = true;
+    else if (kind === "drop" && !straightBefore) return false;
+  }
+  return true;
+}
+
+/** What a tap on each of `sets`' numbers does where it stands (tapKindAt):
+ *  Log Workout's and a logged workout's, in their order. */
+export function kindTapsOf(sets: readonly Kinded[], opts: TapOpts): (KindTap | null)[] {
+  return sets.map((_, i) => {
+    const to = tapKindAt(sets, i, opts);
+    return to === null ? null : { to, stays: true };
+  });
+}
+
+/** `sets` with set `idx`'s number tapped, where it stands (tapKindAt,
+ *  withKind): a warm-up loses its effort, a set made a drop set or a straight
+ *  set keeps it. The same sets where the tap can't change it. */
+export function withKindTapped<S extends Pick<CompletedSet, "type" | "drop" | "rpe" | "failure">>(sets: readonly S[], idx: number, opts: TapOpts): S[] {
+  const kind = tapKindAt(sets, idx, opts);
+  return kind === null ? [...sets] : sets.map((s, i) => (i === idx ? withKind(s, kind) : s));
+}
+
+/** A Workout tab set as a tap on its number reads and moves it: its marks,
+ *  its tick and chips, and, on a warm-up made from a working set, where it
+ *  was among them (`fromWorking`). */
+export type TabSet = Rated & { drop?: true; rpe?: number; failure?: true; fromWorking?: number };
+type TabSets<S> = { warmup: readonly S[]; working: readonly S[] };
+
+/**
+ * What a tap on a Workout tab set's number does, in its ··· sheet (user
+ * request, 2026-12-23): 1 → W → D → 1, as everywhere (tapKindAt). Its sets
+ * have their kind by the list they're in, the warm-ups first, so a straight
+ * set made a warm-up goes up to the end of the warm-ups, keeping where it was
+ * among the working sets (`fromWorking`), and its next tap takes it back there:
+ * a drop set where a straight set before that place gives it one to drop from
+ * (Drop Sets on, never on a timed hold), otherwise a straight set again. A
+ * warm-up that was always one becomes the first working set, and a drop set a
+ * straight set where it is. `stays`: its row doesn't move. Null where the tap
+ * can't change it.
+ */
+export function tabKindTap(sets: TabSets<TabSet>, type: "warmup" | "working", idx: number, opts: TapOpts): KindTap | null {
+  const tap = tabTapped(sets, type, idx, opts);
+  return tap && { to: tap.to, stays: tap.stays };
+}
+
+/** What a tap on each of a Workout tab exercise's numbers does (tabKindTap),
+ *  in its card's order: the warm-ups, then the working sets. */
+export function tabKindTapsOf(sets: TabSets<TabSet>, opts: TapOpts): (KindTap | null)[] {
+  return [
+    ...sets.warmup.map((_, i) => tabKindTap(sets, "warmup", i, opts)),
+    ...sets.working.map((_, i) => tabKindTap(sets, "working", i, opts)),
+  ];
+}
+
+/** A Workout tab exercise's sets with one's number tapped (tabKindTap): a set
+ *  made a warm-up loses its effort and its chips (asWarmUp), one made a
+ *  working set again comes back as it went. Null where the tap can't change
+ *  it. */
+export function withTabSetTapped<S extends TabSet>(
+  sets: { warmup: readonly S[]; working: readonly S[] },
+  type: "warmup" | "working",
+  idx: number,
+  opts: TapOpts,
+): { warmup: S[]; working: S[] } | null {
+  return tabTapped(sets, type, idx, opts)?.next ?? null;
+}
+
+function tabTapped<S extends TabSet>(
+  sets: TabSets<S>,
+  type: "warmup" | "working",
+  idx: number,
+  opts: TapOpts,
+): (KindTap & { next: { warmup: S[]; working: S[] } }) | null {
+  if (type === "working") {
+    const set = sets.working[idx];
+    if (!set) return null;
+    // Where it stands, the warm-ups first, as its card has them.
+    const rows: Kinded[] = [
+      ...sets.warmup.map(() => ({ type: "warmup" as const })),
+      ...sets.working.map(s => ({ type: "working" as const, drop: s.drop })),
+    ];
+    const to = tapKindAt(rows, sets.warmup.length + idx, opts);
+    if (to === null) return null;
+    if (to !== "warmup") {
+      return { to, stays: true, next: { warmup: [...sets.warmup], working: sets.working.map((s, i) => (i === idx ? withoutDrop(s) : s)) } };
+    }
+    const made = { ...withRatingAsked(asWarmUp(set), false), fromWorking: idx } as S;
+    return {
+      to, stays: idx === 0,
+      next: { warmup: [...sets.warmup, made], working: sets.working.filter((_, i) => i !== idx) },
+    };
+  }
+  const set = sets.warmup[idx];
+  if (!set) return null;
+  const from = set.fromWorking;
+  const at = typeof from === "number" && Number.isFinite(from) ? Math.min(Math.max(0, Math.round(from)), sets.working.length) : 0;
+  const drop = opts.drops && !opts.hold && sets.working.slice(0, at).some(s => !s.drop);
+  const { fromWorking: _from, ...rest } = set;
+  const back = (drop ? { ...rest, drop: true as const } : rest) as S;
+  return {
+    to: drop ? "drop" : "working",
+    stays: idx === sets.warmup.length - 1 && at === 0,
+    next: {
+      warmup: sets.warmup.filter((_, i) => i !== idx),
+      working: [...sets.working.slice(0, at), back, ...sets.working.slice(at)],
+    },
+  };
 }
 
 /** A kind as a set's tap says it'll make it: "make it a drop set". */
@@ -263,8 +410,10 @@ export function marksLine(m: { drop: number; failure: number; rpe: number }): st
 
 // ─── Programs prescribing them (phase 3) ─────────────────────────────────────
 // A program's sets carry them as targets (ProgramSet.drop, ProgramSet.rpe): the
-// builder's Target Effort and Add Drop Set in an exercise's ··· sheet and the
-// tap on a set's number, the AI builder's from prompt version 3. A session
+// builder's Target Effort in an exercise's ··· sheet and the tap on a set's
+// number (its Add Drop Set went on 2026-12-23, user request: every drop set
+// a tap on a number, which puts one anywhere), the AI builder's from prompt
+// version 3. A session
 // started from one begins with its drop sets, shows its targets, and opens
 // the effort chips by itself.
 //
@@ -332,22 +481,6 @@ export function prescribesDrop(sets: readonly Prescribed[]): boolean {
 /** How many drop sets a program's exercise prescribes. */
 export function dropSetCount(sets: readonly Prescribed[]): number {
   return sets.filter(s => isDropSet(s)).length;
-}
-
-/** `sets` with one more drop set at the end: the builder's Add Drop Set, one a
- *  tap (user request, 2026-11-27: "tap 3 times for 3 drop sets"; it was a
- *  switch for one). It takes the reps target of the drop set before it, else
- *  of the last straight set, and no effort target; its weight is the lifter's
- *  to pick. */
-export function withDropSetAdded<S extends ProgramSet>(sets: readonly S[]): S[] {
-  const from = [...sets].reverse().find(s => isDropSet(s)) ?? [...sets].reverse().find(s => kindOf(s) === "working");
-  const reps: Partial<ProgramSet> = {};
-  const repMode = from?.repMode ?? sets[sets.length - 1]?.repMode;
-  if (repMode) reps.repMode = repMode;
-  if (from?.reps) reps.reps = from.reps;
-  if (from?.repsMin) reps.repsMin = from.repsMin;
-  if (from?.repsMax) reps.repsMax = from.repsMax;
-  return [...sets, { type: "working", drop: true, ...reps } as S];
 }
 
 /** `sets` with no drop sets: an exercise made a timed hold (a hold drops no

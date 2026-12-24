@@ -23,7 +23,7 @@
 
 import { fakeSupabase, freshApp, on, warnings } from "./harness/app";
 import { CARA, CODY, COLE, GROUP, TARA, closeWorld, db, resetWorld, setupWorld } from "./harness/world";
-import { groupMark, groupUnreadNow, lastInAt, laterStamp, personMark, unreadNow, withMark } from "../utils/readMarks";
+import { groupMark, groupUnreadNow, lastInAt, laterStamp, personMark, seenUpTo, unreadNow, withMark, withMarks } from "../utils/readMarks";
 import { seenMessageId } from "../utils/chatMessages";
 import type * as GroupStore from "../utils/groupStore";
 import type * as ChatStore from "../utils/chatStore";
@@ -79,6 +79,17 @@ function rules() {
   eq(withMark({ "g:1": t(3) }, "g:1", t(3)), null, "...nor changes for the same time");
   eq(withMark({ "g:1": t(3) }, "g:1", t(4)), { "g:1": t(4) }, "...and moves forward");
   eq(withMark({}, "g:1", "never"), null, "...never to something that isn't a time");
+
+  // A program sent to me, marked as it was offered (utils/groupAlerts.ts).
+  eq(seenUpTo(t(2), t(2)), true, "seenUpTo: something stamped at the mark has been seen");
+  eq(seenUpTo(t(2), t(3)), true, "...and before it");
+  eq(seenUpTo(t(4), t(3)), false, "...never after it");
+  eq([seenUpTo(t(2), undefined), seenUpTo(undefined, t(2)), seenUpTo("never", t(2))], [false, false, false],
+    "...nor when either is missing or isn't a time");
+  eq(withMarks({ "o:a": t(3) }, { "o:a": t(2), "o:b": t(2) }), { "o:a": t(3), "o:b": t(2) },
+    "withMarks: each moves forward on its own, never back");
+  eq(withMarks({ "o:a": t(3) }, { "o:a": t(3) }), null, "...null when none is anything new");
+  eq(withMarks({ "o:a": t(3) }, {}), null, "...or there's nothing to mark");
 
   const kept = { a: 1, b: 2 };
   eq(groupUnreadNow(kept, { a: t(1), b: t(9) }, { [groupMark("a")]: t(2) }), { a: 0, b: 2 },

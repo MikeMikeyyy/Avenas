@@ -175,7 +175,7 @@ export function prRow(pr: StoryPr, isKg: boolean): SummaryRow {
 export function recordRow(r: StoryRecord, isKg: boolean): SummaryRow {
   return {
     name: r.name,
-    detail: r.kind === "oneRepMax" ? "Estimated 1RM" : "Best set",
+    detail: "Best set",
     value: recordWords(r, isKg).value,
     gain: `▲ ${formatWeight(Math.abs(r.kg - r.prevKg), isKg)}`,
     mark: "best",

@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert } from "react-native";
 
-import ProgramPickerSheet from "./ProgramPickerSheet";
+import ProgramPickerSheet, { SEND_FOR_REVIEW, SEND_PROGRAM } from "./ProgramPickerSheet";
 import { useUnit } from "../../contexts/UnitContext";
 import { fetchPeopleUnits } from "../../lib/clientTraining";
 import { unitLabel, unitOf } from "../../utils/units";
@@ -58,8 +58,10 @@ export default function GroupSendSheet({ mode, onClose, groupId, groupName, owne
     return () => { cancelled = true; };
   }, [mode, recipientKey, isKg]);
 
+  // Each runs once the picker has slid away and closed itself (its foot's
+  // Send, components/trainer/ProgramPickerSheet.tsx), so what's said after
+  // comes up over the page.
   const send = useCallback(async (program: SavedProgram) => {
-    onClose();
     if (recipientIds.length === 0) {
       Alert.alert("No one to send to", "This group has no other members yet.");
       return;
@@ -85,10 +87,9 @@ export default function GroupSendSheet({ mode, onClose, groupId, groupName, owne
     }
     await onSent();
     Alert.alert("Program Sent", `"${program.name}" was sent to ${recipientIds.length} member${recipientIds.length === 1 ? "" : "s"} of ${groupName}.`);
-  }, [onClose, recipientIds, groupId, groupName, onSent]);
+  }, [recipientIds, groupId, groupName, onSent]);
 
   const askForReview = useCallback(async (program: SavedProgram) => {
-    onClose();
     if (!ownerId) {
       Alert.alert("Group unavailable", "Reopen the group and try again.");
       return;
@@ -106,7 +107,7 @@ export default function GroupSendSheet({ mode, onClose, groupId, groupName, owne
     await onSent();
     const done = reviewSentWords(program, to);
     Alert.alert(done.title, done.body);
-  }, [onClose, ownerId, groupId, groupName, onSent]);
+  }, [ownerId, groupId, groupName, onSent]);
 
   return (
     <ProgramPickerSheet
@@ -118,6 +119,7 @@ export default function GroupSendSheet({ mode, onClose, groupId, groupName, owne
           ? ` ${otherUnitCount === 1 ? "1 member logs" : `${otherUnitCount} members log`} in ${unitLabel(isKg ? "lb" : "kg")}, and will see your weights in the unit you entered them in.`
           : ""}`}
       programs={programs}
+      sendLabel={mode === "review" ? SEND_FOR_REVIEW : SEND_PROGRAM}
       onPick={mode === "review" ? askForReview : send}
       onClose={onClose}
     />

@@ -19,7 +19,8 @@
 // used to leave this page permanently empty.
 
 import { useCallback, useState } from "react";
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Alert, StyleSheet, Text, View } from "react-native";
+import { TouchableOpacity } from "../Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -257,7 +258,7 @@ export default function MyTrainersSection({ presenceById, unreadByPerson }: {
             })}
           </View>
           {/* Quiet, at the foot: removing someone is rare, and the page's one
-              button is for adding. Grey, not bare words (RemoveModeButton). */}
+              button is for adding. Red glass, not bare words (RemoveModeButton). */}
           {!removing && shown.length > 0 ? <RemoveModeButton onPress={startRemoving} /> : null}
         </>
       )}

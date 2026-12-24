@@ -6,9 +6,14 @@
 // into the room; the button stays centred in the narrowing slot (the box's
 // edge never runs over it) and shrinks and fades. Coming back, it pops a touch
 // past its size and settles. Folded, it can't be tapped or found by VoiceOver.
+//
+// Where the buttons are glass (iOS 26), it never fades, since glass draws
+// wrongly under any opacity: it shrinks all the way to nothing instead of to
+// half and fading out (user request, 2026-12-23: a chat's buttons glass).
 
 import { type ReactNode, useEffect } from "react";
 import { StyleSheet } from "react-native";
+import { GLASS } from "./GlassButton";
 import Animated, {
   Easing, Extrapolation, interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming,
 } from "react-native-reanimated";
@@ -40,10 +45,13 @@ export default function FoldAway({ shown, size, gap, children }: {
   const foldStyle = useAnimatedStyle(() => {
     const o = open.get();
     const p = pop.get();
-    return {
-      opacity: interpolate(o, [0.4, 1], [0, 1], Extrapolation.CLAMP),
-      transform: [{ translateX: (size * o - size) / 2 }, { scale: 0.5 + 0.5 * p }],
-    };
+    const move = { translateX: (size * o - size) / 2 };
+    return GLASS
+      ? { transform: [move, { scale: p }] }
+      : {
+        opacity: interpolate(o, [0.4, 1], [0, 1], Extrapolation.CLAMP),
+        transform: [move, { scale: 0.5 + 0.5 * p }],
+      };
   });
 
   return (

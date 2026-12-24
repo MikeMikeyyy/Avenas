@@ -72,6 +72,7 @@ export default function BoardSection({ groupId, groupName, me, board: read, memb
     onView: on.view,
     onJoin: post => void on.join.press(post),
     onKeep: on.keep,
+    onDecline: on.decline,
     onMore: on.openPost,
     onPeople: on.openPeople,
     onVote: on.vote,

@@ -14,7 +14,7 @@ import NeuCard from "../NeuCard";
 import BounceButton from "../BounceButton";
 import GlassButton from "../GlassButton";
 import ActiveBadge from "../ActiveBadge";
-import { ACCT, APP_DARK, APP_LIGHT, FontFamily } from "../../constants/theme";
+import { APP_DARK, APP_LIGHT, FontFamily, ACCT } from "../../constants/theme";
 import { PILL_H_CHIP, PILL_SHADOW } from "../../constants/buttons";
 import { getCurrentWeek, type SavedProgram } from "../../constants/programs";
 import { runStartDate } from "../../utils/programHolds";

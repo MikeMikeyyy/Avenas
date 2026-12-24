@@ -15,7 +15,9 @@
 //          cancelled (then the next one posted straight after, or not), when a
 //          poll ends or ending it now, Report, Delete; on a cancelled program,
 //          I'm Not Doing This for someone on it, and Take off the board
-//   faces  who's doing a program, a line each, as the group lists its members
+//   faces  who's doing a program, a line each, as the group lists its members,
+//          and who has declined it, to whoever put it up and the group's owner
+//          and trainers (0085)
 //
 // What's being written outlives a close: swiped away by accident, a long
 // message is still there when the sheet's next opened, until it's posted.
@@ -24,8 +26,9 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View, type TextInputInstance, type TextInputProps,
+  ActivityIndicator, Alert, StyleSheet, Text, View, type TextInputInstance, type TextInputProps,
 } from "react-native";
+import { TouchableOpacity, Pressable, TextInput } from "../Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import Reanimated, { FadeIn } from "react-native-reanimated";
@@ -62,7 +65,7 @@ import { addDaysYMD, toYMD, todayYMD } from "../../utils/dates";
 import {
   BOARD_BODY_MAX, FIRST_ANSWERS, POLL_ANSWER_MAX, POLL_ANSWERS_MAX, POLL_ANSWERS_MIN, POLL_DAYS, POLL_LENGTHS, POLL_QUESTION_MAX,
   POLL_WITHIN_DAYS, POLLS_FULL_MESSAGE, POLLS_FULL_TITLE, PROGRAM_QUESTION, answersIn, answersOf, boardSays, bylineOf, earliestGroupStart, endsOnLabel, facesOf, goesLine,
-  groupStartFor, isPostGone, peopleTitle, pinsByItself, pollEndLine, pollEndOf, pollReady, postActions, programRoom, programStage, programsIn,
+  declinedLine, groupStartFor, isPostGone, peopleTitle, pinFree, pinRowSub, pinsByItself, pollEndLine, pollEndOf, pollReady, postActions, programRoom, programStage, programsIn,
   startButton, withAnswer, withPrograms, withoutAnswer, withoutBox,
   type AnswerBox, type BoardMe, type BoardPost, type PostAction,
 } from "../../utils/groupBoard";
@@ -199,11 +202,13 @@ function Row({ icon, title, sub, end, onPress, label }: {
 }
 
 /** A line of a form that's on or off; a tap anywhere on it turns it. */
-function SwitchRow({ icon, title, sub, value, onChange }: {
+function SwitchRow({ icon, title, sub, value, disabled = false, onChange }: {
   icon: (color: string) => ReactNode;
   title: string;
   sub: string;
   value: boolean;
+  /** Off, and staying so: `sub` says why. */
+  disabled?: boolean;
   onChange: (next: boolean) => void;
 }) {
   const { isDark } = useTheme();
@@ -212,17 +217,18 @@ function SwitchRow({ icon, title, sub, value, onChange }: {
   return (
     <Pressable
       onPress={() => turn(!value)}
+      disabled={disabled}
       style={[styles.row, { borderTopColor: t.sheetLine }]}
       accessibilityRole="switch"
-      accessibilityState={{ checked: value }}
+      accessibilityState={{ checked: value, disabled }}
       accessibilityLabel={`${title}. ${sub}`}
     >
-      <View style={styles.rowIcon}>{icon(t.icon)}</View>
+      <View style={styles.rowIcon}>{icon(disabled ? t.ts : t.icon)}</View>
       <View style={styles.rowText}>
-        <Text style={[styles.rowTitle, { color: t.tp }]}>{title}</Text>
+        <Text style={[styles.rowTitle, { color: disabled ? t.ts : t.tp }]}>{title}</Text>
         <Text style={[styles.rowSub, { color: t.ts }]}>{sub}</Text>
       </View>
-      <AppSwitch value={value} onValueChange={turn} />
+      <AppSwitch value={value} onValueChange={turn} disabled={disabled} />
     </Pressable>
   );
 }
@@ -511,7 +517,9 @@ export default function BoardSheet({ open, onClose, groupId, groupName, me, memb
     if (post && isPostGone(e)) onGone(post.id);
   };
 
-  const pin = draft.pin ?? pinsByItself(draft.program !== null, pinned, today);
+  /** Over someone else's pinned post, only the group's owner pins (0085). */
+  const canPin = pinFree(me, pinned);
+  const pin = canPin && (draft.pin ?? pinsByItself(draft.program !== null, pinned, today));
   const endsOn = poll.endsOn === undefined ? addDaysYMD(today, POLL_DAYS) : poll.endsOn;
   const pollSays = pollReady(poll.question, poll.answers);
   const room = programRoom(poll.answers);
@@ -681,8 +689,9 @@ export default function BoardSheet({ open, onClose, groupId, groupName, me, memb
                 <SwitchRow
                   icon={c => <PinIcon size={19} color={c} />}
                   title="Pin to the Top"
-                  sub={pin && pinned ? "In place of what's pinned now" : "Stays first until you pin another"}
+                  sub={pinRowSub(me, pinned, pin)}
                   value={pin}
+                  disabled={!canPin}
                   onChange={next => setDraft(d => ({ ...d, pin: next }))}
                 />
                 <SwitchRow
@@ -858,29 +867,43 @@ export default function BoardSheet({ open, onClose, groupId, groupName, me, memb
               <Text style={[styles.menuTitle, { color: t.tp }]}>{post.poll ? "Poll" : post.program?.name ?? "Message"}</Text>
               <Text style={[styles.sub, { color: t.ts }]}>{bylineOf(post, me.uid, now)}</Text>
             </View>
-            <View style={styles.pills}>{postActions(post, me, now).map(a => pills[a]())}</View>
+            <View style={styles.pills}>{postActions(post, me, now, pinned).map(a => pills[a]())}</View>
           </Reanimated.View>
         );
       }
 
-      case "people":
+      case "people": {
         if (!post?.program) return null;
+        const person = (m: GroupMember, i: number) => {
+          const badge = m.id === me.uid ? `YOU · ${ROLE_LABEL[m.role]}` : ROLE_LABEL[m.role];
+          return (
+            <PersonRow
+              key={m.id} person={m} first={i === 0} onSheet accessibilityLabel={`${m.name}, ${badge.toLowerCase()}`}
+              tags={[{ label: badge, fill: `${roleColor(m.role)}22`, ink: roleTextColor(m.role, isDark) }]}
+            />
+          );
+        };
+        const joined = facesOf(post.program.joined, members);
+        // Everyone's to whoever may see them (declinedLine), my own alone
+        // to anyone else, which the card's Declined says already.
+        const declined = declinedLine(post, me) ? facesOf(post.program.declined ?? [], members) : [];
         return (
           <Reanimated.View entering={fade}>
             <Header title={peopleTitle(programStage(post.program, today))} sub={post.program.name} />
             <View style={styles.people}>
-              {facesOf(post.program.joined, members).map((m, i) => {
-                const badge = m.id === me.uid ? `YOU · ${ROLE_LABEL[m.role]}` : ROLE_LABEL[m.role];
-                return (
-                  <PersonRow
-                    key={m.id} person={m} first={i === 0} onSheet accessibilityLabel={`${m.name}, ${badge.toLowerCase()}`}
-                    tags={[{ label: badge, fill: `${roleColor(m.role)}22`, ink: roleTextColor(m.role, isDark) }]}
-                  />
-                );
-              })}
+              {joined.length > 0 ? joined.map(person) : (
+                <Text style={[styles.nobody, { color: t.ts }]}>{"Nobody's joined it yet."}</Text>
+              )}
             </View>
+            {declined.length > 0 ? (
+              <>
+                <Text style={[styles.section, { color: t.ts }]}>DECLINED</Text>
+                <View style={styles.people}>{declined.map(person)}</View>
+              </>
+            ) : null}
           </Reanimated.View>
         );
+      }
 
       case "edit":
         if (!post) return null;
@@ -992,6 +1015,9 @@ const styles = StyleSheet.create({
   menuTitle: { fontFamily: FontFamily.bold, fontSize: 18, textAlign: "center" },
   // A line's own 12 with it: the faces line up with the title.
   people: { paddingHorizontal: 12 },
+  nobody: { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 20, paddingHorizontal: 12, paddingVertical: 8 },
+  // As the send sheets' (RecipientPickerSheet).
+  section: { fontFamily: FontFamily.semibold, fontSize: 12, letterSpacing: 1.2, paddingHorizontal: 24, marginTop: 18, marginBottom: 8 },
   pills: { paddingHorizontal: 20, paddingTop: 10, gap: 12 },
 
   form: { paddingHorizontal: 20, gap: FORM_GAP },

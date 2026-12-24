@@ -15,7 +15,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getJSON, inTurn, readList, removeKey, setJSON, writeList } from "./storage";
 import { forgetSnapshots, isPageSnapshotKey } from "./pageSnapshot";
 import { formatStoredDate } from "./dates";
-import { forkChangedDayIds, normalizeDayIds } from "./programDays";
+import { forkChangedDayIds, matchDayIds, normalizeDayIds } from "./programDays";
 import { marksAfterEdit } from "./skippedDates";
 import { copiesOf, copyFor, copyInUse, gaveUp, isFinished } from "./programCopies";
 import { sentTotalWeeks } from "./programLifecycle";
@@ -578,6 +578,11 @@ async function appToday(programs: readonly SavedProgram[]): Promise<string> {
   return getEffectiveToday(programs.find(p => p.status === "active") ?? null, logged);
 }
 
+/** The day ids a program keeps as it takes `snap`, another version of itself
+ *  (an update, a re-send, a review's changes): each day the id it has here,
+ *  matched by the ids the two share wherever the day has moved
+ *  (programDays.ts matchDayIds), then split where a day became another
+ *  (forkChangedDayIds), as the builder's own edit is. */
 function mergedDayIds(local: SavedProgram, snap: SavedProgram): string[] {
   return forkChangedDayIds(
     {
@@ -587,7 +592,7 @@ function mergedDayIds(local: SavedProgram, snap: SavedProgram): string[] {
     },
     {
       cyclePattern: snap.cyclePattern,
-      dayIds: normalizeDayIds(local.dayIds, snap.cyclePattern.length),
+      dayIds: matchDayIds(local, snap),
       workouts: snap.workouts ?? {},
     },
   );

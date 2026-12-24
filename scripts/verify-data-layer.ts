@@ -24,10 +24,11 @@ import {
   finishedSessionPrev,
   finishedSessionPrevSets,
   prevFromName,
+  sessionShownOn,
   type PrevSource,
 } from "../utils/workout";
 import { exerciseKey } from "../utils/exerciseNames";
-import { parseStoredDate, formatStoredDate, todayYMD, sessionTimeRange, sessionTimes, sessionWhen, fmtAgo, fmtDayDate } from "../utils/dates";
+import { addDaysYMD, parseStoredDate, formatStoredDate, todayYMD, sessionTimeRange, sessionTimes, sessionWhen, fmtAgo, fmtDayDate } from "../utils/dates";
 import { LONG_SESSION_MINS, sessionTimesWarning, stampSession, timeValFromDate } from "../utils/sessionTime";
 import { fillDownRows } from "../utils/setRows";
 import {
@@ -36,7 +37,7 @@ import {
   KG_PER_LB, prescribedWeight, prescribedPlaceholder, stampWeightUnits, formatPrevHint,
 } from "../utils/units";
 import { migrateHistoryWeights, migrateProgramWeights } from "../utils/weightMigration";
-import { dayPickOver, keepsHeldSession, sameWorkout, workoutGoesMessage } from "../utils/heldSession";
+import { dayPickOver, keepsHeldSession, sameWorkout, workoutGoesMessage, type SessionWorkout } from "../utils/heldSession";
 import { stampHolds } from "../utils/holdMigration";
 import { assignProgramDayIds, backfillHistoryDayIds, resolveHistoricDayId } from "../utils/dayIdMigration";
 import {
@@ -354,10 +355,30 @@ eq(
   { dayIndex: 1, name: "Pull", exercises: p.workouts["1:Pull"], programId: "p1", dayId: "d1" },
   "resolveForDate override with the active program's own id -> active day",
 );
+// A pick whose day is gone is no pick: the day is the active program's own
+// (2026-12-23). Its program deleted, the day taken out of it, or made a rest
+// day, it read as the name with no exercises (an empty workout on the Workout
+// tab), or as a workout called "Rest".
+const ownDay = getWorkoutForDate(p, "2026-01-01");
 eq(
   resolveWorkoutForDate(p, { date: "2026-01-01", workoutName: "Upper", programId: "gone" }, "2026-01-01", [p, pOther]),
-  { dayIndex: -1, name: "Upper", exercises: [] },
-  "resolveForDate override whose source program was deleted -> name only, no exercises",
+  ownDay,
+  "resolveForDate override whose source program was deleted -> the active program's own day",
+);
+eq(
+  resolveWorkoutForDate(p, { date: "2026-01-01", workoutName: "Upper", programId: "p2", dayId: "d9" }, "2026-01-01", [p, pOther]),
+  ownDay,
+  "resolveForDate override whose day was taken out of its program -> the active program's own day",
+);
+eq(
+  resolveWorkoutForDate(p, { date: "2026-01-01", workoutName: "Pull", programId: "p1", dayId: "d3" }, "2026-01-01", [p, pOther]),
+  ownDay,
+  "resolveForDate override whose day was made a rest day -> the active program's own day, never a workout called Rest",
+);
+eq(
+  resolveWorkoutForDate(null, { date: "2026-01-01", workoutName: "Upper", programId: "gone" }, "2026-01-01", [pOther]),
+  null,
+  "resolveForDate override whose program was deleted, nothing active -> nothing",
 );
 eq(
   resolveWorkoutForDate(p, { date: "2026-01-01", workoutName: "Upper", programId: "p2" }, "2026-01-01"),
@@ -369,6 +390,24 @@ eq(
   null,
   "resolveForDate cross-program Rest override -> null",
 );
+
+// ── sessionShownOn: the session a day shows ─────────────────────────────────────
+// The newest finished, wherever it is in the history: a session put back by an
+// import's Undo, or merged in from the other phone, isn't at the front. The
+// Workout tab took the first in the list while Home's strip took the newest,
+// and the two named different sessions (solo flows, 2026-12-23).
+{
+  const done = (id: string, date: string, completedAt: string) =>
+    ({ id, date, completedAt, workoutName: id, programId: "", durationSeconds: 0, exercises: [] }) as CompletedWorkout;
+  const older = done("Custom Workout", "2026-10-19", "2026-10-19T01:00:00.000Z");
+  const newer = done("Push", "2026-10-19", "2026-10-19T03:00:00.000Z");
+  const yesterday = done("Pull", "2026-10-18", "2026-10-18T09:00:00.000Z");
+  eq(sessionShownOn([older, newer, yesterday], "2026-10-19")?.id, "Push", "sessionShownOn: the newest finished, not the first in the list");
+  eq(sessionShownOn([newer, older], "2026-10-19")?.id, "Push", "sessionShownOn: the newest at the front");
+  eq(sessionShownOn([yesterday], "2026-10-19"), null, "sessionShownOn: nothing logged that day");
+  const tie = done("Tie", "2026-10-19", newer.completedAt);
+  eq(sessionShownOn([newer, tie], "2026-10-19")?.id, "Push", "sessionShownOn: a tie keeps the first");
+}
 
 // ── getEffectiveToday: late-night grace window ──────────────────────────────────
 // makeProgram cyclePattern (from 01 Jan 2026): Push Pull Legs Rest Push Pull Rest
@@ -390,6 +429,16 @@ eq(getEffectiveToday(null, [], at(2026, 1, 6, 1)), "2026-01-06", "effectiveToday
 const realignedOn = (from: string): SavedProgram => ({ ...p, holds: [{ from, to: from, shift: 0, offsetShift: 0, realign: true }] });
 eq(getEffectiveToday(realignedOn("2026-01-06"), [], at(2026, 1, 6, 1)), "2026-01-06", "effectiveToday pre-cutoff, Set Workout Date used today -> calendar day");
 eq(getEffectiveToday(realignedOn("2026-01-05"), [], at(2026, 1, 6, 1)), "2026-01-05", "effectiveToday pre-cutoff, Set Workout Date used yesterday -> still yesterday");
+// Its days changed as of the calendar day (marksAfterEdit kept the old cycle
+// through yesterday): today reads the cycle the program has, so a delete of
+// yesterday's session after it never slides the app back onto the old one. A
+// move made there landed on the new cycle's rest day and the workout was gone
+// (found by the solo flows, 2026-12-23). Changed as of yesterday, the grace holds.
+const changedFrom = (first: string): SavedProgram => ({
+  ...p, cycles: [{ until: addDaysYMD(first, -1), cycleDays: p.cycleDays, cyclePattern: [...p.cyclePattern], dayIds: p.dayIds, holdsThen: 0 }],
+});
+eq(getEffectiveToday(changedFrom("2026-01-06"), [], at(2026, 1, 6, 1)), "2026-01-06", "effectiveToday pre-cutoff, days changed as of today -> calendar day");
+eq(getEffectiveToday(changedFrom("2026-01-05"), [], at(2026, 1, 6, 1)), "2026-01-05", "effectiveToday pre-cutoff, days changed as of yesterday -> still yesterday");
 
 // ── buildPrevByName: newest wins, name-normalized, beforeDate filter ────────────
 const hist = [
@@ -439,10 +488,12 @@ eq(buildPrevByName(tzHist, "2026-05-11")["bench"]?.working, ["100×5"], "prev be
     "notes: the day's own note, never another day's newer one");
 }
 
-// ── A swapped-in exercise's note reaches the exercise it replaced ──────────────
-// Week 1: Bench Press, noted. Week 2: swapped for Dumbbell Press (not in the
-// program), which gets its own note. Week 3 shows Bench Press again, and its
-// hint is the note written in its place last week.
+// ── A note is the exercise's it was written on, never its place's ──────────────
+// User report, 2026-12-21: "today for my 5th exercise it had the note on it for
+// an exercise I swapped out last week. I dont think it should do that". Week 1:
+// Bench Press, noted. Week 2: swapped for Dumbbell Press (not in the program),
+// which gets its own note. Week 3 shows Bench Press again, and its hint is the
+// one written on Bench Press.
 {
   const set = [{ type: "working" as const, weight: "30", reps: "10", done: true }];
   const session = (id: string, completedAt: string, exercises: CompletedWorkout["exercises"]): CompletedWorkout =>
@@ -452,24 +503,25 @@ eq(buildPrevByName(tzHist, "2026-05-11")["bench"]?.working, ["100×5"], "prev be
   const week2 = session("s2", "2026-03-09T10:00:00.000Z",
     [{ name: "Dumbbell Press", notes: "Bench was taken, 30s felt easy", sets: set, swappedFrom: "Bench Press" }]);
   const hints = buildPrevNotesByName([week2, week1]);
-  eq(hints["bench press"], "Bench was taken, 30s felt easy", "swap: the swap-in's note is the original's hint next week");
-  eq(hints["dumbbell press"], "Bench was taken, 30s felt easy", "swap: ...and still its own, for the next time it's swapped in");
+  eq(hints["bench press"], "Felt heavy", "swap: the original's hint is its own last note, never the swap-in's (as reported)");
+  eq(hints["dumbbell press"], "Bench was taken, 30s felt easy", "swap: the swap-in's note is its own, for the next time it's swapped in");
+  eq(buildPrevNotesByName([week2])["bench press"], undefined, "swap: an original never noted itself has no hint, whatever the swap-in's note");
 
   const week2Blank = session("s2b", "2026-03-09T10:00:00.000Z",
     [{ name: "Dumbbell Press", notes: "", sets: set, swappedFrom: "Bench Press" }]);
-  eq(buildPrevNotesByName([week2Blank, week1])["bench press"], undefined,
-    "swap: a swap-in with no note blocks the older one, like any session with no note");
+  eq(buildPrevNotesByName([week2Blank, week1])["bench press"], "Felt heavy",
+    "swap: a swap-in with no note doesn't hide the original's: it wasn't done that week");
 
   // Previous WEIGHTS stay by name: Dumbbell Press numbers under Bench Press would be wrong.
   eq(buildPrevByName([week2, week1])["bench press"]?.working, ["100×5"],
     "swap: previous weights still come from the last time the exercise itself was done");
 
-  // The exercise done under its own name wins over a swap-in standing for it.
+  // Done in the same session as what was swapped in for it: each its own.
   const both = session("s3", "2026-03-16T10:00:00.000Z", [
     { name: "Dumbbell Press", notes: "Swap-in note", sets: set, swappedFrom: "Bench Press" },
     { name: "Bench Press", notes: "The real bench", sets: set },
   ]);
-  eq(buildPrevNotesByName([both])["bench press"], "The real bench", "swap: an exercise's own entry wins within a session");
+  eq(buildPrevNotesByName([both]), { "dumbbell press": "Swap-in note", "bench press": "The real bench" }, "swap: both in one session, each with its own note");
 
   // Reordering the session (Move exercise) changes the order they're saved in,
   // never whose note is whose: each note travels on its own exercise, and next
@@ -481,14 +533,13 @@ eq(buildPrevByName(tzHist, "2026-05-11")["bench"]?.working, ["100×5"], "prev be
   const squatEx = { name: "Squat", notes: "", sets: set };
   const expected = {
     "bench press": "Pause at the bottom",
-    "cable fly": "Cable machine was busy",
     "dumbbell fly": "Cable machine was busy",
   };
   // Compared as sorted entries: which note is under which exercise is the
   // point, not the order the map was filled in.
   const sorted = (m: Record<string, string>) => Object.entries(m).sort(([a], [b]) => a.localeCompare(b));
   eq(sorted(buildPrevNotesByName([session("o1", "2026-03-09T10:00:00.000Z", [benchEx, flyEx, squatEx])])), sorted(expected),
-    "reorder: in program order, each note is its own exercise's (the swap-in's reaches Cable Fly)");
+    "reorder: in program order, each note is its own exercise's (the swap-in's never reaches Cable Fly)");
   eq(sorted(buildPrevNotesByName([session("o2", "2026-03-09T10:00:00.000Z", [squatEx, benchEx, flyEx])])), sorted(expected),
     "reorder: moved around, every note still lands under the same exercise next week");
 
@@ -511,11 +562,12 @@ eq(buildPrevByName(tzHist, "2026-05-11")["bench"]?.working, ["100×5"], "prev be
     "place: reordering the session doesn't swap their notes");
   eq(noteOf({ name: "Curl" })?.text, "Added at the end", "place: an exercise added mid-session is found by name");
 
-  // Swap ONE of the two benches: only that place takes the swap-in's note.
+  // Swap ONE of the two benches: its place keeps its own note from the week
+  // before, and never wears the swap-in's.
   const swappedHeavy = { name: "Dumbbell Press", notes: "Bench taken", sets: set, programExerciseId: "pex_1", swappedFrom: "Bench Press" };
   const withSwap = buildPrevNoteLookup([session("p2", "2026-03-16T10:00:00.000Z", [swappedHeavy, backOff, squat]), lastWeek]);
-  eq([withSwap(heavyCard)?.text, withSwap(backOffCard)?.text], ["Bench taken", "Back-off: slow tempo"],
-    "place: a swap on one of two same-named exercises reaches only that one");
+  eq([withSwap(heavyCard)?.text, withSwap(backOffCard)?.text], ["Heavy: pause reps", "Back-off: slow tempo"],
+    "place: a swap on one of two same-named exercises leaves both their own notes");
   eq(withSwap({ name: "Dumbbell Press", programExerciseId: "pex_1", swappedFrom: "Bench Press" })?.text, "Bench taken",
     "place: a swap-in card finds its own last note by name");
 
@@ -524,6 +576,19 @@ eq(buildPrevByName(tzHist, "2026-05-11")["bench"]?.working, ["100×5"], "prev be
   eq(blank(heavyCard), undefined, "place: an empty note last time blocks the older one");
   const dropped = buildPrevNoteLookup([session("p4", "2026-03-16T10:00:00.000Z", [backOff]), lastWeek]);
   eq(dropped(heavyCard)?.text, "Heavy: pause reps", "place: a session that left the exercise out doesn't block");
+  // Nor one that never got to it: "Finish Anyway" saves the card as it stood,
+  // every set empty (found with the notes, 2026-12-21).
+  const untouched = [{ type: "working" as const, weight: "", reps: "", done: false }, { type: "working" as const, weight: "", reps: "", done: false }];
+  const notReached = session("p5", "2026-03-16T10:00:00.000Z", [{ ...heavy, notes: "", sets: untouched }, backOff]);
+  eq(buildPrevNoteLookup([notReached, lastWeek])(heavyCard)?.text, "Heavy: pause reps", "undone: an exercise left untouched last week doesn't hide its note");
+  eq(buildPrevNotesByName([notReached])["bench press"], "Back-off: slow tempo", "undone: by name, the one that was done answers");
+  const whyNot = session("p6", "2026-03-16T10:00:00.000Z", [{ ...heavy, notes: "Shoulder sore, left it", sets: untouched }, backOff]);
+  eq(buildPrevNoteLookup([whyNot, lastWeek])(heavyCard)?.text, "Shoulder sore, left it", "undone: one left untouched with a note saying why is its last note");
+  // Anything entered is a last time: a tick alone, or numbers never ticked.
+  const ticked = session("p7", "2026-03-16T10:00:00.000Z", [{ ...heavy, notes: "", sets: [{ ...untouched[0], done: true }] }, backOff]);
+  const typed = session("p8", "2026-03-16T10:00:00.000Z", [{ ...heavy, notes: "", sets: [{ ...untouched[0], reps: "5" }] }, backOff]);
+  eq([buildPrevNoteLookup([ticked, lastWeek])(heavyCard), buildPrevNoteLookup([typed, lastWeek])(heavyCard)], [undefined, undefined],
+    "undone: a set ticked, or a number typed, is doing it: its empty note blocks as any does");
   eq(noteOf({ name: "Incline Press", programExerciseId: "pex_1" }), undefined,
     "place: after the program gives that place another exercise, the old one's notes don't pass on");
 
@@ -551,6 +616,21 @@ eq(buildPrevByName(tzHist, "2026-05-11")["bench"]?.working, ["100×5"], "prev be
   eq(afterSwap(heavyCard)?.working, ["100×5"], "sets by place: a swap-in's weights never show under the exercise it replaced");
   eq(afterSwap({ name: "Dumbbell Press", programExerciseId: "pex_1", swappedFrom: "Bench Press" })?.working, ["30×10"],
     "sets by place: the swap-in card shows its own last numbers");
+
+  // Left untouched last week ("Finish Anyway"), it reads the week before, not a
+  // row of dashes. One set of it done is its last time, the rest still "—".
+  const empty = { type: "working" as const, weight: "", reps: "", done: false };
+  const skipped = session("s-w3", "2026-03-23T10:00:00.000Z", [{ ...heavyW, sets: [empty, empty] }, backOffW]);
+  eq(buildPrevSetsLookup([skipped, wk1])(heavyCard)?.working, ["100×5"], "undone: numbers pass over a week it was left untouched");
+  eq(buildPrevByName([session("s-w4", "2026-03-23T10:00:00.000Z", [{ ...heavyW, sets: [empty] }]), wk1])["bench press"]?.working, ["100×5"],
+    "undone: ...by name too");
+  eq(buildPrevSetsLookup([session("s-w5", "2026-03-23T10:00:00.000Z", [{ ...heavyW, sets: [...w("102.5", "4"), empty] }]), wk1])(heavyCard)?.working, ["102.5×4", "—"],
+    "undone: with one set of it done, that week is its last time");
+  // An old record whose exercise has no sets at all is passed over, never a crash.
+  const noSets = { ...heavyW, sets: undefined } as unknown as CompletedWorkout["exercises"][number];
+  eq([buildPrevSetsLookup([session("s-w6", "2026-03-23T10:00:00.000Z", [noSets]), wk1])(heavyCard)?.working,
+    buildPrevNoteLookup([session("s-w6", "2026-03-23T10:00:00.000Z", [noSets]), lastWeek])(heavyCard)?.text], [["100×5"], "Heavy: pause reps"],
+    "undone: one saved with no sets is passed over");
 
   // A place with no numbers of its own shows the lift's last numbers on this day.
   eq(buildPrevSetsLookup([wk1])({ name: "Bench Press", programExerciseId: "pex_new" })?.working, ["100×5"],
@@ -761,15 +841,25 @@ eq(buildPrevByName(tzHist, "2026-05-11")["bench"]?.working, ["100×5"], "prev be
   const second = buildPrevSetsLookup([week1, ...history], undefined, upper2)({ name: "Bench Press", programExerciseId: "nb2" });
   eq([second?.working, second?.from?.id], [["102.5×5"], "n1"], "elsewhere: the second Upper reads the first one's, the newest");
   eq(named(second?.from), "another Upper", "elsewhere: ...named as another Upper's");
-  // A swap-in's note in the place is still the day's own, though the lift
-  // itself was never done there; its numbers, another lift's, are passed over.
+  // Swapped out the one week the day has had: the lift itself was never done
+  // there, so its note and its numbers both come from its last time elsewhere.
   const swappedWeek = at("n2", "2026-11-10", upperDay, [
     { name: "Dumbbell Press", notes: "bench taken", sets: sets(["30", "10"]), programExerciseId: "nb", swappedFrom: "Bench Press" },
   ]);
-  eq(buildPrevNoteLookup([swappedWeek, ...history], undefined, upper1)(bench), { text: "bench taken" },
-    "elsewhere: a swap-in's note in its place stays the day's own");
+  eq(buildPrevNoteLookup([swappedWeek, ...history], undefined, upper1)(bench), { text: "elbows in", from: setsOf(bench)?.from },
+    "elsewhere: a swap-in's note in its place is never the lift's: its own is, from its last time elsewhere");
   eq(buildPrevSetsLookup([swappedWeek, ...history], undefined, upper1)(bench)?.from?.id, "o1",
-    "elsewhere: while its numbers come from the lift's last time elsewhere");
+    "elsewhere: its numbers are from the same session");
+  // Left untouched, there or elsewhere, isn't a last time either.
+  const leftIt = (over: Partial<CompletedWorkout>, id: string, date: string, notes = "") => at(id, date, over, [
+    { name: "Bench Press", notes, sets: [{ type: "working", weight: "", reps: "", done: false }], programExerciseId: over === upperDay ? "nb" : "e1" },
+  ]);
+  const leftAll = [leftIt(upperDay, "n4", "2026-11-10"), leftIt(oldPushDay, "o3", "2026-11-09"), ...history];
+  eq([buildPrevSetsLookup(leftAll, undefined, upper1)(bench)?.from?.id, buildPrevNoteLookup(leftAll, undefined, upper1)(bench)?.from?.id], ["o1", "o1"],
+    "elsewhere: a card left untouched on the day, and one elsewhere, are both passed over");
+  const notedOnly = [leftIt(oldPushDay, "o4", "2026-11-09", "elbow sore"), ...history];
+  eq([buildPrevNoteLookup(notedOnly, undefined, upper1)(bench)?.text, buildPrevSetsLookup(notedOnly, undefined, upper1)(bench)?.from?.id], ["elbow sore", "o1"],
+    "elsewhere: noted but not done, its note is the last one and its numbers the time before's");
   // Two of a lift on one day keep their own: the heavy bench, never done
   // itself on its day, borrows from another day, never the back-off's note.
   const twoBench = makeProgram({
@@ -1489,16 +1579,37 @@ for (const bw of ["BW", "", "—"]) {
   // 2026-12-08: Workout Options stays on a workout that's running): another
   // day takes its place, so it's asked about first; the day it's on already
   // changes nothing; and with none under way the pick goes ahead as it did.
-  eq(dayPickOver(null, legs), "pick", "pick: nothing under way, the day picked goes on today");
+  // One not started counts as under way once a note is typed on an exercise,
+  // and nothing shaped is put on afresh by its own day picked again (user
+  // request, 2026-12-21: nothing tapped may touch a note; found tapping the
+  // real page, where both went without a word).
+  const going = (w: SessionWorkout) => ({ ...w, logged: true, shaped: true });
+  const noted = (w: SessionWorkout) => ({ ...w, logged: true, shaped: true });
+  const shapedOnly = (w: SessionWorkout) => ({ ...w, logged: false, shaped: true });
+  const untouched = (w: SessionWorkout) => ({ ...w, logged: false, shaped: false });
+  eq(dayPickOver(null, legs), "pick", "pick: nothing on the tab, the day picked goes on today");
   eq(dayPickOver(null, null), "pick", "pick: ...and so does Rest Day (which asks its own question)");
-  eq(dayPickOver(push, legs), "ask", "pick: over a workout under way, another day asks first");
-  eq(dayPickOver(push, null), "ask", "pick: ...and Rest Day");
-  eq(dayPickOver(push, { ...push, programId: "Q" }), "ask", "pick: ...and the same day id in another program");
-  eq(dayPickOver(push, push), "same", "pick: the day under way picked again changes nothing (afresh, it would empty it)");
-  eq(dayPickOver(push, { ...push, name: "Push A" }), "same", "pick: ...by its id, whatever it's called now");
-  eq(dayPickOver({ name: "Upper", programId: "P" }, { name: " upper ", programId: "P" }), "same", "pick: ...or by name, with no id to go by");
-  eq(dayPickOver({ name: "Push", programId: "P", custom: true }, push), "ask",
+  eq(dayPickOver(untouched(push), legs), "pick", "pick: nothing done to the workout, the day picked goes on today");
+  eq(dayPickOver(untouched(push), null), "pick", "pick: ...and Rest Day");
+  eq(dayPickOver(untouched(push), push), "pick", "pick: ...and its own day picked again is put on afresh (nothing to lose, the missed workouts asked about)");
+  eq(dayPickOver(going(push), legs), "ask", "pick: over a workout under way, another day asks first");
+  eq(dayPickOver(going(push), null), "ask", "pick: ...and Rest Day");
+  eq(dayPickOver(going(push), { ...push, programId: "Q" }), "ask", "pick: ...and the same day id in another program");
+  eq(dayPickOver(going(push), push), "same", "pick: the day under way picked again changes nothing (afresh, it would empty it)");
+  eq(dayPickOver(going(push), { ...push, name: "Push A" }), "same", "pick: ...by its id, whatever it's called now");
+  eq(dayPickOver(going({ name: "Upper", programId: "P" }), { name: " upper ", programId: "P" }), "same", "pick: ...or by name, with no id to go by");
+  eq(dayPickOver(going({ name: "Push", programId: "P", custom: true }), push), "ask",
     "pick: a custom workout under way is never a program's day, even one of its name (added to that program)");
+  eq(dayPickOver(noted(push), legs), "ask", "pick: not started, a note typed on an exercise: another day asks first (it went without a word)");
+  eq(dayPickOver(noted(push), null), "ask", "pick: ...and Rest Day");
+  eq(dayPickOver(noted(push), push), "same", "pick: ...and its own day picked again changes nothing (it emptied every note)");
+  eq(dayPickOver(shapedOnly(push), legs), "pick", "pick: only shaped, no note: another day goes on without a word (user decision, 2026-12-08)");
+  eq(dayPickOver(shapedOnly(push), null), "pick", "pick: ...and Rest Day");
+  eq(dayPickOver(shapedOnly(push), push), "same", "pick: ...but its own day picked again keeps the swap or move made in it");
+  eq(dayPickOver(shapedOnly({ name: "Push", programId: "P", custom: true }), push), "pick",
+    "pick: a custom workout begun, nothing typed in it, goes for a day picked without a word");
+  eq(dayPickOver({ name: "Arms", custom: true, logged: true, shaped: true }, { name: "Arms" }), "ask",
+    "pick: ...and with a note typed in it, asks, even for a day of its name");
   eq(workoutGoesMessage("Push").includes("\"Push\"") && !workoutGoesMessage("Push").includes("—"), true,
     "pick: the question names the workout that goes, with no em dash");
 }

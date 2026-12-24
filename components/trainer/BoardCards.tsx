@@ -7,10 +7,15 @@
 //
 //   a program    its name, its weeks and days and the words that came with it,
 //                when the group starts it or the weeks of it gone, who's doing
-//                it, then View and Join (Joined, once you have). Someone still
-//                on the program the group stopped for it has Keep Going and
-//                Switch instead. One the group has finished is a line or two,
-//                opening the program; one it stopped says who's still doing it.
+//                it (and, to whoever put it up and the group's owner and
+//                trainers, how many have declined it), then View, Decline and
+//                Join (Joined, once you have, the same green button with a
+//                white tick; no Decline on your own, 0085).
+//                Declined stays in Decline's place, Join beside it, for joining
+//                later. Someone still on the program the group stopped for it
+//                has Keep Going and Switch instead. One the group has finished
+//                is a line or two, opening the program; one it stopped says
+//                who's still doing it.
 //   a message    who said it, when, and what
 //   a poll       its question and answers, each filled by its share of the
 //                votes with the faces of who picked it, yours ringed and
@@ -24,24 +29,25 @@
 // stops is BoardMessageRow's, the newest message on the group's page, which
 // opens the board.
 
-import { useEffect, type ReactNode } from "react";
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { useEffect, useState, type ReactNode } from "react";
+import { ActivityIndicator, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, TouchableOpacity } from "../Touchables";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import Reanimated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Reanimated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 
 import Avatar from "../Avatar";
-import BounceButton from "../BounceButton";
-import GlassButton from "../GlassButton";
+import { RevealWhen } from "../ExpandReveal";
+import GlassButton, { GLASS } from "../GlassButton";
 import NeuCard from "../NeuCard";
 import MemberStack from "./MemberStack";
 import PinIcon from "../icons/PinIcon";
 import PollIcon from "../icons/PollIcon";
 import ProgramsIcon from "../icons/ProgramsIcon";
 import {
-  APP_DARK, APP_LIGHT, BOARD_SKY, FontFamily, NEU_BG, NEU_BG_DARK, accentTextColor, boardSkyText,
+  APP_DARK, APP_LIGHT, BOARD_SKY, DANGER_BRIGHT, FontFamily, NEU_BG, NEU_BG_DARK, boardSkyText, dangerTextColor,
 } from "../../constants/theme";
-import { cardButton } from "../../constants/buttons";
+import { cardButton, haloGlow } from "../../constants/buttons";
 import { CARD_PAD, SUMMARY_ROW } from "../../constants/cards";
 import type { GroupMember } from "../../constants/groups";
 import { alertOffline, useOffline } from "../../contexts/ConnectivityContext";
@@ -49,9 +55,9 @@ import { scheduleLine } from "../../utils/programSchedule";
 import { makeInitials } from "../../utils/trainerStore";
 import { winWhen } from "../../utils/groupWins";
 import {
-  answerWords, bylineOf, facesOf, joinedLine, lineOf, pollEndLine, pollOpen, pollTotal, pollWinners, postActions, postedBy,
-  programStage, runDates, stageLabel, stoppedLine, votesLine, type BoardMe, type BoardPoll, type BoardPost,
-  type BoardProgram, type ProgramLine, type ProgramStage,
+  answerWords, bylineOf, canDecline, declinedIt, declinedLine, facesOf, joinedLine, lineOf, pollEndLine, pollOpen, pollTotal,
+  pollWinners, postActions, postedBy, programStage, runDates, stageLabel, stoppedLine, votesLine, type BoardMe, type BoardPoll,
+  type BoardPost, type BoardProgram, type ProgramLine, type ProgramStage,
 } from "../../utils/groupBoard";
 
 /** A face beside who said something, and the ones doing a program. */
@@ -90,8 +96,11 @@ export type BoardCardProps = {
   onJoin: (post: BoardPost) => void;
   /** I'm keeping going with the program the group stopped for this one. */
   onKeep: (post: BoardPost) => void;
+  /** Decline, or Declined tapped to take it back (0085). */
+  onDecline: (post: BoardPost) => void;
   onMore: (post: BoardPost) => void;
-  /** Lists who's doing its program. */
+  /** Lists who's doing its program, and who has declined it to whoever may
+   *  see that. */
   onPeople: (post: BoardPost) => void;
   /** My answer, null to take it back. */
   onVote: (post: BoardPost, choice: number | null) => void;
@@ -116,10 +125,13 @@ function Tag({ icon, words, color }: { icon: ReactNode; words: string; color: st
   );
 }
 
-/** Who's doing a program, and how many that is: a tap lists them. */
-function Doing({ faces, words, isDark, onPress }: { faces: GroupMember[]; words: string | null; isDark: boolean; onPress: () => void }) {
+/** Who's doing a program, and how many that is: a tap lists them. `more`:
+ *  there's someone to list with no face here, who has declined it. */
+function Doing({ faces, words, more = false, isDark, onPress }: {
+  faces: GroupMember[]; words: string | null; more?: boolean; isDark: boolean; onPress: () => void;
+}) {
   const t = isDark ? APP_DARK : APP_LIGHT;
-  const some = faces.length > 0;
+  const some = faces.length > 0 || more;
   return (
     <TouchableOpacity
       onPress={() => { void tap(); onPress(); }} disabled={!some} activeOpacity={0.7} hitSlop={8} style={styles.doing}
@@ -224,19 +236,27 @@ function ProgramOver({ post, program, stage, me, now, today, members, of, isDark
 }
 
 /** One of a card's plain buttons at its foot, beside the green one. */
-function FootButton({ words, label, isDark, onPress }: { words: string; label: string; isDark: boolean; onPress: () => void }) {
+/** View and Keep Going: round clear glass beside Join's green (user request,
+ *  2026-12-23; they were the card's pale 12-corner buttons, which they stay
+ *  below iOS 26, only round). */
+function FootButton({ words, label, isDark, style, shown, onPress }: {
+  words: string; label: string; isDark: boolean;
+  /** Its place in the row, when it isn't in a FootSlot. */
+  style?: StyleProp<ViewStyle>;
+  /** Its glass, going with the FootSlot it's in. */
+  shown?: boolean;
+  onPress: () => void;
+}) {
   const t = isDark ? APP_DARK : APP_LIGHT;
   return (
-    <BounceButton onPress={onPress} needsConnection style={styles.button} accessibilityRole="button" accessibilityLabel={label}>
-      <View style={[styles.buttonFace, cardButton(t)]}>
-        <Text style={[styles.buttonText, { color: t.tp }]}>{words}</Text>
-      </View>
-    </BounceButton>
+    <GlassButton clear pill size={BUTTON_H} style={style} contentStyle={styles.footContent} solidStyle={cardButton(t)} shown={shown} onPress={onPress} needsConnection accessibilityLabel={label}>
+      <Text style={[styles.buttonText, { color: t.tp }]}>{words}</Text>
+    </GlassButton>
   );
 }
 
 function ProgramPost(props: BoardCardProps & { program: BoardProgram }) {
-  const { post, program, me, now, today, members, of, isDark, full, joining, onView, onJoin, onKeep, onMore, onPeople } = props;
+  const { post, program, me, now, today, members, of, isDark, full, onMore, onPeople } = props;
   const t = isDark ? APP_DARK : APP_LIGHT;
   const stage = programStage(program, today);
   if (stage.at === "finished" || stage.at === "cancelled") return <ProgramOver {...props} stage={stage} />;
@@ -246,6 +266,7 @@ function ProgramPost(props: BoardCardProps & { program: BoardProgram }) {
   const joined = me.uid !== null && program.joined.includes(me.uid);
   /** The one the group stopped for this, that I'm still doing. */
   const old = joined ? undefined : program.stillOn;
+  const declines = declinedLine(post, me);
 
   return (
     <View style={styles.inner}>
@@ -278,49 +299,172 @@ function ProgramPost(props: BoardCardProps & { program: BoardProgram }) {
       ) : null}
 
       <View style={[styles.foot, { borderTopColor: t.div }]}>
-        <Doing faces={facesOf(program.joined, members)} words={joinedLine(program.joined.length, of, stage)} isDark={isDark} onPress={() => onPeople(post)} />
-        {old ? (
-          <Text style={[styles.words, { color: t.tp }]}>
-            {"You're doing "}<Text style={styles.strong}>{old}</Text>{", which the group has stopped. Keep going with it or switch."}
-          </Text>
-        ) : null}
-        <View style={styles.buttons}>
-          <FootButton words="View" label={`View ${program.name}`} isDark={isDark} onPress={() => onView(post)} />
-          {old ? <FootButton words="Keep Going" label={`Keep going with ${old}`} isDark={isDark} onPress={() => onKeep(post)} /> : null}
-          {joined ? (
-            <BounceButton
-              onPress={joining ? undefined : () => onJoin(post)} style={styles.button}
-              accessibilityRole="button" accessibilityLabel={`Joined ${program.name}`} accessibilityState={{ busy: !!joining }}
-            >
-              <View style={[styles.buttonFace, cardButton(t)]}>
-                {joining ? <ActivityIndicator color={t.ts} /> : (
-                  <>
-                    <Ionicons name="checkmark" size={16} color={accentTextColor(isDark)} />
-                    <Text style={[styles.buttonText, { color: accentTextColor(isDark) }]}>Joined</Text>
-                  </>
-                )}
-              </View>
-            </BounceButton>
-          ) : (
-            <GlassButton
-              brand
-              pill
-              size={BUTTON_H}
-              radius={BUTTON_RADIUS}
-              style={styles.button}
-              contentStyle={styles.joinContent}
-              onPress={() => onJoin(post)}
-              inert={!!joining}
-              needsConnection
-              accessibilityLabel={`${old ? "Switch to" : "Join"} ${program.name}`}
-              accessibilityState={{ busy: !!joining }}
-            >
-              {ink => (joining ? <ActivityIndicator color={ink} /> : <Text style={[styles.buttonText, { color: ink }]}>{old ? "Switch" : "Join"}</Text>)}
-            </GlassButton>
-          )}
-        </View>
+        <Doing
+          faces={facesOf(program.joined, members)}
+          words={[joinedLine(program.joined.length, of, stage), declines].filter(Boolean).join(" · ") || null}
+          more={declines !== null} isDark={isDark} onPress={() => onPeople(post)}
+        />
+        <StillOnLine old={old} isDark={isDark} />
+        <ProgramFoot {...props} />
       </View>
     </View>
+  );
+}
+
+/** "You're doing Old Block, which the group has stopped", while I'm asked
+ *  about the program the group stopped for this one. It glides away once I've
+ *  answered (Keep Going, Switch), the card closing up under it, and in as I'm
+ *  asked (user request, 2026-12-24: it went at once, the card snapping
+ *  shorter). Its gap over it is its own, so it closes with it. */
+function StillOnLine({ old, isDark }: { old: string | undefined; isDark: boolean }) {
+  const t = isDark ? APP_DARK : APP_LIGHT;
+  // Its name, kept while it glides away.
+  const [was, setWas] = useState(old ?? "");
+  if (old && old !== was) setWas(old);
+  return (
+    <RevealWhen open={!!old}>
+      <Text style={[styles.words, styles.stillOn, { color: t.tp }]}>
+        {"You're doing "}<Text style={styles.strong}>{old ?? was}</Text>{", which the group has stopped. Keep going with it or switch."}
+      </Text>
+    </RevealWhen>
+  );
+}
+
+/** What's between View and Join: Keep Going while I'm asked about the program
+ *  the group stopped for this one, otherwise Decline (Declined once I have)
+ *  for anyone but whoever put it up, until I've joined (0085). */
+type Middle = "keep" | "decline" | "declined";
+
+/** The buttons at a program's foot: View, what's between (Middle), and Join,
+ *  which stays where it is whatever's beside it (user request, 2026-12-24: "I
+ *  want that join button to stay where it is as we might choose to join
+ *  later"). What's between comes and goes gliding (FootSlot). */
+function ProgramFoot({ post, program, me, today, isDark, joining, onView, onJoin, onKeep, onDecline }: BoardCardProps & { program: BoardProgram }) {
+  const t = isDark ? APP_DARK : APP_LIGHT;
+  const joined = me.uid !== null && program.joined.includes(me.uid);
+  const old = joined ? undefined : program.stillOn;
+  const middle: Middle | null = old ? "keep" : canDecline(post, me.uid, today) ? (declinedIt(post, me.uid) ? "declined" : "decline") : null;
+  // What was there, drawn as it goes.
+  const [was, setWas] = useState<{ middle: Middle; old: string }>({ middle: middle ?? "decline", old: old ?? "" });
+  if (middle && (middle !== was.middle || (old ?? "") !== was.old)) setWas({ middle, old: old ?? "" });
+  const shownMiddle = middle ?? was.middle;
+  const oldName = old ?? was.old;
+  const shown = middle !== null;
+
+  /** The row's width: what's between keeps the width it has in it as it comes
+   *  and goes, so its words never wrap. */
+  const [rowW, setRowW] = useState<number | null>(null);
+  const count = shown ? 3 : 2;
+  const width = rowW === null ? null : (rowW - FOOT_GAP * (count - 1)) / count;
+
+  return (
+    <View style={styles.buttons} onLayout={e => setRowW(e.nativeEvent.layout.width)}>
+      <FootButton words="View" label={`View ${program.name}`} isDark={isDark} style={styles.button} onPress={() => onView(post)} />
+      <FootSlot shown={shown} width={width}>
+        {shownMiddle === "keep" ? (
+          <FootButton words="Keep Going" label={`Keep going with ${oldName}`} isDark={isDark} shown={shown} onPress={() => onKeep(post)} />
+        ) : shownMiddle === "declined" ? (
+          // Clear glass as View is, its mark and words red; a tap takes it
+          // back.
+          <GlassButton
+            clear pill size={BUTTON_H} contentStyle={styles.footContent} solidStyle={cardButton(t)}
+            onPress={() => onDecline(post)} inert={!!joining} needsConnection shown={shown}
+            accessibilityLabel={`Declined ${program.name}. Tap to undo`}
+          >
+            <Ionicons name="close" size={16} color={dangerTextColor(isDark)} />
+            <Text style={[styles.buttonText, { color: dangerTextColor(isDark) }]}>Declined</Text>
+          </GlassButton>
+        ) : (
+          // The Programs pages' Decline (components/trainer/ProgramRow.tsx).
+          <GlassButton
+            tint={DANGER_BRIGHT} pill size={BUTTON_H} contentStyle={styles.footContent}
+            solidStyle={haloGlow(DANGER_BRIGHT, 0.5, 6, isDark)}
+            onPress={() => onDecline(post)} inert={!!joining} needsConnection shown={shown}
+            accessibilityLabel={`Decline ${program.name}`}
+          >
+            {ink => <Text style={[styles.buttonText, { color: ink }]}>Decline</Text>}
+          </GlassButton>
+        )}
+      </FootSlot>
+      {/* Join, and the same green button once joined, its tick and words
+          white (user request, 2026-12-24: "stay as our blue/green glass button
+          and say Joined with the tick in white"; it turned to clear glass with
+          green words). One button either way, so joining changes only what's
+          on it. Joined opens what's left to do (BoardJoinSheet), read off this
+          phone, so it needs no signal. */}
+      <GlassButton
+        brand
+        pill
+        size={BUTTON_H}
+        style={[styles.button, styles.afterGap]}
+        contentStyle={styles.footContent}
+        onPress={() => onJoin(post)}
+        inert={!!joining}
+        needsConnection={!joined}
+        accessibilityLabel={joined ? `Joined ${program.name}` : `${old ? "Switch to" : "Join"} ${program.name}`}
+        accessibilityState={{ busy: !!joining }}
+      >
+        {ink => (joining ? <ActivityIndicator color={ink} /> : (
+          <>
+            {joined ? <Ionicons name="checkmark" size={16} color={ink} /> : null}
+            <Text style={[styles.buttonText, { color: ink }]}>{joined ? "Joined" : old ? "Switch" : "Join"}</Text>
+          </>
+        ))}
+      </GlassButton>
+    </View>
+  );
+}
+
+/** How long one of a program's foot buttons takes to come or go. */
+const SLOT_GLIDE = { duration: 240, easing: Easing.inOut(Easing.cubic) };
+
+/** One of a program's foot buttons that comes and goes, with its share of the
+ *  row: going, it shrinks away where it stands as the others glide into its
+ *  room; coming, it grows in as they make room (nothing snaps). What's on it
+ *  keeps the width it has in the row (`width`) as it does, so its words never
+ *  wrap. Never faded with glass on it, only shrunk, its glass dissolving
+ *  (GlassButton's `shown`, as PopInOut's buttons go). */
+function FootSlot({ shown, width, children }: { shown: boolean; width: number | null; children: ReactNode }) {
+  // Set as it's shown, in render, so it's there in the same frame, and one
+  // shown again just as it goes stays.
+  const [drawn, setDrawn] = useState(shown);
+  if (shown && !drawn) setDrawn(true);
+  const [kept, setKept] = useState(width);
+  if (shown && width !== kept) setKept(width);
+  // Coming or going: what's on it keeps its width, centred, till it's done.
+  const [moving, setMoving] = useState(false);
+  const [wasShown, setWasShown] = useState(shown);
+  if (shown !== wasShown) {
+    setWasShown(shown);
+    setMoving(true);
+  }
+  const room = useSharedValue(shown ? 1 : 0);
+  useEffect(() => {
+    room.set(withTiming(shown ? 1 : 0, SLOT_GLIDE, finished => {
+      if (!finished) return;
+      runOnJS(setMoving)(false);
+      if (!shown) runOnJS(setDrawn)(false);
+    }));
+  }, [shown, room]);
+  const slotStyle = useAnimatedStyle(() => {
+    const r = room.get();
+    return { flexGrow: r, marginLeft: FOOT_GAP * r };
+  });
+  const faceStyle = useAnimatedStyle(() => {
+    const r = room.get();
+    return GLASS ? { transform: [{ scale: r }] } : { opacity: r, transform: [{ scale: r }] };
+  });
+  if (!drawn) return null;
+  return (
+    <Reanimated.View
+      style={[styles.slot, slotStyle]}
+      // Going, or gone: a tap goes to what's under it.
+      pointerEvents={shown ? "auto" : "none"}
+      accessibilityElementsHidden={!shown}
+      importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
+    >
+      <Reanimated.View style={[moving && kept !== null ? { width: kept } : styles.slotFill, faceStyle]}>{children}</Reanimated.View>
+    </Reanimated.View>
   );
 }
 
@@ -395,14 +539,16 @@ function Answer({ words, program, votes, voters, uid, total, mine, won, open, is
     </>
   );
   return (
-    <TouchableOpacity
+    <Pressable
       // The result stays readable offline: nothing fades, a tap says why.
       onPress={open ? () => { void tap(); if (offline) alertOffline(); else onPress(); } : undefined}
       disabled={!open}
-      activeOpacity={0.7}
-      style={[
+      // Under a finger it gives a little, never dims: a program's View on it
+      // is glass, which can't be in anything fading.
+      style={({ pressed }) => [
         styles.answer, program ? styles.programAnswer : styles.answerLine,
         { backgroundColor: open ? t.cardCtrl : "transparent", borderColor: mine ? BOARD_SKY : t.div },
+        pressed && open && styles.answerPressed,
       ]}
       accessibilityRole={open ? "button" : "text"}
       accessibilityLabel={who ? `${said}. ${who}` : said}
@@ -421,17 +567,19 @@ function Answer({ words, program, votes, voters, uid, total, mine, won, open, is
           <View style={styles.answerLine}>{line}</View>
           <View style={styles.answerLine}>
             <Text style={[styles.answerMeta, { color: t.ts }]}>{lengthOf(program)}</Text>
-            <TouchableOpacity
-              onPress={view} activeOpacity={0.6} hitSlop={10}
-              style={[styles.answerView, { backgroundColor: isDark ? NEU_BG_DARK : NEU_BG, borderColor: t.div }]}
-              accessibilityRole="button" accessibilityLabel={`View ${words}`}
+            {/* Clear glass, as the program post's View (user request,
+                2026-12-23); below iOS 26 the page's colour with its hairline. */}
+            <GlassButton
+              clear pill size={ANSWER_VIEW_H} onPress={onView} needsConnection contentStyle={styles.answerViewContent}
+              solidStyle={[styles.answerViewSolid, { backgroundColor: isDark ? NEU_BG_DARK : NEU_BG, borderColor: t.div }]}
+              accessibilityLabel={`View ${words}`}
             >
               <Text style={[styles.answerViewText, { color: t.tp }]}>View</Text>
-            </TouchableOpacity>
+            </GlassButton>
           </View>
         </>
       ) : line}
-    </TouchableOpacity>
+    </Pressable>
   );
 }
 
@@ -513,9 +661,12 @@ export function BoardMessageRow({ post, me, now, isDark, onOpen }: {
   );
 }
 
-/** A card's buttons at its foot. */
+/** A poll answer's View. */
+const ANSWER_VIEW_H = 30;
+
+/** A card's buttons at its foot, and between them. */
 const BUTTON_H = 40;
-const BUTTON_RADIUS = 12;
+const FOOT_GAP = 8;
 
 const styles = StyleSheet.create({
   inner: { paddingTop: CARD_PAD, paddingHorizontal: 16, paddingBottom: 16 },
@@ -538,16 +689,21 @@ const styles = StyleSheet.create({
   byline: { fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18, marginTop: 4 },
   starts: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 12 },
 
-  foot: { marginTop: 14, paddingTop: 12, borderTopWidth: 1, gap: 12 },
+  // The gaps in it belong to what's in it, so a line that comes and goes
+  // takes its gap with it (StillOnLine).
+  foot: { marginTop: 14, paddingTop: 12, borderTopWidth: 1 },
+  stillOn: { paddingTop: 12 },
   doing: { flexDirection: "row", alignItems: "center", gap: 8 },
   count: { flexShrink: 1, fontFamily: FontFamily.semibold, fontSize: 13, lineHeight: 18 },
-  buttons: { flexDirection: "row", gap: 8 },
+  // Its gaps are the buttons' own, so one that comes or goes takes its gap
+  // with it (FootSlot).
+  buttons: { flexDirection: "row", marginTop: 12 },
   button: { flex: 1 },
-  buttonFace: {
-    // 8 at the sides, so Keep Going fits between two others on the narrowest phone.
-    height: BUTTON_H, borderRadius: BUTTON_RADIUS, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 8,
-  },
-  joinContent: { paddingHorizontal: 8 },
+  afterGap: { marginLeft: FOOT_GAP },
+  slot: { flexBasis: 0, flexShrink: 1, alignItems: "center", justifyContent: "center" },
+  slotFill: { alignSelf: "stretch" },
+  // 8 at the sides, so Keep Going fits between two others on the narrowest phone.
+  footContent: { gap: 6, paddingHorizontal: 8 },
   buttonText: { fontFamily: FontFamily.bold, fontSize: 14 },
 
   finished: { fontFamily: FontFamily.bold, fontSize: 12 },
@@ -565,7 +721,9 @@ const styles = StyleSheet.create({
   answerLine: { flexDirection: "row", alignItems: "center", gap: 8 },
   programAnswer: { gap: 6 },
   answerMeta: { flex: 1, minWidth: 0, fontFamily: FontFamily.regular, fontSize: 13, lineHeight: 18 },
-  answerView: { height: 28, borderRadius: 9, borderWidth: 1, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
+  answerPressed: { transform: [{ scale: 0.98 }] },
+  answerViewContent: { paddingHorizontal: 14 },
+  answerViewSolid: { borderWidth: 1 },
   answerViewText: { fontFamily: FontFamily.bold, fontSize: 13 },
   share: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, transformOrigin: "left" },
   answerText: { flex: 1, minWidth: 0, fontFamily: FontFamily.semibold, fontSize: 15, lineHeight: 20 },

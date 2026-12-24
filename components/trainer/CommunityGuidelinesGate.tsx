@@ -19,6 +19,7 @@ import * as Haptics from "expo-haptics";
 
 import BounceButton from "../BounceButton";
 import GlassButton from "../GlassButton";
+import { TouchableOpacity } from "../Touchables";
 import BackButton, { BACK_SIZE, BACK_TOP } from "../BackButton";
 import { APP_DARK, APP_LIGHT, FontFamily, ACCT, ON_FILL } from "../../constants/theme";
 import { pill, PILL_H_SM, PILL_H } from "../../constants/buttons";
@@ -80,7 +81,7 @@ export default function CommunityGuidelinesGate({ onAccept, pushed = false }: {
   return (
     <View style={[styles.root, { backgroundColor: t.bg, paddingTop: topPad, paddingBottom: actionsBottomPad }]}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scroll, { paddingBottom: 16 + lift }]}>
-        <View style={[styles.iconWrap, { backgroundColor: isDark ? "rgba(29,236,160,0.12)" : "rgba(29,236,160,0.16)" }]}>
+        <View style={[styles.iconWrap, { backgroundColor: isDark ? "rgba(97,242,189,0.12)" : "rgba(97,242,189,0.16)" }]}>
           <Ionicons name="people-outline" size={30} color={ACCT} />
         </View>
         <Text style={[styles.title, { color: t.tp }]}>Welcome to the community</Text>
@@ -101,13 +102,11 @@ export default function CommunityGuidelinesGate({ onAccept, pushed = false }: {
           ))}
         </View>
 
-        <Text
-          style={[styles.link, { color: ACCT }]}
-          onPress={() => router.navigate("/community-guidelines")}
-          accessibilityRole="link"
-        >
-          Read the full guidelines
-        </Text>
+        {/* A touchable round the words, never their own onPress, so the tap
+            is one at a time with every other (utils/tapGate.ts). */}
+        <TouchableOpacity onPress={() => router.navigate("/community-guidelines")} activeOpacity={0.6} accessibilityRole="link">
+          <Text style={[styles.link, { color: ACCT }]}>Read the full guidelines</Text>
+        </TouchableOpacity>
       </ScrollView>
 
       <Reanimated.View style={[styles.actions, liftStyle]}>

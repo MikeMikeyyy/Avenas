@@ -3,13 +3,13 @@ import { NativeTabs } from "expo-router/unstable-native-tabs";
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
   Animated,
   PlatformColor,
   useWindowDimensions,
   type ImageSourcePropType,
 } from "react-native";
+import { TouchableOpacity } from "../../components/Touchables";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRef, useEffect, useState } from "react";
 import * as Haptics from "expo-haptics";

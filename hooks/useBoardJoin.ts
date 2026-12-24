@@ -24,9 +24,10 @@ import type { SavedProgram } from "../constants/programs";
 import { leaveBoardPost } from "../lib/groupBoard";
 import { todayYMD } from "../utils/dates";
 import { boardSays, isPostGone, type BoardPost } from "../utils/groupBoard";
-import { joinProgram, lookAtJoin, lookAtMine, type JoinLook } from "../utils/groupBoardStore";
+import { bringOutOfArchive, joinProgram, lookAtJoin, lookAtMine, type JoinLook } from "../utils/groupBoardStore";
 import { askToMakeActive } from "../utils/makeActive";
 import { startDay } from "../utils/programStart";
+import { sayNotSaved } from "../utils/saveFailed";
 
 const CHECK_CONNECTION = "Check your connection and try again.";
 
@@ -132,7 +133,9 @@ export function useBoardJoin({ uid, onPost, onGone }: {
     setJoining(null);
   };
 
-  /** I'm not doing it: off the post, and my copy stays mine. */
+  /** I'm not doing it: off the post, and my copy stays mine. It's stopping, as
+   *  another program made active is, so making my copy active again puts me
+   *  back (0086). */
   const leave = async (post: BoardPost) => {
     setJoining(post.id);
     try {
@@ -143,8 +146,18 @@ export function useBoardJoin({ uid, onPost, onGone }: {
     setJoining(null);
   };
 
-  /** My program, on My Programs. */
-  const open = (programId: string) => router.navigate({ pathname: "/programs", params: { focus: programId } });
+  /** My program, on My Programs: out of the archive first, when that's where it
+   *  is (bringOutOfArchive). */
+  const open = async (programId: string) => {
+    try {
+      await bringOutOfArchive(programId);
+    } catch (e) {
+      if (__DEV__) console.warn("[avenas] bring a board's program out of the archive", e);
+      sayNotSaved("that change");
+      return;
+    }
+    router.navigate({ pathname: "/programs", params: { focus: programId } });
+  };
 
   return { joining, sheet, close: () => setSheet(null), press, join, leave, open };
 }

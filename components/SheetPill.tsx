@@ -60,9 +60,20 @@ interface Props {
    *  page's exercises) rather than a sheet's stack of actions, drawn as the
    *  card's button (cardButton) when it's a default one. */
   compact?: boolean;
+  /** Three to a row on a sheet (the exercise menu's Warm-up, Set and Drop
+   *  Set; user pick A, 2026-12-23): the sheet's own button, 40 tall, its
+   *  words smaller and little room round them, so none is cut short (on a
+   *  375pt phone under glass, Warm-up came a point short of its room: its
+   *  words shrink a little before they would be). */
+  small?: boolean;
   /** Drawn after the label, e.g. the Progress page's "Swapped out" tag. */
   badge?: ReactNode;
   style?: StyleProp<ViewStyle>;
+  /** A pill that picks in place, tapped several in a row (a week ticked): a
+   *  run of them all land (one tap at a time, utils/tapGate.ts). Never on one
+   *  that moves on, closes or asks, or whose tap moves what's under the
+   *  finger (an add that makes the list longer). */
+  repeat?: boolean;
   /** Defaults to the label (plus `sub`). */
   accessibilityLabel?: string;
   accessibilityRole?: AccessibilityRole;
@@ -70,7 +81,7 @@ interface Props {
 }
 
 export default function SheetPill({
-  label, onPress, variant = "default", icon, sub, subTint, tint, selected, disabled, needsConnection, compact, badge, style,
+  label, onPress, variant = "default", icon, sub, subTint, tint, selected, disabled, needsConnection, compact, small, badge, style, repeat,
   accessibilityLabel, accessibilityRole = "button", accessibilityState,
 }: Props) {
   const { isDark } = useTheme();
@@ -86,9 +97,9 @@ export default function SheetPill({
           by a longer line under it (user request, 2026-11-21: Save
           Workout's bookmark, Choose a Program's). Without a `sub` it's the
           same pill as before: icon, gap, label. */}
-      <View style={s.line}>
+      <View style={[s.line, small ? s.smallLine : null]}>
         {icon?.(color)}
-        <Text style={[s.text, s.lineText, compact ? s.compactText : null, { color }]} numberOfLines={1}>{label}</Text>
+        <Text style={[s.text, s.lineText, compact || small ? s.compactText : null, { color }]} numberOfLines={1} adjustsFontSizeToFit={small} minimumFontScale={0.85}>{label}</Text>
         {badge}
         {selected ? <Ionicons name="checkmark-circle" size={compact ? 16 : 18} color={ACCT} /> : null}
       </View>
@@ -106,6 +117,7 @@ export default function SheetPill({
         onPress={() => onPress?.()}
         disabled={disabled}
         needsConnection={needsConnection}
+        repeat={repeat}
         style={style}
         contentStyle={compact ? s.compactFace : s.face}
         accessibilityLabel={accessibilityLabel ?? (sub ? `${label}, ${sub}` : label)}
@@ -127,6 +139,7 @@ export default function SheetPill({
     <BounceButton
       style={style}
       needsConnection={needsConnection}
+      repeat={repeat}
       onPress={disabled ? undefined : onPress}
       accessibilityLabel={accessibilityLabel ?? (sub ? `${label}, ${sub}` : label)}
       accessibilityRole={accessibilityRole}
@@ -135,7 +148,7 @@ export default function SheetPill({
       {blocked => {
         const off = blocked || !!disabled;
         return (
-          <View style={[s.pill, filledSurface(fill, cast, off), compact ? s.compact : null, sub ? s.tall : null, selected ? s.selected : null]}>
+          <View style={[s.pill, filledSurface(fill, cast, off), compact ? s.compact : null, small ? s.small : null, sub ? s.tall : null, selected ? s.selected : null]}>
             {words(!plain ? fillInk(fill, isDark, off) : off ? t.ts : selected ? ACCT : (tint ?? t.tp))}
           </View>
         );
@@ -223,6 +236,8 @@ const s = StyleSheet.create({
   tall:         { minHeight: TALL_H, paddingVertical: 8 },
   compact:      { minHeight: PILL_H_XS, paddingHorizontal: 16 },
   compactText:  { fontSize: 14 },
+  small:        { minHeight: PILL_H_XS, paddingHorizontal: 6 },
+  smallLine:    { gap: 4 },
   selected:     { borderWidth: 1.5, borderColor: ACCT },
   label:        { flexShrink: 1, alignItems: "center" },
   // The pill's own gap, so a pill without a `sub` looks just as it did.

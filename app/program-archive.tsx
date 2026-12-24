@@ -39,15 +39,14 @@ import { Ionicons } from "@expo/vector-icons";
 
 import FadeScreen from "../components/FadeScreen";
 import NeuCard from "../components/NeuCard";
-import BounceButton from "../components/BounceButton";
 import GlassButton from "../components/GlassButton";
 import OfflineBanner from "../components/OfflineBanner";
 import ProgramSummarySheet from "../components/ProgramSummarySheet";
 import TrashIcon from "../components/TrashIcon";
 import ArchiveIcon from "../components/icons/ArchiveIcon";
 import BackButton, { BACK_SIZE, BACK_TOP } from "../components/BackButton";
-import { APP_DARK, APP_LIGHT, ACCT, DANGER_BRIGHT, FontFamily, fillInk } from "../constants/theme";
-import { cardButton, filledSurface, haloGlow, PILL_RADIUS } from "../constants/buttons";
+import { APP_DARK, APP_LIGHT, ACCT, DANGER_BRIGHT, FontFamily } from "../constants/theme";
+import { cardButton, haloGlow } from "../constants/buttons";
 import { CARD_INNER, CARD_META, CARD_PILL, CARD_PILL_TEXT, CARD_TITLE, CARD_TOP } from "../constants/cards";
 import { PROGRAMS_KEY, getCurrentWeek, type SavedProgram } from "../constants/programs";
 import { useTheme } from "../contexts/ThemeContext";
@@ -116,10 +115,12 @@ function CycleStrip({ cycle, isDark }: { cycle: string[]; isDark: boolean }) {
 
 /**
  * The one card every archive draws: name, where it stands, its cycle, and
- * Summary, Restore and Delete at the same width: the white button, the green
- * and the red, in the order of a trainer page's open row (View, Accept,
- * Remove). Always open: this page is only for acting on what's in it, so
- * nothing sits behind a tap.
+ * Summary, Restore and Delete at the same width: clear glass, the green glass
+ * and red glass, in the order and the look of a trainer page's open row (View
+ * Program, Accept, Remove; components/trainer/ProgramRow.tsx RowActions; user
+ * request, 2026-12-23). Below iOS 26 the card's pale button and a solid red
+ * one. Always open: this page is only for acting on what's in it, so nothing
+ * sits behind a tap (and nothing fades, which glass can't be in).
  */
 function ArchiveCard({ name, meta, pill, cycle, isDark, onSummary, onRestore, onDelete, needsConnection }: {
   name: string;
@@ -150,11 +151,19 @@ function ArchiveCard({ name, meta, pill, cycle, isDark, onSummary, onRestore, on
         <CycleStrip cycle={cycle} isDark={isDark} />
         <View style={styles.actionRow}>
           {onSummary ? (
-            <BounceButton style={{ flex: 1 }} onPress={onSummary} accessibilityLabel={`Summary of ${name}`}>
-              <View style={[styles.actionBtn, cardButton(t)]}>
-                <Text style={[styles.actionText, { color: t.tp }]}>Summary</Text>
-              </View>
-            </BounceButton>
+            <GlassButton
+              clear
+              pill
+              grow
+              size={ACTION_H}
+              style={{ flex: 1 }}
+              contentStyle={styles.actionContent}
+              solidStyle={cardButton(t)}
+              onPress={onSummary}
+              accessibilityLabel={`Summary of ${name}`}
+            >
+              <Text style={[styles.actionText, { color: t.tp }]}>Summary</Text>
+            </GlassButton>
           ) : null}
           <GlassButton
             brand
@@ -174,14 +183,25 @@ function ArchiveCard({ name, meta, pill, cycle, isDark, onSummary, onRestore, on
               </>
             )}
           </GlassButton>
-          <BounceButton style={{ flex: 1 }} onPress={onDelete} needsConnection={needsConnection} accessibilityLabel={`Delete ${name} for good`}>
-            {off => (
-              <View style={[styles.actionBtn, filledSurface(DANGER_BRIGHT, haloGlow(DANGER_BRIGHT, 0.5, 6, isDark), off)]}>
-                <TrashIcon size={15} color={fillInk(DANGER_BRIGHT, isDark, off)} />
-                <Text style={[styles.actionText, { color: fillInk(DANGER_BRIGHT, isDark, off) }]}>Delete</Text>
-              </View>
+          <GlassButton
+            tint={DANGER_BRIGHT}
+            pill
+            grow
+            size={ACTION_H}
+            style={{ flex: 1 }}
+            contentStyle={styles.actionContent}
+            solidStyle={haloGlow(DANGER_BRIGHT, 0.5, 6, isDark)}
+            onPress={onDelete}
+            needsConnection={needsConnection}
+            accessibilityLabel={`Delete ${name} for good`}
+          >
+            {ink => (
+              <>
+                <TrashIcon size={15} color={ink} />
+                <Text style={[styles.actionText, { color: ink }]}>Delete</Text>
+              </>
             )}
-          </BounceButton>
+          </GlassButton>
         </View>
       </View>
     </NeuCard>
@@ -555,7 +575,6 @@ const styles = StyleSheet.create({
   // buttons share the width and centre their labels: on a 375pt-wide phone a
   // button is 96pt, Restore with its arrow 73 of it, and 14 a side would
   // leave it 68 and wrap it.
-  actionBtn:     { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 8, minHeight: ACTION_H, borderRadius: PILL_RADIUS },
   actionContent: { gap: 7, paddingHorizontal: 8 },
   actionText:    { fontFamily: FontFamily.bold, fontSize: 14 },
 });
